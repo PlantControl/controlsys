@@ -234,12 +234,10 @@ func singularClosedLFT(t *testing.T, e *mat.Dense) *System {
 	return sys
 }
 
-// An exactly singular closed DC pencil whose closure is exact in float64
-// returns the stored model's exact limit, the signed Inf of its pole at
-// DC (sign of G(s) for small s > 0), with a nil error; with E = diag(3, 1)
-// the closure E⁻¹(A + B2·K·C2) rounds, and the same gain is unverified.
-func TestDCGainInternalDelaySingularClosedPencil(t *testing.T) {
-	sys := singularClosedLFT(t, mat.NewDense(2, 2, []float64{1, 0, 0, 2}))
+// ratPoleSign is the sign of G(2⁻⁶⁰) of the rational closed pencil, entry
+// (0, 0), where it grows as a pole at DC between 2⁻⁵⁰ and 2⁻⁶⁰.
+func ratPoleSign(t *testing.T, sys *System) float64 {
+	t.Helper()
 	if _, ok := ratClosedDCGain(sys); ok {
 		t.Fatal("closed DC pencil not singular")
 	}
@@ -250,16 +248,55 @@ func TestDCGainInternalDelaySingularClosedPencil(t *testing.T) {
 	if !(math.Abs(nv) > 100*math.Abs(fv)) {
 		t.Fatalf("G(2⁻⁶⁰) = %v, G(2⁻⁵⁰) = %v: not a pole at DC", nv, fv)
 	}
-	want := math.Inf(int(math.Copysign(1, nv)))
-	for _, offPole := range []bool{true, false} {
-		g, err := sys.dcGain(offPole)
-		if err != nil || g.At(0, 0) != want {
-			t.Errorf("offPole %v: DCGain = %v, %v; want %v, nil", offPole, g, err, want)
+	return math.Copysign(1, nv)
+}
+
+// An exactly singular closed DC pencil returns the stored model's exact
+// limit with a nil error, the signed Inf of its pole at DC (sign of G(s)
+// for small s > 0), from the exact expansion of the pencil whether or not
+// E⁻¹ rounds the delay closure.
+func TestDCGainInternalDelaySingularClosedPencil(t *testing.T) {
+	for _, e := range []*mat.Dense{mat.NewDense(2, 2, []float64{1, 0, 0, 2}), mat.NewDense(2, 2, []float64{3, 0, 0, 1})} {
+		sys := singularClosedLFT(t, e)
+		want := math.Inf(int(ratPoleSign(t, sys)))
+		for _, offPole := range []bool{true, false} {
+			g, err := sys.dcGain(offPole)
+			if err != nil || g.At(0, 0) != want {
+				t.Errorf("E %v offPole %v: DCGain = %v, %v; want %v, nil", e.RawMatrix().Data, offPole, g, err, want)
+			}
 		}
 	}
-	rounded := singularClosedLFT(t, mat.NewDense(2, 2, []float64{3, 0, 0, 1}))
-	g, err := rounded.DCGain()
-	if g == nil || !errors.Is(err, ErrAccuracyUnverified) {
+}
+
+// singularRoundedDelayLFT has a closed DC pencil exactly singular although
+// 1 − D22 = 1 − 2⁵⁴ is not a float64: A = 1, B2 = 3, C2 = (2⁵⁴ − 1)/3, so
+// A + B2·C2/(1 − D22) = 0. With D21 = 0 the delay closure is exact; with
+// D21 = 1 its B rounds.
+func singularRoundedDelayLFT(t *testing.T, d21 float64) *System {
+	t.Helper()
+	sys, err := New(mat.NewDense(1, 1, []float64{1}), mat.NewDense(1, 1, []float64{1}), mat.NewDense(1, 1, []float64{1}), mat.NewDense(1, 1, nil), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sys.SetInternalDelay([]float64{0.1}, mat.NewDense(1, 1, []float64{3}), mat.NewDense(1, 1, []float64{6004799503160661}),
+		mat.NewDense(1, 1, nil), mat.NewDense(1, 1, []float64{d21}), mat.NewDense(1, 1, []float64{0x1p54})); err != nil {
+		t.Fatal(err)
+	}
+	return sys
+}
+
+// Where I − D22 rounds, the pencil's expansion cannot be formed in
+// float64: an exact delay closure decides the limit (nil), else the
+// rounded closure's gain is unverified.
+func TestDCGainInternalDelaySingularPencilInexactDelayBlock(t *testing.T) {
+	sys := singularRoundedDelayLFT(t, 0)
+	want := math.Inf(int(ratPoleSign(t, sys)))
+	if g, err := sys.DCGain(); err != nil || g.At(0, 0) != want {
+		t.Errorf("exact closure: DCGain = %v, %v; want %v, nil", g, err, want)
+	}
+	sys = singularRoundedDelayLFT(t, 1)
+	ratPoleSign(t, sys)
+	if g, err := sys.DCGain(); g == nil || !errors.Is(err, ErrAccuracyUnverified) {
 		t.Errorf("rounded closure: DCGain = %v, %v; want a value with ErrAccuracyUnverified", g, err)
 	}
 }
@@ -289,8 +326,9 @@ func TestDCGainInternalDelayFreeCoreExact(t *testing.T) {
 // PT5WKA family row strad1h-lft:singnz/8: B2 is A's first column, C2's first
 // entry 0.5 and D22 = 1.5, so the closed DC pencil is exactly singular; the
 // float evaluation missed it and returned -1.06e17 with nil (AVPMWI). The
-// exact limit is -Inf; E⁻¹ rounds the closure, so it is unverified.
-func TestDCGainInternalDelaySingularPencilRoundedClosure(t *testing.T) {
+// exact limit is -Inf, from the pencil's exact expansion although E⁻¹
+// rounds the delay closure.
+func TestDCGainInternalDelaySingularPencilRoundedInverse(t *testing.T) {
 	sys, err := NewDescriptor(mat.NewDense(5, 5, []float64{1.0321174964937552, 0.9879041083887067, 0.0841655936472912, 0.1509781527260484, 0.03937865568424318, -1.4305821499936424, -1.0990524626644482, 0.6328805802014601, 0.3312578274757141, 0.9304949478758684, 0.5744054221942881, -0.4344166838468761, -0.6346206590387542, 0.5667782409740569, -0.018467289834890842, -0.8396556546099556, -0.45661244169658466, -0.6190748003062655, -0.4284767084007922, 0.6398975805723213, -0.27228280828721674, -0.6660893628514434, 0.21262718822793963, 0.2903691172970829, -0.3686892283575508}),
 		mat.NewDense(5, 1, []float64{-1.0500852014874762, -0.11168658681565492, -0.18416572580878077, -1.0336146405698787, -1.4231278688744433}),
 		mat.NewDense(1, 5, []float64{1.4551135791424636, -0.40915195396216986, -0.8629475355535317, 0.43795182401251914, 0.10755220641880477}),
@@ -315,7 +353,7 @@ func TestDCGainInternalDelaySingularPencilRoundedClosure(t *testing.T) {
 		t.Fatalf("G(2⁻⁶⁰) = %v, G(2⁻⁵⁰) = %v: not a pole at DC to -Inf", nv, fv)
 	}
 	g, err := sys.DCGain()
-	if g == nil || !math.IsInf(g.At(0, 0), -1) || !errors.Is(err, ErrAccuracyUnverified) {
-		t.Errorf("DCGain = %v, %v; want -Inf with ErrAccuracyUnverified", g, err)
+	if err != nil || !math.IsInf(g.At(0, 0), -1) {
+		t.Errorf("DCGain = %v, %v; want -Inf, nil", g, err)
 	}
 }

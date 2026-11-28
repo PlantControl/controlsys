@@ -574,7 +574,7 @@ func (sys *System) dcGainDescriptor(offPole bool) (*mat.Dense, error) {
 // gain unverified and the route reads an integrator (an Inf entry) does
 // the route's gain stand, as integratingDCGain promises.
 func (sys *System) dcGainInternalDelay(offPole bool) (*mat.Dense, error) {
-	pencil, _, channels := lftClosedAtDC(ioDelayFree(sys))
+	pencil, channels := lftClosedPencil(ioDelayFree(sys))
 	if channels == 0 {
 		return pencil.dcGain(offPole)
 	}
@@ -600,6 +600,9 @@ func (sys *System) dcGainInternalDelay(offPole bool) (*mat.Dense, error) {
 // evaluation at DC is not used: at an exactly singular pencil a float LU
 // that misses the singularity returns a finite gain (AVPMWI).
 func (sys *System) dcGainClosedSingular(offPole bool) (*mat.Dense, error) {
+	if g, ok := closedPencilExactLimit(sys); ok {
+		return g, nil
+	}
 	if x, ok := exactDelayClosed(sys); ok {
 		return x.dcGain(offPole)
 	}
@@ -611,6 +614,76 @@ func (sys *System) dcGainClosedSingular(offPole bool) (*mat.Dense, error) {
 		err = fmt.Errorf("DCGain: pole at DC of a model whose delays close only with rounding; Reduce the model for a certified gain: %w", ErrAccuracyUnverified)
 	}
 	return g, err
+}
+
+// closedPencilExactLimit is the exact limit at DC, entry by entry, of the
+// model with its internal delays the identity: the lowest term of the
+// exact expansion (matchedExactExpansion) of the pencil
+// σ·blkdiag(E, 0) + [x0·E − A, −B2; −C2, I − D22] (E = I where nil), a
+// signed Inf at a pole, the rounded finite limit, or 0 where the lowest
+// term lies above σ⁰. ok is false where I − D22 is not exact in float64,
+// the order exceeds exactDetMaxOrder, or an entry's expansion fails.
+func closedPencilExactLimit(sys *System) (*mat.Dense, bool) {
+	n, m, p := sys.Dims()
+	L := sys.LFT
+	N := len(L.Tau)
+	q := n + N
+	if q > exactDetMaxOrder {
+		return nil, false
+	}
+	x0 := 0.0
+	if sys.IsDiscrete() {
+		x0 = 1
+	}
+	A, E := newDense(q, q), newDense(q, q)
+	if n > 0 {
+		setBlock(A, 0, 0, sys.A)
+		setBlock(A, 0, n, L.B2)
+		setBlock(A, n, 0, L.C2)
+		setBlockOrIdentity(E, 0, sys.E, n)
+	}
+	one := new(big.Float).SetPrec(2200)
+	for k := range N {
+		for l := range N {
+			d := L.D22.At(k, l)
+			if k == l {
+				v := d - 1
+				if one.SetFloat64(v).Add(one, big.NewFloat(1)).Cmp(big.NewFloat(d)) != 0 || one.Acc() != big.Exact {
+					return nil, false
+				}
+				d = v
+			}
+			A.Set(n+k, n+l, d)
+		}
+	}
+	g := mat.NewDense(p, m, nil)
+	b, c, d := newDense(q, 1), newDense(1, q), newDense(1, 1)
+	for i := range p {
+		for j := range m {
+			for l := range n {
+				b.Set(l, 0, sys.B.At(l, j))
+				c.Set(0, l, sys.C.At(i, l))
+			}
+			for k := range N {
+				b.Set(n+k, 0, L.D21.At(k, j))
+				c.Set(0, n+k, L.D12.At(i, k))
+			}
+			d.Set(0, 0, sys.D.At(i, j))
+			order, lead, ok := matchedExactLaurent(E, A, b, c, d, x0)
+			switch {
+			case !ok || lead == 0 || math.IsNaN(lead):
+				return nil, false
+			case order < 0:
+				g.Set(i, j, math.Inf(int(math.Copysign(1, lead))))
+			case order == 0:
+				if math.IsInf(lead, 0) {
+					return nil, false
+				}
+				g.Set(i, j, lead)
+			}
+		}
+	}
+	return g, true
 }
 
 // exactDelayClosed returns the explicit delay-free model of sys with its
