@@ -292,8 +292,5 @@
 {"version":1,"task_id":"AVPMWI","kind":"claim","at":"2026-11-28T10:13:52.797152Z","agent":"coordinator@avpmwi"}
 {"version":1,"task_id":"YNERCR","kind":"created","at":"2026-11-28T16:37:51.427694Z"}
 {"version":1,"task_id":"VU2XLG","kind":"created","at":"2026-11-28T16:38:50.350698Z"}
-{"version":1,"task_id":"3MIOII","kind":"created","at":"2026-11-28T16:48:23.443756Z"}
-{"version":1,"task_id":"3MIOII","kind":"claim","at":"2026-11-28T18:08:02.323687Z","agent":"coordinator@3mioii"}
 {"version":1,"task_id":"MUMQ3R","kind":"created","at":"2026-11-28T18:18:41.265352Z"}
 {"version":1,"task_id":"EVZZQ5","kind":"created","at":"2026-11-28T18:18:41.316462Z"}
-{"version":1,"task_id":"3MIOII","kind":"done","at":"2026-11-28T21:34:46.096638Z","agent":"coordinator@3mioii","text":"merged #575: Simulate non-finite → ErrOverflow; MUMQ3R EVZZQ5 filed"}
