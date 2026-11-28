@@ -463,6 +463,22 @@ func validateUniformTimeGrid(context string, t []float64) (float64, error) {
 // bound on the balanced pencil proves its gain, or up to order 20 the
 // exact solve where the evaluation gives a finite gain, and otherwise the
 // evaluated gain has ErrAccuracyUnverified.
+// With internal delays, each the identity at DC, the gain is that of the
+// closed DC pencil of order n + N: the delayed signals w become states of
+// 0 = (x0·E − A)·x − B2·w − B·u and 0 = −C2·x + (I − D22)·w − D21·u, with
+// output C·x + D12·w + D·u, x0 = 0 (1 discrete). Its entries are the
+// stored ones, and the identity is exact. The descriptor promise above
+// then holds for this pencil. A nil error means the exact gain to within
+// ε·(|D_ij| + Σ_l |C_il||X_lj| + Σ_k |D12_ik||W_kj|) plus half an ulp. For a
+// continuous model that lies within the pencil's descriptor bar taken with
+// each delay channel as its own block (the per-channel bar of C2D's DC
+// gate). Where neither the certificate, the bound on the balanced pencil
+// nor the exact solve proves the gain, it comes with ErrAccuracyUnverified.
+// Where C2, D21 and D22 are zero, w ≡ 0 and the gain is the delay-free
+// core's. As for a delay-free descriptor, an exactly singular closed
+// pencil (a pole at DC) keeps the model's evaluation at DC, or, where that
+// fails, the gain of its explicit form with the delays closed, whose
+// entries are rounded products.
 // A model with no inputs or no outputs has an empty gain, which a
 // *mat.Dense cannot hold, so it returns ErrDimensionMismatch; a NaN or Inf
 // model entry returns ErrInvalidArgument.
@@ -548,13 +564,25 @@ func (sys *System) dcGainDescriptor(offPole bool) (*mat.Dense, error) {
 // is exact, so a certified or exact gain is the stored model's; an
 // exactly singular closed pencil, or wherever dcGainPencil defers to its
 // route, takes sys's dcGainByRoute (AVPMWI). Where C2, D21 and D22 are
-// zero it is DCGain of the delay-free core.
+// zero it is DCGain of the delay-free core. With offPole unset the pencil
+// is still certified first, since the route's evaluation of an
+// ill-conditioned pencil has no certificate; only where that leaves the
+// gain unverified and the route reads an integrator (an Inf entry) does
+// the route's gain stand, as integratingDCGain promises.
 func (sys *System) dcGainInternalDelay(offPole bool) (*mat.Dense, error) {
 	pencil, _, channels := lftClosedAtDC(ioDelayFree(sys))
 	if channels == 0 {
 		return pencil.dcGain(offPole)
 	}
-	return pencil.dcGainPencil(offPole, func() (*mat.Dense, error) { return sys.dcGainByRoute(offPole) })
+	route := func() (*mat.Dense, error) { return sys.dcGainByRoute(offPole) }
+	g, err := pencil.dcGainPencil(true, route)
+	if offPole || err == nil {
+		return g, err
+	}
+	if gi, erri := route(); erri == nil && !allFiniteDense(gi) {
+		return gi, nil
+	}
+	return g, err
 }
 
 // dcGainPencil is dcGainDescriptor with route in place of the model's own
