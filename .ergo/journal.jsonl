@@ -301,3 +301,4 @@
 {"version":1,"task_id":"C5FXQC","kind":"created","at":"2026-11-28T22:43:37.540195Z"}
 {"version":1,"task_id":"XJLGUT","kind":"created","at":"2026-11-28T22:57:45.367311Z"}
 {"version":1,"task_id":"OO2ZLM","kind":"created","at":"2026-11-28T22:57:45.406571Z"}
+{"version":1,"task_id":"AVPMWI","kind":"done","at":"2026-11-28T23:26:24.400762Z","agent":"coordinator@avpmwi","text":"merged #576: certified LFT DCGain, exact singular limit; Pidtune sampled (departure); PPXVDS A22K3J YNERCR"}
