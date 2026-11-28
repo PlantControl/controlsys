@@ -357,3 +357,81 @@ func TestDCGainInternalDelaySingularPencilRoundedInverse(t *testing.T) {
 		t.Errorf("DCGain = %v, %v; want -Inf, nil", g, err)
 	}
 }
+
+// singularClosedMIMO is singularClosedLFT (E = I) with a second output that
+// reads only the second state, which the pole at DC does not reach:
+// its exact limit is finite, 1/16. dt > 0 gives the discrete twin, A + I,
+// with the same pencil at z = 1.
+func singularClosedMIMO(t *testing.T, dt float64) *System {
+	t.Helper()
+	a := []float64{-1.25, 0.5, 0.75, -2}
+	if dt > 0 {
+		a = []float64{-0.25, 0.5, 0.75, -1}
+	}
+	sys, err := New(mat.NewDense(2, 2, a), mat.NewDense(2, 1, []float64{1, 0.5}), mat.NewDense(2, 2, []float64{1, 2, 0, 1}), mat.NewDense(2, 1, []float64{0.5, 0}), dt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sys.SetInternalDelay([]float64{1}, mat.NewDense(2, 1, []float64{-1.25, 0.75}), mat.NewDense(1, 2, []float64{0.5, 0}),
+		mat.NewDense(2, 1, []float64{0.25, 0}), mat.NewDense(1, 1, []float64{0.25}), mat.NewDense(1, 1, []float64{1.5})); err != nil {
+		t.Fatal(err)
+	}
+	return sys
+}
+
+// At an exactly singular closed pencil, continuous and discrete, an entry
+// the pole at DC reaches is its signed Inf and one it does not is the
+// exact finite limit, nil; the exact expansion agrees with the exact
+// delay closure's own DCGain.
+func TestDCGainInternalDelaySingularPencilMixedEntries(t *testing.T) {
+	for _, dt := range []float64{0, 0.1} {
+		sys := singularClosedMIMO(t, dt)
+		want := math.Inf(int(ratPoleSign(t, sys)))
+		g, err := sys.DCGain()
+		if err != nil || g.At(0, 0) != want || g.At(1, 0) != 0.0625 {
+			t.Errorf("dt %v: DCGain = %v, %v; want [%v; 0.0625], nil", dt, g, err, want)
+			continue
+		}
+		x, ok := exactDelayClosed(sys)
+		if !ok {
+			t.Fatalf("dt %v: delay closure not exact", dt)
+		}
+		if xg, err := x.DCGain(); err != nil || !mat.Equal(xg, g) {
+			t.Errorf("dt %v: closure DCGain = %v, %v; expansion %v", dt, xg, err, g)
+		}
+	}
+}
+
+// A pure-delay MIMO model (no states) and a model with I/O delays beside
+// its internal ones keep D + D12(I − D22)⁻¹D21 and the I/O delays drop
+// out at DC: DCGain is the exact gain of the closed pencil.
+func TestDCGainInternalDelayPureDelayAndIODelays(t *testing.T) {
+	pure, err := NewGain(mat.NewDense(2, 2, []float64{0.5, 0, 0.1, -0.2}), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := pure.SetInternalDelay([]float64{0.3, 0.7}, nil, nil, mat.NewDense(2, 2, []float64{1, 0.3, 0, 0.7}),
+		mat.NewDense(2, 2, []float64{0.4, 0, 0.2, 1}), mat.NewDense(2, 2, []float64{0.1, 0.2, 0, 0.3})); err != nil {
+		t.Fatal(err)
+	}
+	want, _ := ratClosedDCGain(pure)
+	g, err := pure.DCGain()
+	if err != nil {
+		t.Fatalf("pure delay: DCGain: %v", err)
+	}
+	for i := range 2 {
+		for j := range 2 {
+			w, _ := want[i][j].Float64()
+			if d := math.Abs(g.At(i, j) - w); d > 0x1p-52*math.Max(math.Abs(w), 1) {
+				t.Errorf("pure delay: DCGain(%d,%d) = %v, exact %v", i, j, g.At(i, j), w)
+			}
+		}
+	}
+	io := internalDelayGateSystem(t, mat.NewDense(2, 3, []float64{0.4, -0.1, 0.2, 0, 0.3, -0.5}),
+		mat.NewDense(2, 2, []float64{0.2, -0.3, 0.1, 0.4}), mat.NewDense(2, 2, []float64{0.1, 0.05, -0.2, 0.3}))
+	ref := assertDCGainExactLFT(t, "internal only", io)
+	io.InputDelay, io.OutputDelay = []float64{0.2, 0.5}, []float64{0.1, 0}
+	if g := assertDCGainExactLFT(t, "with I/O delays", io); !mat.Equal(g, ref) {
+		t.Errorf("I/O delays changed DCGain: %v, want %v", g, ref)
+	}
+}

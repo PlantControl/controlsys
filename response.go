@@ -476,12 +476,14 @@ func validateUniformTimeGrid(context string, t []float64) (float64, error) {
 // nor the exact solve proves the gain, it comes with ErrAccuracyUnverified.
 // Where C2, D21 and D22 are zero, w ≡ 0 and the gain is the delay-free
 // core's. Where the exact solve shows the closed pencil singular (a pole
-// at DC, order up to 16), the gain is that of the explicit delay-free model
+// at DC, order up to 16), a nil error means the exact limit of the stored
+// model at DC with its delays the identity, entry by entry (a signed Inf
+// at its poles): from the exact expansion of the closed pencil where
+// I − D22 is exact in float64, else from the explicit delay-free model
 // with the delays closed, E⁻¹(A + B2·K·C2), E⁻¹(B + B2·K·D21),
 // C + D12·K·C2, D + D12·K·D21, K = (I − D22)⁻¹, under its own promise
-// above (a signed Inf at its poles) where every entry of that closure is
-// exact in float64; otherwise the gain of the rounded closure has
-// ErrAccuracyUnverified.
+// above, where every entry of that closure is exact in float64; otherwise
+// the gain of the rounded closure has ErrAccuracyUnverified.
 // A model with no inputs or no outputs has an empty gain, which a
 // *mat.Dense cannot hold, so it returns ErrDimensionMismatch; a NaN or Inf
 // model entry returns ErrInvalidArgument.
@@ -592,8 +594,10 @@ func (sys *System) dcGainInternalDelay(offPole bool) (*mat.Dense, error) {
 
 // dcGainClosedSingular is DCGain of a model with internal delays whose
 // closed DC pencil the exact solve shows singular (a pole at DC): the
-// gain of the model with its delays closed at DC, an explicit delay-free
-// model. Where that closure, with E⁻¹ folded in, is exact in float64
+// exact limit of the closed pencil (closedPencilExactLimit) where it can be
+// formed, else the gain of the model with its delays closed at DC, an
+// explicit delay-free model. Where that closure, with E⁻¹ folded in, is
+// exact in float64
 // (exactDelayClosed), its gain is the stored model's exact limit, a signed
 // Inf at its poles; otherwise the gain of the rounded closure
 // (dcGainOfDelayFreeExplicit) has ErrAccuracyUnverified. The model's own
