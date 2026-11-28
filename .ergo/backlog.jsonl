@@ -297,3 +297,5 @@
 {"type":"snapshot_dependency","from_id":"GW7IRR","to_id":"DP5QM3"}
 {"type":"snapshot_dependency","from_id":"IP4PC3","to_id":"ELT76F"}
 {"type":"snapshot_dependency","from_id":"SJHCSB","to_id":"XBDPRF"}
+{"type":"transaction","version":1,"events":[{"type":"claim","ts":"2026-11-28T21:35:00.252112Z","data":{"id":"MUMQ3R","agent_id":"coordinator@mumq3r","ts":"2026-11-28T21:35:00.252112Z"}},{"type":"state","ts":"2026-11-28T21:35:00.252112Z","data":{"id":"MUMQ3R","state":"doing","ts":"2026-11-28T21:35:00.252112Z"}}]}
+{"type":"transaction","version":1,"events":[{"type":"claim","ts":"2026-11-28T21:35:00.580028Z","data":{"id":"EVZZQ5","agent_id":"coordinator@evzzq5","ts":"2026-11-28T21:35:00.580028Z"}},{"type":"state","ts":"2026-11-28T21:35:00.580028Z","data":{"id":"EVZZQ5","state":"doing","ts":"2026-11-28T21:35:00.580028Z"}}]}
