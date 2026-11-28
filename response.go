@@ -463,6 +463,27 @@ func validateUniformTimeGrid(context string, t []float64) (float64, error) {
 // bound on the balanced pencil proves its gain, or up to order 20 the
 // exact solve where the evaluation gives a finite gain, and otherwise the
 // evaluated gain has ErrAccuracyUnverified.
+// With internal delays, each the identity at DC, the gain is that of the
+// closed DC pencil of order n + N: the delayed signals w become states of
+// 0 = (x0·E − A)·x − B2·w − B·u and 0 = −C2·x + (I − D22)·w − D21·u, with
+// output C·x + D12·w + D·u, x0 = 0 (1 discrete). Its entries are the
+// stored ones, and the identity is exact. The descriptor promise above
+// then holds for this pencil. A nil error means the exact gain to within
+// ε·(|D_ij| + Σ_l |C_il||X_lj| + Σ_k |D12_ik||W_kj|) plus half an ulp. For a
+// continuous model that lies within the pencil's descriptor bar taken with
+// each delay channel as its own block (the per-channel bar of C2D's DC
+// gate). Where neither the certificate, the bound on the balanced pencil
+// nor the exact solve proves the gain, it comes with ErrAccuracyUnverified.
+// Where C2, D21 and D22 are zero, w ≡ 0 and the gain is the delay-free
+// core's. Where the exact solve shows the closed pencil singular (a pole
+// at DC, order up to 16), a nil error means the exact limit of the stored
+// model at DC with its delays the identity, entry by entry (a signed Inf
+// at its poles): from the exact expansion of the closed pencil where
+// I − D22 is exact in float64, else from the explicit delay-free model
+// with the delays closed, E⁻¹(A + B2·K·C2), E⁻¹(B + B2·K·D21),
+// C + D12·K·C2, D + D12·K·D21, K = (I − D22)⁻¹, under its own promise
+// above, where every entry of that closure is exact in float64; otherwise
+// the gain of the rounded closure has ErrAccuracyUnverified.
 // A model with no inputs or no outputs has an empty gain, which a
 // *mat.Dense cannot hold, so it returns ErrDimensionMismatch; a NaN or Inf
 // model entry returns ErrInvalidArgument.
@@ -493,7 +514,7 @@ func (sys *System) dcGain(offPole bool) (*mat.Dense, error) {
 		return sys.dcGainDescriptor(offPole)
 	}
 	if sys.HasInternalDelay() {
-		return sys.dcGainByRoute(offPole)
+		return sys.dcGainInternalDelay(offPole)
 	}
 
 	x0 := 0.0
@@ -539,6 +560,231 @@ func (sys *System) dcGain(offPole bool) (*mat.Dense, error) {
 // the refined gain, or else the route's, has ErrAccuracyUnverified
 // (KQVXXL).
 func (sys *System) dcGainDescriptor(offPole bool) (*mat.Dense, error) {
+	route := func() (*mat.Dense, error) { return sys.dcGainByRoute(offPole) }
+	return sys.dcGainPencil(offPole, route, route)
+}
+
+// dcGainInternalDelay is DCGain of a model with internal delays, each the
+// identity at DC: dcGainPencil on the DC pencil with the delays closed
+// (lftClosedAtDC), whose entries are the stored ones and whose identity
+// is exact, so a certified or exact gain is the stored model's; an
+// exactly singular closed pencil, or wherever dcGainPencil defers to its
+// route, takes sys's dcGainByRoute (AVPMWI). Where C2, D21 and D22 are
+// zero it is DCGain of the delay-free core. With offPole unset the pencil
+// is still certified first, since the route's evaluation of an
+// ill-conditioned pencil has no certificate; only where that leaves the
+// gain unverified and the route reads an integrator (an Inf entry) does
+// the route's gain stand, as integratingDCGain promises.
+func (sys *System) dcGainInternalDelay(offPole bool) (*mat.Dense, error) {
+	pencil, channels := lftClosedPencil(ioDelayFree(sys))
+	if channels == 0 {
+		return pencil.dcGain(offPole)
+	}
+	route := func() (*mat.Dense, error) { return sys.dcGainByRoute(offPole) }
+	singular := func() (*mat.Dense, error) { return sys.dcGainClosedSingular(offPole) }
+	g, err := pencil.dcGainPencil(true, route, singular)
+	if offPole || err == nil {
+		return g, err
+	}
+	if gi, erri := route(); erri == nil && !allFiniteDense(gi) {
+		return gi, nil
+	}
+	return g, err
+}
+
+// dcGainClosedSingular is DCGain of a model with internal delays whose
+// closed DC pencil the exact solve shows singular (a pole at DC): the
+// exact limit of the closed pencil (closedPencilExactLimit) where it can be
+// formed, else the gain of the model with its delays closed at DC, an
+// explicit delay-free model. Where that closure, with E⁻¹ folded in, is
+// exact in float64
+// (exactDelayClosed), its gain is the stored model's exact limit, a signed
+// Inf at its poles; otherwise the gain of the rounded closure
+// (dcGainOfDelayFreeExplicit) has ErrAccuracyUnverified. The model's own
+// evaluation at DC is not used: at an exactly singular pencil a float LU
+// that misses the singularity returns a finite gain (AVPMWI).
+func (sys *System) dcGainClosedSingular(offPole bool) (*mat.Dense, error) {
+	if g, ok := closedPencilExactLimit(sys); ok {
+		return g, nil
+	}
+	if x, ok := exactDelayClosed(sys); ok {
+		return x.dcGain(offPole)
+	}
+	g, err := sys.dcGainOfDelayFreeExplicit(fmt.Errorf("DCGain: closed DC pencil singular: %w", ErrSingularTransform), offPole)
+	if g == nil || (err != nil && !errors.Is(err, ErrAccuracyUnverified)) {
+		return nil, err
+	}
+	if err == nil {
+		err = fmt.Errorf("DCGain: pole at DC of a model whose delays close only with rounding; Reduce the model for a certified gain: %w", ErrAccuracyUnverified)
+	}
+	return g, err
+}
+
+// closedPencilExactLimit is the exact limit at DC, entry by entry, of the
+// model with its internal delays the identity: the lowest term of the
+// exact expansion (matchedExactExpansion) of the pencil
+// σ·blkdiag(E, 0) + [x0·E − A, −B2; −C2, I − D22] (E = I where nil), a
+// signed Inf at a pole, the rounded finite limit, or 0 where the lowest
+// term lies above σ⁰. ok is false where I − D22 is not exact in float64,
+// the order exceeds exactDetMaxOrder, or an entry's expansion fails.
+func closedPencilExactLimit(sys *System) (*mat.Dense, bool) {
+	n, m, p := sys.Dims()
+	L := sys.LFT
+	N := len(L.Tau)
+	q := n + N
+	if q > exactDetMaxOrder {
+		return nil, false
+	}
+	x0 := 0.0
+	if sys.IsDiscrete() {
+		x0 = 1
+	}
+	A, E := newDense(q, q), newDense(q, q)
+	if n > 0 {
+		setBlock(A, 0, 0, sys.A)
+		setBlock(A, 0, n, L.B2)
+		setBlock(A, n, 0, L.C2)
+		setBlockOrIdentity(E, 0, sys.E, n)
+	}
+	one := new(big.Float).SetPrec(2200)
+	for k := range N {
+		for l := range N {
+			d := L.D22.At(k, l)
+			if k == l {
+				v := d - 1
+				if one.SetFloat64(v).Add(one, big.NewFloat(1)).Cmp(big.NewFloat(d)) != 0 || one.Acc() != big.Exact {
+					return nil, false
+				}
+				d = v
+			}
+			A.Set(n+k, n+l, d)
+		}
+	}
+	g := mat.NewDense(p, m, nil)
+	b, c, d := newDense(q, 1), newDense(1, q), newDense(1, 1)
+	for i := range p {
+		for j := range m {
+			for l := range n {
+				b.Set(l, 0, sys.B.At(l, j))
+				c.Set(0, l, sys.C.At(i, l))
+			}
+			for k := range N {
+				b.Set(n+k, 0, L.D21.At(k, j))
+				c.Set(0, n+k, L.D12.At(i, k))
+			}
+			d.Set(0, 0, sys.D.At(i, j))
+			order, lead, ok := matchedExactLaurent(E, A, b, c, d, x0)
+			switch {
+			case !ok || lead == 0 || math.IsNaN(lead):
+				return nil, false
+			case order < 0:
+				g.Set(i, j, math.Inf(int(math.Copysign(1, lead))))
+			case order == 0:
+				if math.IsInf(lead, 0) {
+					return nil, false
+				}
+				g.Set(i, j, lead)
+			}
+		}
+	}
+	return g, true
+}
+
+// exactDelayClosed returns the explicit delay-free model of sys with its
+// internal delays closed as the identity, K = (I − D22)⁻¹:
+// E⁻¹(A + B2·K·C2), E⁻¹(B + B2·K·D21), C + D12·K·C2, D + D12·K·D21, formed
+// in rational arithmetic; ok is false where I − D22 or E is singular or an
+// entry is not a finite float64.
+func exactDelayClosed(sys *System) (*System, bool) {
+	n, m, p := sys.Dims()
+	L := sys.LFT
+	N := len(L.Tau)
+	rat := func(M *mat.Dense, r, c int) [][]*big.Rat {
+		out := make([][]*big.Rat, r)
+		for i := range r {
+			out[i] = make([]*big.Rat, c)
+			for j := range c {
+				out[i][j] = new(big.Rat)
+				if M != nil {
+					out[i][j].SetFloat64(M.At(i, j))
+				}
+			}
+		}
+		return out
+	}
+	mul := func(x, y [][]*big.Rat) [][]*big.Rat {
+		out := make([][]*big.Rat, len(x))
+		t := new(big.Rat)
+		for i := range x {
+			out[i] = make([]*big.Rat, len(y[0]))
+			for j := range out[i] {
+				s := new(big.Rat)
+				for k := range y {
+					s.Add(s, t.Mul(x[i][k], y[k][j]))
+				}
+				out[i][j] = s
+			}
+		}
+		return out
+	}
+	add := func(x, y [][]*big.Rat) [][]*big.Rat {
+		for i := range x {
+			for j := range x[i] {
+				x[i][j].Add(x[i][j], y[i][j])
+			}
+		}
+		return x
+	}
+	imd := rat(L.D22, N, N)
+	for i := range N {
+		for j := range N {
+			imd[i][j].Neg(imd[i][j])
+		}
+		imd[i][i].Add(imd[i][i], big.NewRat(1, 1))
+	}
+	K, ok := ratInverse(imd)
+	if !ok {
+		return nil, false
+	}
+	b2K, d12K := mul(rat(L.B2, n, N), K), mul(rat(L.D12, p, N), K)
+	A := add(rat(sys.A, n, n), mul(b2K, rat(L.C2, N, n)))
+	B := add(rat(sys.B, n, m), mul(b2K, rat(L.D21, N, m)))
+	C := add(rat(sys.C, p, n), mul(d12K, rat(L.C2, N, n)))
+	D := add(rat(sys.D, p, m), mul(d12K, rat(L.D21, N, m)))
+	if sys.E != nil {
+		Ei, ok := ratInverse(rat(sys.E, n, n))
+		if !ok {
+			return nil, false
+		}
+		A, B = mul(Ei, A), mul(Ei, B)
+	}
+	dense := func(x [][]*big.Rat, r, c int) (*mat.Dense, bool) {
+		out := mat.NewDense(r, c, nil)
+		for i := range r {
+			for j := range c {
+				v, exact := x[i][j].Float64()
+				if !exact || math.IsInf(v, 0) {
+					return nil, false
+				}
+				out.Set(i, j, v)
+			}
+		}
+		return out, true
+	}
+	var out System
+	var okA, okB, okC, okD bool
+	out.A, okA = dense(A, n, n)
+	out.B, okB = dense(B, n, m)
+	out.C, okC = dense(C, p, n)
+	out.D, okD = dense(D, p, m)
+	out.Dt = sys.Dt
+	return &out, okA && okB && okC && okD
+}
+
+// dcGainPencil is dcGainDescriptor with route in place of the model's own
+// dcGainByRoute, and singular where the exact solve shows the pencil
+// singular.
+func (sys *System) dcGainPencil(offPole bool, route, singular func() (*mat.Dense, error)) (*mat.Dense, error) {
 	n, _, _ := sys.Dims()
 	x0 := 0.0
 	var e *mat.Dense
@@ -551,13 +797,13 @@ func (sys *System) dcGainDescriptor(offPole bool) (*mat.Dense, error) {
 	case solved && r.certified:
 		return r.g, nil
 	case !offPole && !(solved && n <= exactDetMaxOrder):
-		g, err := sys.dcGainByRoute(offPole)
+		g, err := route()
 		if g == nil && solved {
 			return r.g, fmt.Errorf("DCGain: ill-conditioned DC solve beyond the exact check (order %d > %d); Reduce the model for a certified gain: %w", n, exactDetMaxOrder, ErrAccuracyUnverified)
 		}
 		return g, err
 	case n > exactDetMaxOrder:
-		return sys.dcGainDescriptorLarge(r, e, x0, offPole)
+		return sys.dcGainDescriptorLarge(r, e, x0, route)
 	case finiteCondition(r.solveErr):
 		if g, ok := sys.dcGainBalancedCertified(x0); ok {
 			return g, nil
@@ -566,14 +812,14 @@ func (sys *System) dcGainDescriptor(offPole bool) (*mat.Dense, error) {
 	strict, overflow, ok := exactDCGainAtNonsingular(e, sys.A, sys.B, sys.C, sys.D, x0)
 	switch {
 	case !ok:
-		return sys.dcGainByRoute(offPole)
+		return singular()
 	case r.solveErr == nil:
 		if overflow {
 			return nil, fmt.Errorf("DCGain: gain overflows float64: %w", ErrOverflow)
 		}
 		return strict, nil
 	}
-	g, err := sys.dcGainByRoute(offPole)
+	g, err := route()
 	if err != nil && !(g != nil && errors.Is(err, ErrAccuracyUnverified)) {
 		g = nil
 	}
@@ -587,7 +833,7 @@ const dcDescriptorExactMaxOrder = 20
 
 // dcGainDescriptorLarge is dcGainDescriptor above exactDetMaxOrder, r the
 // uncertified solve.
-func (sys *System) dcGainDescriptorLarge(r dcRegularSolve, e *mat.Dense, x0 float64, offPole bool) (*mat.Dense, error) {
+func (sys *System) dcGainDescriptorLarge(r dcRegularSolve, e *mat.Dense, x0 float64, route func() (*mat.Dense, error)) (*mat.Dense, error) {
 	n, _, _ := sys.Dims()
 	solved := r.solveErr == nil && !r.overflow
 	switch {
@@ -600,7 +846,7 @@ func (sys *System) dcGainDescriptorLarge(r dcRegularSolve, e *mat.Dense, x0 floa
 			return g, nil
 		}
 	}
-	g, err := sys.dcGainByRoute(offPole)
+	g, err := route()
 	if err == nil && n <= dcDescriptorExactMaxOrder && allFiniteDense(g) {
 		if strict, overflow, ok := exactDCGainAtNonsingular(e, sys.A, sys.B, sys.C, sys.D, x0); ok && !overflow {
 			return strict, nil

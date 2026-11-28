@@ -161,42 +161,61 @@ func (g *holdGate) check(out *System) error {
 // become algebraic states of 0 = A·x + B2·w + B·u,
 // 0 = C2·x + (D22 − I)·w + D21·u, output C·x + D12·w + D·u. pencil holds it
 // as the discrete descriptor E′ − A′ at z = 1, A′ = [A B2; C2 D22] and
-// E′ = blkdiag(0, I), whose entries are stored ones, so its DC solve takes
-// I − D22 without rounding; bar holds it as the continuous descriptor
-// A′ − E′, E = blkdiag(E, 0), for its bar (channelBar), with channels the
-// N delay channels, its last N states. Where C2, D21 and D22 are zero,
-// w ≡ 0 and both are the delay-free core, with no channels.
+// E′ = blkdiag(0, I), or blkdiag(E, I) for a discrete sys (E = I where
+// nil), whose entries are stored ones, so its DC solve takes I − D22
+// without rounding; bar holds it, for a continuous sys, as the continuous
+// descriptor A′ − E′, E = blkdiag(E, 0), for its bar (channelBar), with
+// channels the N delay channels, its last N states. Where C2, D21 and D22
+// are zero, w ≡ 0 and both are the delay-free core, with no channels.
 func lftClosedAtDC(sys *System) (pencil, bar *System, channels int) {
+	pencil, channels = lftClosedPencil(sys)
+	if channels == 0 {
+		return pencil, pencil, 0
+	}
+	n := pencil.A.RawMatrix().Rows - channels
+	Ac := denseCopy(pencil.A)
+	for i := range channels {
+		Ac.Set(n+i, n+i, Ac.At(n+i, n+i)-1)
+	}
+	Ec := newDense(n+channels, n+channels)
+	if n > 0 {
+		setBlock(Ec, 0, 0, sys.E)
+	}
+	return pencil, &System{A: Ac, B: pencil.B, C: pencil.C, D: sys.D, E: Ec}, channels
+}
+
+// lftClosedPencil is the pencil and channels of lftClosedAtDC, without its
+// bar model.
+func lftClosedPencil(sys *System) (pencil *System, channels int) {
 	L := sys.LFT
 	if L == nil {
-		return sys, sys, 0
+		return sys, 0
 	}
 	if allZeroDense(L.C2) && allZeroDense(L.D21) && allZeroDense(L.D22) {
 		core := *sys
 		core.LFT = nil
-		return &core, &core, 0
+		return &core, 0
 	}
 	n, m, p := sys.Dims()
 	N := sys.internalDelayCount()
-	A, B, C := newDense(n+N, n+N), newDense(n+N, m), newDense(p, n+N)
-	E, Ec := newDense(n+N, n+N), newDense(n+N, n+N)
+	A, B, C, E := newDense(n+N, n+N), newDense(n+N, m), newDense(p, n+N), newDense(n+N, n+N)
 	if n > 0 {
 		setBlock(A, 0, 0, sys.A)
 		setBlock(A, 0, n, L.B2)
 		setBlock(A, n, 0, L.C2)
 		setBlock(B, 0, 0, sys.B)
 		setBlock(C, 0, 0, sys.C)
-		setBlock(Ec, 0, 0, sys.E)
 	}
 	setBlock(A, n, n, L.D22)
 	setBlock(B, n, 0, L.D21)
 	setBlock(C, 0, n, L.D12)
-	Ac := denseCopy(A)
+	if sys.IsDiscrete() {
+		setBlockOrIdentity(E, 0, sys.E, n)
+	}
 	for i := range N {
 		E.Set(n+i, n+i, 1)
-		Ac.Set(n+i, n+i, Ac.At(n+i, n+i)-1)
 	}
-	return &System{A: A, B: B, C: C, D: sys.D, E: E, Dt: 1}, &System{A: Ac, B: B, C: C, D: sys.D, E: Ec}, N
+	return &System{A: A, B: B, C: C, D: sys.D, E: E, Dt: 1}, N
 }
 
 // channelBar is b, newDCBar of the continuous closed DC pencil bar of
