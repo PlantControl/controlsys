@@ -493,7 +493,7 @@ func (sys *System) dcGain(offPole bool) (*mat.Dense, error) {
 		return sys.dcGainDescriptor(offPole)
 	}
 	if sys.HasInternalDelay() {
-		return sys.dcGainByRoute(offPole)
+		return sys.dcGainInternalDelay(offPole)
 	}
 
 	x0 := 0.0
@@ -539,6 +539,27 @@ func (sys *System) dcGain(offPole bool) (*mat.Dense, error) {
 // the refined gain, or else the route's, has ErrAccuracyUnverified
 // (KQVXXL).
 func (sys *System) dcGainDescriptor(offPole bool) (*mat.Dense, error) {
+	return sys.dcGainPencil(offPole, func() (*mat.Dense, error) { return sys.dcGainByRoute(offPole) })
+}
+
+// dcGainInternalDelay is DCGain of a model with internal delays, each the
+// identity at DC: dcGainPencil on the DC pencil with the delays closed
+// (lftClosedAtDC), whose entries are the stored ones and whose identity
+// is exact, so a certified or exact gain is the stored model's; an
+// exactly singular closed pencil, or wherever dcGainPencil defers to its
+// route, takes sys's dcGainByRoute (AVPMWI). Where C2, D21 and D22 are
+// zero it is DCGain of the delay-free core.
+func (sys *System) dcGainInternalDelay(offPole bool) (*mat.Dense, error) {
+	pencil, _, channels := lftClosedAtDC(ioDelayFree(sys))
+	if channels == 0 {
+		return pencil.dcGain(offPole)
+	}
+	return pencil.dcGainPencil(offPole, func() (*mat.Dense, error) { return sys.dcGainByRoute(offPole) })
+}
+
+// dcGainPencil is dcGainDescriptor with route in place of the model's own
+// dcGainByRoute.
+func (sys *System) dcGainPencil(offPole bool, route func() (*mat.Dense, error)) (*mat.Dense, error) {
 	n, _, _ := sys.Dims()
 	x0 := 0.0
 	var e *mat.Dense
@@ -551,13 +572,13 @@ func (sys *System) dcGainDescriptor(offPole bool) (*mat.Dense, error) {
 	case solved && r.certified:
 		return r.g, nil
 	case !offPole && !(solved && n <= exactDetMaxOrder):
-		g, err := sys.dcGainByRoute(offPole)
+		g, err := route()
 		if g == nil && solved {
 			return r.g, fmt.Errorf("DCGain: ill-conditioned DC solve beyond the exact check (order %d > %d); Reduce the model for a certified gain: %w", n, exactDetMaxOrder, ErrAccuracyUnverified)
 		}
 		return g, err
 	case n > exactDetMaxOrder:
-		return sys.dcGainDescriptorLarge(r, e, x0, offPole)
+		return sys.dcGainDescriptorLarge(r, e, x0, route)
 	case finiteCondition(r.solveErr):
 		if g, ok := sys.dcGainBalancedCertified(x0); ok {
 			return g, nil
@@ -566,14 +587,14 @@ func (sys *System) dcGainDescriptor(offPole bool) (*mat.Dense, error) {
 	strict, overflow, ok := exactDCGainAtNonsingular(e, sys.A, sys.B, sys.C, sys.D, x0)
 	switch {
 	case !ok:
-		return sys.dcGainByRoute(offPole)
+		return route()
 	case r.solveErr == nil:
 		if overflow {
 			return nil, fmt.Errorf("DCGain: gain overflows float64: %w", ErrOverflow)
 		}
 		return strict, nil
 	}
-	g, err := sys.dcGainByRoute(offPole)
+	g, err := route()
 	if err != nil && !(g != nil && errors.Is(err, ErrAccuracyUnverified)) {
 		g = nil
 	}
@@ -587,7 +608,7 @@ const dcDescriptorExactMaxOrder = 20
 
 // dcGainDescriptorLarge is dcGainDescriptor above exactDetMaxOrder, r the
 // uncertified solve.
-func (sys *System) dcGainDescriptorLarge(r dcRegularSolve, e *mat.Dense, x0 float64, offPole bool) (*mat.Dense, error) {
+func (sys *System) dcGainDescriptorLarge(r dcRegularSolve, e *mat.Dense, x0 float64, route func() (*mat.Dense, error)) (*mat.Dense, error) {
 	n, _, _ := sys.Dims()
 	solved := r.solveErr == nil && !r.overflow
 	switch {
@@ -600,7 +621,7 @@ func (sys *System) dcGainDescriptorLarge(r dcRegularSolve, e *mat.Dense, x0 floa
 			return g, nil
 		}
 	}
-	g, err := sys.dcGainByRoute(offPole)
+	g, err := route()
 	if err == nil && n <= dcDescriptorExactMaxOrder && allFiniteDense(g) {
 		if strict, overflow, ok := exactDCGainAtNonsingular(e, sys.A, sys.B, sys.C, sys.D, x0); ok && !overflow {
 			return strict, nil

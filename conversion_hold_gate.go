@@ -161,11 +161,12 @@ func (g *holdGate) check(out *System) error {
 // become algebraic states of 0 = A·x + B2·w + B·u,
 // 0 = C2·x + (D22 − I)·w + D21·u, output C·x + D12·w + D·u. pencil holds it
 // as the discrete descriptor E′ − A′ at z = 1, A′ = [A B2; C2 D22] and
-// E′ = blkdiag(0, I), whose entries are stored ones, so its DC solve takes
-// I − D22 without rounding; bar holds it as the continuous descriptor
-// A′ − E′, E = blkdiag(E, 0), for its bar (channelBar), with channels the
-// N delay channels, its last N states. Where C2, D21 and D22 are zero,
-// w ≡ 0 and both are the delay-free core, with no channels.
+// E′ = blkdiag(0, I), or blkdiag(E, I) for a discrete sys (E = I where
+// nil), whose entries are stored ones, so its DC solve takes I − D22
+// without rounding; bar holds it, for a continuous sys, as the continuous
+// descriptor A′ − E′, E = blkdiag(E, 0), for its bar (channelBar), with
+// channels the N delay channels, its last N states. Where C2, D21 and D22
+// are zero, w ≡ 0 and both are the delay-free core, with no channels.
 func lftClosedAtDC(sys *System) (pencil, bar *System, channels int) {
 	L := sys.LFT
 	if L == nil {
@@ -191,6 +192,9 @@ func lftClosedAtDC(sys *System) (pencil, bar *System, channels int) {
 	setBlock(A, n, n, L.D22)
 	setBlock(B, n, 0, L.D21)
 	setBlock(C, 0, n, L.D12)
+	if sys.IsDiscrete() {
+		setBlockOrIdentity(E, 0, sys.E, n)
+	}
 	Ac := denseCopy(A)
 	for i := range N {
 		E.Set(n+i, n+i, 1)
