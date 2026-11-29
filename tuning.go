@@ -305,6 +305,9 @@ func allGoalsPass(results []TuningGoalResult) bool {
 	return true
 }
 
+// evaluateTuningGoals measures goals on the candidate. A goal measured with
+// ErrAccuracyUnverified fails the candidate like any other error, so the
+// grid search ranks certified candidates only.
 func evaluateTuningGoals(model *GeneralizedClosedLoop, primaryClosedLoop *System, goals []TuningGoal) ([]TuningGoalResult, error) {
 	results := make([]TuningGoalResult, len(goals))
 	cache := map[tuningGoalResponseKey]*System{

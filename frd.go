@@ -120,15 +120,19 @@ func (f *FRD) validate() error {
 }
 
 // FRD computes the frequency response data model at the given frequencies.
-// An empty omega returns ErrInvalidArgument.
+// An empty omega returns ErrInvalidArgument. Where FreqResponse leaves a
+// point unverified, the model is returned in full with its
+// ErrAccuracyUnverified.
 func (sys *System) FRD(omega []float64) (*FRD, error) {
 	if len(omega) == 0 {
 		return nil, fmt.Errorf("FRD: empty frequency vector: %w", ErrInvalidArgument)
 	}
 
-	resp, err := sys.FreqResponse(omega)
-	if err != nil {
-		return nil, fmt.Errorf("FRD: %w", err)
+	resp, unverified := sys.FreqResponse(omega)
+	if unverified != nil {
+		if resp, unverified = unverifiedResponse(resp, fmt.Errorf("FRD: %w", unverified)); resp == nil {
+			return nil, unverified
+		}
 	}
 
 	_, m, p := sys.Dims()
@@ -146,7 +150,7 @@ func (sys *System) FRD(omega []float64) (*FRD, error) {
 		Dt:         sys.Dt,
 		InputName:  copyStringSlice(sys.InputName),
 		OutputName: copyStringSlice(sys.OutputName),
-	}, nil
+	}, unverified
 }
 
 func newFRDFromFreqResponse(resp *FreqResponseMatrix, dt float64) (*FRD, error) {

@@ -55,7 +55,8 @@ type NyquistResult struct {
 // omega nil selects the auto grid with nPoints samples (0 means 500); a
 // non-nil omega must be non-empty, finite, non-negative and, for discrete
 // models, at most π/dt. Negative nPoints or an invalid omega returns
-// ErrInvalidArgument.
+// ErrInvalidArgument. Where FreqResponse leaves a point of omega unverified,
+// the result is returned in full with its ErrAccuracyUnverified.
 func (sys *System) Nyquist(omega []float64, nPoints int) (*NyquistResult, error) {
 	if err := requireFiniteSystem("Nyquist", sys); err != nil {
 		return nil, err
@@ -85,10 +86,13 @@ func (sys *System) Nyquist(omega []float64, nPoints int) (*NyquistResult, error)
 	}
 
 	contour := make([]complex128, len(omega))
+	var unverified error
 	if len(omega) > 0 {
 		resp, err := sys.FreqResponse(omega)
 		if err != nil {
-			return nil, fmt.Errorf("Nyquist: %w", err)
+			if resp, unverified = unverifiedResponse(resp, fmt.Errorf("Nyquist: %w", err)); resp == nil {
+				return nil, unverified
+			}
 		}
 		for k := range omega {
 			contour[k] = resp.At(k, 0, 0)
@@ -119,7 +123,7 @@ func (sys *System) Nyquist(omega []float64, nPoints int) (*NyquistResult, error)
 		Encirclements: enc,
 		RHPPoles:      rhpPoles,
 		RHPZerosCL:    enc + rhpPoles,
-	}, nil
+	}, unverified
 }
 
 // nyquistBoundary groups the open-loop poles on the stability boundary into
