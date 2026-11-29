@@ -80,6 +80,7 @@ func autoTimeScales(sys *System) (tFinal, maxWn float64, err error) {
 		}
 	}
 
+	growth := 0.0
 	for _, p := range poles {
 		s := p
 		if sys.IsDiscrete() {
@@ -93,8 +94,13 @@ func autoTimeScales(sys *System) (tFinal, maxWn float64, err error) {
 		horizon := autoHorizonTimeConstants / wn
 		if sigma := -real(s); sigma > 1e-10*wn {
 			horizon = autoHorizonTimeConstants / sigma
+		} else if -sigma > 1e-10*wn {
+			growth = math.Max(growth, -sigma)
 		}
 		tFinal = math.Max(tFinal, horizon)
+	}
+	if growth > 0 {
+		tFinal = autoHorizonTimeConstants / growth
 	}
 
 	if tFinal == 0 {
@@ -2967,7 +2973,10 @@ func Damp(sys *System) ([]DampInfo, error) {
 // its work budget.
 //
 // tFinal = 0 selects the horizon automatically from the poles and delays, as
-// MATLAB step(sys); a negative or non-finite tFinal returns
+// MATLAB step(sys): seven time constants of the slowest stable pole or,
+// when a pole is unstable, seven of the fastest-growing one, so the
+// divergence shows (growth about e⁷) without overflowing, plus the delays,
+// at most 1e4; a negative or non-finite tFinal returns
 // ErrInvalidArgument. A model without inputs or outputs returns
 // ErrDimensionMismatch. A proper singular-E descriptor whose reduction
 // TransferFunction does not verify returns its response with an error
