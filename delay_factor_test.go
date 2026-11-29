@@ -225,6 +225,25 @@ func TestFreqResponseDiscreteInputDelayExact(t *testing.T) {
 	}
 }
 
+func TestFreqResponseDiscreteIODelayMatrixExact(t *testing.T) {
+	sys, err := New(mat.NewDense(1, 1, []float64{0.5}), mat.NewDense(1, 2, []float64{1, 1}), mat.NewDense(2, 1, []float64{1, 1}), mat.NewDense(2, 2, nil), 0.1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sys.InputDelay = []float64{3, 3}
+	sys.OutputDelay = []float64{0, 4}
+	sys.Delay = mat.NewDense(2, 2, []float64{0, 0, 0, 1000})
+	const w = 7.3
+	resp, err := sys.FreqResponse([]float64{w})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := newTimeDomain(sys.Dt).frequencyPoint(w).p
+	for k, d := range []int64{3, 3, 7, 1007} {
+		entryErrWithin(t, "discrete I/O delay matrix", resp.At(0, k/2, k%2), bigDiscreteDelayedLag(p, d), 8*termsEps)
+	}
+}
+
 func TestFreqResponseIODelayOverflow(t *testing.T) {
 	sys := firstOrderLag(t, 0)
 	sys.InputDelay = []float64{10}

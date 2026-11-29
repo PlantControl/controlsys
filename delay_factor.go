@@ -57,7 +57,7 @@ func (pt frequencyPoint) sampleDelayFactor(d float64) complex128 {
 		return pt.delayFactor(d)
 	}
 	if !pt.isPlain() {
-		w, _ := ddPowInt(cmplx.Conj(pt.p), uint64(2*k))
+		w := ddPowNearOne(cmplx.Conj(pt.p), uint64(2*k))
 		re, im := w.re.hi, w.im.hi
 		r := math.Hypot(re, im)
 		return complex(re/r, im/r)
@@ -90,6 +90,38 @@ func ddPowInt(x complex128, k uint64) (w ddComplex, e int) {
 		b, bs = ddUnitScale(b.mul(b))
 		be = 2*be + bs
 	}
+}
+
+// ddPowNearOne is xᵏ in double-double for |x| within a few ε of 1, whose
+// powers to k = 2⁵³ stay within e^{±8} of 1, so no scaling is needed.
+func ddPowNearOne(x complex128, k uint64) ddComplex {
+	b := ddComplex{re: dd{real(x), 0}, im: dd{imag(x), 0}}
+	w := ddComplex{re: dd{1, 0}}
+	for {
+		if k&1 == 1 {
+			w = ddMulNearOne(w, b)
+		}
+		k >>= 1
+		if k == 0 {
+			return w
+		}
+		b = ddMulNearOne(b, b)
+	}
+}
+
+// ddMulNearOne is x·y in double-double to about 2⁻¹⁰² of |x||y|, not
+// componentwise: each part's products are summed once, with their low
+// parts added unnormalized.
+func ddMulNearOne(x, y ddComplex) ddComplex {
+	part := func(a, b, c, d dd) dd {
+		p := float64(a.hi * b.hi)
+		q := float64(-c.hi * d.hi)
+		s, e := twoSum(p, q)
+		lo := e + twoProductLo(a.hi, b.hi, p) + twoProductLo(-c.hi, d.hi, q) +
+			float64(a.hi*b.lo) + float64(a.lo*b.hi) - float64(c.hi*d.lo) - float64(c.lo*d.hi)
+		return quickTwoSum(s, lo)
+	}
+	return ddComplex{part(x.re, y.re, x.im, y.im), part(x.re, y.im, x.im.neg(), y.re)}
 }
 
 // ddUnitScale returns x·2⁻ᵉ with its larger part in [½, 1), and e.

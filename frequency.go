@@ -758,6 +758,8 @@ func applyIODelayAtS(sys *System, pt frequencyPoint, data []complex128, p, m int
 func applyIODelayMatrixAtS(sys *System, pt frequencyPoint, data []complex128, p, m int, delay *mat.Dense) error {
 	s := pt.value()
 	dRaw := delay.RawMatrix()
+	var lastK float64
+	var lastF complex128
 	for i := range p {
 		for j := range m {
 			tau := dRaw.Data[i*dRaw.Stride+j]
@@ -765,10 +767,14 @@ func applyIODelayMatrixAtS(sys *System, pt frequencyPoint, data []complex128, p,
 				continue
 			}
 			var f complex128
-			if sys.IsContinuous() {
+			switch {
+			case sys.IsContinuous():
 				f = delayFactorSum(s, ioDelaySum(sys, i, j))
-			} else {
+			case tau == lastK:
+				f = lastF
+			default:
 				f = pt.sampleDelayFactor(tau)
+				lastK, lastF = tau, f
 			}
 			if cmplx.IsInf(f) || cmplx.IsNaN(f) {
 				return fmt.Errorf("I/O delay factor at s = %v for delay %g is %v: %w", s, tau, f, ErrOverflow)
