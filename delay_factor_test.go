@@ -23,9 +23,9 @@ func entryErrWithin(t *testing.T, name string, got, want complex128, tol float64
 func TestDelayFactorExact(t *testing.T) {
 	const tol = 4 * termsEps
 	for _, c := range []struct {
-		name      string
+		name       string
 		sr, w, tau float64
-		want      complex128
+		want       complex128
 	}{
 		{"ωτ=10", 0, 100, 0.1, complex(-0.8390715290764521, 0.5440211108893703)},
 		{"ωτ=1e3", 0, 1e4, 0.1, complex(0.5623790762906571, -0.8268795405320338)},
