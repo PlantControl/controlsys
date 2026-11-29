@@ -91,8 +91,12 @@ func StepInfo(resp *TimeResponse, opts *StepInfoOptions) (*StepInfoResult, error
 
 // StepInfoForSystem simulates the step response of a stable sys and returns
 // its step metrics. Unstable models, including continuous models with
-// internal delays that IsStable decides are unstable, return ErrUnstable.
-// When IsStable cannot decide a delay model (ErrDelayUnsupported), the
+// internal delays that IsStable decides are unstable, return ErrUnstable,
+// as does a model IsStable calls stable whose simulated form (the
+// zero-state form Step simulates) keeps an unstable pole on the automatic
+// horizon (tFinal = 0), which then spans seven of its time constants and
+// shows no settling (MATLAB: stepinfo characteristics are undefined for an
+// unstable system). When IsStable cannot decide a delay model (ErrDelayUnsupported), the
 // stability gate is skipped and the metrics come from the simulated
 // response, as MATLAB recommends assessing such models with step. A DC gain
 // that DCGain returns with ErrAccuracyUnverified sets the steady state, and
@@ -110,7 +114,12 @@ func StepInfoForSystem(sys *System, tFinal float64, opts *StepInfoOptions) (*Ste
 	case !stable:
 		return nil, fmt.Errorf("StepInfoForSystem: model is unstable: %w", ErrUnstable)
 	}
-	resp, err := Step(sys, tFinal)
+	resp, sim, err := stepSimulated(sys, tFinal)
+	if stable && tFinal == 0 && sim != nil {
+		if _, _, unstable, perr := autoTimeScales(sim); perr == nil && unstable {
+			return nil, fmt.Errorf("StepInfoForSystem: simulated model has an unstable pole: %w", ErrUnstable)
+		}
+	}
 	if err != nil && !(resp != nil && errors.Is(err, ErrAccuracyUnverified)) {
 		return nil, fmt.Errorf("StepInfoForSystem: %w", err)
 	}

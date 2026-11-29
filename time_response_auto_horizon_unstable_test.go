@@ -173,3 +173,35 @@ func TestStepAutoHorizonUnstableCallers(t *testing.T) {
 		t.Errorf("StepInfoForSystem = %v, %v; want nil, ErrUnstable", info, err)
 	}
 }
+
+// Census row stfr/534 (NVRLPD, literal from arm64; Poles and IsStable miss
+// the in-floor unstable mode, FWIAFU): Step simulates a zero-state form that
+// keeps an unstable mode near 8.5e14 rad/s, so the automatic horizon is
+// about 8e-15 s. Step stays finite; StepInfoForSystem returns ErrUnstable
+// and no metrics rather than metrics of a window that never settles.
+func TestStepInfoForSystemSimulatedUnstableMode(t *testing.T) {
+	sys, err := NewDescriptor(
+		mat.NewDense(3, 3, []float64{-0.23807633981043536, 0.6111109106280006, -0.35356680200412194, 0.34810203756683056, -0.052194082807742209, 0.90382314976362177, 0.19810897889938228, 0.22023658459697826, -0.27937543633478357}),
+		mat.NewDense(3, 1, []float64{-0.89897013073261733, -0.25945611151363579, 1.5374983685565751}),
+		mat.NewDense(1, 3, []float64{0.055291382716266269, -0.022495341803304009, 0.066971968481427877}),
+		mat.NewDense(1, 1, []float64{1.6857835435434758}),
+		mat.NewDense(3, 3, []float64{0.31098149480713394, -0.58539446537592199, 0.13682504839950976, -0.22804128927463865, 0.5754557540712838, -0.3440523420146922, -0.39885023664757169, 0.26526998601180435, 0.63396721938300404}),
+		0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stable, err := sys.IsStable(); err != nil || !stable {
+		t.Skipf("IsStable = %v, %v: this arch sees the unstable mode", stable, err)
+	}
+	resp, err := Step(sys, 0)
+	requireFiniteOrNoResponse(t, "Step", resp, err)
+	if resp != nil && resp.T[len(resp.T)-1] > 1e-12 {
+		t.Errorf("Step horizon %g, want that of the simulated unstable mode (about 8e-15)", resp.T[len(resp.T)-1])
+	}
+	if info, err := StepInfoForSystem(sys, 0, nil); !errors.Is(err, ErrUnstable) || info != nil {
+		t.Errorf("StepInfoForSystem = %v, %v; want nil, ErrUnstable", info, err)
+	}
+	if _, err := StepInfoForSystem(sys, 1, nil); errors.Is(err, ErrUnstable) {
+		t.Errorf("StepInfoForSystem(tFinal 1) = %v; the gate applies to the automatic horizon only", err)
+	}
+}

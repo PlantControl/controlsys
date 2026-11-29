@@ -71,12 +71,12 @@ const (
 	gridTol                  = 1e-9
 )
 
-func autoTimeScales(sys *System) (tFinal, maxWn float64, err error) {
+func autoTimeScales(sys *System) (tFinal, maxWn float64, unstable bool, err error) {
 	n, _, _ := sys.Dims()
 	var poles []complex128
 	if n > 0 {
 		if poles, err = sys.Poles(); err != nil {
-			return 0, 0, err
+			return 0, 0, false, err
 		}
 	}
 
@@ -114,7 +114,7 @@ func autoTimeScales(sys *System) (tFinal, maxWn float64, err error) {
 		minSamples := float64(max(autoMinDiscreteSamples, n+1))
 		tFinal = math.Min(math.Max(tFinal, minSamples*sys.Dt), float64(autoMaxSamples-1)*sys.Dt)
 	}
-	return tFinal, maxWn, nil
+	return tFinal, maxWn, growth > 0, nil
 }
 
 func responseDelaySpan(sys *System) float64 {
@@ -196,7 +196,7 @@ func (p timeResponsePlanner) grid(tFinal, dt float64) (t []float64, actualDt flo
 	}
 	continuous := p.sys.IsContinuous()
 	if tFinal <= 0 || (continuous && dt <= 0) {
-		autoTf, maxWn, err := autoTimeScales(p.sys)
+		autoTf, maxWn, _, err := autoTimeScales(p.sys)
 		if err != nil {
 			return nil, 0, err
 		}
@@ -2988,25 +2988,32 @@ func Damp(sys *System) ([]DampInfo, error) {
 // long horizon, or a kept stiff unstable mode) returns an error wrapping
 // ErrOverflow and no response.
 func Step(sys *System, tFinal float64) (*TimeResponse, error) {
+	resp, _, err := stepSimulated(sys, tFinal)
+	return resp, err
+}
+
+// stepSimulated is Step and the model it simulated (the zero-state form of
+// sys, or its stiff internal-delay sampling), nil when none was formed.
+func stepSimulated(sys *System, tFinal float64) (*TimeResponse, *System, error) {
 	if err := requireTimeResponse("Step", sys, tFinal); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	rg := sys.chainRegime()
 	if rg.kind == regimeExact && rg.v.polyDeg > 0 {
-		return nil, fmt.Errorf("Step: descriptor has a polynomial part of degree %d: %w", rg.v.polyDeg, ErrImproperModel)
+		return nil, nil, fmt.Errorf("Step: descriptor has a polynomial part of degree %d: %w", rg.v.polyDeg, ErrImproperModel)
 	}
-	resp, err := step(sys, tFinal)
+	resp, sim, err := step(sys, tFinal)
 	resp, err = boundedTimeResponse("Step", resp, err)
 	if rg.kind == regimeExact && errors.Is(err, ErrImproperModel) {
-		return nil, fmt.Errorf("Step: float reduction disagrees with the certified proper model: %w", ErrDescriptorSingular)
+		return nil, sim, fmt.Errorf("Step: float reduction disagrees with the certified proper model: %w", ErrDescriptorSingular)
 	}
 	if err == nil && sys.reductionUnverified() {
 		err = fmt.Errorf("Step: descriptor reduction: %w", ErrAccuracyUnverified)
 	}
-	return resp, err
+	return resp, sim, err
 }
 
-func step(sys *System, tFinal float64) (*TimeResponse, error) {
+func step(sys *System, tFinal float64) (*TimeResponse, *System, error) {
 	var zs zeroStateForm
 	var zsErr error
 	formed := false
@@ -3022,7 +3029,7 @@ func step(sys *System, tFinal float64) (*TimeResponse, error) {
 		return err != nil || delayChainWithinBudget(zs.sys, dt, len(t), 1, delayShiftCount(zs.sys))
 	})
 	if err != nil {
-		return nil, fmt.Errorf("Step: %w", err)
+		return nil, nil, fmt.Errorf("Step: %w", err)
 	}
 	if ok {
 		sys, zs = ex, zeroStateForm{sys: ex}
@@ -3031,24 +3038,26 @@ func step(sys *System, tFinal float64) (*TimeResponse, error) {
 			zs, zsErr = sys.zeroStateResponseForm()
 		}
 		if zsErr != nil {
-			return nil, fmt.Errorf("Step: %w", zsErr)
+			return nil, nil, fmt.Errorf("Step: %w", zsErr)
 		}
 		sys = zs.sys
 		if resp, ok, err := delayChainAuto(sys, tFinal, stepResponse); err != nil {
-			return nil, fmt.Errorf("Step: %w", err)
+			return nil, sys, fmt.Errorf("Step: %w", err)
 		} else if ok {
-			return zs.result("Step", resp)
+			resp, err := zs.result("Step", resp)
+			return resp, sys, err
 		}
 	}
 	plan, err := timeResponsePlanner{sys: sys, parts: zs.parts}.auto(tFinal, 0)
 	if err != nil {
-		return nil, fmt.Errorf("Step: %w", err)
+		return nil, sys, fmt.Errorf("Step: %w", err)
 	}
 	resp, err := plan.allInputResponse(stepResponse)
 	if err != nil {
-		return nil, fmt.Errorf("Step: %w", err)
+		return nil, sys, fmt.Errorf("Step: %w", err)
 	}
-	return zs.result("Step", resp)
+	resp, err = zs.result("Step", resp)
+	return resp, sys, err
 }
 
 // Impulse returns the impulse response of each input channel. For
