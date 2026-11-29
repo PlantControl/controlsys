@@ -641,7 +641,10 @@ func (e *delayLFT) sigma(w float64) float64 {
 		return math.NaN()
 	}
 	if e.ioDelay != nil {
-		applyIODelayMatrixAtS(e.sys, pt, e.gbuf, e.p, e.m, e.ioDelay)
+		if err := applyIODelayMatrixAtS(e.sys, pt, e.gbuf, e.p, e.m, e.ioDelay); err != nil {
+			e.fail(w, err)
+			return math.NaN()
+		}
 	}
 	sv, err := e.svd.maximumFromFlat(e.gbuf, 0, e.p, e.m)
 	if err != nil {

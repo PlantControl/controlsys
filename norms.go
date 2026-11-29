@@ -1398,7 +1398,9 @@ func (e *sigmaEvaluator) sigma(w float64, refine bool) (float64, error) {
 	} else {
 		e.outputPlain(sc)
 	}
-	applyIODelayAtS(e.sys, pt, e.g, p, m, true)
+	if err := applyIODelayAtS(e.sys, pt, e.g, p, m, true); err != nil {
+		return 0, err
+	}
 	return e.svd.maximumFromFlat(e.g, 0, p, m)
 }
 

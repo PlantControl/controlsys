@@ -576,7 +576,9 @@ func (p *nyquistPath) at(s complex128) (complex128, error) {
 		return 0, err
 	}
 	if p.ioDelay != nil {
-		applyIODelayMatrixAtS(p.sys, pointAt(s), p.buf, 1, 1, p.ioDelay)
+		if err := applyIODelayMatrixAtS(p.sys, pointAt(s), p.buf, 1, 1, p.ioDelay); err != nil {
+			return 0, err
+		}
 	}
 	if p.envelope != nil {
 		p.env = p.envelope()
