@@ -49,16 +49,16 @@ func exactProduct(x float64, tau dd) (hi, lo float64) {
 // conj(p)^{2k}/|p|^{2k}, so conj(p)^{2k} is formed in double-double by
 // binary powering and scaled to unit modulus; at a plain point it is 1/zᵏ.
 // The powering's relative error grows like 2k·2⁻¹⁰⁴, so beyond 2⁴⁵ it is
-// no longer ε. Where z is 0 or not finite, and for d outside [1, 2⁵²), it
-// is delayFactor's base value (pt.delayFactor).
+// no longer ε. Where z is 0 or not finite, and for d outside [0, 2⁵²), it
+// is the rounded-argument pt.delayFactor.
 func (pt frequencyPoint) sampleDelayFactor(d float64) complex128 {
 	k := math.Round(d)
-	if !(k >= 1 && k < 0x1p52) {
+	if !(k >= 0 && k < 0x1p52) {
 		return pt.delayFactor(d)
 	}
 	if !pt.isPlain() {
 		w, _ := ddPowInt(cmplx.Conj(pt.p), uint64(2*k))
-		re, im := w.re.hi+w.re.lo, w.im.hi+w.im.lo
+		re, im := w.re.hi, w.im.hi
 		r := math.Hypot(re, im)
 		return complex(re/r, im/r)
 	}
@@ -68,7 +68,7 @@ func (pt frequencyPoint) sampleDelayFactor(d float64) complex128 {
 	}
 	w, e := ddPowInt(z, uint64(k))
 	inv := ddComplex{re: dd{1, 0}}.div(w)
-	return complex(math.Ldexp(inv.re.hi+inv.re.lo, -e), math.Ldexp(inv.im.hi+inv.im.lo, -e))
+	return complex(math.Ldexp(inv.re.hi, -e), math.Ldexp(inv.im.hi, -e))
 }
 
 // ddPowInt returns xᵏ = w·2ᵉ in double-double, w kept near unit size so

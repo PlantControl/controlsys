@@ -82,6 +82,9 @@ func TestSampleDelayFactorExact(t *testing.T) {
 	if got := pointAt(0).sampleDelayFactor(3); !cmplx.IsInf(got) {
 		t.Errorf("0^-3 = %v, want Inf", got)
 	}
+	if got := pt.sampleDelayFactor(-3); got != pt.delayFactor(-3) {
+		t.Errorf("k = -3: %v, want base %v", got, pt.delayFactor(-3))
+	}
 	if got := pt.sampleDelayFactor(0x1p53); got != pt.delayFactor(0x1p53) {
 		t.Errorf("k = 2^53: %v, want base %v", got, pt.delayFactor(0x1p53))
 	}
