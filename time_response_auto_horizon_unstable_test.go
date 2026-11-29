@@ -163,6 +163,37 @@ func TestStepAutoHorizonDescriptorUnchanged(t *testing.T) {
 	requireAutoHorizon(t, "explicit Step", resp, err, 141, 7.0/1.5, nil)
 }
 
+// Census row exidel/110 (NVRLPD, literal from arm64): IsStable decides the
+// delay model stable, while Poles (the zero-delay approximation) has the
+// growing pair 0.037±1.378i. A model with internal delays keeps the
+// slowest-pole horizon, 7/1.379 + τ = 6.418 s, rather than 7/0.037 s.
+func TestStepAutoHorizonInternalDelayUnchanged(t *testing.T) {
+	sys, err := New(
+		mat.NewDense(2, 2, []float64{-0.62693460362223286, 2.6302545316929882, -1.0872940460014888, 0.65697572371037261}),
+		mat.NewDense(2, 1, []float64{-0.24301215824403471, 1.0092594083583706}),
+		mat.NewDense(1, 2, []float64{-0.19462373663045185, 0.71225909826146716}),
+		mat.NewDense(1, 1, []float64{-1.251220421741881}), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sys.SetInternalDelay([]float64{1.3398131751811928},
+		mat.NewDense(2, 1, []float64{-0.045738458508430599, -0.26900079654528319}),
+		mat.NewDense(1, 2, []float64{-0.8044494332962443, -0.025966637135286283}),
+		mat.NewDense(1, 1, []float64{-0.05027136723782355}),
+		mat.NewDense(1, 1, nil), mat.NewDense(1, 1, nil)); err != nil {
+		t.Fatal(err)
+	}
+	if stable, err := sys.IsStable(); err != nil || !stable {
+		t.Fatalf("IsStable = %v, %v; want true", stable, err)
+	}
+	resp, err := Step(sys, 0)
+	requireAutoHorizon(t, "Step", resp, err, 178, 6.4183022211791858, nil)
+	resp, err = Impulse(sys, 0)
+	requireAutoHorizon(t, "Impulse", resp, err, 178, 6.4183022211791858, nil)
+	resp, err = Initial(sys, mat.NewVecDense(2, []float64{1, -1}), 0)
+	requireAutoHorizon(t, "Initial", resp, err, 178, 6.4183022211791858, nil)
+}
+
 // ModelArray.Step on the automatic horizon returns each model's own Step,
 // the unstable one finite; StepInfoForSystem still stops an unstable model
 // at its stability gate.

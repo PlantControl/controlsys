@@ -128,10 +128,12 @@ func autoTimeScales(sys *System) (tFinal, maxWn, unstableTf float64, err error) 
 
 // explicitAutoHorizon resolves tFinal = 0 of an unstable explicit sys to
 // unstableTf of autoTimeScales, so the response shows the divergence
-// without leaving float64 range. Any other tFinal, a descriptor sys and a
-// stable sys are returned as they are.
+// without leaving float64 range. Any other tFinal, a stable sys, a
+// descriptor sys and one with internal delays (whose Poles are those of the
+// zero-delay approximation, unstable on some stable delay models) are
+// returned as they are.
 func explicitAutoHorizon(sys *System, tFinal float64) float64 {
-	if tFinal != 0 || sys.IsDescriptor() {
+	if tFinal != 0 || sys.IsDescriptor() || sys.HasInternalDelay() {
 		return tFinal
 	}
 	if _, _, unstableTf, err := autoTimeScales(sys); err == nil && unstableTf > 0 {
@@ -3000,9 +3002,9 @@ func Damp(sys *System) ([]DampInfo, error) {
 // delays, at most 1e4. An unstable explicit model instead takes seven time
 // constants of its fastest-growing pole, so the response shows the
 // divergence (growth about e⁷) without leaving float64 range; a descriptor
-// model keeps the slowest-pole horizon. A negative or non-finite tFinal
-// returns ErrInvalidArgument. A model without inputs or outputs returns
-// ErrDimensionMismatch. A proper singular-E descriptor whose reduction
+// model and one with internal delays keep the slowest-pole horizon. A
+// negative or non-finite tFinal returns ErrInvalidArgument. A model without
+// inputs or outputs returns ErrDimensionMismatch. A proper singular-E descriptor whose reduction
 // TransferFunction does not verify returns its response with an error
 // wrapping ErrAccuracyUnverified. Where TransferFunction certifies the
 // exact tier's model instead (see TransferFunction), an improper one
