@@ -182,7 +182,7 @@ func (sys *System) c2dExplicitGated(dt float64, opts C2DOptions, rec *c2dCoords)
 	}
 	coords := &c2dCoords{}
 	plan.gate, plan.rec, plan.schurOnly = gate, coords, true
-	sd, err := finiteC2DResult(plan.run())
+	sd, err := plan.run()
 	if err != nil || coords.z == nil {
 		return out, gerr
 	}
@@ -211,12 +211,7 @@ func (sys *System) c2dBasis(dt float64, opts C2DOptions) (*System, error) {
 // c2dRecorded is c2d recording, in a non-nil rec, the coordinates the
 // result was discretized in (c2dCoords), for C2DMap.
 func (sys *System) c2dRecorded(dt float64, opts C2DOptions, rec *c2dCoords) (*System, error) {
-	return finiteC2DResult(sys.c2dUnchecked(dt, opts, true, rec))
-}
-
-// finiteC2DResult drops the model of an error that carries none, and
-// returns ErrOverflow for a model with an Inf or NaN entry.
-func finiteC2DResult(out *System, err error) (*System, error) {
+	out, err := sys.c2dUnchecked(dt, opts, true, rec)
 	if err != nil && !carriesModel(err) {
 		return nil, err
 	}
