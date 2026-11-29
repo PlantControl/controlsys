@@ -30,9 +30,10 @@ import (
 // LU condition estimate of 1e6 or more (C2D's stiff LFT split): there G
 // maps the descriptor state into the real Schur forms of the parts, and
 // its w0 columns are those of the split model. On the E⁻¹A fold of a
-// descriptor without internal delays, the Tustin G is that of the returned
-// model, exact for its A_d and B_d: [2(I+A_d)⁻¹ −(I+A_d)⁻¹·B_d]. A model
-// returned with an error
+// descriptor without internal delays, the Tustin G is the source's map or
+// that of the returned model, exact for its A_d and B_d, [2(I+A_d)⁻¹
+// −(I+A_d)⁻¹·B_d], whichever reproduces y(0) = C·x0 + D·u0 closer: the
+// smaller ‖C_d·G − [C D−D_d]‖_F. A model returned with an error
 // wrapping ErrAccuracyUnverified comes with its G. The error is C2D's
 // verdict on the DC gain of the model; G itself is not checked. So does an
 // explicit model by ZOH, FOH or Tustin: its model and error are those of
@@ -267,7 +268,8 @@ func partShare(part *System, riders *mat.Dense, fast bool) *mat.Dense {
 // part's hold, fohInputIntegrals) composed with diag(W_k, I); on the
 // plan route, the map of cont composed with diag(T, I), T = zᵀ·t (t = I for
 // the fold); by Tustin on the fold without internal delays that of cont
-// is out's own (tustinModelMap).
+// is out's own (tustinModelMap) where its t = 0 identity residual is the
+// smaller (tustinIdentityResidual).
 func (c *c2dCoords) stateMap(sys, out *System, method C2DMethod, prewarp float64) (*mat.Dense, error) {
 	n, m, _ := sys.Dims()
 	nt, _, _ := out.Dims()
@@ -310,7 +312,7 @@ func (c *c2dCoords) stateMap(sys, out *System, method C2DMethod, prewarp float64
 	}
 	nc, _, _ := c.cont.Dims()
 	if method == C2DMethodTustin && c.t == nil && !c.cont.HasInternalDelay() {
-		if g, ok := tustinModelMap(out); ok {
+		if g, ok := tustinModelMap(out); ok && tustinIdentityResidual(c.cont, out, g) < tustinIdentityResidual(c.cont, out, gc) {
 			gc = g
 		}
 	}
@@ -368,6 +370,31 @@ func tustinModelMap(out *System) (*mat.Dense, bool) {
 		return nil, false
 	}
 	return &G, true
+}
+
+// tustinIdentityResidual is ‖C_d·G − [C D−D_d]‖_F² of the Tustin map G of
+// src into out: the output at t = 0 against y(0) = C·x0 + D·u0.
+func tustinIdentityResidual(src, out *System, G *mat.Dense) float64 {
+	nt, m, p := out.Dims()
+	if p == 0 {
+		return 0
+	}
+	var r mat.Dense
+	r.Mul(out.C, G.Slice(0, nt, 0, nt+m))
+	rr := r.RawMatrix()
+	sc, sd, dd := src.C.RawMatrix(), src.D.RawMatrix(), out.D.RawMatrix()
+	s := 0.0
+	for i := range p {
+		for j := range nt {
+			v := rr.Data[i*rr.Stride+j] - sc.Data[i*sc.Stride+j]
+			s += v * v
+		}
+		for j := range m {
+			v := rr.Data[i*rr.Stride+nt+j] + dd.Data[i*dd.Stride+j] - sd.Data[i*sd.Stride+j]
+			s += v * v
+		}
+	}
+	return s
 }
 
 // lftFOHMap is the FOH G of the stiff LFT route: [T −Γ1], Γ1 the hold of

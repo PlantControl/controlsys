@@ -185,3 +185,52 @@ func TestC2DMapTustinFoldInternalDelayKeepsSourceMap(t *testing.T) {
 		t.Errorf("w0 column off −E⁻¹B2/β by %.3g", e)
 	}
 }
+
+// census integ/57: an exact integrator beside a decoupled finite pole (two
+// outputs), cond(E) 4e10; C2D returns its fold unverified.
+func c2dMapIntegratorBesidePole(t *testing.T) *System {
+	sys, err := NewDescriptor(hexDense(t, 3, 3, "0x0p+00", "0x1.31c4b0456342p-02", "-0x1.3c254c12a4f0cp-02", "0x0p+00", "-0x1.d93c8ac30cc24p-01", "-0x1.bbf4bada03c7cp-01", "0x0p+00", "0x0p+00", "-0x1.89b1fc3fa9cd2p+00"),
+		hexDense(t, 3, 1, "0x1.3dfc2419a488p-04", "0x1.ec776303053dp-02", "0x1.1ff930e268448p+00"),
+		hexDense(t, 2, 3, "0x1.ba419fe85e014p-01", "0x1.5799e13abc825p+00", "-0x1.ade49508a3b18p+00", "0x0p+00", "0x0p+00", "-0x1.42c77b612ffa1p+00"),
+		hexDense(t, 2, 1, "-0x1.1c923b0d5494p+01", "-0x1.fb1c5ce31351p-03"),
+		hexDense(t, 3, 3, "0x1p+00", "0x1.e901e391b0159p-04", "-0x1.cf09c99ee0b0bp-03", "0x0p+00", "0x1p+00", "0x1.fb939e0fe18e4p-05", "0x0p+00", "0x0p+00", "0x1.e592006308563p-37"), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sys
+}
+
+// Of the two Tustin maps of the fold, C2DMap keeps the one with the smaller
+// t = 0 identity residual: the model's on integ/4 (source residual 6e10 at
+// dt 1, model's 4e-10), the source's on integ/57 (7e-13 against 1.4e-11;
+// its response from G is then 2.9e-7 off the exact one, the model map's
+// 1.5e-6). The map is composed with the identity, which may turn −0 into
+// 0, so equality is by value.
+func TestC2DMapTustinFoldPicksSmallerIdentityResidual(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		sys   *System
+		model bool
+	}{
+		{"integ/4", c2dMapIntegratorFold(t), true},
+		{"integ/57", c2dMapIntegratorBesidePole(t), false},
+	} {
+		const dt = 1
+		d, G, _ := c.sys.C2DMap(dt, C2DOptions{Method: C2DMethodTustin})
+		if d == nil || G == nil {
+			t.Fatalf("%s: no model and map", c.name)
+		}
+		want, ok := tustinModelMap(d)
+		if !c.model {
+			fold, _, _, err := conversionStandardFormScaled(c.sys, "test")
+			if err != nil {
+				t.Fatal(err)
+			}
+			want, err = conversionStateMap(fold, d, C2DMethodTustin, 0, false)
+			ok = err == nil
+		}
+		if !ok || !mat.Equal(G, want) {
+			t.Errorf("%s: G is not the %s map", c.name, map[bool]string{true: "model", false: "source"}[c.model])
+		}
+	}
+}
