@@ -1,7 +1,6 @@
 package controlsys
 
 import (
-	"errors"
 	"math"
 	"math/big"
 	"math/cmplx"
@@ -79,9 +78,9 @@ func fohBigResponse(sys *System, z complex128) complex128 {
 // gets below it. The test checks the computed Bd/Dd equal the exact ones to
 // float64 and the response stays at the floor. The descriptor's FOH fails
 // the DC check of C2D in those coordinates and is discretized in the real
-// Schur coordinates of E⁻¹A (EJDS3U R2), below the floor. The explicit
-// model's FOH, kept in its coordinates, fails the same check and comes with
-// ErrAccuracyUnverified (SJ4EWW).
+// Schur coordinates of E⁻¹A (EJDS3U R2), below the floor; so is the
+// explicit model's (SJ4EWW Q2 = A). Its FOH in its own coordinates (the
+// ungated hold) fails the same check and is the realization checked here.
 func TestC2DFOHFastUnstablePoleAtRealizationFloor(t *testing.T) {
 	A := mat.NewDense(4, 4, []float64{0.4772379316723846, -0.34242695208978235, 3.0044535097805705, 1.0637520253071637, -1.2420874299569429, -0.20003188408120062, 0.11473274499822719, 0.16959349801662824, -1.0047774264355196, -1.3851841703443815, 0.27218107556972498, -0.44627300141694909, -1.4307811032381565, 0.41811665441134566, -0.018699223791052828, -0.035841990052581166})
 	B := mat.NewDense(4, 1, []float64{1.3199170244111194, -0.44278772947457523, 1.2622973904592818, 0.78160796332474647})
@@ -127,14 +126,18 @@ func TestC2DFOHFastUnstablePoleAtRealizationFloor(t *testing.T) {
 		floor = math.Max(floor, relErr(fohBigResponse(exact, z), modes.foh(0, 0, dt, z)))
 	}
 	for _, tc := range []struct {
-		name string
-		sys  *System
-	}{{"descriptor", desc}, {"explicit", ex}} {
+		name   string
+		sys    *System
+		caller bool
+	}{{"descriptor", desc, false}, {"explicit", ex, false}, {"explicit caller coordinates", ex, true}} {
 		t.Run(tc.name, func(t *testing.T) {
 			foh, err := tc.sys.C2D(dt, C2DOptions{Method: C2DMethodFOH})
-			if tc.name == "explicit" {
-				if !errors.Is(err, ErrAccuracyUnverified) || foh == nil {
-					t.Fatalf("explicit FOH: %v, want the model with ErrAccuracyUnverified", err)
+			if tc.caller {
+				if foh, err = tc.sys.c2dUngated(dt, C2DOptions{Method: C2DMethodFOH}); err != nil {
+					t.Fatal(err)
+				}
+				if explicitHoldCheck(tc.sys, foh) == nil {
+					t.Fatal("explicit FOH in its own coordinates passes the DC check; the row no longer tests the retry")
 				}
 			} else if err != nil {
 				t.Fatal(err)
@@ -162,9 +165,9 @@ func TestC2DFOHFastUnstablePoleAtRealizationFloor(t *testing.T) {
 			if fohWorst > 4*floor {
 				t.Errorf("FOH response error %.3g > 4·realization floor %.3g", fohWorst, floor)
 			}
-			if tc.sys.IsDescriptor() {
+			if !tc.caller {
 				if foh.StateName != nil || !(fohWorst < floor/100) {
-					t.Errorf("descriptor FOH: StateName %v, error %.3g, want Schur coordinates below floor/100", foh.StateName, fohWorst)
+					t.Errorf("%s FOH: StateName %v, error %.3g, want Schur coordinates below floor/100", tc.name, foh.StateName, fohWorst)
 				}
 				return
 			}
