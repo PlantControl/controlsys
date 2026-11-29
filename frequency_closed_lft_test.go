@@ -452,3 +452,90 @@ func BenchmarkEvalFrInternalDelay(b *testing.B) {
 		}
 	}
 }
+
+// FR(0) of an internal-delay model is DCGain's value bitwise, a sweep
+// containing ω = 0 included.
+func TestFreqResponseInternalDelayDCIsDCGain(t *testing.T) {
+	for _, descriptor := range []bool{false, true} {
+		sys := closedTestLoop(t, descriptor)
+		g, err := sys.DCGain()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, omega := range [][]float64{{0}, {1, 0, 2}} {
+			resp, err := sys.FreqResponse(omega)
+			if err != nil {
+				t.Fatal(err)
+			}
+			k := 0
+			if len(omega) > 1 {
+				k = 1
+			}
+			for i := range 2 {
+				for j := range 2 {
+					if v := resp.At(k, i, j); v != complex(g.At(i, j), 0) {
+						t.Errorf("descriptor=%v FR(0)[%d][%d] = %v, DCGain %v", descriptor, i, j, v, g.At(i, j))
+					}
+				}
+			}
+		}
+		ev, err := sys.EvalFr(0)
+		if err != nil || ev[0][0] != complex(g.At(0, 0), 0) {
+			t.Errorf("descriptor=%v EvalFr(0) = %v, %v; DCGain %v", descriptor, ev, err, g.At(0, 0))
+		}
+	}
+}
+
+// The sweep's ErrAccuracyUnverified names its first unverified ω.
+func TestFreqResponseInternalDelayFirstUnverifiedOmega(t *testing.T) {
+	a, b := wideSpanPair(t, 1.8, 0)
+	par, err := Parallel(a, b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = par.FreqResponse([]float64{0.01, 0.02})
+	if !errors.Is(err, ErrAccuracyUnverified) || !strings.Contains(err.Error(), "at ω = 0.01:") {
+		t.Errorf("err = %v, want ErrAccuracyUnverified at ω = 0.01", err)
+	}
+}
+
+// The comparison bound fails its q check where the closed pencil's terms
+// have η > 1 (no |M| bound from the factors), and the row test charges the
+// computed Δ̂: θ' is at least the charge's share of each row.
+func TestClosedLFTCertificateBounds(t *testing.T) {
+	a, b := wideSpanPair(t, 1.8, 0)
+	par, err := Parallel(a, b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cl := newClosedLFT(par)
+	if !cl.setPoint(pointAt(complex(-0.4933, 0.9495))) {
+		t.Fatal("setPoint failed")
+	}
+	cl.solveInto()
+	cl.certify()
+	y := append([]float64(nil), cl.sAll...)
+	if cl.upper(y) {
+		t.Error("comparison bound passed its q check at η > 1")
+	}
+	cl = newClosedLFT(closedTestLoop(t, false))
+	if !cl.setPoint(pointAt(complex(0, 1e3))) {
+		t.Fatal("setPoint failed")
+	}
+	cl.solveInto()
+	for j := range cl.m {
+		ok, th := cl.rows(j)
+		if !ok {
+			t.Fatalf("column %d rows fail", j)
+		}
+		for i := range cl.q {
+			c := cl.deltaCharge(i, j)
+			if i < cl.n {
+				c /= termsAbs(cl.kappa)
+			}
+			if s := cl.s[j*cl.q+i]; c > 0 && !(th >= c/s) {
+				t.Errorf("column %d row %d: θ' %g below the Δ̂ charge's share %g", j, i, th, c/s)
+			}
+		}
+	}
+}
