@@ -311,3 +311,4 @@
 {"type":"snapshot_dependency","from_id":"IP4PC3","to_id":"ELT76F"}
 {"type":"snapshot_dependency","from_id":"PPXVDS","to_id":"NAFKUE"}
 {"type":"snapshot_dependency","from_id":"SJHCSB","to_id":"XBDPRF"}
+{"type":"transaction","version":1,"events":[{"type":"claim","ts":"2026-11-29T09:46:04.217204Z","data":{"id":"46DBRP","agent_id":"coordinator@46dbrp","ts":"2026-11-29T09:46:04.217204Z"}},{"type":"state","ts":"2026-11-29T09:46:04.217204Z","data":{"id":"46DBRP","state":"doing","ts":"2026-11-29T09:46:04.217204Z"}}]}
