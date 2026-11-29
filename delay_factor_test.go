@@ -71,6 +71,8 @@ func TestSampleDelayFactorExact(t *testing.T) {
 	} {
 		entryErrWithin(t, "circle", pt.sampleDelayFactor(c.k), c.want, tol)
 	}
+	p1 := complex(0.43502975901051444, 0.900416075364747)
+	entryErrWithin(t, "circle k=1", frequencyPoint{p: p1, q: -cmplx.Conj(p1)}.sampleDelayFactor(1), complex(-0.6214982175505075, -0.7834155765502382), termsEps)
 	entryErrWithin(t, "plain 1.1+0.3i k=50", pointAt(complex(1.1, 0.3)).sampleDelayFactor(50), complex(0.0010405463803334664, -0.0009620710920014088), tol)
 	entryErrWithin(t, "plain 0.9-0.2i k=1000", pointAt(complex(0.9, -0.2)).sampleDelayFactor(1000), complex(6.293943394241835e+34, -1.8480186322344058e+35), tol)
 	if got := pointAt(1e-200).sampleDelayFactor(2); !cmplx.IsInf(got) {
