@@ -115,23 +115,36 @@ func TestStepAutoHorizonUnstableDiscrete(t *testing.T) {
 	requireOverflow(t, "Step z = 1e40 over the 10-sample floor", resp, err)
 }
 
-// Census row desc/201 (5EKNHC): the reduced model's unstable poles are
-// 0.0054 and 2.58 rad/s; the horizon is 7/2.58 s, no longer 7/0.0054.
-func TestStepAutoHorizonUnstableDescriptor(t *testing.T) {
-	sys, err := NewDescriptor(
-		mat.NewDense(4, 4, []float64{0.30531923614101975, 0.5893103783680249, -0.7237386800118472, 0.4980908890943772, -0.6666832788317991, 0.8831214977180099, -0.7484070048945094, 1.8277980199835273, -0.5473678931105155, -0.1387701688126084, -1.401576730159471, -1.7330186849089708, 0.10366324071425707, -0.14813287506702427, 0.5302419639512178, 0.18315084124582867}),
-		mat.NewDense(4, 1, []float64{-0.9743926569825044, 1.911406753652208, -0.283478613863633, 1.0041763300948245}),
-		mat.NewDense(1, 4, []float64{1.7283752819217106, 0.11424472155635353, 1.6403029671956275, 0.051240803064873434}),
-		mat.NewDense(1, 1, []float64{0.35644397692457397}),
-		mat.NewDense(4, 4, []float64{0.06989853715238017, -0.05216100459747966, -0.11320073375696321, 0.2883878414371537, 0.43624312034277163, -0.8869516647809851, -0.43524462087751126, 0.6148241628269207, 0.03762325120255357, -0.6876229063779306, -0.0267931057749995, -0.5453316614406385, 0.4010035667638762, 0.4684066560743674, 0.36398363113570514, -0.09008158842834013}),
-		0)
+// A descriptor keeps the slowest-pole horizon (NVRLPD changed only explicit
+// models; the descriptor default is VD7USZ): the repro model with E = 2I
+// still takes 7/0.01 = 1400 s and overflows, as before, while the same
+// dynamics as an explicit model take 7/1.5 s.
+func TestStepAutoHorizonDescriptorUnchanged(t *testing.T) {
+	a := mat.NewDense(2, 2, []float64{-0.01, 0.6, 0, 3})
+	b := mat.NewDense(2, 1, []float64{2, 2})
+	c := mat.NewDense(1, 2, []float64{1, 1})
+	d := mat.NewDense(1, 1, []float64{0.5})
+	desc, err := NewDescriptor(a, b, c, d, mat.NewDense(2, 2, []float64{2, 0, 0, 2}), 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	resp, err := Step(sys, 0)
-	requireAutoHorizon(t, "Step", resp, err, 141, 2.7116291507153831, nil)
-	resp, err = Impulse(sys, 0)
-	requireAutoHorizon(t, "Impulse", resp, err, 141, 2.7116291507153831, nil)
+	resp, err := Step(desc, 0)
+	requireOverflow(t, "descriptor Step", resp, err)
+	resp, err = Impulse(desc, 0)
+	requireOverflow(t, "descriptor Impulse", resp, err)
+	resp, err = Step(desc, 7.0/1.5)
+	requireFiniteOrNoResponse(t, "descriptor Step tFinal 7/1.5", resp, err)
+
+	var ea mat.Dense
+	ea.Scale(0.5, a)
+	var eb mat.Dense
+	eb.Scale(0.5, b)
+	explicit, err := New(&ea, &eb, c, d, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err = Step(explicit, 0)
+	requireAutoHorizon(t, "explicit Step", resp, err, 141, 7.0/1.5, nil)
 }
 
 // ModelArray.Step on the automatic horizon returns each model's own Step,
@@ -171,37 +184,5 @@ func TestStepAutoHorizonUnstableCallers(t *testing.T) {
 	requireAutoHorizon(t, "ModelArray.Step unstable", out.responses[1], nil, 141, 7.0/3, []autoHorizonSample{{140, 404.2595743464729}})
 	if info, err := StepInfoForSystem(unstable, 0, nil); !errors.Is(err, ErrUnstable) || info != nil {
 		t.Errorf("StepInfoForSystem = %v, %v; want nil, ErrUnstable", info, err)
-	}
-}
-
-// Census row stfr/534 (NVRLPD, literal from arm64; Poles and IsStable miss
-// the in-floor unstable mode, FWIAFU): Step simulates a zero-state form that
-// keeps an unstable mode near 8.5e14 rad/s, so the automatic horizon is
-// about 8e-15 s. Step stays finite; StepInfoForSystem returns ErrUnstable
-// and no metrics rather than metrics of a window that never settles.
-func TestStepInfoForSystemSimulatedUnstableMode(t *testing.T) {
-	sys, err := NewDescriptor(
-		mat.NewDense(3, 3, []float64{-0.23807633981043536, 0.6111109106280006, -0.35356680200412194, 0.34810203756683056, -0.052194082807742209, 0.90382314976362177, 0.19810897889938228, 0.22023658459697826, -0.27937543633478357}),
-		mat.NewDense(3, 1, []float64{-0.89897013073261733, -0.25945611151363579, 1.5374983685565751}),
-		mat.NewDense(1, 3, []float64{0.055291382716266269, -0.022495341803304009, 0.066971968481427877}),
-		mat.NewDense(1, 1, []float64{1.6857835435434758}),
-		mat.NewDense(3, 3, []float64{0.31098149480713394, -0.58539446537592199, 0.13682504839950976, -0.22804128927463865, 0.5754557540712838, -0.3440523420146922, -0.39885023664757169, 0.26526998601180435, 0.63396721938300404}),
-		0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if stable, err := sys.IsStable(); err != nil || !stable {
-		t.Skipf("IsStable = %v, %v: this arch sees the unstable mode", stable, err)
-	}
-	resp, err := Step(sys, 0)
-	requireFiniteOrNoResponse(t, "Step", resp, err)
-	if resp != nil && resp.T[len(resp.T)-1] > 1e-12 {
-		t.Errorf("Step horizon %g, want that of the simulated unstable mode (about 8e-15)", resp.T[len(resp.T)-1])
-	}
-	if info, err := StepInfoForSystem(sys, 0, nil); !errors.Is(err, ErrUnstable) || info != nil {
-		t.Errorf("StepInfoForSystem = %v, %v; want nil, ErrUnstable", info, err)
-	}
-	if _, err := StepInfoForSystem(sys, 1, nil); errors.Is(err, ErrUnstable) {
-		t.Errorf("StepInfoForSystem(tFinal 1) = %v; the gate applies to the automatic horizon only", err)
 	}
 }

@@ -71,12 +71,17 @@ const (
 	gridTol                  = 1e-9
 )
 
-func autoTimeScales(sys *System) (tFinal, maxWn float64, unstable bool, err error) {
+// autoTimeScales returns the automatic horizon of sys from its poles and
+// delays, the largest pole modulus, and unstableTf, the horizon seven time
+// constants of the fastest-growing pole (Re s > 1e-10·|s|, s = ln z/Dt for
+// a discrete pole) on the same delay span, cap and sample floor, 0 when no
+// pole grows.
+func autoTimeScales(sys *System) (tFinal, maxWn, unstableTf float64, err error) {
 	n, _, _ := sys.Dims()
 	var poles []complex128
 	if n > 0 {
 		if poles, err = sys.Poles(); err != nil {
-			return 0, 0, false, err
+			return 0, 0, 0, err
 		}
 	}
 
@@ -99,9 +104,6 @@ func autoTimeScales(sys *System) (tFinal, maxWn float64, unstable bool, err erro
 		}
 		tFinal = math.Max(tFinal, horizon)
 	}
-	if growth > 0 {
-		tFinal = autoHorizonTimeConstants / growth
-	}
 
 	if tFinal == 0 {
 		tFinal = 1
@@ -109,12 +111,33 @@ func autoTimeScales(sys *System) (tFinal, maxWn float64, unstable bool, err erro
 			tFinal = 100 * sys.Dt
 		}
 	}
-	tFinal = math.Min(tFinal+responseDelaySpan(sys), autoMaxHorizon)
-	if sys.IsDiscrete() {
-		minSamples := float64(max(autoMinDiscreteSamples, n+1))
-		tFinal = math.Min(math.Max(tFinal, minSamples*sys.Dt), float64(autoMaxSamples-1)*sys.Dt)
+	span := responseDelaySpan(sys)
+	bound := func(tf float64) float64 {
+		tf = math.Min(tf+span, autoMaxHorizon)
+		if sys.IsDiscrete() {
+			minSamples := float64(max(autoMinDiscreteSamples, n+1))
+			tf = math.Min(math.Max(tf, minSamples*sys.Dt), float64(autoMaxSamples-1)*sys.Dt)
+		}
+		return tf
 	}
-	return tFinal, maxWn, growth > 0, nil
+	if growth > 0 {
+		unstableTf = bound(autoHorizonTimeConstants / growth)
+	}
+	return bound(tFinal), maxWn, unstableTf, nil
+}
+
+// explicitAutoHorizon resolves tFinal = 0 of an unstable explicit sys to
+// unstableTf of autoTimeScales, so the response shows the divergence
+// without leaving float64 range. Any other tFinal, a descriptor sys and a
+// stable sys are returned as they are.
+func explicitAutoHorizon(sys *System, tFinal float64) float64 {
+	if tFinal != 0 || sys.IsDescriptor() {
+		return tFinal
+	}
+	if _, _, unstableTf, err := autoTimeScales(sys); err == nil && unstableTf > 0 {
+		return unstableTf
+	}
+	return tFinal
 }
 
 func responseDelaySpan(sys *System) float64 {
@@ -2973,11 +2996,12 @@ func Damp(sys *System) ([]DampInfo, error) {
 // its work budget.
 //
 // tFinal = 0 selects the horizon automatically from the poles and delays, as
-// MATLAB step(sys): seven time constants of the slowest stable pole or,
-// when a pole is unstable, seven of the fastest-growing one, so the
-// divergence shows (growth about e⁷) without overflowing, plus the delays,
-// at most 1e4; a negative or non-finite tFinal returns
-// ErrInvalidArgument. A model without inputs or outputs returns
+// MATLAB step(sys): seven time constants of the slowest pole plus the
+// delays, at most 1e4. An unstable explicit model instead takes seven time
+// constants of its fastest-growing pole, so the response shows the
+// divergence (growth about e⁷) without leaving float64 range; a descriptor
+// model keeps the slowest-pole horizon. A negative or non-finite tFinal
+// returns ErrInvalidArgument. A model without inputs or outputs returns
 // ErrDimensionMismatch. A proper singular-E descriptor whose reduction
 // TransferFunction does not verify returns its response with an error
 // wrapping ErrAccuracyUnverified. Where TransferFunction certifies the
@@ -2988,32 +3012,25 @@ func Damp(sys *System) ([]DampInfo, error) {
 // long horizon, or a kept stiff unstable mode) returns an error wrapping
 // ErrOverflow and no response.
 func Step(sys *System, tFinal float64) (*TimeResponse, error) {
-	resp, _, err := stepSimulated(sys, tFinal)
-	return resp, err
-}
-
-// stepSimulated is Step and the model it simulated (the zero-state form of
-// sys, or its stiff internal-delay sampling), nil when none was formed.
-func stepSimulated(sys *System, tFinal float64) (*TimeResponse, *System, error) {
 	if err := requireTimeResponse("Step", sys, tFinal); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	rg := sys.chainRegime()
 	if rg.kind == regimeExact && rg.v.polyDeg > 0 {
-		return nil, nil, fmt.Errorf("Step: descriptor has a polynomial part of degree %d: %w", rg.v.polyDeg, ErrImproperModel)
+		return nil, fmt.Errorf("Step: descriptor has a polynomial part of degree %d: %w", rg.v.polyDeg, ErrImproperModel)
 	}
-	resp, sim, err := step(sys, tFinal)
+	resp, err := step(sys, explicitAutoHorizon(sys, tFinal))
 	resp, err = boundedTimeResponse("Step", resp, err)
 	if rg.kind == regimeExact && errors.Is(err, ErrImproperModel) {
-		return nil, sim, fmt.Errorf("Step: float reduction disagrees with the certified proper model: %w", ErrDescriptorSingular)
+		return nil, fmt.Errorf("Step: float reduction disagrees with the certified proper model: %w", ErrDescriptorSingular)
 	}
 	if err == nil && sys.reductionUnverified() {
 		err = fmt.Errorf("Step: descriptor reduction: %w", ErrAccuracyUnverified)
 	}
-	return resp, sim, err
+	return resp, err
 }
 
-func step(sys *System, tFinal float64) (*TimeResponse, *System, error) {
+func step(sys *System, tFinal float64) (*TimeResponse, error) {
 	var zs zeroStateForm
 	var zsErr error
 	formed := false
@@ -3029,7 +3046,7 @@ func step(sys *System, tFinal float64) (*TimeResponse, *System, error) {
 		return err != nil || delayChainWithinBudget(zs.sys, dt, len(t), 1, delayShiftCount(zs.sys))
 	})
 	if err != nil {
-		return nil, nil, fmt.Errorf("Step: %w", err)
+		return nil, fmt.Errorf("Step: %w", err)
 	}
 	if ok {
 		sys, zs = ex, zeroStateForm{sys: ex}
@@ -3038,26 +3055,24 @@ func step(sys *System, tFinal float64) (*TimeResponse, *System, error) {
 			zs, zsErr = sys.zeroStateResponseForm()
 		}
 		if zsErr != nil {
-			return nil, nil, fmt.Errorf("Step: %w", zsErr)
+			return nil, fmt.Errorf("Step: %w", zsErr)
 		}
 		sys = zs.sys
 		if resp, ok, err := delayChainAuto(sys, tFinal, stepResponse); err != nil {
-			return nil, sys, fmt.Errorf("Step: %w", err)
+			return nil, fmt.Errorf("Step: %w", err)
 		} else if ok {
-			resp, err := zs.result("Step", resp)
-			return resp, sys, err
+			return zs.result("Step", resp)
 		}
 	}
 	plan, err := timeResponsePlanner{sys: sys, parts: zs.parts}.auto(tFinal, 0)
 	if err != nil {
-		return nil, sys, fmt.Errorf("Step: %w", err)
+		return nil, fmt.Errorf("Step: %w", err)
 	}
 	resp, err := plan.allInputResponse(stepResponse)
 	if err != nil {
-		return nil, sys, fmt.Errorf("Step: %w", err)
+		return nil, fmt.Errorf("Step: %w", err)
 	}
-	resp, err = zs.result("Step", resp)
-	return resp, sys, err
+	return zs.result("Step", resp)
 }
 
 // Impulse returns the impulse response of each input channel. For
@@ -3081,6 +3096,7 @@ func impulse(sys *System, tFinal float64) (*TimeResponse, error) {
 	if err := requireTimeResponse("Impulse", sys, tFinal); err != nil {
 		return nil, err
 	}
+	tFinal = explicitAutoHorizon(sys, tFinal)
 	if sp, ok := stiffContinuousDescriptorParts(sys); ok {
 		if err := sp.within(1); err != nil {
 			return nil, fmt.Errorf("Impulse: %w", err)
@@ -3457,6 +3473,7 @@ func initial(sys *System, x0 *mat.VecDense, tFinal float64) (*TimeResponse, erro
 	if err := validateTimeHorizon(tFinal); err != nil {
 		return nil, fmt.Errorf("Initial: %w", err)
 	}
+	tFinal = explicitAutoHorizon(sys, tFinal)
 	if _, _, p := sys.Dims(); p == 0 {
 		return nil, fmt.Errorf("Initial: model has no outputs: %w", ErrDimensionMismatch)
 	}

@@ -82,9 +82,9 @@ func TestTimeResponseOverflowUnstableExplicit(t *testing.T) {
 }
 
 // Census row desc/201 (5EKNHC): E singular within the rank floor, the
-// reduced model keeps unstable poles 0.0054 and 2.58 rad/s; a horizon of
-// 1309 s (the automatic one before NVRLPD, from the slow unstable pole)
-// overflows from about 275 s.
+// reduced model keeps unstable poles 0.0054 and 2.58 rad/s; the automatic
+// horizon of 1309 s overflows from about 275 s (a descriptor keeps the
+// slowest-pole horizon; NVRLPD changed only explicit models, VD7USZ).
 func TestTimeResponseOverflowSlowUnstableDescriptor(t *testing.T) {
 	sys, err := NewDescriptor(
 		mat.NewDense(4, 4, []float64{0.30531923614101975, 0.5893103783680249, -0.7237386800118472, 0.4980908890943772, -0.6666832788317991, 0.8831214977180099, -0.7484070048945094, 1.8277980199835273, -0.5473678931105155, -0.1387701688126084, -1.401576730159471, -1.7330186849089708, 0.10366324071425707, -0.14813287506702427, 0.5302419639512178, 0.18315084124582867}),
@@ -96,9 +96,9 @@ func TestTimeResponseOverflowSlowUnstableDescriptor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resp, err := Step(sys, 1309)
+	resp, err := Step(sys, 0)
 	requireOverflow(t, "Step", resp, err)
-	resp, err = Impulse(sys, 1309)
+	resp, err = Impulse(sys, 0)
 	requireOverflow(t, "Impulse", resp, err)
 }
 
