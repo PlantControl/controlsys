@@ -158,7 +158,7 @@ func mulAbs(a, x []float64, q int) []float64 {
 
 // closedTestLoop is a non-symmetric 3-state plant with two internal delays
 // τ = (0.1, 0.25), a dynamic loop and a feedthrough loop D22.
-func closedTestLoop(t *testing.T, descriptor bool) *System {
+func closedTestLoop(t testing.TB, descriptor bool) *System {
 	t.Helper()
 	A := mat.NewDense(3, 3, []float64{-1, 2, 0.5, -0.3, -0.8, 1, 0.2, -1.5, -2})
 	B := mat.NewDense(3, 2, []float64{1, 0, 0.5, -1, 0, 2})
@@ -431,6 +431,24 @@ func TestClosedLFTIdentityNoRoom(t *testing.T) {
 		r := cl.n + k
 		if want := math.Abs(cl.d22[k*cl.N+k]) * cl.dUp[k]; cl.absPd[r*q+r] != want {
 			t.Errorf("loop diagonal %d: %g, want |D22_kk||Δ_k| = %g", k, cl.absPd[r*q+r], want)
+		}
+	}
+}
+
+func BenchmarkBodeInternalDelay(b *testing.B) {
+	sys := closedTestLoop(b, false)
+	for b.Loop() {
+		if _, err := sys.Bode(nil, 0); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func BenchmarkEvalFrInternalDelay(b *testing.B) {
+	sys := closedTestLoop(b, false)
+	for b.Loop() {
+		if _, err := sys.EvalFr(complex(0.1, 3)); err != nil {
+			b.Fatal(err)
 		}
 	}
 }
