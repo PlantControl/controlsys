@@ -306,3 +306,43 @@ func TestIODelayErrPropagatesOverflow(t *testing.T) {
 		}
 	}
 }
+
+func ioDelayBenchSystem(b *testing.B, dt float64, delays []float64) *System {
+	a := []float64{-1, 2, 0, 0.3, -0.5, -3, 0.2, 0, 0, 0.1, -2, 1, 0.4, 0, -1, -4}
+	if dt > 0 {
+		for i := range a {
+			a[i] /= 10
+		}
+	}
+	sys, err := New(mat.NewDense(4, 4, a), mat.NewDense(4, 2, []float64{1, 0, 0.5, 2, 0, 1, 1, 0.3}),
+		mat.NewDense(2, 4, []float64{1, 0.25, 0, 1, 0, 1, 0.5, 0}), mat.NewDense(2, 2, []float64{0, 0.1, 0, 0}), dt)
+	if err != nil {
+		b.Fatal(err)
+	}
+	sys.Delay = mat.NewDense(2, 2, []float64{delays[0], delays[1], 0, delays[2]})
+	sys.InputDelay = []float64{delays[3], 0}
+	sys.OutputDelay = []float64{delays[4], delays[5]}
+	return sys
+}
+
+func BenchmarkFreqResponse_IODelayMIMO(b *testing.B) {
+	sys := ioDelayBenchSystem(b, 0, []float64{0.1, 0.25, 1.3, 0.05, 0.7, 0.01})
+	omega := logspace(-1, 4, 200)
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, err := sys.FreqResponse(omega); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func BenchmarkFreqResponse_IODelayDiscrete(b *testing.B) {
+	sys := ioDelayBenchSystem(b, 0.1, []float64{1, 3, 20, 2, 7, 1})
+	omega := logspace(-2, math.Log10(31), 200)
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, err := sys.FreqResponse(omega); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
