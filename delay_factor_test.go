@@ -351,3 +351,32 @@ func BenchmarkFreqResponse_IODelayDiscrete(b *testing.B) {
 		}
 	}
 }
+
+// Where ωτ is exact the factor is the rounded-argument one, and the delayed
+// response keeps its bits from before the exact factor (NAFKUE), with the
+// arm64 compiler's fused product.
+func TestFreqResponseIODelayExactProductBitwise(t *testing.T) {
+	sys := firstOrderLag(t, 0)
+	sys.InputDelay = []float64{0.1875}
+	want := map[float64]complex128{
+		0.375: complex(0.8514486596633207, -0.3895478259786054),
+		1.25:  complex(0.26628908487044817, -0.5650964746995717),
+		1.75:  complex(0.09419770033910815, -0.4871146060268259),
+	}
+	if hasFMA {
+		want = map[float64]complex128{
+			0.375: complex(0.8514486596633207, -0.3895478259786053),
+			1.25:  complex(0.26628908487044817, -0.5650964746995716),
+			1.75:  complex(0.09419770033910814, -0.4871146060268258),
+		}
+	}
+	for w, v := range want {
+		resp, err := sys.FreqResponse([]float64{w})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := resp.At(0, 0, 0); got != v {
+			t.Errorf("ω = %g: %v, want %v bitwise", w, got, v)
+		}
+	}
+}

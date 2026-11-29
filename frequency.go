@@ -773,10 +773,22 @@ func applyIODelayMatrixAtS(sys *System, pt frequencyPoint, data []complex128, p,
 			if cmplx.IsInf(f) || cmplx.IsNaN(f) {
 				return fmt.Errorf("I/O delay factor at s = %v for delay %g is %v: %w", s, tau, f, ErrOverflow)
 			}
-			data[i*m+j] *= f
+			data[i*m+j] = delayedEntry(data[i*m+j], f)
 		}
 	}
 	return nil
+}
+
+// delayedEntry is x·f, with the products fused as the arm64 compiler fuses
+// x *= f where f is a call result, so a factor bitwise equal to the
+// rounded-argument one leaves the entry bitwise unchanged; compiled in
+// place the fusion depends on the surrounding code.
+func delayedEntry(x, f complex128) complex128 {
+	if !hasFMA {
+		return x * f
+	}
+	a, b, c, d := real(x), imag(x), real(f), imag(f)
+	return complex(math.FMA(-b, d, float64(a*c)), math.FMA(a, d, float64(b*c)))
 }
 
 func fillComplexPencil(dst []complex128, a []float64, aStride int, e []float64, eStride int, s complex128, n int) {
