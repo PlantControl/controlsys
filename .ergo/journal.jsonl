@@ -311,3 +311,4 @@
 {"version":1,"task_id":"XERDQF","kind":"done","at":"2026-11-29T06:27:43.659263Z","agent":"coordinator@xerdqf","text":"merged #581: DCGain structural-zero certificate n\u003e16; 7ZT5XQ filed"}
 {"version":1,"task_id":"NSG7JE","kind":"created","at":"2026-11-29T08:32:03.42192Z"}
 {"version":1,"task_id":"GGCWW4","kind":"created","at":"2026-11-29T08:51:28.335346Z"}
+{"version":1,"task_id":"A3T7AG","kind":"done","at":"2026-11-29T09:45:40.519685Z","agent":"coordinator@a3t7ag","text":"merged #582: explicit ZOH/FOH Schur retry (SJ4EWW PR-2); NSG7JE filed"}
