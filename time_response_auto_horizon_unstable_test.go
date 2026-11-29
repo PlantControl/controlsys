@@ -72,6 +72,7 @@ func TestStepAutoHorizonFastestGrowingPole(t *testing.T) {
 		wantT   float64
 	}{
 		{"unstable poles 0.01 and 50", 2, []float64{0.01, 0, 0, 50}, []float64{1, 1}, []float64{1, 1}, 0, 141, 0.14},
+		{"unstable poles 50 and 0.01", 2, []float64{50, 0, 0, 0.01}, []float64{1, 1}, []float64{1, 1}, 0, 141, 0.14},
 		{"complex 0.1±10i beside -0.001", 3, []float64{0.1, 10, 0, -10, 0.1, 0, 0, 0, -0.001}, []float64{1, 0, 1}, []float64{1, 1, 1}, 0, 14002, 70},
 		{"marginal 1e-11±i beside -0.01", 3, []float64{1e-11, 1, 0, -1, 1e-11, 0, 0, 0, -0.01}, []float64{1, 0, 1}, []float64{1, 1, 1}, 0, 14001, 700},
 		{"growing 1e-9±i beside -0.01", 3, []float64{1e-9, 1, 0, -1, 1e-9, 0, 0, 0, -0.01}, []float64{1, 0, 1}, []float64{1, 1, 1}, 0, 100001, 1e4},
