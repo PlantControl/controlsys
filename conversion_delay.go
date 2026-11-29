@@ -127,7 +127,7 @@ func conversionZOHKernel(a *mat.Dense, b *mat.Dense, period float64) (ad, bd *ma
 	if n == 0 {
 		return ad, bd
 	}
-	if sad, gammas, ok := stiffModalHold(a, b, period, zohHoldLeaf); ok {
+	if sad, gammas, ok := stiffModalHold(a, b, period, zohHoldLeaf, false); ok {
 		return sad, gammas[0]
 	}
 	ad, gammas := integratorHold(a, b, period, func(a, b *mat.Dense) (*mat.Dense, []*mat.Dense) {

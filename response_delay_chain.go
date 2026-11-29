@@ -248,7 +248,7 @@ func (c *delayChain) stiffChainBlocks(delta float64) ([]*mat.Dense, bool) {
 			}
 		}
 	}
-	ad, gammas, ok := stiffModalHold(abar, bbar, delta, zohHoldLeaf)
+	ad, gammas, ok := stiffModalHold(abar, bbar, delta, zohHoldLeaf, false)
 	if !ok {
 		return nil, false
 	}

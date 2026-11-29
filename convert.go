@@ -281,11 +281,11 @@ func (sys *System) c2dUnchecked(dt float64, opts C2DOptions, public bool, rec *c
 		}
 		switch normalized.Method {
 		case C2DMethodZOH:
-			return sys.discretizeZOH(dt)
+			return sys.discretizeZOHHold(dt, true)
 		case C2DMethodTustin:
 			return sys.discretizeTustin(dt, normalized.PrewarpFrequency)
 		case C2DMethodFOH:
-			return sys.discretizeModifiedFOH(dt)
+			return sys.discretizeModifiedFOHHold(dt, true)
 		case C2DMethodImpulse:
 			if sys.IsDiscrete() {
 				return nil, fmt.Errorf("system already discrete: %w", ErrWrongDomain)
@@ -618,6 +618,14 @@ func convertSliceDelayToContinuous(delay []float64, dt float64) []float64 {
 }
 
 func (sys *System) discretizeZOH(dt float64) (*System, error) {
+	return sys.discretizeZOHHold(dt, false)
+}
+
+// discretizeZOHHold is discretizeZOH; own reports that sys is the caller's
+// explicit model itself (stiffModalHold's swapFree): C2D's direct path of
+// a delay-free explicit model, never a descriptor's fold or parts, whose
+// fold with delays takes newC2DPlan.
+func (sys *System) discretizeZOHHold(dt float64, own bool) (*System, error) {
 	if sys.IsDiscrete() {
 		return nil, fmt.Errorf("system already discrete: %w", ErrWrongDomain)
 	}
@@ -656,7 +664,7 @@ func (sys *System) discretizeZOH(dt float64) (*System, error) {
 		return newDelayConversionPolicy(dt).applyDiscreteDelayFields(out, sys)
 	}
 
-	Ad, gammas, ok := stiffModalHold(sys.A, sys.B, dt, zohHoldLeaf)
+	Ad, gammas, ok := stiffModalHold(sys.A, sys.B, dt, zohHoldLeaf, own)
 	var Bd *mat.Dense
 	if ok {
 		Bd = gammas[0]
