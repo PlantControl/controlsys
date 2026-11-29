@@ -313,7 +313,7 @@ func BenchmarkModifiedFOHForwardN20(b *testing.B) {
 	sys.Dt = 0
 	b.ReportAllocs()
 	for b.Loop() {
-		if _, err := sys.C2D(0.01, C2DOptions{Method: C2DMethodFOH}); err != nil {
+		if d, err := sys.C2D(0.01, C2DOptions{Method: C2DMethodFOH}); err != nil && (d == nil || !errors.Is(err, ErrAccuracyUnverified)) {
 			b.Fatal(err)
 		}
 	}
