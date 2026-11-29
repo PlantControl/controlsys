@@ -56,7 +56,23 @@ func TestStepAutoHorizonUnstableExplicit(t *testing.T) {
 		t.Fatal(err)
 	}
 	resp, err = Step(sys, 0)
-	requireAutoHorizon(t, "Step with input delay 1", resp, err, 201, 7.0/3+1, []autoHorizonSample{{200, 404.2595743464729}})
+	requireAutoHorizon(t, "Step with I/O delay 1", resp, err, 201, 7.0/3+1, []autoHorizonSample{{200, 404.2595743464729}})
+
+	// The free response ignores input delays: Initial's horizon, like its
+	// stable one, spans only the output delay.
+	if err := sys.SetDelay(nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := sys.SetInputDelay([]float64{1}); err != nil {
+		t.Fatal(err)
+	}
+	resp, err = Initial(sys, mat.NewVecDense(2, []float64{1, -1}), 0)
+	requireAutoHorizon(t, "Initial with input delay 1", resp, err, 141, 7.0/3, []autoHorizonSample{{140, -1205.0269294136231}})
+	if err := sys.SetOutputDelay([]float64{0.5}); err != nil {
+		t.Fatal(err)
+	}
+	resp, err = Initial(sys, mat.NewVecDense(2, []float64{1, -1}), 0)
+	requireAutoHorizon(t, "Initial with input delay 1, output delay 0.5", resp, err, 171, 7.0/3+0.5, []autoHorizonSample{{170, -1205.0269294136231}})
 }
 
 // The horizon is seven time constants of the fastest-growing pole, whatever

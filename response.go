@@ -3473,12 +3473,18 @@ func initial(sys *System, x0 *mat.VecDense, tFinal float64) (*TimeResponse, erro
 	if err := validateTimeHorizon(tFinal); err != nil {
 		return nil, fmt.Errorf("Initial: %w", err)
 	}
-	tFinal = explicitAutoHorizon(sys, tFinal)
 	if _, _, p := sys.Dims(); p == 0 {
 		return nil, fmt.Errorf("Initial: model has no outputs: %w", ErrDimensionMismatch)
 	}
 	if x0 == nil {
 		return nil, fmt.Errorf("Initial: x0 must not be nil: %w", ErrInvalidArgument)
+	}
+	if n, _, _ := sys.Dims(); tFinal == 0 && !sys.IsDescriptor() && x0.Len() == n {
+		if split, err := sys.splitIODelayForInitialState(x0); err == nil {
+			free := *split
+			free.InputDelay, free.Delay = nil, nil
+			tFinal = explicitAutoHorizon(&free, tFinal)
+		}
 	}
 	if n, _, _ := sys.Dims(); x0.Len() == n {
 		if split, err := sys.splitIODelayForInitialState(x0); err == nil {
