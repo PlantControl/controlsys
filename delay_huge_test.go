@@ -1,6 +1,7 @@
 package controlsys_test
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"math/cmplx"
@@ -185,7 +186,10 @@ func TestFreqResponseHugeDiscreteDelayUnitModulus(t *testing.T) {
 			t.Fatal(err)
 		}
 		fr, err = sys.FreqResponse(omega)
-		if err != nil {
+		// z^{−d} for d ≥ 2⁵² samples is not formed within ε, so an
+		// internal delay's response there is unverified (PPXVDS); it keeps
+		// unit modulus.
+		if err != nil && !(d >= 0x1p52 && errors.Is(err, controlsys.ErrAccuracyUnverified)) {
 			t.Fatalf("%s internal: %v", label, err)
 		}
 		for k := range omega {

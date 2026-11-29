@@ -309,16 +309,7 @@ func unverifiedResponse[T any](resp *T, err error) (*T, error) {
 
 func (e frequencyEvaluator) response(omega []float64) (*FreqResponseMatrix, error) {
 	if e.sys.HasInternalDelay() {
-		resp, err := freqResponseLFT(e.sys, omega, e.p, e.m)
-		if err != nil {
-			return nil, err
-		}
-		if err := applyIODelayPhase(e.sys, omega, resp.Data, e.p, e.m, true); err != nil {
-			return nil, err
-		}
-		resp.InputName = copyStringSlice(e.sys.InputName)
-		resp.OutputName = copyStringSlice(e.sys.OutputName)
-		return resp, nil
+		return e.lftResponse(omega, false)
 	}
 
 	data := make([]complex128, len(omega)*e.p*e.m)
@@ -344,8 +335,11 @@ func (e frequencyEvaluator) response(omega []float64) (*FreqResponseMatrix, erro
 // a one-element sweep: balanced dense solve, the pole limit where it is
 // singular, then the I/O delay phase.
 func (e frequencyEvaluator) responsePointwise(omega []float64) (*FreqResponseMatrix, error) {
-	if e.sys.HasInternalDelay() || e.sys.IsDescriptor() {
-		// These paths already evaluate one frequency at a time with
+	if e.sys.HasInternalDelay() {
+		return e.lftResponse(omega, true)
+	}
+	if e.sys.IsDescriptor() {
+		// This path already evaluates one frequency at a time with
 		// batch-size-independent arithmetic.
 		return e.response(omega)
 	}
@@ -429,6 +423,9 @@ func sweepPointErr(w float64, err error) error {
 }
 
 func (e frequencyEvaluator) eval(s complex128) ([][]complex128, error) {
+	if e.sys.HasInternalDelay() {
+		return e.lftEval(s)
+	}
 	return e.evalPoint(pointAt(s), true)
 }
 
@@ -943,18 +940,6 @@ func complexFlatToGrid(data []complex128, p, m int) [][]complex128 {
 		result[i] = data[i*m : (i+1)*m : (i+1)*m]
 	}
 	return result
-}
-
-func freqResponseLFT(sys *System, omega []float64, p, m int) (*FreqResponseMatrix, error) {
-	data := make([]complex128, len(omega)*p*m)
-	eval := newFrequencyEvaluator(sys).pointEval()
-	td := newTimeDomain(sys.Dt)
-	for k, w := range omega {
-		if err := evalWithPoleLimit(eval, sys, td.frequencyPoint(w), data[k*p*m:(k+1)*p*m]); err != nil {
-			return nil, atFrequency(w, err)
-		}
-	}
-	return newFreqResponseMatrix(data, omega, p, m, nil, nil), nil
 }
 
 type lftWorkspace struct {

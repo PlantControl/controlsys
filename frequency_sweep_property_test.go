@@ -284,6 +284,9 @@ func evalFrAtPoint(sys *System, pt frequencyPoint) ([][]complex128, error) {
 	if pt.isPlain() {
 		return sys.EvalFr(pt.value())
 	}
+	if sys.HasInternalDelay() {
+		return newFrequencyEvaluator(sys).lftEvalAt(pt)
+	}
 	return newFrequencyEvaluator(sys).evalPoint(pt, true)
 }
 

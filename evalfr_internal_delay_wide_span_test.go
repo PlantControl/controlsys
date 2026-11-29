@@ -1,6 +1,7 @@
 package controlsys
 
 import (
+	"errors"
 	"math/cmplx"
 	"testing"
 )
@@ -19,7 +20,7 @@ func wideSpanPair(t *testing.T, v2, v8 float64) (*System, *System) {
 func evalFrFlat(t *testing.T, sys *System, z complex128) []complex128 {
 	t.Helper()
 	g, err := sys.EvalFr(z)
-	if err != nil {
+	if err != nil && !errors.Is(err, ErrAccuracyUnverified) {
 		t.Fatal(err)
 	}
 	var out []complex128
@@ -38,6 +39,10 @@ func checkWideSpan(t *testing.T, name string, got, want []complex128) {
 	}
 }
 
+// The closed pencil's terms here have η = u·ρ(|M||P_d|) up to 350, where
+// no certificate proves the within-terms bar: the values come with
+// ErrAccuracyUnverified and must still match.
+//
 // HFKNLV: a pole ≥ 1e17 times the others made the double solve of the
 // delay-free plant singular, and the pole limit then stepped by the
 // spectral scale, where z^{-τ} underflows: EvalFr returned exactly 0 or
@@ -68,7 +73,7 @@ func TestEvalFr_InternalDelayWidePoleSpan(t *testing.T) {
 		zw := cmplx.Rect(1, w*a.Dt)
 		gwa, gwb := evalFrFlat(t, a, zw), evalFrFlat(t, b, zw)
 		fr, err := par.FreqResponse([]float64{w})
-		if err != nil {
+		if err != nil && !errors.Is(err, ErrAccuracyUnverified) {
 			t.Fatal(err)
 		}
 		for i := range 3 {

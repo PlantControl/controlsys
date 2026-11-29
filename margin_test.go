@@ -2493,7 +2493,9 @@ func TestBandwidthFirstOrderOracle(t *testing.T) {
 
 // sisoEval reuses one point evaluator across frequencies; each value must
 // stay bit-identical to a fresh FreqResponse, including at the integrator
-// pole ω = 0 and after it.
+// pole ω = 0 and after it. For an internal-delay loop it keeps the
+// pointEval route (UWKLHU), so the fresh value is that route's at jω;
+// FreqResponse there solves the closed pencil (PPXVDS).
 func TestSISOEval_MatchesFreqResponse(t *testing.T) {
 	for _, internal := range []bool{false, true} {
 		l := benchPIDDelayLoop(t, internal)
@@ -2504,11 +2506,21 @@ func TestSISOEval_MatchesFreqResponse(t *testing.T) {
 		}
 		for _, w := range []float64{0, 1e-9, 0.3, 0.7085, 1, 3.7, 20, 1e3, 0, 2.5e4, 0.3} {
 			got := e.at(w)
-			resp, err := l.FreqResponse([]float64{w})
-			if err != nil {
-				t.Fatal(err)
+			var want complex128
+			if internal {
+				g, err := newFrequencyEvaluator(l).evalPoint(pointAt(complex(0, w)), true)
+				if err != nil {
+					t.Fatal(err)
+				}
+				want = g[0][0]
+			} else {
+				resp, err := l.FreqResponse([]float64{w})
+				if err != nil {
+					t.Fatal(err)
+				}
+				want = resp.At(0, 0, 0)
 			}
-			if want := resp.At(0, 0, 0); got != want && !(cmplx.IsInf(got) && cmplx.IsInf(want)) {
+			if got != want && !(cmplx.IsInf(got) && cmplx.IsInf(want)) {
 				t.Errorf("internal=%v ω=%g: at = %v, FreqResponse = %v", internal, w, got, want)
 			}
 		}

@@ -370,14 +370,26 @@ func TestFreqResponseAtPoleDoubleIntegrator(t *testing.T) {
 }
 
 // TestFreqResponseAtPoleAlgebraicDelayLoop: w = Δ(z) with z = w + u, y = w,
-// so G = Δ/(1-Δ) has poles at ω = 2πk/τ where I - D22·Δ is singular.
+// so G = Δ/(1-Δ) has poles at ω = 2πk/τ where I - D22·Δ is singular. At
+// ω = 0, where DCGain finds the closed DC pencil singular and returns no
+// value, FreqResponse and EvalFr return the pole limit with
+// ErrAccuracyUnverified (user decision, PPXVDS), alone and in a sweep.
 func TestFreqResponseAtPoleAlgebraicDelayLoop(t *testing.T) {
 	sys := poleSys(t, 1, 1, 1, []float64{-1}, []float64{0}, []float64{0}, []float64{0}, 0)
 	if err := sys.SetInternalDelay([]float64{1}, mat.NewDense(1, 1, nil), mat.NewDense(1, 1, nil),
 		mat.NewDense(1, 1, []float64{1}), mat.NewDense(1, 1, []float64{1}), mat.NewDense(1, 1, []float64{1})); err != nil {
 		t.Fatal(err)
 	}
-	checkPoleResponse(t, "algebraic delay loop", sys, []float64{0, math.Pi}, func(s complex128) [][]complex128 {
+	for _, w := range [][]float64{{0}, {0, math.Pi}} {
+		fr, err := sys.FreqResponse(w)
+		if !errors.Is(err, ErrAccuracyUnverified) || fr == nil || !cmplx.IsInf(fr.At(0, 0, 0)) {
+			t.Fatalf("FreqResponse(%v) at DC = %v, %v; want the pole limit with ErrAccuracyUnverified", w, fr, err)
+		}
+	}
+	if g, err := sys.EvalFr(0); !errors.Is(err, ErrAccuracyUnverified) || g == nil || !cmplx.IsInf(g[0][0]) {
+		t.Fatalf("EvalFr(0) = %v, %v; want the pole limit with ErrAccuracyUnverified", g, err)
+	}
+	checkPoleResponse(t, "algebraic delay loop", sys, []float64{math.Pi}, func(s complex128) [][]complex128 {
 		dl := cmplx.Exp(-s)
 		if cmplx.Abs(1-dl) < 1e-12 {
 			return [][]complex128{{poleInf}}
