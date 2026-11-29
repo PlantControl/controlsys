@@ -177,6 +177,13 @@ func unwrapBodePhase(phase []float64, p, m, nw int) {
 // finite values. ErrSingularTransform remains for models singular at every
 // frequency near omega, such as det(sE-A) ≡ 0.
 //
+// I/O delays (InputDelay, OutputDelay, Delay) are exact: each channel's
+// factor e^{−sτ} (z^{−k} discrete) is formed within a few ε of its exact
+// value for the stored ω and the unrounded sum τ of its stored delays, at
+// any ωτ (z^{−k} for k < 2⁴⁵), so the phase does not drift by ε·ωτ. Where a
+// factor is not finite, as where ω·τ overflows, the call returns ErrOverflow
+// and no value.
+//
 // An empty omega returns ErrInvalidArgument. The result owns a copy of omega.
 func (sys *System) FreqResponse(omega []float64) (*FreqResponseMatrix, error) {
 	e, err := validFrequencyEvaluator(sys, "FreqResponse")
@@ -233,7 +240,8 @@ func (sys *System) Bode(omega []float64, nPoints int) (*BodeResult, error) {
 // continuous models EvalFr(jω) is bit-identical to FreqResponse at ω. A
 // discrete FreqResponse evaluates exactly on the unit circle, a point no
 // complex128 z represents, so EvalFr(e^{jωDt}) agrees with it only to the
-// conditioning of G at the rounded z.
+// conditioning of G at the rounded z. I/O delay factors are exact as in
+// FreqResponse, e^{−Re(s)τ} included; a non-finite one returns ErrOverflow.
 func (sys *System) EvalFr(s complex128) ([][]complex128, error) {
 	e, err := validFrequencyEvaluator(sys, "EvalFr")
 	if err != nil {
