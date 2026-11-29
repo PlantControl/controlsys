@@ -1984,7 +1984,8 @@ const (
 // the first back-off step bw·10^(−k/pidtuneBackoffPerDecade) at or below
 // pidtuneRolloffFactor times the fastest root, so the back-off from there
 // visits the crossovers a back-off from bw would below it. ok is false when
-// bw is a passband edge.
+// bw is a passband edge, or when FreqResponse fails, ErrAccuracyUnverified
+// included: the crossover is moved only on certified samples.
 func pidtuneRolloffCrossover(plant *System, bw float64) (wc float64, ok bool) {
 	limit := pidtuneRolloffFactor * pidtuneFastestRoot(plant)
 	if !(bw > limit) || limit == 0 {
@@ -2267,6 +2268,10 @@ func (p *pidtunePlantPoint) at(plant *System, w float64) (complex128, error) {
 	return h, err
 }
 
+// evalPlantAt is plant's response at w. A response FreqResponse leaves
+// unverified is returned as its error with no value, so a design step that
+// evaluates through it fails rather than placing gains on an uncertified
+// point.
 func evalPlantAt(plant *System, w float64) (complex128, error) {
 	resp, err := plant.FreqResponse([]float64{w})
 	if err != nil {

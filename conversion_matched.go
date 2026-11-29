@@ -534,6 +534,9 @@ func matchedConjugateClosed(roots []complex128) ([]complex128, bool) {
 	return out, true
 }
 
+// matchedEvalModel is sys's response at s, false where EvalFr fails,
+// ErrAccuracyUnverified included, or the value is zero or not finite: the
+// matched gain is fitted only to certified probes, and the caller falls back.
 func matchedEvalModel(sys *System, s complex128) (complex128, bool) {
 	g, err := sys.EvalFr(s)
 	if err != nil {

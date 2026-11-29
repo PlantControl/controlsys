@@ -306,7 +306,9 @@ func (a *ModelArray) SelectFlat(indices ...int) (*ModelArray, error) {
 	return arr, nil
 }
 
-// FreqResponse evaluates every model at omega; void slots stay void.
+// FreqResponse evaluates every model at omega; void slots stay void. A
+// response that FreqResponse returns with ErrAccuracyUnverified is kept, and
+// the array comes with the first such error.
 func (a *ModelArray) FreqResponse(omega []float64) (*ModelArrayFreqResponse, error) {
 	if a == nil {
 		return nil, fmt.Errorf("ModelArray.FreqResponse: nil array: %w", ErrInvalidArgument)
@@ -318,17 +320,21 @@ func (a *ModelArray) FreqResponse(omega []float64) (*ModelArrayFreqResponse, err
 		M:         a.m,
 		responses: make([]*FreqResponseMatrix, len(a.models)),
 	}
+	var unverified error
 	for i, sys := range a.models {
 		if sys == nil {
 			continue
 		}
 		resp, err := sys.FreqResponse(omega)
-		if err != nil {
+		if err != nil && !(resp != nil && errors.Is(err, ErrAccuracyUnverified)) {
 			return nil, fmt.Errorf("ModelArray.FreqResponse: model %d: %w", i, err)
+		}
+		if err != nil && unverified == nil {
+			unverified = fmt.Errorf("ModelArray.FreqResponse: model %d: %w", i, err)
 		}
 		out.responses[i] = resp
 	}
-	return out, nil
+	return out, unverified
 }
 
 // Step simulates the step response of every model to tFinal; void slots

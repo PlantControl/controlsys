@@ -62,7 +62,9 @@ func Passive(sys *System, opts *PassivityOptions) (*PassivityResult, error) {
 // of MATLAB isPassive
 // (https://www.mathworks.com/help/control/ref/dynamicsystem.ispassive.html).
 // PassivitySampled is evidence, not an analytic certificate;
-// PassivityViolated identifies a conclusive sampled counterexample.
+// PassivityViolated identifies a conclusive sampled counterexample. A sample
+// FRD leaves unverified returns its ErrAccuracyUnverified with no result: the
+// verdict rests on certified samples only.
 func SampledPassive(sys *System, opts *PassivityOptions) (*PassivityResult, error) {
 	if err := requireFiniteSystem("SampledPassive", sys); err != nil {
 		return nil, err

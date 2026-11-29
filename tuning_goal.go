@@ -1,6 +1,7 @@
 package controlsys
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"math/cmplx"
@@ -407,7 +408,13 @@ func (g TuningGoal) WithFocus(wmin, wmax float64) (TuningGoal, error) {
 	return g, nil
 }
 
-// Evaluate measures the goal on model, as MATLAB evalGoal.
+// Evaluate measures the goal on model, as MATLAB evalGoal. Where a
+// frequency response a Tracking, Gain, WeightedGain, Rejection, Sensitivity
+// or LoopShape goal measures leaves a point unverified
+// (ErrAccuracyUnverified), the result is returned in full with that error.
+// Any other error, ErrAccuracyUnverified from the step response of an
+// Overshoot goal or the disk margin of a Margins goal included, comes with a
+// zero TuningGoalResult.
 func (g TuningGoal) Evaluate(model TuningGoalModel) (TuningGoalResult, error) {
 	const op = "TuningGoal.Evaluate"
 	if model == nil {
@@ -422,9 +429,28 @@ func (g TuningGoal) Evaluate(model TuningGoalModel) (TuningGoalResult, error) {
 	}
 	res, err := g.evaluateSystem(sys)
 	if err != nil {
-		return TuningGoalResult{}, fmt.Errorf("%s: goal %q: %w", op, g.Name(), err)
+		err = fmt.Errorf("%s: goal %q: %w", op, g.Name(), err)
+		if !errors.Is(err, ErrAccuracyUnverified) {
+			return TuningGoalResult{}, err
+		}
 	}
-	return res, nil
+	return res, err
+}
+
+// unverifiedSlot holds the first ErrAccuracyUnverified of a measurement
+// whose values stay usable.
+type unverifiedSlot struct{ err error }
+
+// keep returns nil for an unverified err, recording the first, and err
+// otherwise.
+func (u *unverifiedSlot) keep(err error) error {
+	if !errors.Is(err, ErrAccuracyUnverified) {
+		return err
+	}
+	if u.err == nil {
+		u.err = err
+	}
+	return nil
 }
 
 func (g TuningGoal) valid() error {
@@ -629,21 +655,24 @@ func (g TuningGoal) frequencyGrid(sys *System) ([]float64, error) {
 }
 
 // profileMagnitude evaluates |G| along omega, at jω for a continuous G and
-// e^{jωTs} for a discrete one, independently of the measured response.
+// e^{jωTs} for a discrete one, independently of the measured response. A
+// point EvalFr leaves unverified keeps its estimate, and the magnitudes come
+// with the first such error.
 func profileMagnitude(profile *System, omega []float64) ([]float64, error) {
 	out := make([]float64, len(omega))
+	var unverified unverifiedSlot
 	for k, w := range omega {
 		s := complex(0, w)
 		if profile.IsDiscrete() {
 			s = cmplx.Exp(complex(0, w*profile.Dt))
 		}
 		h, err := profile.EvalFr(s)
-		if err != nil {
+		if err != nil && (h == nil || unverified.keep(err) != nil) {
 			return nil, err
 		}
 		out[k] = cmplx.Abs(h[0][0])
 	}
-	return out, nil
+	return out, unverified.err
 }
 
 func (g TuningGoal) result(f float64, diag map[string]float64) TuningGoalResult {
@@ -669,10 +698,11 @@ func (g TuningGoal) evaluateTracking(sys *System) (TuningGoalResult, error) {
 		scale[k] = cmplx.Abs((s + complex(wc, 0)) / (complex(g.peakError, 0)*s + complex(wc*g.dcError, 0)))
 	}
 	f, at, err := gainSweep{minusIdentity: true, scale: scale}.peak(sys, omega)
-	if err != nil {
+	var unverified unverifiedSlot
+	if err := unverified.keep(err); err != nil {
 		return TuningGoalResult{}, err
 	}
-	return g.result(f, map[string]float64{"peak_frequency": at}), nil
+	return g.result(f, map[string]float64{"peak_frequency": at}), unverified.err
 }
 
 func (g TuningGoal) evaluateGain(sys *System) (TuningGoalResult, error) {
@@ -681,10 +711,11 @@ func (g TuningGoal) evaluateGain(sys *System) (TuningGoalResult, error) {
 		return TuningGoalResult{}, err
 	}
 	peak, at, err := gainSweep{}.peak(sys, omega)
-	if err != nil {
+	var unverified unverifiedSlot
+	if err := unverified.keep(err); err != nil {
 		return TuningGoalResult{}, err
 	}
-	return g.result(peak/g.gainValue, map[string]float64{"peak_gain": peak, "peak_frequency": at}), nil
+	return g.result(peak/g.gainValue, map[string]float64{"peak_gain": peak, "peak_frequency": at}), unverified.err
 }
 
 func (g TuningGoal) evaluateWeightedGain(sys *System) (TuningGoalResult, error) {
@@ -693,10 +724,11 @@ func (g TuningGoal) evaluateWeightedGain(sys *System) (TuningGoalResult, error) 
 		return TuningGoalResult{}, err
 	}
 	f, at, err := gainSweep{outputWeight: g.wl, inputWeight: g.wr}.peak(sys, omega)
-	if err != nil {
+	var unverified unverifiedSlot
+	if err := unverified.keep(err); err != nil {
 		return TuningGoalResult{}, err
 	}
-	return g.result(f, map[string]float64{"peak_frequency": at}), nil
+	return g.result(f, map[string]float64{"peak_frequency": at}), unverified.err
 }
 
 func (g TuningGoal) evaluateSensitivity(sys *System) (TuningGoalResult, error) {
@@ -704,8 +736,9 @@ func (g TuningGoal) evaluateSensitivity(sys *System) (TuningGoalResult, error) {
 	if err != nil {
 		return TuningGoalResult{}, err
 	}
+	var unverified unverifiedSlot
 	scale, err := profileMagnitude(g.profile, omega)
-	if err != nil {
+	if err := unverified.keep(err); err != nil {
 		return TuningGoalResult{}, err
 	}
 	if g.typ == TuningGoalSensitivity {
@@ -714,10 +747,10 @@ func (g TuningGoal) evaluateSensitivity(sys *System) (TuningGoalResult, error) {
 		}
 	}
 	f, at, err := gainSweep{scale: scale}.peak(sys, omega)
-	if err != nil {
+	if err := unverified.keep(err); err != nil {
 		return TuningGoalResult{}, err
 	}
-	return g.result(f, map[string]float64{"peak_frequency": at}), nil
+	return g.result(f, map[string]float64{"peak_frequency": at}), unverified.err
 }
 
 func (g TuningGoal) evaluateLoopShape(loop *System) (TuningGoalResult, error) {
@@ -742,8 +775,10 @@ func (g TuningGoal) evaluateLoopShape(loop *System) (TuningGoalResult, error) {
 		return TuningGoalResult{}, err
 	}
 	var target []float64
+	var unverified unverifiedSlot
 	if g.profile != nil {
-		if target, err = profileMagnitude(g.profile, omega); err != nil {
+		target, err = profileMagnitude(g.profile, omega)
+		if err := unverified.keep(err); err != nil {
 			return TuningGoalResult{}, err
 		}
 	} else {
@@ -758,14 +793,14 @@ func (g TuningGoal) evaluateLoopShape(loop *System) (TuningGoalResult, error) {
 		sScale[k], tScale[k] = gk/tol, 1/(gk*tol)
 	}
 	fs, _, err := gainSweep{scale: sScale}.peak(S, omega)
-	if err != nil {
+	if err := unverified.keep(err); err != nil {
 		return TuningGoalResult{}, err
 	}
 	ft, _, err := gainSweep{scale: tScale}.peak(T, omega)
-	if err != nil {
+	if err := unverified.keep(err); err != nil {
 		return TuningGoalResult{}, err
 	}
-	return g.result(math.Max(fs, ft), map[string]float64{"low_frequency": fs, "high_frequency": ft}), nil
+	return g.result(math.Max(fs, ft), map[string]float64{"low_frequency": fs, "high_frequency": ft}), unverified.err
 }
 
 func (g TuningGoal) evaluateMargins(loop *System) (TuningGoalResult, error) {
@@ -846,8 +881,18 @@ type gainSweep struct {
 	scale                     []float64
 }
 
+// peak returns the peak with the first ErrAccuracyUnverified of the
+// responses it measures, and 0 with any other error.
 func (s gainSweep) peak(sys *System, omega []float64) (peak, at float64, err error) {
-	resp, err := sys.FreqResponse(omega)
+	var unverified unverifiedSlot
+	response := func(of *System) (*FreqResponseMatrix, error) {
+		resp, err := of.FreqResponse(omega)
+		if err != nil && (resp == nil || unverified.keep(err) != nil) {
+			return nil, err
+		}
+		return resp, nil
+	}
+	resp, err := response(sys)
 	if err != nil {
 		return 0, 0, err
 	}
@@ -859,7 +904,7 @@ func (s gainSweep) peak(sys *System, omega []float64) (peak, at float64, err err
 		if err := domainMatch(sys, s.outputWeight); err != nil {
 			return 0, 0, fmt.Errorf("WL: %w", err)
 		}
-		if outputResponse, err = s.outputWeight.FreqResponse(omega); err != nil {
+		if outputResponse, err = response(s.outputWeight); err != nil {
 			return 0, 0, err
 		}
 	}
@@ -867,7 +912,7 @@ func (s gainSweep) peak(sys *System, omega []float64) (peak, at float64, err err
 		if err := domainMatch(sys, s.inputWeight); err != nil {
 			return 0, 0, fmt.Errorf("WR: %w", err)
 		}
-		if inputResponse, err = s.inputWeight.FreqResponse(omega); err != nil {
+		if inputResponse, err = response(s.inputWeight); err != nil {
 			return 0, 0, err
 		}
 	}
@@ -919,7 +964,7 @@ func (s gainSweep) peak(sys *System, omega []float64) (peak, at float64, err err
 			peak, at = sigma, w
 		}
 	}
-	return peak, at, nil
+	return peak, at, unverified.err
 }
 
 type complexMatrix struct {

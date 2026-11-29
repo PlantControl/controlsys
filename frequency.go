@@ -213,17 +213,19 @@ func (sys *System) FreqResponsePointwise(omega []float64) (*FreqResponseMatrix, 
 
 // Bode returns the magnitude (dB) and phase (deg) of sys at omega. A nil
 // omega evaluates on DefaultFrequencyGrid(nPoints); a non-nil empty omega
-// returns ErrInvalidArgument. The result owns a copy of omega.
+// returns ErrInvalidArgument. The result owns a copy of omega. Where
+// FreqResponse leaves a point unverified, the result is returned in full
+// with its ErrAccuracyUnverified.
 func (sys *System) Bode(omega []float64, nPoints int) (*BodeResult, error) {
 	resp, err := sys.freqResponseOnGrid("Bode", omega, nPoints)
-	if err != nil {
+	if resp == nil {
 		return nil, err
 	}
 
 	return bodeResultFromResponse(resp.Omega, resp.Data, resp.P, resp.M,
 		copyStringSlice(sys.InputName),
 		copyStringSlice(sys.OutputName),
-	), nil
+	), err
 }
 
 // EvalFr evaluates the response at the complex point s (z for discrete
@@ -263,7 +265,8 @@ func newFrequencyEvaluator(sys *System) frequencyEvaluator {
 }
 
 // freqResponseOnGrid evaluates sys at omega, or at DefaultFrequencyGrid(nPoints)
-// when omega is nil, for the plotting operation op.
+// when omega is nil, for the plotting operation op. A response FreqResponse
+// leaves unverified comes with its error; any other error with nil.
 func (sys *System) freqResponseOnGrid(op string, omega []float64, nPoints int) (*FreqResponseMatrix, error) {
 	if omega == nil {
 		if err := requireSystem(op, sys); err != nil {
@@ -280,9 +283,18 @@ func (sys *System) freqResponseOnGrid(op string, omega []float64, nPoints int) (
 	}
 	resp, err := sys.FreqResponse(omega)
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", op, err)
+		return unverifiedResponse(resp, fmt.Errorf("%s: %w", op, err))
 	}
 	return resp, nil
+}
+
+// unverifiedResponse keeps resp with err when err is ErrAccuracyUnverified,
+// and drops it for any other error.
+func unverifiedResponse[T any](resp *T, err error) (*T, error) {
+	if resp == nil || !errors.Is(err, ErrAccuracyUnverified) {
+		return nil, err
+	}
+	return resp, err
 }
 
 func (e frequencyEvaluator) response(omega []float64) (*FreqResponseMatrix, error) {
@@ -1112,10 +1124,12 @@ func (r *NicholsResult) PhaseAt(freq, output, input int) float64 {
 
 // Nichols returns the open-loop gain (dB) and phase (deg) of sys at omega.
 // A nil omega evaluates on DefaultFrequencyGrid(nPoints); a non-nil empty
-// omega returns ErrInvalidArgument. The result owns a copy of omega.
+// omega returns ErrInvalidArgument. The result owns a copy of omega. Where
+// FreqResponse leaves a point unverified, the result is returned in full
+// with its ErrAccuracyUnverified.
 func (sys *System) Nichols(omega []float64, nPoints int) (*NicholsResult, error) {
 	resp, err := sys.freqResponseOnGrid("Nichols", omega, nPoints)
-	if err != nil {
+	if resp == nil {
 		return nil, err
 	}
 	bode := bodeResultFromResponse(resp.Omega, resp.Data, resp.P, resp.M,
@@ -1144,7 +1158,7 @@ func (sys *System) Nichols(omega []float64, nPoints int) (*NicholsResult, error)
 		m:          m,
 		InputName:  bode.InputName,
 		OutputName: bode.OutputName,
-	}, nil
+	}, err
 }
 
 // SigmaResult holds singular value frequency response data.
@@ -1174,7 +1188,8 @@ func (r *SigmaResult) NSV() int {
 // omega. A nil omega evaluates on DefaultFrequencyGrid(nPoints); a non-nil
 // empty omega returns ErrInvalidArgument. A model with no inputs or no outputs
 // has no singular values and returns ErrDimensionMismatch. The result owns a
-// copy of omega.
+// copy of omega. Where FreqResponse leaves a point unverified, the result is
+// returned in full with its ErrAccuracyUnverified.
 func (sys *System) Sigma(omega []float64, nPoints int) (*SigmaResult, error) {
 	if err := requireFiniteSystem("Sigma", sys); err != nil {
 		return nil, err
@@ -1185,9 +1200,9 @@ func (sys *System) Sigma(omega []float64, nPoints int) (*SigmaResult, error) {
 		return nil, fmt.Errorf("Sigma: model is %d×%d, has no singular values: %w", p, m, ErrDimensionMismatch)
 	}
 
-	resp, err := sys.freqResponseOnGrid("Sigma", omega, nPoints)
-	if err != nil {
-		return nil, err
+	resp, unverified := sys.freqResponseOnGrid("Sigma", omega, nPoints)
+	if resp == nil {
+		return nil, unverified
 	}
 
 	data := resp.Data
@@ -1207,7 +1222,7 @@ func (sys *System) Sigma(omega []float64, nPoints int) (*SigmaResult, error) {
 		}
 	}
 
-	return &SigmaResult{Omega: omega, sv: allSV, nSV: nSV, InputName: copyStringSlice(sys.InputName), OutputName: copyStringSlice(sys.OutputName)}, nil
+	return &SigmaResult{Omega: omega, sv: allSV, nSV: nSV, InputName: copyStringSlice(sys.InputName), OutputName: copyStringSlice(sys.OutputName)}, unverified
 }
 
 func cInvertInto(dst, aug, src []complex128, n int) error {
