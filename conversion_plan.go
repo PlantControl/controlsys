@@ -157,10 +157,11 @@ func (p c2dPlan) discretizeInternalDelay() (*System, error) {
 // state names, and the first result that passes is returned, else the
 // first with the gate's error. A gate that cannot pass (a refused split,
 // no reference or no bar) takes no retry. With schurOnly only the retry is
-// taken; if it fails, no model is returned. A fold of a dense, non-normal E⁻¹A with
-// ‖A·dt‖ ≫ 1 holds DC poorly in its own coordinates, where even its
-// rounded exact hold is far off; orthogonal ones keep it. z is the Schur
-// vectors of that retry (src's state is z times the result's), else nil.
+// taken, and where it fails no model is returned. A fold of a dense,
+// non-normal E⁻¹A with ‖A·dt‖ ≫ 1 holds DC poorly in its own coordinates,
+// where even its rounded exact hold is far off; orthogonal ones keep it. z
+// is the Schur vectors of that retry (src's state is z times the result's),
+// else nil.
 func (p c2dPlan) discretizeMethod() (*System, *System, *mat.Dense, error) {
 	var disc *System
 	var gerr error
