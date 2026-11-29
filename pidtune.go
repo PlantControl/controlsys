@@ -2269,9 +2269,9 @@ func (p *pidtunePlantPoint) at(plant *System, w float64) (complex128, error) {
 }
 
 // evalPlantAt is plant's response at w. A response FreqResponse leaves
-// unverified is returned as its error with no value: Pidtune places gains
-// only on certified plant points, and a design from unverified ones would be
-// a tuned controller with no certified basis.
+// unverified is returned as its error with no value, so a design step that
+// evaluates through it fails rather than placing gains on an uncertified
+// point.
 func evalPlantAt(plant *System, w float64) (complex128, error) {
 	resp, err := plant.FreqResponse([]float64{w})
 	if err != nil {

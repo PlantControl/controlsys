@@ -409,8 +409,12 @@ func (g TuningGoal) WithFocus(wmin, wmax float64) (TuningGoal, error) {
 }
 
 // Evaluate measures the goal on model, as MATLAB evalGoal. Where a
-// frequency response it measures leaves a point unverified
+// frequency response a Tracking, Gain, WeightedGain, Rejection, Sensitivity
+// or LoopShape goal measures leaves a point unverified
 // (ErrAccuracyUnverified), the result is returned in full with that error.
+// Any other error, ErrAccuracyUnverified from the step response of an
+// Overshoot goal or the disk margin of a Margins goal included, comes with a
+// zero TuningGoalResult.
 func (g TuningGoal) Evaluate(model TuningGoalModel) (TuningGoalResult, error) {
 	const op = "TuningGoal.Evaluate"
 	if model == nil {
