@@ -1,6 +1,7 @@
 package controlsys
 
 import (
+	"errors"
 	"fmt"
 	"math"
 
@@ -25,6 +26,9 @@ type c2dPlan struct {
 	gate *holdGate
 	// rec, for C2DMap, records the model discretizeMethod discretized.
 	rec *c2dCoords
+	// schurOnly makes discretizeMethod skip workSys, whose result is known
+	// to fail gate, for its real Schur retry (c2dExplicitGated).
+	schurOnly bool
 	// foldScale and reduced are conversionStandardFormScaled's of sys.
 	foldScale int
 	reduced   bool
@@ -152,28 +156,39 @@ func (p c2dPlan) discretizeInternalDelay() (*System, error) {
 // from the real Schur form of workSys, in those coordinates and without
 // state names, and the first result that passes is returned, else the
 // first with the gate's error. A gate that cannot pass (a refused split,
-// no reference or no bar) takes no retry. A fold of a dense, non-normal E⁻¹A with
+// no reference or no bar) takes no retry. With schurOnly only the retry is
+// taken; if it fails, no model is returned. A fold of a dense, non-normal E⁻¹A with
 // ‖A·dt‖ ≫ 1 holds DC poorly in its own coordinates, where even its
 // rounded exact hold is far off; orthogonal ones keep it. z is the Schur
 // vectors of that retry (src's state is z times the result's), else nil.
 func (p c2dPlan) discretizeMethod() (*System, *System, *mat.Dense, error) {
-	disc, err := p.discretizeWith(p.workSys)
-	if p.gate == nil || err != nil {
-		return disc, p.workSys, nil, err
+	var disc *System
+	var gerr error
+	if !p.schurOnly {
+		var err error
+		disc, err = p.discretizeWith(p.workSys)
+		if p.gate == nil || err != nil {
+			return disc, p.workSys, nil, err
+		}
+		gerr = p.gate.check(disc)
+		if gerr == nil || p.gate.refused != nil || p.gate.err != nil || (p.method != C2DMethodZOH && p.method != C2DMethodFOH) || upperQuasiTriangular(p.workSys.A) {
+			return disc, p.workSys, nil, gerr
+		}
 	}
-	gerr := p.gate.check(disc)
-	if gerr == nil || p.gate.refused != nil || p.gate.err != nil || (p.method != C2DMethodZOH && p.method != C2DMethodFOH) || upperQuasiTriangular(p.workSys.A) {
-		return disc, p.workSys, nil, gerr
+	if schur, z, ok := realSchurPartZ(p.workSys); ok {
+		if sd, err := p.discretizeWith(schur); err == nil && p.gate.check(sd) == nil {
+			return sd, schur, z, nil
+		}
 	}
-	schur, z, ok := realSchurPartZ(p.workSys)
-	if !ok {
-		return disc, p.workSys, nil, gerr
-	}
-	if sd, err := p.discretizeWith(schur); err == nil && p.gate.check(sd) == nil {
-		return sd, schur, z, nil
+	if p.schurOnly {
+		return nil, nil, nil, errNoSchurHold
 	}
 	return disc, p.workSys, nil, gerr
 }
+
+// errNoSchurHold is discretizeMethod's error, without a model, where the
+// schurOnly retry does not pass the gate.
+var errNoSchurHold = errors.New("real Schur hold not verified")
 
 func (p c2dPlan) discretizeWith(sys *System) (*System, error) {
 	switch p.method {

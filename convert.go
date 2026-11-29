@@ -155,38 +155,41 @@ func explicitSchurRetried(sys *System, method C2DMethod) bool {
 	return sys.IsContinuous() && !sys.HasInternalDelay()
 }
 
-// c2dExplicitGated is c2d of an explicitSchurRetried sys through the plan
-// of a descriptor's (c2dDescriptorGated): a dense A whose result fails
-// holdGate is discretized again from its real Schur form
-// (c2dPlan.discretizeMethod). Only a result that passes leaves the caller's
-// coordinates: where the delays held after the retry spoil it, the model in
-// the caller's coordinates is returned with the gate's error. Where some
-// entries of DCGain of sys are ±Inf and others finite, the result is not
-// gated (explicitHoldCheck). A non-nil rec records the coordinates of the
-// result (c2dCoords).
+// c2dExplicitGated is c2d of an explicitSchurRetried sys: the model in the
+// caller's coordinates and its verdict (explicitHoldCheck), unless that
+// model fails holdGate, the gate can pass and A is dense: then the plan
+// discretizes the real Schur form of A instead (c2dPlan.discretizeMethod,
+// schurOnly), its delays held in those coordinates, and returns that model
+// where it passes. Only a model that passes leaves the caller's
+// coordinates. A non-nil rec records the coordinates of the result
+// (c2dCoords).
 func (sys *System) c2dExplicitGated(dt float64, opts C2DOptions, rec *c2dCoords) (*System, error) {
-	plan, err := newC2DPlan(sys, dt, opts)
+	out, err := sys.c2dRecorded(dt, opts, rec)
 	if err != nil {
-		return nil, err
+		return out, err
 	}
 	gate := newHoldGate(sys)
 	if gate.besidePole {
-		return sys.c2dRecorded(dt, opts, rec)
+		return out, nil
 	}
-	coords := rec
-	if coords == nil {
-		coords = &c2dCoords{}
+	gerr := gate.check(out)
+	if gerr == nil || gate.err != nil || upperQuasiTriangular(sys.A) {
+		return out, gerr
 	}
-	plan.gate, plan.rec = gate, coords
-	out, err := finiteC2DResult(plan.run())
-	if err == nil || coords.z == nil {
-		return out, err
+	plan, err := newC2DPlan(sys, dt, opts)
+	if err != nil {
+		return out, gerr
 	}
-	*coords = c2dCoords{}
-	if out, err = sys.c2dRecorded(dt, opts, rec); err != nil {
-		return out, err
+	coords := &c2dCoords{}
+	plan.gate, plan.rec, plan.schurOnly = gate, coords, true
+	sd, err := finiteC2DResult(plan.run())
+	if err != nil || coords.z == nil {
+		return out, gerr
 	}
-	return out, gate.check(out)
+	if rec != nil {
+		*rec = *coords
+	}
+	return sd, nil
 }
 
 // c2dUngated is c2d without the DC gate of an explicit sys, for C2DMap
