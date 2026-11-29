@@ -126,8 +126,9 @@ func TestC2DExplicitSchurRetryRescues(t *testing.T) {
 }
 
 // Where the Schur hold fails the gate too (condx/644 FOH at dt = 1, Dd on
-// the e^{ρ·dt} scale), or the method takes no retry (Tustin of near1/78 at
-// dt = 1e-4), the model in the caller's coordinates is returned, bitwise,
+// the e^{ρ·dt} scale), or the method takes no retry (Tustin of near1/78
+// and near1/48 at dt = 1e-4; near1/48's Schur Tustin would pass), the
+// model in the caller's coordinates is returned, bitwise,
 // with its state names and ErrAccuracyUnverified; C2DMap's G is that of
 // those coordinates.
 func TestC2DExplicitSchurRetryKeepsCallerCoordinates(t *testing.T) {
@@ -138,6 +139,7 @@ func TestC2DExplicitSchurRetryKeepsCallerCoordinates(t *testing.T) {
 	}{
 		{"condx/644", 1, C2DMethodFOH},
 		{"near1/78", 1e-4, C2DMethodTustin},
+		{"near1/48", 1e-4, C2DMethodTustin},
 	} {
 		sys := namedExplicitRow(t, tc.row)
 		key := fmt.Sprintf("%s %s dt %g", tc.row, tc.meth, tc.dt)
