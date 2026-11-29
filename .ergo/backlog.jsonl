@@ -310,3 +310,4 @@
 {"type":"snapshot_dependency","from_id":"GW7IRR","to_id":"DP5QM3"}
 {"type":"snapshot_dependency","from_id":"IP4PC3","to_id":"ELT76F"}
 {"type":"snapshot_dependency","from_id":"SJHCSB","to_id":"XBDPRF"}
+{"type":"transaction","version":1,"events":[{"type":"unclaim","ts":"2026-11-29T18:22:18.497477Z","data":{"id":"46DBRP","ts":"2026-11-29T18:22:18.497477Z"}},{"type":"state","ts":"2026-11-29T18:22:18.497477Z","data":{"id":"46DBRP","state":"done","ts":"2026-11-29T18:22:18.497477Z"}}]}

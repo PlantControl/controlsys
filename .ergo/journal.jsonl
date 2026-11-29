@@ -307,3 +307,4 @@
 {"version":1,"task_id":"46DBRP","kind":"claim","at":"2026-11-29T09:46:04.217204Z","agent":"coordinator@46dbrp"}
 {"version":1,"task_id":"4MZ7IO","kind":"created","at":"2026-11-29T10:08:51.854121Z"}
 {"version":1,"task_id":"CG3W27","kind":"created","at":"2026-11-29T13:53:31.822199Z"}
+{"version":1,"task_id":"46DBRP","kind":"done","at":"2026-11-29T18:22:18.497477Z","agent":"coordinator@46dbrp","text":"merged #585: swap-free decoupling for explicit tri holds; 4MZ7IO CG3W27"}
