@@ -222,9 +222,8 @@ func (e *sisoEval) resolve(w float64) (h complex128, ok bool) {
 		return h, ok
 	}
 	if e.delay != nil {
-		if err := applyIODelayMatrixAtS(e.sys, pt, g, 1, 1, e.delay); err != nil {
-			return h, ok
-		}
+		// Cannot fail: try applied the same factor at pt.
+		_ = applyIODelayMatrixAtS(e.sys, pt, g, 1, 1, e.delay)
 	}
 	e.limited, e.exactHit = false, false
 	return g[0], true
