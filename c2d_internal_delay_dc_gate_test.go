@@ -376,20 +376,27 @@ func TestC2DInternalDelayDescriptorGateBarValue(t *testing.T) {
 	}
 }
 
-// A state-space model with internal delays and no E is not gated: C2D's
-// result and class are those of the ungated route.
-func TestC2DInternalDelayExplicitNotGated(t *testing.T) {
+// A state-space model with internal delays and no E is gated against its
+// own closed DC pencil (SJ4EWW): C2D's result is that of the ungated route,
+// bitwise, with the gate's verdict.
+func TestC2DInternalDelayExplicitGated(t *testing.T) {
 	sys := internalDelayGateSystem(t, mat.NewDense(2, 3, []float64{0.4, -0.1, 0.2, 0, 0.3, -0.5}),
 		mat.NewDense(2, 2, []float64{0.2, -0.3, 0.1, 0.4}), mat.NewDense(2, 2, []float64{0.1, 0.05, -0.2, 0.3}))
 	sys.E = nil
 	for _, meth := range []C2DMethod{C2DMethodZOH, C2DMethodFOH, C2DMethodTustin} {
-		if holdGated(sys, meth) {
-			t.Errorf("%s: explicit internal-delay model is gated", meth)
+		if !holdGated(sys, meth) {
+			t.Errorf("%s: explicit internal-delay model is not gated", meth)
 		}
 		want, werr := c2dExit(sys.c2dUnchecked(0.01, C2DOptions{Method: meth}, true, nil))
+		if werr != nil {
+			t.Fatalf("%s: ungated route: %v", meth, werr)
+		}
 		got, err := sys.C2D(0.01, C2DOptions{Method: meth})
-		if (err == nil) != (werr == nil) || !bitsEqualSystem(got, want) || !bitsEqualLFT(got, want) {
-			t.Errorf("%s: C2D (%v) differs from the ungated route (%v)", meth, err, werr)
+		if !bitsEqualSystem(got, want) || !bitsEqualLFT(got, want) {
+			t.Errorf("%s: C2D model differs from the ungated route", meth)
+		}
+		if gerr := newHoldGate(sys).check(want); (err == nil) != (gerr == nil) {
+			t.Errorf("%s: C2D error %v, gate verdict %v", meth, err, gerr)
 		}
 	}
 }

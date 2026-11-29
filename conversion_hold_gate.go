@@ -20,15 +20,27 @@ func holdUnverified(format string, args ...any) error {
 }
 
 // holdGated reports a C2D of sys by method that holdGate judges: a
-// continuous descriptor (I/O and internal delays allowed) by ZOH, FOH or
-// Tustin.
+// continuous model, explicit or descriptor (I/O and internal delays
+// allowed), by ZOH, FOH or Tustin.
 func holdGated(sys *System, method C2DMethod) bool {
 	switch method {
 	case "", C2DMethodZOH, C2DMethodFOH, C2DMethodTustin:
 	default:
 		return false
 	}
-	return sys.IsContinuous() && sys.IsDescriptor()
+	return sys.IsContinuous()
+}
+
+// explicitHoldCheck is the verdict of holdGate on out, the ZOH, FOH or
+// Tustin C2D of the continuous explicit sys, the caller's model. Where
+// some entries of DCGain of sys are ±Inf and others finite (an integrator
+// in one channel), out is not gated: no bar exists beside a DC pole yet.
+func explicitHoldCheck(sys, out *System) error {
+	gate := newHoldGate(sys)
+	if gate.besidePole {
+		return nil
+	}
+	return gate.check(out)
 }
 
 // holdGate is the DC gate of ZOH, FOH and Tustin C2D of a descriptor: the
@@ -62,6 +74,8 @@ type holdGate struct {
 	bar     dcBar
 	gated   bool
 	refused error
+	// besidePole reports g0 with both ±Inf and finite entries.
+	besidePole bool
 }
 
 func newHoldGate(sys *System) *holdGate {
@@ -102,9 +116,14 @@ func newHoldGate(sys *System) *holdGate {
 		return gate
 	}
 	if gate.err != nil {
+		gate.besidePole = true
 		return gate
 	}
-	gate.bar = newDCBarSolved(barRef, solved)
+	if channels == 0 {
+		gate.bar = newDCBarSolved(barRef, solved, lu, ipiv)
+	} else {
+		gate.bar = newDCBarSolved(barRef, solved, nil, nil)
+	}
 	if channels > 0 && gate.bar.reason == "" {
 		gate.bar = channelBar(ref, barRef, channels, gate.bar, lu, ipiv)
 	}
@@ -453,11 +472,13 @@ func holdDC(out *System) (h *mat.Dense, herr, allow []float64, ok bool) {
 	}
 	r := solveDCRegular(nil, out.A, out.B, out.C, out.D, 1, n > exactDetMaxOrder)
 	if r.solveErr == nil && !r.overflow && r.certified {
-		herr = make([]float64, p*m)
+		buf := make([]float64, p*m+n*m)
+		herr = buf[: p*m : p*m]
+		gr := r.g.RawMatrix()
 		for k := range p * m {
-			herr[k] = r.tau[k] + halfUlp(r.g.At(k/m, k%m))
+			herr[k] = r.tau[k] + halfUlp(gr.Data[(k/m)*gr.Stride+k%m])
 		}
-		x := make([]float64, n*m)
+		x := buf[p*m:]
 		for k, v := range r.x {
 			x[k] = v.hi
 		}
@@ -512,7 +533,8 @@ func holdAllowanceFrom(out *System, x, lu []float64, ipiv []int, cond float64) [
 		return nil
 	}
 	n, m, p := out.Dims()
-	y := make([]float64, n*p)
+	buf := make([]float64, n*p+n+p*m)
+	y := buf[: n*p : n*p]
 	cr := out.C.RawMatrix()
 	for i := range p {
 		for l := range n {
@@ -521,8 +543,9 @@ func holdAllowanceFrom(out *System, x, lu []float64, ipiv []int, cond float64) [
 	}
 	impl.Dgetrs(blas.Trans, n, p, lu, n, ipiv, y, max(p, 1))
 	ar, br := out.A.RawMatrix(), out.B.RawMatrix()
-	w := make([]float64, n)
-	allow := make([]float64, p*m)
+	w := buf[n*p : n*p+n : n*p+n]
+	allow := buf[n*p+n:]
+	dr := out.D.RawMatrix()
 	for j := range m {
 		for l := range n {
 			s := math.Abs(br.Data[l*br.Stride+j])
@@ -532,7 +555,7 @@ func holdAllowanceFrom(out *System, x, lu []float64, ipiv []int, cond float64) [
 			w[l] = s
 		}
 		for i := range p {
-			s := math.Abs(out.D.At(i, j))
+			s := math.Abs(dr.Data[i*dr.Stride+j])
 			for l := range n {
 				s += math.Abs(cr.Data[i*cr.Stride+l]*x[l*m+j]) + math.Abs(y[l*p+i])*w[l]
 			}

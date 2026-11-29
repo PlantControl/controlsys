@@ -343,7 +343,7 @@ func FuzzC2DExpm(f *testing.F) {
 		for _, c := range cases {
 			sd, err := c.src.C2D(dt, c.opts)
 			fzContract(t, s, c.name, sd != nil, err)
-			fzErr(t, s, c.name, err)
+			fzErrModel(t, s, c.name, err)
 			if sd.Dt != dt {
 				t.Fatalf("%s: dt %g, want %g\n%s", c.name, sd.Dt, dt, s)
 			}
@@ -393,7 +393,7 @@ func fzDiscInputDelayZOH(t *testing.T, s *fzSpec, sys *System, dt, kk, growth fl
 	defer func() { sys.InputDelay = nil }()
 	sd, err := sys.C2D(dt, C2DOptions{DelayModeling: C2DDelayModelingState})
 	fzContract(t, s, "C2D(zoh, input delay)", sd != nil, err)
-	fzErr(t, s, "C2D(zoh, input delay)", err)
+	fzErrModel(t, s, "C2D(zoh, input delay)", err)
 	phi, _, _ := fzDiscHold(n, m, s.A, s.B, dt, false)
 	phiF := fzDiscRound(phi)
 	nPhi := fzFrob(phiF)
@@ -483,7 +483,7 @@ func FuzzC2DTustinPrewarp(f *testing.F) {
 		}
 		td, err := sys.C2D(dt, C2DOptions{Method: C2DMethodTustin, PrewarpFrequency: w0})
 		fzContract(t, s, "C2D(tustin, prewarp)", td != nil, err)
-		fzErr(t, s, "C2D(tustin, prewarp)", err)
+		fzErrModel(t, s, "C2D(tustin, prewarp)", err)
 		tm := fzMatsOf(td)
 		back, err := td.D2C(D2COptions{Method: C2DMethodTustin, PrewarpFrequency: w0})
 		fzContract(t, s, "D2C(tustin, prewarp)", back != nil, err)

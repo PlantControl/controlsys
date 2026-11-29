@@ -182,7 +182,7 @@ func TestC2D_DescriptorWithOverflowingEinvB(t *testing.T) {
 	requireExplicitOverflowFinite(t, "B", got.B)
 	requireExplicitOverflowFinite(t, "C", got.C)
 	want, err := explicitOverflowOracle(t, 0).C2D(0.1, C2DOptions{})
-	if err != nil {
+	if err != nil && (want == nil || !errors.Is(err, ErrAccuracyUnverified)) {
 		t.Fatal(err)
 	}
 	assertExplicitOverflowEvalFr(t, got, want, 1e-12)

@@ -313,7 +313,7 @@ func BenchmarkModifiedFOHForwardN20(b *testing.B) {
 	sys.Dt = 0
 	b.ReportAllocs()
 	for b.Loop() {
-		if _, err := sys.C2D(0.01, C2DOptions{Method: C2DMethodFOH}); err != nil {
+		if d, err := sys.C2D(0.01, C2DOptions{Method: C2DMethodFOH}); err != nil && (d == nil || !errors.Is(err, ErrAccuracyUnverified)) {
 			b.Fatal(err)
 		}
 	}
@@ -568,7 +568,7 @@ func TestD2CZOHNearIdentityNonNormal(t *testing.T) {
 		assertMatClose(t, "Ac", cont.A, ac, 64*eps())
 		assertMatClose(t, "Bc", cont.B, bc, 1e-13)
 		back, err := cont.C2D(1, C2DOptions{})
-		if err != nil {
+		if err != nil && (back == nil || !errors.Is(err, ErrAccuracyUnverified)) {
 			t.Fatal(err)
 		}
 		got, err := back.EvalFr(2)

@@ -1,6 +1,7 @@
 package controlsys
 
 import (
+	"errors"
 	"math"
 	"math/big"
 	"math/cmplx"
@@ -78,7 +79,9 @@ func fohBigResponse(sys *System, z complex128) complex128 {
 // gets below it. The test checks the computed Bd/Dd equal the exact ones to
 // float64 and the response stays at the floor. The descriptor's FOH fails
 // the DC check of C2D in those coordinates and is discretized in the real
-// Schur coordinates of E⁻¹A (EJDS3U R2), below the floor.
+// Schur coordinates of E⁻¹A (EJDS3U R2), below the floor. The explicit
+// model's FOH, kept in its coordinates, fails the same check and comes with
+// ErrAccuracyUnverified (SJ4EWW).
 func TestC2DFOHFastUnstablePoleAtRealizationFloor(t *testing.T) {
 	A := mat.NewDense(4, 4, []float64{0.4772379316723846, -0.34242695208978235, 3.0044535097805705, 1.0637520253071637, -1.2420874299569429, -0.20003188408120062, 0.11473274499822719, 0.16959349801662824, -1.0047774264355196, -1.3851841703443815, 0.27218107556972498, -0.44627300141694909, -1.4307811032381565, 0.41811665441134566, -0.018699223791052828, -0.035841990052581166})
 	B := mat.NewDense(4, 1, []float64{1.3199170244111194, -0.44278772947457523, 1.2622973904592818, 0.78160796332474647})
@@ -129,7 +132,11 @@ func TestC2DFOHFastUnstablePoleAtRealizationFloor(t *testing.T) {
 	}{{"descriptor", desc}, {"explicit", ex}} {
 		t.Run(tc.name, func(t *testing.T) {
 			foh, err := tc.sys.C2D(dt, C2DOptions{Method: C2DMethodFOH})
-			if err != nil {
+			if tc.name == "explicit" {
+				if !errors.Is(err, ErrAccuracyUnverified) || foh == nil {
+					t.Fatalf("explicit FOH: %v, want the model with ErrAccuracyUnverified", err)
+				}
+			} else if err != nil {
 				t.Fatal(err)
 			}
 			zoh, err := tc.sys.C2D(dt, C2DOptions{Method: C2DMethodZOH})

@@ -333,7 +333,7 @@ func (p d2dPlan) run() (*System, error) {
 	if err != nil {
 		return nil, err
 	}
-	result, err := contSys.c2d(p.newDt, p.opts)
+	result, err := contSys.c2dUngated(p.newDt, p.opts)
 	if err != nil {
 		return nil, err
 	}

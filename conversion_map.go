@@ -30,7 +30,9 @@ import (
 // maps the descriptor state into the real Schur forms of the parts, and
 // its w0 columns are those of the split model. A model returned with an error
 // wrapping ErrAccuracyUnverified comes with its G. The error is C2D's
-// verdict on the DC gain of the model; G itself is not checked. Other descriptors take
+// verdict on the DC gain of the model; G itself is not checked. So does an
+// explicit model by ZOH, FOH or Tustin: its model and error are those of
+// C2D, its G maps into its own state. Other descriptors take
 // the model and G of E⁻¹A; with internal delays, by ZOH, FOH or Tustin,
 // the error is then C2D's verdict on the DC gain of that model too. An Inf or NaN entry in the result or in G
 // returns ErrOverflow.
@@ -55,12 +57,16 @@ func (sys *System) C2DMap(dt float64, opts C2DOptions) (*System, *mat.Dense, err
 	if reduced {
 		return nil, nil, fmt.Errorf("C2DMap: algebraic descriptor states are eliminated: %w", ErrDescriptorInitialState)
 	}
-	out, err := std.c2d(dt, opts)
+	out, err := std.c2dUngated(dt, opts)
 	if err != nil && !errors.Is(err, errMatchedUnverified) {
 		return nil, nil, fmt.Errorf("C2DMap: %w", err)
 	}
 	var gerr error
-	if sys.LFT != nil && holdGated(sys, opts.Method) {
+	switch {
+	case !holdGated(sys, opts.Method):
+	case !sys.IsDescriptor():
+		gerr = explicitHoldCheck(sys, out)
+	case sys.LFT != nil:
 		gerr = newHoldGate(sys).check(out)
 	}
 	if !conversionCanMapState(std, out, opts.Method, dt) || (opts.ThiranOrder > 0 && conversionInitialMapHasFraction(std, dt)) {

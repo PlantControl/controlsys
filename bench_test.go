@@ -111,7 +111,7 @@ func BenchmarkBilinearDiscretize(b *testing.B) {
 
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		if _, err := sys.C2D(0.01, C2DOptions{Method: C2DMethodTustin}); err != nil {
+		if d, err := sys.C2D(0.01, C2DOptions{Method: C2DMethodTustin}); err != nil && (d == nil || !errors.Is(err, ErrAccuracyUnverified)) {
 			b.Fatal(err)
 		}
 	}
@@ -237,7 +237,7 @@ func BenchmarkDiscretizeZOH(b *testing.B) {
 
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		if _, err := sys.C2D(0.01, C2DOptions{}); err != nil {
+		if d, err := sys.C2D(0.01, C2DOptions{}); err != nil && (d == nil || !errors.Is(err, ErrAccuracyUnverified)) {
 			b.Fatal(err)
 		}
 	}
@@ -2009,7 +2009,7 @@ func benchD2CSystem(tb testing.TB, n, m int, dt float64) *System {
 		tb.Fatal(err)
 	}
 	disc, err := cont.C2D(dt, C2DOptions{})
-	if err != nil {
+	if err != nil && (disc == nil || !errors.Is(err, ErrAccuracyUnverified)) {
 		tb.Fatal(err)
 	}
 	return disc

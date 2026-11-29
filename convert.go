@@ -37,8 +37,8 @@ import (
 // invalid options return ErrInvalidConversionOptions; a result with an Inf or
 // NaN entry in any matrix returns ErrOverflow.
 //
-// ZOH, FOH and Tustin of a continuous descriptor model are certified at
-// DC: a nil error means that the DC gain of the
+// ZOH, FOH and Tustin of a continuous model, explicit or descriptor, are
+// certified at DC: a nil error means that the DC gain of the
 // result, exact for its stored entries, lies entry by entry within the
 // descriptor bar u·(‖C_i‖‖M‖‖A‖‖M‖‖B_j‖ + ‖C_i‖‖M‖‖B_j‖ + |D_ij|),
 // M = A⁻¹, u = 4(n+5)ε (Frobenius norms of the delay-free sys, row i of C,
@@ -59,10 +59,13 @@ import (
 // is the pencil's Σ|C_i||X_j| + |D_ij|. Where C2, D21 and D22 are zero
 // the delayed signals vanish, and g0 and the bar are those of the
 // delay-free core. An entry where g0 is infinite (a pole at DC) is not
-// checked; where other entries are, there is no bar and the model is
-// unverified. Where the model
+// checked; where other entries are, there is no bar and the model of a
+// descriptor is unverified, while that of an explicit model is returned
+// unchecked with nil. Where the model
 // of a dense E⁻¹A without internal delays fails that check, ZOH and FOH
 // discretize its real Schur form instead, whose result has new state coordinates and no state names.
+// An explicit model is discretized in its own state coordinates, whatever
+// the check finds.
 // The model is returned with an error wrapping ErrAccuracyUnverified where
 // its DC gain is not within the bar, DCGain fails or is unverified, or the
 // split was refused as above. Neither the response away from DC nor the
@@ -125,11 +128,33 @@ func c2dExit(out *System, err error) (*System, error) {
 	return out, nil
 }
 
-// c2d is the exit shared by C2D, C2DMap, D2D and MakeWeight. A least-squares
-// fit through a descriptor pencil returns errPencilFitUncertified with the
-// model; only C2D (least squares) reaches it.
+// c2d is the exit shared by C2D and Makeweight: c2dUngated, with the ZOH,
+// FOH or Tustin result of a continuous explicit sys judged against sys
+// (explicitHoldCheck). A least-squares fit through a descriptor pencil
+// returns errPencilFitUncertified with the model; only C2D (least squares)
+// reaches it.
 func (sys *System) c2d(dt float64, opts C2DOptions) (*System, error) {
+	out, err := sys.c2dUngated(dt, opts)
+	if err != nil || sys.IsDescriptor() || !holdGated(sys, opts.Method) {
+		return out, err
+	}
+	return out, explicitHoldCheck(sys, out)
+}
+
+// c2dUngated is c2d without the DC gate of an explicit sys, for C2DMap
+// (which gates against its caller's model), D2D (whose sys is the D2C
+// intermediate) and processResponseBasis (a simulation basis). A
+// descriptor sys is gated as in c2d.
+func (sys *System) c2dUngated(dt float64, opts C2DOptions) (*System, error) {
 	return sys.c2dRecorded(dt, opts, nil)
+}
+
+// c2dBasis is C2D without the DC gate of an explicit sys (c2dUngated).
+func (sys *System) c2dBasis(dt float64, opts C2DOptions) (*System, error) {
+	if err := requireFiniteSystem("C2D", sys); err != nil {
+		return nil, err
+	}
+	return c2dExit(sys.c2dUngated(dt, opts))
 }
 
 // c2dRecorded is c2d recording, in a non-nil rec, the coordinates the
@@ -170,7 +195,7 @@ func stiffSplitLimit(method C2DMethod, public bool) float64 {
 // call from C2D, C2DMap or D2D (stiffSplitLimit). A non-nil rec records
 // the coordinates of the result (c2dCoords); the result is the same.
 func (sys *System) c2dUnchecked(dt float64, opts C2DOptions, public bool, rec *c2dCoords) (*System, error) {
-	if public && holdGated(sys, opts.Method) {
+	if public && holdGated(sys, opts.Method) && sys.IsDescriptor() {
 		return sys.c2dDescriptorGated(dt, opts, rec)
 	}
 	if opts.Method != C2DMethodLeastSquares && sys.IsContinuous() {
@@ -1025,6 +1050,8 @@ type D2DOptions struct {
 // https://www.mathworks.com/help/control/ref/dynamicsystem.d2d.html. It
 // converts with D2C and back with C2D using opts.Method, which must be zoh
 // (the zero-value default) or tustin; a same-rate request returns a copy.
+// The C2D of an explicit intermediate takes no DC check: D2D does not
+// certify the DC gain of its result.
 func (sys *System) D2D(dt float64, opts D2DOptions) (*System, error) {
 	if err := requireFiniteSystem("D2D", sys); err != nil {
 		return nil, err

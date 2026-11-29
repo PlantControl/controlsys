@@ -163,6 +163,16 @@ func fzErr(t *testing.T, s *fzSpec, op string, err error, documented ...error) b
 	return false
 }
 
+// fzErrModel is fzErr for a call whose ErrAccuracyUnverified comes with
+// its value (fzContract): the checks of that value go on.
+func fzErrModel(t *testing.T, s *fzSpec, op string, err error, documented ...error) bool {
+	t.Helper()
+	if errors.Is(err, ErrAccuracyUnverified) {
+		return true
+	}
+	return fzErr(t, s, op, err, documented...)
+}
+
 // fzContract fails on nil value with nil error, or a value with any error
 // but ErrAccuracyUnverified, which must carry one.
 func fzContract(t *testing.T, s *fzSpec, op string, hasValue bool, err error) {
