@@ -55,8 +55,8 @@ func (m StepMetric) SettlingTime() (t float64, ok bool) { return m.settlingTime,
 
 // StepInfo computes the step-response characteristics of every row of resp,
 // as MATLAB stepinfo (https://www.mathworks.com/help/control/ref/dynamicsystem.stepinfo.html).
-// resp.T must be strictly increasing with at least 2 samples.
-
+// resp.T must be finite and strictly increasing with at least 2 samples, and
+// resp.Y finite; a NaN or Inf sample returns ErrInvalidArgument.
 func StepInfo(resp *TimeResponse, opts *StepInfoOptions) (*StepInfoResult, error) {
 	if resp == nil || resp.Y == nil {
 		return nil, fmt.Errorf("StepInfo: response must not be nil: %w", ErrInvalidArgument)
@@ -68,7 +68,13 @@ func StepInfo(resp *TimeResponse, opts *StepInfoOptions) (*StepInfoResult, error
 	if cols < 2 {
 		return nil, fmt.Errorf("StepInfo: need at least 2 response samples: %w", ErrDimensionMismatch)
 	}
+	if err := requireFinite("StepInfo", "T", resp.T...); err != nil {
+		return nil, err
+	}
 	if err := validateStepInfoTime(resp.T); err != nil {
+		return nil, err
+	}
+	if err := finiteDense("StepInfo", "Y", resp.Y, ErrInvalidArgument); err != nil {
 		return nil, err
 	}
 
