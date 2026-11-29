@@ -2,47 +2,10 @@ package controlsys
 
 import (
 	"math"
-	"strconv"
 	"testing"
 
 	"plantcontrol.org/v1/gonum/mat"
 )
-
-func hexDense(t *testing.T, r, c int, vals ...string) *mat.Dense {
-	t.Helper()
-	data := make([]float64, len(vals))
-	for i, v := range vals {
-		f, err := strconv.ParseFloat(v, 64)
-		if err != nil {
-			t.Fatal(err)
-		}
-		data[i] = f
-	}
-	return mat.NewDense(r, c, data)
-}
-
-// c2dMapIntegratorFold is census integ/4 (4CL6F3): an exact integrator
-// (first column of A zero) and cond(E) 3.6e11, which C2D takes by the E⁻¹A
-// fold and returns with nil (its DC gain is all pole, so the hold gate
-// judges nothing; the model's own error is ZQKYZF).
-func c2dMapIntegratorFold(t *testing.T) *System {
-	A := hexDense(t, 3, 3,
-		"0x0p+0", "-0x1.13c665e3065e7p-2", "0x1.5aab650e4d762p-1",
-		"0x0p+0", "-0x1.47e937dae6a70p-2", "-0x1.c1b7335c18874p-1",
-		"0x0p+0", "0x1.35ca6cc5ceba6p-1", "-0x1.64e40d0dcee6cp+0")
-	E := hexDense(t, 3, 3,
-		"0x1p+0", "-0x1.496e210236cf8p-2", "-0x1.be81b69c69050p-2",
-		"0x0p+0", "0x1p+0", "0x1.e4a827c084c4ep-2",
-		"0x0p+0", "0x0p+0", "0x1.595c74765d3a4p-38")
-	B := hexDense(t, 3, 1, "-0x1.4f28baf3a2ce6p-2", "-0x1.587e927fd82c0p-2", "-0x1.66739adf96700p-8")
-	C := hexDense(t, 1, 3, "-0x1.a1693b7fd2e48p+0", "0x1.597feeb7f2aaep-1", "0x1.d7e4f958bf927p+0")
-	D := hexDense(t, 1, 1, "0x1.d3c91990f56bap-1")
-	sys, err := NewDescriptor(A, B, C, D, E, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return sys
-}
 
 // By Tustin on the fold, C2DMap's G is that of the returned model
 // (tustinModelMap): the source's map (βI − E⁻¹A)/β has norm 2e11 here and
