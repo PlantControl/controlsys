@@ -224,3 +224,16 @@ func TestDCGainStructuralZeroPermutedBlocks(t *testing.T) {
 		}
 	}
 }
+
+// Without refine the caller has the exact solve (n ≤ 16): the structural
+// rule is left to it, so values there stay the exact solve's.
+func TestDCGainStructuralZeroLeftToExactSolve(t *testing.T) {
+	sys := dcGainBidiagonal(t, 16, 3, 0.3, false, []int{0}, nil, 0)
+	if r := solveDCRegular(nil, sys.A, sys.B, sys.C, sys.D, 0, false); r.certified {
+		t.Fatalf("solveDCRegular certified a structural zero without refine: %v", r.g.RawMatrix().Data)
+	}
+	if r := solveDCRegular(nil, sys.A, sys.B, sys.C, sys.D, 0, true); !r.certified {
+		t.Fatal("solveDCRegular left a structural zero uncertified with refine")
+	}
+	checkDCGainStructural(t, sys, []bool{false, true, true})
+}
