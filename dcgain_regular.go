@@ -29,7 +29,8 @@ type dcRegularSolve struct {
 	overflow bool
 	// certified reports that every entry of g lies within
 	// ε·(|D_ij| + Σ_l |C_il||X_lj|) + ½ulp of the exact gain, and that an
-	// entry of 0 is exact: its error bound is 0.
+	// entry of 0 is exact: its error bound is 0, or the entry is D_ij by
+	// structure.
 	certified bool
 	// tau is, where certified, that bound's ε·(…) term for each entry of g,
 	// row-major p×m, as the certificate formed it; ½ulp of g is on top.
@@ -88,7 +89,11 @@ const dcProductFloor = 0x1p-1022 / (dcUnit * dcUnit)
 // so the once-rounded fl(s' + c') is within τ_ij + ½ulp of the exact gain.
 // A rounded 0 is certified only with a bound of 0: within a nonzero bound it
 // has no correct digit, and consumers read 0 as a zero gain (UP7H7O), so
-// the refinement goes on until the sum resolves from 0 or stalls.
+// the refinement goes on until the sum resolves from 0 or stalls. With
+// refine set, a stall whose every failing entry is D_ij exactly by the
+// structure of (P, B, C) (dcStructuralZeros), P nonsingular by β < 1,
+// certifies those entries as D_ij with τ = 0 (XERDQF): a column bound η_j
+// never reaches 0 beside the column's nonzero entries.
 // The last factor covers the double rounding of the bound and τ
 // themselves, and τ's own error ε·‖C_i‖₁·η_j against τ at the exact X
 // (2u). An entry whose bound exceeds ε·(|D_ij| + ‖C_i‖₁·max_l|X_lj|), above
@@ -230,8 +235,8 @@ func solveDCRegular(E, A, B, C, D *mat.Dense, x0 float64, refine bool) dcRegular
 			cnorm[i] += math.Abs(v)
 		}
 	}
-	flags := make([]bool, 2*m)
-	colOK, live := flags[:m], flags[m:]
+	flags := make([]bool, 2*m+p*m)
+	colOK, live, fail := flags[:m], flags[m:2*m], flags[2*m:]
 	R := blas64.General{Rows: n, Cols: m, Stride: m, Data: rhs}
 	g := mat.NewDense(p, m, nil)
 	gr := g.RawMatrix()
@@ -305,6 +310,7 @@ func solveDCRegular(E, A, B, C, D *mat.Dense, x0 float64, refine bool) dcRegular
 				xmax[j] = max(xmax[j], math.Abs(x[l*m+j].hi)+math.Abs(x[l*m+j].lo))
 			}
 		}
+		clear(fail)
 		for i := 0; bound && i < p; i++ {
 			crow := cr.Data[i*cr.Stride : i*cr.Stride+n]
 			for j := range m {
@@ -313,7 +319,7 @@ func solveDCRegular(E, A, B, C, D *mat.Dense, x0 float64, refine bool) dcRegular
 					d = math.Abs(dr.Data[i*dr.Stride+j])
 				}
 				if cnorm[i]*eta[j] > 0x1p-52*(d+cnorm[i]*xmax[j])*tauFactor {
-					certified, colOK[j] = false, false
+					certified, colOK[j], fail[i*m+j] = false, false, true
 					continue
 				}
 				gs, gc, gabs, t := 0.0, 0.0, 0.0, 0.0
@@ -352,7 +358,7 @@ func solveDCRegular(E, A, B, C, D *mat.Dense, x0 float64, refine bool) dcRegular
 					ok = false
 				}
 				if !ok {
-					certified, colOK[j] = false, false
+					certified, colOK[j], fail[i*m+j] = false, false, true
 				}
 			}
 		}
@@ -380,6 +386,22 @@ func solveDCRegular(E, A, B, C, D *mat.Dense, x0 float64, refine bool) dcRegular
 			}
 			if stalled {
 				res.stalled = true
+				if refine && bound && dcStructuralZeros(pd, br, cr, n, m, p, fail) {
+					if res.tau == nil {
+						res.tau = make([]float64, p*m)
+					}
+					for k, f := range fail {
+						if !f {
+							continue
+						}
+						i, j := k/m, k%m
+						gr.Data[i*gr.Stride+j], res.tau[k] = 0, 0
+						if D != nil {
+							gr.Data[i*gr.Stride+j] = dr.Data[i*dr.Stride+j]
+						}
+					}
+					res.certified = true
+				}
 				break
 			}
 		}
@@ -591,4 +613,55 @@ func dcGainExactResidual(E, A, B, C, D *mat.Dense, x0 float64, x []dd) (*mat.Den
 		}
 	}
 	return g, true
+}
+
+// dcStructuralZeros reports whether every entry of G = D + C·P⁻¹·B marked
+// in fail (row-major p×m) is D_ij exactly, P exact and nonsingular, pd its
+// pattern. R_j, the states reached from supp(B_j) along l → k for
+// P_kl ≠ 0, is closed, so P[Rᶜ_j, R_j] = 0 and the block-triangular P
+// leaves P[Rᶜ_j, Rᶜ_j] nonsingular; B[Rᶜ_j, j] = 0 then gives X[Rᶜ_j, j] = 0
+// exactly, and C_i zero on R_j gives G_ij = D_ij. The argument is
+// combinatorial: no zero-free diagonal is needed, and the computed X, whose
+// support pivoting smears, takes no part.
+func dcStructuralZeros(pd []float64, br, cr blas64.General, n, m, p int, fail []bool) bool {
+	reach := make([]bool, n)
+	stack := make([]int, 0, n)
+	for j := range m {
+		need := false
+		for i := range p {
+			need = need || fail[i*m+j]
+		}
+		if !need {
+			continue
+		}
+		clear(reach)
+		stack = stack[:0]
+		for k := range n {
+			if br.Data[k*br.Stride+j] != 0 {
+				reach[k] = true
+				stack = append(stack, k)
+			}
+		}
+		for len(stack) > 0 {
+			l := stack[len(stack)-1]
+			stack = stack[:len(stack)-1]
+			for k := range n {
+				if !reach[k] && pd[k*n+l] != 0 {
+					reach[k] = true
+					stack = append(stack, k)
+				}
+			}
+		}
+		for i := range p {
+			if !fail[i*m+j] {
+				continue
+			}
+			for l, c := range cr.Data[i*cr.Stride : i*cr.Stride+n] {
+				if c != 0 && reach[l] {
+					return false
+				}
+			}
+		}
+	}
+	return true
 }
