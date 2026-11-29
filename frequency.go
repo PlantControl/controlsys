@@ -366,48 +366,66 @@ type frequencyPointSolver interface {
 	evalInto(pt frequencyPoint, dst []complex128) error
 }
 
-// sweepInto evaluates each frequency with solver, taking the pole limit
-// where the pencil is singular, and applies the I/O delay phase. A point
+// sweepInto evaluates each frequency with solver (sweepPoint). A point
 // left unverified (ErrAccuracyUnverified) keeps its estimate and the sweep
 // goes on: it returns the first such error, naming its ω, once every point
 // is filled, and any other error at once.
 func (e frequencyEvaluator) sweepInto(omega []float64, data []complex128, solver frequencyPointSolver) error {
 	pm := e.p * e.m
-	delaySS := effectiveIODelayMatrix(e.sys, e.p, e.m, true)
-	eval := e.withinTerms(solver)
+	sp := e.sweepPoint(solver)
 	var unverified error
-	keep := func(w float64, err error) error {
-		if !errors.Is(err, ErrAccuracyUnverified) {
-			return atFrequency(w, err)
-		}
-		if unverified == nil {
-			unverified = fmt.Errorf("at ω = %g: %w", w, err)
-		}
-		return nil
-	}
 	for k, w := range omega {
-		pt := e.pointAt(w)
-		dst := data[k*pm : (k+1)*pm]
-		if done, err := dcResponseInto(e.sys, pt, dst); done {
-			if err != nil {
-				if err := keep(w, err); err != nil {
-					return err
-				}
-			}
-			continue
-		}
-		if err := eval(pt, dst); err != nil {
-			if err := keep(w, err); err != nil {
+		if err := sp.into(w, data[k*pm:(k+1)*pm]); err != nil {
+			if !errors.Is(err, ErrAccuracyUnverified) {
 				return err
 			}
-		}
-		if delaySS != nil {
-			if err := applyIODelayMatrixAtS(e.sys, pt, dst, e.p, e.m, delaySS); err != nil {
-				return atFrequency(w, err)
+			if unverified == nil {
+				unverified = err
 			}
 		}
 	}
 	return unverified
+}
+
+// sweepPoint is FreqResponse's evaluation of one frequency of a model
+// without internal delays: DCGain's route at DC (dcResponseInto), else eval
+// with the pole limit where the pencil is singular, then the I/O delay
+// phase.
+type sweepPoint struct {
+	e     frequencyEvaluator
+	eval  func(frequencyPoint, []complex128) error
+	delay *mat.Dense
+}
+
+func (e frequencyEvaluator) sweepPoint(solver frequencyPointSolver) sweepPoint {
+	return sweepPoint{e: e, eval: e.withinTerms(solver), delay: effectiveIODelayMatrix(e.sys, e.p, e.m, true)}
+}
+
+// into sets dst to the response at w. An unverified point keeps its
+// estimate in dst and returns its error naming ω; an I/O delay overflow
+// supersedes it.
+func (s sweepPoint) into(w float64, dst []complex128) error {
+	pt := s.e.pointAt(w)
+	if done, err := dcResponseInto(s.e.sys, pt, dst); done {
+		return sweepPointErr(w, err)
+	}
+	err := s.eval(pt, dst)
+	if err != nil && !errors.Is(err, ErrAccuracyUnverified) {
+		return atFrequency(w, err)
+	}
+	if s.delay != nil {
+		if derr := applyIODelayMatrixAtS(s.e.sys, pt, dst, s.e.p, s.e.m, s.delay); derr != nil {
+			return atFrequency(w, derr)
+		}
+	}
+	return sweepPointErr(w, err)
+}
+
+func sweepPointErr(w float64, err error) error {
+	if errors.Is(err, ErrAccuracyUnverified) {
+		return fmt.Errorf("at ω = %g: %w", w, err)
+	}
+	return atFrequency(w, err)
 }
 
 func (e frequencyEvaluator) eval(s complex128) ([][]complex128, error) {

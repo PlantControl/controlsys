@@ -2222,13 +2222,12 @@ func pidtuneClusterRadius(m int, scale float64) float64 {
 
 // pidtunePlantPoint evaluates evalPlantAt(plant, w) bit for bit: it
 // remembers the last frequency and, from the second frequency on, for a
-// standard SISO model without internal delays, keeps FreqResponse's
-// single-point solver, whose workspaces evalInto overwrites at each point.
-// A nil pidtunePlantPoint calls evalPlantAt.
+// valid standard SISO model without internal delays, keeps FreqResponse's
+// single-point evaluation (sweepPoint over pointSolver(1)), whose
+// workspaces each point overwrites. A nil pidtunePlantPoint calls
+// evalPlantAt.
 type pidtunePlantPoint struct {
-	fe      frequencyEvaluator
-	solve   func(frequencyPoint, []complex128) error
-	delay   *mat.Dense
+	point   *sweepPoint
 	dst     [1]complex128
 	lastW   float64
 	lastH   complex128
@@ -2244,27 +2243,20 @@ func (p *pidtunePlantPoint) at(plant *System, w float64) (complex128, error) {
 		return p.lastH, p.lastErr
 	}
 	if p.calls == 1 && !plant.HasInternalDelay() && !plant.IsDescriptor() {
-		p.fe = newFrequencyEvaluator(plant)
-		if bd, ok := p.fe.pointSolver(1).(*balancedDense); ok && p.fe.m == 1 && p.fe.p == 1 {
-			p.solve = bd.evalInto
-			p.delay = effectiveIODelayMatrix(plant, 1, 1, true)
+		if fe, err := validFrequencyEvaluator(plant, "FreqResponse"); err == nil && fe.m == 1 && fe.p == 1 {
+			if bd, ok := fe.pointSolver(1).(*balancedDense); ok {
+				sp := fe.sweepPoint(bd)
+				p.point = &sp
+			}
 		}
 	}
 	p.calls++
 	var h complex128
 	var err error
-	if p.solve == nil {
+	if p.point == nil {
 		h, err = evalPlantAt(plant, w)
-	} else {
-		pt := p.fe.pointAt(w)
-		if err = evalWithPoleLimit(p.solve, plant, pt, p.dst[:]); err == nil {
-			if p.delay != nil {
-				err = applyIODelayMatrixAtS(plant, pt, p.dst[:], 1, 1, p.delay)
-			}
-			if err == nil {
-				h = p.dst[0]
-			}
-		}
+	} else if err = p.point.into(w, p.dst[:]); err == nil {
+		h = p.dst[0]
 	}
 	p.lastW, p.lastH, p.lastErr = w, h, err
 	return h, err

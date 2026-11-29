@@ -4,7 +4,9 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"math/cmplx"
 	"math/rand/v2"
+	"strings"
 	"testing"
 
 	"plantcontrol.org/v1/gonum/mat"
@@ -223,6 +225,94 @@ func TestPidtunePlantPointMatchesEvalPlantAt(t *testing.T) {
 			if math.Float64bits(real(got)) != math.Float64bits(real(want)) || math.Float64bits(imag(got)) != math.Float64bits(imag(want)) {
 				t.Fatalf("plant %d, w=%g: %v, want %v", i, w, got, want)
 			}
+		}
+	}
+}
+
+// LOY2JA: from its second point on, pidtunePlantPoint must keep
+// FreqResponse's DC route and within-terms certifier: on the order-17
+// cycleLaplacianModel(16), 1e-18 is unverified (it returned
+// -44333.68-1.43e19i with nil) and 0 is DCGain's unverified (+Inf with nil),
+// whether reached first, repeated or after certified points, with or without
+// an input delay. An integrator's DC Inf and DCGain's certified gains stay
+// nil; a non-finite model keeps FreqResponse's validation error and an
+// overflowing delay factor its ErrOverflow. Off DC the frozen values hold
+// to 1e-13 (amd64 assembly differs by ulps); pt.at matches evalPlantAt bitwise.
+func TestPidtunePlantPointUnverifiedAndDC(t *testing.T) {
+	type step struct {
+		w      float64
+		re, im uint64
+		err    error
+		text   string
+		near   bool
+	}
+	unv := func(w float64) step {
+		return step{w: w, err: ErrAccuracyUnverified, text: fmt.Sprintf("at ω = %g: response not certified within the rounding of the model's terms", w)}
+	}
+	dc := step{w: 0, err: ErrAccuracyUnverified, text: "at ω = 0: DCGain: pole at or near DC"}
+	exact := func(w float64, re, im uint64) step { return step{w: w, re: re, im: im} }
+	val := func(w float64, re, im uint64) step { return step{w: w, re: re, im: im, near: true} }
+	cyc2 := val(2, 0x3fc66aed22909459, 0xc01e5f21bf835a20)
+	cyc05 := val(0.5, 0x3feb8f0fb3e65f19, 0xc03d284c4e64190f)
+	delayed := cycleLaplacianModel(t, 16)
+	if err := delayed.SetInputDelay([]float64{0.3}); err != nil {
+		t.Fatal(err)
+	}
+	disc, err := NewFromSlices(2, 1, 1, []float64{0.5, 0.1, 0, 0.8}, []float64{1, 1}, []float64{1, -0.5}, []float64{0}, 0.1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nan, err := NewFromSlices(1, 1, 1, []float64{-1}, []float64{1}, []float64{1}, []float64{0}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nan.A.Set(0, 0, math.NaN())
+	invalid := func(w float64) step { return step{w: w, err: ErrInvalidArgument, text: "FreqResponse: A[0,0] is NaN"} }
+	lag := firstOrderLag(t, 0)
+	lag.InputDelay = []float64{10}
+	overflow := step{w: 1e308, err: ErrOverflow, text: "I/O delay factor"}
+	cases := []struct {
+		name  string
+		plant *System
+		steps []step
+	}{
+		{"cycle after certified", cycleLaplacianModel(t, 16), []step{cyc2, cyc05, unv(1e-18), unv(1e-18), dc, cyc2}},
+		{"cycle unverified first", cycleLaplacianModel(t, 16), []step{unv(1e-18), cyc2, unv(1e-18), dc, dc, cyc05}},
+		{"cycle DC first", cycleLaplacianModel(t, 16), []step{dc, cyc05, dc, unv(1e-18)}},
+		{"cycle delayed", delayed, []step{val(2, 0xc01092271cca6fda, 0xc019765b64cf48ec), unv(1e-18), dc, val(0.5, 0xc00c0ba55dacc473, 0xc03cf56dc42b8302)}},
+		{"integrator", makePlant(t, []float64{1}, []float64{1, 1, 0}), []step{val(2, 0xbfc999999999999a, 0xbfb999999999999a), exact(0, 0x7ff0000000000000, 0), val(0.5, 0xbfe999999999999a, 0xbff999999999999a)}},
+		{"stable DC", makePlant(t, []float64{1, 2}, []float64{1, 3, 2}), []step{val(2, 0x3fc9999999999999, 0xbfd999999999999a), exact(0, 0x3ff0000000000000, 0), val(0.5, 0x3fe999999999999a, 0xbfd999999999999a)}},
+		{"discrete DC", disc, []step{val(2, 0x3fe8951f9cd819a2, 0xbf9ed21f61ff64c0), val(0, 0x3fe0000000000000, 0), val(0.5, 0x3fe11c256c7ebac8, 0x3fb0d2d6ea124ef0)}},
+		{"non-finite", nan, []step{invalid(2), invalid(0.5), invalid(1)}},
+		{"delay overflow", lag, []step{val(1, 0xbfc2e21b26323798, 0x3fe62125bf7fdd39), overflow, overflow}},
+	}
+	for _, c := range cases {
+		pt := &pidtunePlantPoint{}
+		for i, st := range c.steps {
+			want, wantErr := evalPlantAt(c.plant, st.w)
+			got, gotErr := pt.at(c.plant, st.w)
+			for _, r := range []struct {
+				who string
+				h   complex128
+				err error
+			}{{"evalPlantAt", want, wantErr}, {"pt.at", got, gotErr}} {
+				if st.err == nil && r.err != nil || st.err != nil && (!errors.Is(r.err, st.err) || !strings.Contains(r.err.Error(), st.text)) {
+					t.Fatalf("%s step %d w=%g: %s err %v, want %v (%q)", c.name, i, st.w, r.who, r.err, st.err, st.text)
+				}
+				ref := complex(math.Float64frombits(st.re), math.Float64frombits(st.im))
+				if st.near && !(cmplx.Abs(r.h-ref) <= 1e-13*cmplx.Abs(ref)) || !st.near && (math.Float64bits(real(r.h)) != st.re || math.Float64bits(imag(r.h)) != st.im) {
+					t.Fatalf("%s step %d w=%g: %s = %v, want bits %x %x", c.name, i, st.w, r.who, r.h, st.re, st.im)
+				}
+			}
+			if gotErr != nil && gotErr.Error() != wantErr.Error() {
+				t.Fatalf("%s step %d w=%g: err %q, want %q", c.name, i, st.w, gotErr, wantErr)
+			}
+			if math.Float64bits(real(got)) != math.Float64bits(real(want)) || math.Float64bits(imag(got)) != math.Float64bits(imag(want)) {
+				t.Fatalf("%s step %d w=%g: pt.at = %v, evalPlantAt %v", c.name, i, st.w, got, want)
+			}
+		}
+		if c.plant != nan && pt.point == nil {
+			t.Fatalf("%s: single-point fast path not taken", c.name)
 		}
 	}
 }
