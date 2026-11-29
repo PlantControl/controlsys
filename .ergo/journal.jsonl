@@ -296,19 +296,14 @@
 {"version":1,"task_id":"OO2ZLM","kind":"created","at":"2026-11-28T22:57:45.406571Z"}
 {"version":1,"task_id":"PPXVDS","kind":"claim","at":"2026-11-28T23:26:35.252642Z","agent":"coordinator@ppxvds"}
 {"version":1,"task_id":"7MLOE7","kind":"created","at":"2026-11-28T23:41:02.334653Z"}
-{"version":1,"task_id":"SJ4EWW","kind":"claim","at":"2026-11-28T23:53:52.875099Z","agent":"coordinator@sj4eww"}
 {"version":1,"task_id":"UWKLHU","kind":"created","at":"2026-11-29T00:28:07.898185Z"}
 {"version":1,"task_id":"DWHSOE","kind":"created","at":"2026-11-29T00:28:07.932941Z"}
 {"version":1,"task_id":"BFLCVN","kind":"created","at":"2026-11-29T00:28:07.969094Z"}
-{"version":1,"task_id":"UT2VKR","kind":"claim","at":"2026-11-29T00:28:17.132666Z","agent":"coordinator@ut2vkr"}
 {"version":1,"task_id":"NAFKUE","kind":"claim","at":"2026-11-29T00:28:17.431821Z","agent":"coordinator@nafkue"}
 {"version":1,"task_id":"A3T7AG","kind":"created","at":"2026-11-29T00:56:31.320769Z"}
 {"version":1,"task_id":"46DBRP","kind":"created","at":"2026-11-29T00:56:31.369493Z"}
 {"version":1,"task_id":"LOY2JA","kind":"created","at":"2026-11-29T02:01:17.839898Z"}
 {"version":1,"task_id":"PIZE5Y","kind":"created","at":"2026-11-29T02:01:17.878873Z"}
 {"version":1,"task_id":"UFOFMX","kind":"created","at":"2026-11-29T02:01:17.916434Z"}
-{"version":1,"task_id":"XERDQF","kind":"created","at":"2026-11-29T02:20:08.276055Z"}
-{"version":1,"task_id":"UT2VKR","kind":"done","at":"2026-11-29T03:19:35.891868Z","agent":"coordinator@ut2vkr","text":"merged #579: FR consumers keep value+unverified; UFOFMX LOY2JA PIZE5Y filed"}
 {"version":1,"task_id":"XERDQF","kind":"claim","at":"2026-11-29T03:20:04.020009Z","agent":"coordinator@xerdqf"}
 {"version":1,"task_id":"7ZT5XQ","kind":"created","at":"2026-11-29T03:33:35.478276Z"}
-{"version":1,"task_id":"SJ4EWW","kind":"done","at":"2026-11-29T04:54:00.106353Z","agent":"coordinator@sj4eww","text":"merged #580 (PR-1): explicit C2D DC gate; PR-2 A3T7AG, tri 46DBRP, waiver R3M5GX"}
