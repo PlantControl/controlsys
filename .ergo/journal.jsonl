@@ -256,7 +256,6 @@
 {"version":1,"task_id":"Q7CI3R","kind":"created","at":"2026-11-25T03:25:21.647222Z"}
 {"version":1,"task_id":"B3LWF7","kind":"created","at":"2026-11-25T03:25:21.698222Z"}
 {"version":1,"task_id":"3APVLT","kind":"created","at":"2026-11-25T08:48:46.341152Z"}
-{"version":1,"task_id":"SJ4EWW","kind":"created","at":"2026-11-25T19:14:59.380136Z"}
 {"version":1,"task_id":"XZW67G","kind":"created","at":"2026-11-25T19:14:59.403003Z"}
 {"version":1,"task_id":"TJG3H7","kind":"created","at":"2026-11-25T19:14:59.42416Z"}
 {"version":1,"task_id":"INHLZR","kind":"created","at":"2026-11-25T19:14:59.44497Z"}
@@ -289,25 +288,15 @@
 {"version":1,"task_id":"R3M5GX","kind":"created","at":"2026-11-28T06:05:51.018107Z"}
 {"version":1,"task_id":"NVRLPD","kind":"created","at":"2026-11-28T06:42:18.533347Z"}
 {"version":1,"task_id":"FWIAFU","kind":"created","at":"2026-11-28T06:42:18.571061Z"}
-{"version":1,"task_id":"AVPMWI","kind":"claim","at":"2026-11-28T10:13:52.797152Z","agent":"coordinator@avpmwi"}
 {"version":1,"task_id":"YNERCR","kind":"created","at":"2026-11-28T16:37:51.427694Z"}
 {"version":1,"task_id":"VU2XLG","kind":"created","at":"2026-11-28T16:38:50.350698Z"}
-{"version":1,"task_id":"MUMQ3R","kind":"created","at":"2026-11-28T18:18:41.265352Z"}
-{"version":1,"task_id":"EVZZQ5","kind":"created","at":"2026-11-28T18:18:41.316462Z"}
-{"version":1,"task_id":"MUMQ3R","kind":"claim","at":"2026-11-28T21:35:00.252112Z","agent":"coordinator@mumq3r"}
-{"version":1,"task_id":"EVZZQ5","kind":"claim","at":"2026-11-28T21:35:00.580028Z","agent":"coordinator@evzzq5"}
-{"version":1,"task_id":"PPXVDS","kind":"created","at":"2026-11-28T22:09:58.042027Z"}
 {"version":1,"task_id":"A22K3J","kind":"created","at":"2026-11-28T22:09:58.091421Z"}
 {"version":1,"task_id":"C5FXQC","kind":"created","at":"2026-11-28T22:43:37.540195Z"}
 {"version":1,"task_id":"XJLGUT","kind":"created","at":"2026-11-28T22:57:45.367311Z"}
 {"version":1,"task_id":"OO2ZLM","kind":"created","at":"2026-11-28T22:57:45.406571Z"}
-{"version":1,"task_id":"AVPMWI","kind":"done","at":"2026-11-28T23:26:24.400762Z","agent":"coordinator@avpmwi","text":"merged #576: certified LFT DCGain, exact singular limit; Pidtune sampled (departure); PPXVDS A22K3J YNERCR"}
 {"version":1,"task_id":"PPXVDS","kind":"claim","at":"2026-11-28T23:26:35.252642Z","agent":"coordinator@ppxvds"}
-{"version":1,"task_id":"UT2VKR","kind":"created","at":"2026-11-28T23:38:05.643176Z"}
 {"version":1,"task_id":"7MLOE7","kind":"created","at":"2026-11-28T23:41:02.334653Z"}
-{"version":1,"task_id":"EVZZQ5","kind":"done","at":"2026-11-28T23:53:38.170831Z","agent":"coordinator@evzzq5","text":"merged #578: EKF non-finite guards, atomic updates; XJLGUT OO2ZLM filed"}
 {"version":1,"task_id":"SJ4EWW","kind":"claim","at":"2026-11-28T23:53:52.875099Z","agent":"coordinator@sj4eww"}
-{"version":1,"task_id":"NAFKUE","kind":"created","at":"2026-11-29T00:28:07.856342Z"}
 {"version":1,"task_id":"UWKLHU","kind":"created","at":"2026-11-29T00:28:07.898185Z"}
 {"version":1,"task_id":"DWHSOE","kind":"created","at":"2026-11-29T00:28:07.932941Z"}
 {"version":1,"task_id":"BFLCVN","kind":"created","at":"2026-11-29T00:28:07.969094Z"}
@@ -315,4 +304,3 @@
 {"version":1,"task_id":"NAFKUE","kind":"claim","at":"2026-11-29T00:28:17.431821Z","agent":"coordinator@nafkue"}
 {"version":1,"task_id":"A3T7AG","kind":"created","at":"2026-11-29T00:56:31.320769Z"}
 {"version":1,"task_id":"46DBRP","kind":"created","at":"2026-11-29T00:56:31.369493Z"}
-{"version":1,"task_id":"MUMQ3R","kind":"done","at":"2026-11-29T00:57:03.690693Z","agent":"coordinator@mumq3r","text":"merged #577: StepInfo non-finite T/Y → ErrInvalidArgument; C5FXQC filed"}
