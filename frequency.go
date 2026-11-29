@@ -303,7 +303,9 @@ func (e frequencyEvaluator) response(omega []float64) (*FreqResponseMatrix, erro
 		if err != nil {
 			return nil, err
 		}
-		applyIODelayPhase(e.sys, omega, resp.Data, e.p, e.m, true)
+		if err := applyIODelayPhase(e.sys, omega, resp.Data, e.p, e.m, true); err != nil {
+			return nil, err
+		}
 		resp.InputName = copyStringSlice(e.sys.InputName)
 		resp.OutputName = copyStringSlice(e.sys.OutputName)
 		return resp, nil
@@ -314,7 +316,9 @@ func (e frequencyEvaluator) response(omega []float64) (*FreqResponseMatrix, erro
 		if err := e.descriptorSweepInto(omega, data); err != nil {
 			return nil, err
 		}
-		applyIODelayPhase(e.sys, omega, data, e.p, e.m, true)
+		if err := applyIODelayPhase(e.sys, omega, data, e.p, e.m, true); err != nil {
+			return nil, err
+		}
 		return e.matrix(data, omega), nil
 	}
 	if err := e.sweepInto(omega, data, e.pointSolver(len(omega))); err != nil {
@@ -388,7 +392,9 @@ func (e frequencyEvaluator) sweepInto(omega []float64, data []complex128, solver
 			}
 		}
 		if delaySS != nil {
-			applyIODelayMatrixAtS(e.sys, pt, dst, e.p, e.m, delaySS)
+			if err := applyIODelayMatrixAtS(e.sys, pt, dst, e.p, e.m, delaySS); err != nil {
+				return atFrequency(w, err)
+			}
 		}
 	}
 	return unverified
@@ -418,7 +424,9 @@ func (e frequencyEvaluator) evalPoint(pt frequencyPoint, poleLimit bool) ([][]co
 			}
 			return nil, err
 		}
-		applyIODelayAtS(e.sys, pt, data, e.p, e.m, true)
+		if derr := applyIODelayAtS(e.sys, pt, data, e.p, e.m, true); derr != nil {
+			return nil, derr
+		}
 		return complexFlatToGrid(data, e.p, e.m), err
 	}
 	if !poleLimit {
@@ -431,7 +439,9 @@ func (e frequencyEvaluator) evalPoint(pt frequencyPoint, poleLimit bool) ([][]co
 		}
 		return nil, err
 	}
-	applyIODelayAtS(e.sys, pt, data, e.p, e.m, true)
+	if err := applyIODelayAtS(e.sys, pt, data, e.p, e.m, true); err != nil {
+		return nil, err
+	}
 	return complexFlatToGrid(data, e.p, e.m), nil
 }
 
@@ -662,17 +672,20 @@ func ioDelayTotal(sys *System, i, j int) float64 {
 	return tau
 }
 
-func applyIODelayPhase(sys *System, omega []float64, data []complex128, p, m int, includeDelayMatrix bool) {
+func applyIODelayPhase(sys *System, omega []float64, data []complex128, p, m int, includeDelayMatrix bool) error {
 	delay := effectiveIODelayMatrix(sys, p, m, includeDelayMatrix)
 	if delay == nil {
-		return
+		return nil
 	}
 
 	pm := p * m
 	td := newTimeDomain(sys.Dt)
 	for k, w := range omega {
-		applyIODelayMatrixAtS(sys, td.frequencyPoint(w), data[k*pm:(k+1)*pm], p, m, delay)
+		if err := applyIODelayMatrixAtS(sys, td.frequencyPoint(w), data[k*pm:(k+1)*pm], p, m, delay); err != nil {
+			return atFrequency(w, err)
+		}
 	}
+	return nil
 }
 
 // dcResponseInto sets dst to the response at the DC point of an explicit
@@ -720,15 +733,21 @@ func dcPencilSingular(sys *System, pt frequencyPoint) bool {
 	return !ok
 }
 
-func applyIODelayAtS(sys *System, pt frequencyPoint, data []complex128, p, m int, includeDelayMatrix bool) {
+func applyIODelayAtS(sys *System, pt frequencyPoint, data []complex128, p, m int, includeDelayMatrix bool) error {
 	delay := effectiveIODelayMatrix(sys, p, m, includeDelayMatrix)
 	if delay == nil {
-		return
+		return nil
 	}
-	applyIODelayMatrixAtS(sys, pt, data, p, m, delay)
+	return applyIODelayMatrixAtS(sys, pt, data, p, m, delay)
 }
 
-func applyIODelayMatrixAtS(sys *System, pt frequencyPoint, data []complex128, p, m int, delay *mat.Dense) {
+// applyIODelayMatrixAtS multiplies each entry of data by its channel's I/O
+// delay factor at pt for the stored delays exactly: delayFactorSum of the
+// unrounded total ioDelaySum (continuous), sampleDelayFactor (discrete).
+// delay is effectiveIODelayMatrix(sys, p, m, true); its zero entries are
+// skipped. A non-finite factor, where sτ or e^{−Re(s)τ} overflows, returns
+// ErrOverflow.
+func applyIODelayMatrixAtS(sys *System, pt frequencyPoint, data []complex128, p, m int, delay *mat.Dense) error {
 	s := pt.value()
 	dRaw := delay.RawMatrix()
 	for i := range p {
@@ -737,14 +756,19 @@ func applyIODelayMatrixAtS(sys *System, pt frequencyPoint, data []complex128, p,
 			if tau == 0 {
 				continue
 			}
-			off := i*m + j
+			var f complex128
 			if sys.IsContinuous() {
-				data[off] *= cmplx.Exp(-s * complex(tau, 0))
-				continue
+				f = delayFactorSum(s, ioDelaySum(sys, i, j))
+			} else {
+				f = pt.sampleDelayFactor(tau)
 			}
-			data[off] *= pt.delayFactor(tau)
+			if cmplx.IsInf(f) || cmplx.IsNaN(f) {
+				return fmt.Errorf("I/O delay factor at s = %v for delay %g is %v: %w", s, tau, f, ErrOverflow)
+			}
+			data[i*m+j] *= f
 		}
 	}
+	return nil
 }
 
 func fillComplexPencil(dst []complex128, a []float64, aStride int, e []float64, eStride int, s complex128, n int) {

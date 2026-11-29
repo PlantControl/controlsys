@@ -2259,9 +2259,11 @@ func (p *pidtunePlantPoint) at(plant *System, w float64) (complex128, error) {
 		pt := p.fe.pointAt(w)
 		if err = evalWithPoleLimit(p.solve, plant, pt, p.dst[:]); err == nil {
 			if p.delay != nil {
-				applyIODelayMatrixAtS(plant, pt, p.dst[:], 1, 1, p.delay)
+				err = applyIODelayMatrixAtS(plant, pt, p.dst[:], 1, 1, p.delay)
 			}
-			h = p.dst[0]
+			if err == nil {
+				h = p.dst[0]
+			}
 		}
 	}
 	p.lastW, p.lastH, p.lastErr = w, h, err

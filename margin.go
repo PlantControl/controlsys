@@ -181,7 +181,9 @@ func (e *sisoEval) at(w float64) complex128 {
 		e.diskExact = true
 	}
 	if e.delay != nil {
-		applyIODelayMatrixAtS(e.sys, pt, e.dst, 1, 1, e.delay)
+		if err := applyIODelayMatrixAtS(e.sys, pt, e.dst, 1, 1, e.delay); err != nil {
+			return e.fail(w, err)
+		}
 	}
 	e.resolved = e.resolved || w > 0
 	return e.dst[0]
@@ -220,7 +222,9 @@ func (e *sisoEval) resolve(w float64) (h complex128, ok bool) {
 		return h, ok
 	}
 	if e.delay != nil {
-		applyIODelayMatrixAtS(e.sys, pt, g, 1, 1, e.delay)
+		if err := applyIODelayMatrixAtS(e.sys, pt, g, 1, 1, e.delay); err != nil {
+			return h, ok
+		}
 	}
 	e.limited, e.exactHit = false, false
 	return g[0], true

@@ -1947,8 +1947,8 @@ func (e *sisoEval) atComplex(s complex128, dd bool) (complex128, bool) {
 		}
 		e.dst[0] = h
 	}
-	if e.delay != nil {
-		applyIODelayMatrixAtS(e.sys, pt, e.dst, 1, 1, e.delay)
+	if e.delay != nil && applyIODelayMatrixAtS(e.sys, pt, e.dst, 1, 1, e.delay) != nil {
+		return 0, false
 	}
 	return e.dst[0], true
 }
