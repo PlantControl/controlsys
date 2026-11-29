@@ -311,3 +311,4 @@
 {"version":1,"task_id":"UT2VKR","kind":"done","at":"2026-11-29T03:19:35.891868Z","agent":"coordinator@ut2vkr","text":"merged #579: FR consumers keep value+unverified; UFOFMX LOY2JA PIZE5Y filed"}
 {"version":1,"task_id":"XERDQF","kind":"claim","at":"2026-11-29T03:20:04.020009Z","agent":"coordinator@xerdqf"}
 {"version":1,"task_id":"7ZT5XQ","kind":"created","at":"2026-11-29T03:33:35.478276Z"}
+{"version":1,"task_id":"SJ4EWW","kind":"done","at":"2026-11-29T04:54:00.106353Z","agent":"coordinator@sj4eww","text":"merged #580 (PR-1): explicit C2D DC gate; PR-2 A3T7AG, tri 46DBRP, waiver R3M5GX"}
