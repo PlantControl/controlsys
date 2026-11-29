@@ -308,3 +308,4 @@
 {"version":1,"task_id":"XERDQF","kind":"claim","at":"2026-11-29T03:20:04.020009Z","agent":"coordinator@xerdqf"}
 {"version":1,"task_id":"7ZT5XQ","kind":"created","at":"2026-11-29T03:33:35.478276Z"}
 {"version":1,"task_id":"A3T7AG","kind":"claim","at":"2026-11-29T04:54:24.258807Z","agent":"coordinator@a3t7ag"}
+{"version":1,"task_id":"XERDQF","kind":"done","at":"2026-11-29T06:27:43.659263Z","agent":"coordinator@xerdqf","text":"merged #581: DCGain structural-zero certificate n\u003e16; 7ZT5XQ filed"}
