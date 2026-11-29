@@ -119,7 +119,11 @@ func newHoldGate(sys *System) *holdGate {
 		gate.besidePole = true
 		return gate
 	}
-	gate.bar = newDCBarSolved(barRef, solved)
+	if channels == 0 {
+		gate.bar = newDCBarSolved(barRef, solved, lu, ipiv)
+	} else {
+		gate.bar = newDCBarSolved(barRef, solved, nil, nil)
+	}
 	if channels > 0 && gate.bar.reason == "" {
 		gate.bar = channelBar(ref, barRef, channels, gate.bar, lu, ipiv)
 	}
@@ -468,11 +472,13 @@ func holdDC(out *System) (h *mat.Dense, herr, allow []float64, ok bool) {
 	}
 	r := solveDCRegular(nil, out.A, out.B, out.C, out.D, 1, n > exactDetMaxOrder)
 	if r.solveErr == nil && !r.overflow && r.certified {
-		herr = make([]float64, p*m)
+		buf := make([]float64, p*m+n*m)
+		herr = buf[: p*m : p*m]
+		gr := r.g.RawMatrix()
 		for k := range p * m {
-			herr[k] = r.tau[k] + halfUlp(r.g.At(k/m, k%m))
+			herr[k] = r.tau[k] + halfUlp(gr.Data[(k/m)*gr.Stride+k%m])
 		}
-		x := make([]float64, n*m)
+		x := buf[p*m:]
 		for k, v := range r.x {
 			x[k] = v.hi
 		}
@@ -527,7 +533,8 @@ func holdAllowanceFrom(out *System, x, lu []float64, ipiv []int, cond float64) [
 		return nil
 	}
 	n, m, p := out.Dims()
-	y := make([]float64, n*p)
+	buf := make([]float64, n*p+n+p*m)
+	y := buf[: n*p : n*p]
 	cr := out.C.RawMatrix()
 	for i := range p {
 		for l := range n {
@@ -536,8 +543,9 @@ func holdAllowanceFrom(out *System, x, lu []float64, ipiv []int, cond float64) [
 	}
 	impl.Dgetrs(blas.Trans, n, p, lu, n, ipiv, y, max(p, 1))
 	ar, br := out.A.RawMatrix(), out.B.RawMatrix()
-	w := make([]float64, n)
-	allow := make([]float64, p*m)
+	w := buf[n*p : n*p+n : n*p+n]
+	allow := buf[n*p+n:]
+	dr := out.D.RawMatrix()
 	for j := range m {
 		for l := range n {
 			s := math.Abs(br.Data[l*br.Stride+j])
@@ -547,7 +555,7 @@ func holdAllowanceFrom(out *System, x, lu []float64, ipiv []int, cond float64) [
 			w[l] = s
 		}
 		for i := range p {
-			s := math.Abs(out.D.At(i, j))
+			s := math.Abs(dr.Data[i*dr.Stride+j])
 			for l := range n {
 				s += math.Abs(cr.Data[i*cr.Stride+l]*x[l*m+j]) + math.Abs(y[l*p+i])*w[l]
 			}

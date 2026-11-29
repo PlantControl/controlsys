@@ -8,6 +8,9 @@ import (
 	"slices"
 
 	"plantcontrol.org/v1/gonum/blas"
+	"plantcontrol.org/v1/gonum/blas/blas64"
+	"plantcontrol.org/v1/gonum/lapack"
+	"plantcontrol.org/v1/gonum/lapack/lapack64"
 	"plantcontrol.org/v1/gonum/mat"
 )
 
@@ -124,17 +127,20 @@ type dcBar struct {
 	reason       string
 }
 
-func newDCBar(free *System) dcBar { return newDCBarSolved(free, nil) }
+func newDCBar(free *System) dcBar { return newDCBarSolved(free, nil, nil, nil) }
 
 // newDCBarSolved is newDCBar from X = M·B already solved (DCGain's
 // certified solve) where solved is not nil; x0·E − A is then factored only
-// where fullBar needs it.
-func newDCBarSolved(free *System, solved []dd) dcBar {
+// where fullBar needs it, or not at all where lu and ipiv, the solve's LU
+// factors of that same double matrix, are given (fullBar only reads them).
+func newDCBarSolved(free *System, solved []dd, lu []float64, ipiv []int) dcBar {
 	n, m, p := free.Dims()
-	b := dcBar{m: m, u: 4 * float64(n+5) * 0x1p-52, terms: make([]float64, p*m), absD: make([]float64, p*m)}
+	slab := make([]float64, 3*p*m+p+m)
+	b := dcBar{m: m, u: 4 * float64(n+5) * 0x1p-52, terms: slab[: p*m : p*m], absD: slab[p*m : 2*p*m : 2*p*m]}
+	dr := free.D.RawMatrix()
 	for i := range p {
 		for j := range m {
-			b.absD[i*m+j] = math.Abs(free.D.At(i, j))
+			b.absD[i*m+j] = math.Abs(dr.Data[i*dr.Stride+j])
 		}
 	}
 	if n == 0 {
@@ -149,17 +155,26 @@ func newDCBarSolved(free *System, solved []dd) dcBar {
 		b.x0 = 1
 	}
 	b.normE = math.Sqrt(float64(n))
-	buf := make([]float64, n*n+n*m)
-	lu, x := buf[:n*n], buf[n*n:]
+	factored := solved != nil && lu != nil
+	var buf []float64
+	if factored {
+		buf = make([]float64, n*m)
+	} else {
+		buf = make([]float64, n*n+n*m)
+		lu = buf[:n*n]
+	}
+	x := buf[len(buf)-n*m:]
 	ar := free.A.RawMatrix()
-	for i := range n {
-		for j := range n {
-			lu[i*n+j] = -ar.Data[i*ar.Stride+j]
+	if !factored {
+		for i := range n {
+			for j := range n {
+				lu[i*n+j] = -ar.Data[i*ar.Stride+j]
+			}
 		}
 	}
 	if free.E != nil {
 		b.normE = mat.Norm(free.E, 2)
-		if b.x0 != 0 {
+		if b.x0 != 0 && !factored {
 			er := free.E.RawMatrix()
 			for i := range n {
 				for j := range n {
@@ -167,37 +182,43 @@ func newDCBarSolved(free *System, solved []dd) dcBar {
 				}
 			}
 		}
-	} else if b.x0 != 0 {
+	} else if b.x0 != 0 && !factored {
 		for i := range n {
 			lu[i*n+i] += b.x0
 		}
 	}
 	b.normA = mat.Norm(free.A, 2)
-	b.normC, b.normB = make([]float64, p), make([]float64, m)
+	b.normC, b.normB = slab[3*p*m:3*p*m+p:3*p*m+p], slab[3*p*m+p:]
+	cr, br := free.C.RawMatrix(), free.B.RawMatrix()
 	for i := range p {
-		b.normC[i] = mat.Norm(free.C.Slice(i, i+1, 0, n), 2)
+		b.normC[i] = lapack64.Lange(lapack.Frobenius, blas64.General{Rows: 1, Cols: n, Stride: cr.Stride, Data: cr.Data[i*cr.Stride:]}, nil)
 	}
 	for j := range m {
-		b.normB[j] = mat.Norm(free.B.Slice(0, n, j, j+1), 2)
+		b.normB[j] = lapack64.Lange(lapack.Frobenius, blas64.General{Rows: n, Cols: 1, Stride: br.Stride, Data: br.Data[j:]}, nil)
 	}
-	ipiv := make([]int, n)
-	if solved != nil {
+	switch {
+	case factored:
 		for k := range x {
 			x[k] = solved[k].hi
 		}
-		b.lu, b.ipiv, b.factor = lu, ipiv, true
-	} else {
+		b.lu, b.ipiv = lu, ipiv
+	case solved != nil:
+		for k := range x {
+			x[k] = solved[k].hi
+		}
+		b.lu, b.ipiv, b.factor = lu, make([]int, n), true
+	default:
+		ipiv := make([]int, n)
 		if !impl.Dgetrf(n, n, lu, n, ipiv) {
 			return b.singular(free)
 		}
-		br := free.B.RawMatrix()
 		for i := range n {
 			copy(x[i*m:i*m+m], br.Data[i*br.Stride:i*br.Stride+m])
 		}
 		impl.Dgetrs(blas.NoTrans, n, m, lu, n, ipiv, x, max(m, 1))
 		b.lu, b.ipiv = lu, ipiv
 	}
-	b.barLow = make([]float64, p*m)
+	b.barLow = slab[2*p*m : 3*p*m : 3*p*m]
 	for j := range m {
 		normX := 0.0
 		for l := range n {
@@ -207,7 +228,7 @@ func newDCBarSolved(free *System, solved []dd) dcBar {
 			k := i*m + j
 			terms := b.absD[k]
 			for l := range n {
-				terms += math.Abs(free.C.At(i, l) * x[l*m+j])
+				terms += math.Abs(cr.Data[i*cr.Stride+l] * x[l*m+j])
 			}
 			b.terms[k] = terms
 			b.barLow[k] = b.absD[k] * b.u
