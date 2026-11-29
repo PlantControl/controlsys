@@ -135,13 +135,23 @@ func (sys *System) d2cZOHRealExtension(augmented *mat.Dense, values []complex128
 // discretizeModifiedFOH uses piecewise-linear interpolation between input samples.
 // The discrete state is x_d[k] = x_c(k*dt) - Gamma1*u[k].
 func (sys *System) discretizeModifiedFOH(dt float64) (*System, error) {
-	out, _, err := sys.discretizeModifiedFOHGamma(dt)
+	return sys.discretizeModifiedFOHHold(dt, false)
+}
+
+// discretizeModifiedFOHHold is discretizeModifiedFOH; own as in
+// discretizeZOHHold.
+func (sys *System) discretizeModifiedFOHHold(dt float64, own bool) (*System, error) {
+	out, _, err := sys.discretizeModifiedFOHGammaHold(dt, own)
 	return out, err
 }
 
 // discretizeModifiedFOHGamma is discretizeModifiedFOH also returning the
 // Γ1 of its hold (fohInputIntegrals; nil without states or inputs).
 func (sys *System) discretizeModifiedFOHGamma(dt float64) (*System, *mat.Dense, error) {
+	return sys.discretizeModifiedFOHGammaHold(dt, false)
+}
+
+func (sys *System) discretizeModifiedFOHGammaHold(dt float64, own bool) (*System, *mat.Dense, error) {
 	if sys.IsDiscrete() {
 		return nil, nil, fmt.Errorf("system already discrete: %w", ErrWrongDomain)
 	}
@@ -156,7 +166,7 @@ func (sys *System) discretizeModifiedFOHGamma(dt float64) (*System, *mat.Dense, 
 	out.Dt = dt
 	var g1 *mat.Dense
 	if n > 0 {
-		ad, gamma0, gamma1 := fohInputIntegrals(sys.A, sys.B, dt)
+		ad, gamma0, gamma1 := fohInputIntegralsHold(sys.A, sys.B, dt, own)
 		if m > 0 {
 			g1 = gamma1
 		}
@@ -239,8 +249,13 @@ func fohKernel(a *mat.Dense, dt float64) (ad, k0, k1 *mat.Dense) {
 // ∫₀^dt e^{a·(dt−s)}·s ds·b/dt, by mode cluster when a·dt is stiff
 // (stiffModalHold).
 func fohInputIntegrals(a, b *mat.Dense, dt float64) (ad, gamma0, gamma1 *mat.Dense) {
+	return fohInputIntegralsHold(a, b, dt, false)
+}
+
+// fohInputIntegralsHold is fohInputIntegrals; own as in discretizeZOHHold.
+func fohInputIntegralsHold(a, b *mat.Dense, dt float64, own bool) (ad, gamma0, gamma1 *mat.Dense) {
 	if _, m := b.Dims(); m > 0 {
-		if ad, g, ok := stiffModalHold(a, b, dt, fohHoldLeaf); ok {
+		if ad, g, ok := stiffModalHold(a, b, dt, fohHoldLeaf, own); ok {
 			return ad, g[0], g[1]
 		}
 	}
