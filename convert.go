@@ -61,11 +61,10 @@ import (
 // delay-free core. An entry where g0 is infinite (a pole at DC) is not
 // checked; where other entries are, there is no bar and the model of a
 // descriptor is unverified, while that of an explicit model is returned
-// unchecked with nil. Where the model
-// of a dense E⁻¹A without internal delays fails that check, ZOH and FOH
-// discretize its real Schur form instead, whose result has new state coordinates and no state names.
-// An explicit model is discretized in its own state coordinates, whatever
-// the check finds.
+// unchecked with nil. Where the ZOH or FOH model of a dense A (E⁻¹A of a
+// descriptor) without internal delays fails that check, C2D discretizes its
+// real Schur form instead and returns that result where it passes: it has
+// new state coordinates and no state names, explicit model or descriptor.
 // The model is returned with an error wrapping ErrAccuracyUnverified where
 // its DC gain is not within the bar, DCGain fails or is unverified, or the
 // split was refused as above. Neither the response away from DC nor the
@@ -134,11 +133,63 @@ func c2dExit(out *System, err error) (*System, error) {
 // returns errPencilFitUncertified with the model; only C2D (least squares)
 // reaches it.
 func (sys *System) c2d(dt float64, opts C2DOptions) (*System, error) {
+	if !sys.IsDescriptor() && explicitSchurRetried(sys, opts.Method) {
+		return sys.c2dExplicitGated(dt, opts, nil)
+	}
 	out, err := sys.c2dUngated(dt, opts)
 	if err != nil || sys.IsDescriptor() || !holdGated(sys, opts.Method) {
 		return out, err
 	}
 	return out, explicitHoldCheck(sys, out)
+}
+
+// explicitSchurRetried reports a C2D of the continuous explicit sys by
+// method whose result failing holdGate is discretized again in real Schur
+// coordinates (c2dExplicitGated): ZOH or FOH without internal delays.
+func explicitSchurRetried(sys *System, method C2DMethod) bool {
+	switch method {
+	case "", C2DMethodZOH, C2DMethodFOH:
+	default:
+		return false
+	}
+	return sys.IsContinuous() && !sys.HasInternalDelay()
+}
+
+// c2dExplicitGated is c2d of an explicitSchurRetried sys: the model in the
+// caller's coordinates and its verdict (explicitHoldCheck), unless that
+// model fails holdGate, the gate can pass and A is dense: then the plan
+// discretizes the real Schur form of A instead (c2dPlan.discretizeMethod,
+// schurOnly), its delays held in those coordinates, and returns that model
+// where it passes. Only a model that passes leaves the caller's
+// coordinates. A non-nil rec records the coordinates of the result
+// (c2dCoords).
+func (sys *System) c2dExplicitGated(dt float64, opts C2DOptions, rec *c2dCoords) (*System, error) {
+	out, err := sys.c2dRecorded(dt, opts, rec)
+	if err != nil {
+		return out, err
+	}
+	gate := newHoldGate(sys)
+	if gate.besidePole {
+		return out, nil
+	}
+	gerr := gate.check(out)
+	if gerr == nil || gate.err != nil || upperQuasiTriangular(sys.A) {
+		return out, gerr
+	}
+	plan, err := newC2DPlan(sys, dt, opts)
+	if err != nil {
+		return out, gerr
+	}
+	coords := &c2dCoords{}
+	plan.gate, plan.rec, plan.schurOnly = gate, coords, true
+	sd, err := plan.run()
+	if err != nil || coords.z == nil {
+		return out, gerr
+	}
+	if rec != nil {
+		*rec = *coords
+	}
+	return sd, nil
 }
 
 // c2dUngated is c2d without the DC gate of an explicit sys, for C2DMap

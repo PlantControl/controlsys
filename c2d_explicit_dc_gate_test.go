@@ -43,16 +43,15 @@ func assertExplicitDCGate(t *testing.T, sys *System, dt float64, meth C2DMethod,
 	return got
 }
 
-// SJ4EWW repro: condx/644 at dt = 1. The ZOH and FOH of the dense
-// non-normal A hold DC 0.83 relative (1.3e7 bars) and 1e36 bars off in the
-// caller's coordinates; both come back unverified, in those coordinates.
-// Tustin is within 2e-8 bars.
+// SJ4EWW repro: condx/644 at dt = 1. The FOH of the dense non-normal A
+// holds DC 1e36 bars off in the caller's coordinates and in Schur ones: it
+// comes back unverified, in the caller's. Tustin is within 2e-8 bars. ZOH
+// (0.83 relative in the caller's coordinates) is held in Schur coordinates
+// (TestC2DExplicitSchurRetryRescues).
 func TestC2DExplicitDCGateDenseNonNormal(t *testing.T) {
 	sys := explicitDCGateSystem(t, "condx/644")
-	assertExplicitDCGate(t, sys, 1, C2DMethodZOH, true)
 	assertExplicitDCGate(t, sys, 1, C2DMethodFOH, true)
 	assertExplicitDCGate(t, sys, 1, C2DMethodTustin, false)
-	assertExplicitDCGate(t, sys, 1, "", true)
 }
 
 // near1/78 at dt = 1e-4: Tustin's I − Φ at λ·dt near ε holds DC 347 bars
@@ -116,7 +115,7 @@ func TestC2DMapExplicitDCGate(t *testing.T) {
 	for _, tc := range []struct {
 		meth       C2DMethod
 		unverified bool
-	}{{C2DMethodZOH, true}, {C2DMethodFOH, true}, {C2DMethodTustin, false}} {
+	}{{C2DMethodZOH, false}, {C2DMethodFOH, true}, {C2DMethodTustin, false}} {
 		want, werr := sys.C2D(1, C2DOptions{Method: tc.meth})
 		got, G, err := sys.C2DMap(1, C2DOptions{Method: tc.meth})
 		if got == nil || G == nil || !bitsEqualSystem(got, want) {
@@ -125,22 +124,6 @@ func TestC2DMapExplicitDCGate(t *testing.T) {
 		if errors.Is(err, ErrAccuracyUnverified) != tc.unverified || errors.Is(werr, ErrAccuracyUnverified) != tc.unverified || (!tc.unverified && err != nil) {
 			t.Errorf("%s: C2DMap error %v, C2D error %v, unverified %t", tc.meth, err, werr, tc.unverified)
 		}
-	}
-}
-
-// processResponseBasis discretizes without the DC verdict: condx/644 at
-// dt = 1, unverified by C2D, gives its basis.
-func TestProcessResponseBasisExplicitUngated(t *testing.T) {
-	sys := explicitDCGateSystem(t, "condx/644")
-	if _, err := sys.C2D(1, C2DOptions{}); !errors.Is(err, ErrAccuracyUnverified) {
-		t.Fatalf("C2D: %v, want ErrAccuracyUnverified", err)
-	}
-	u := make([]float64, 20)
-	for i := range u {
-		u[i] = math.Sin(0.3 * float64(i))
-	}
-	if _, _, err := processResponseBasis(sys, u, 1, 0, false); err != nil {
-		t.Fatal(err)
 	}
 }
 

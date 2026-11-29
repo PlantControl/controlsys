@@ -32,7 +32,8 @@ import (
 // wrapping ErrAccuracyUnverified comes with its G. The error is C2D's
 // verdict on the DC gain of the model; G itself is not checked. So does an
 // explicit model by ZOH, FOH or Tustin: its model and error are those of
-// C2D, its G maps into its own state. Other descriptors take
+// C2D, and G maps its state into the coordinates C2D took (its own, or for
+// ZOH and FOH the real Schur form of A). Other descriptors take
 // the model and G of E⁻¹A; with internal delays, by ZOH, FOH or Tustin,
 // the error is then C2D's verdict on the DC gain of that model too. An Inf or NaN entry in the result or in G
 // returns ErrOverflow.
@@ -57,22 +58,37 @@ func (sys *System) C2DMap(dt float64, opts C2DOptions) (*System, *mat.Dense, err
 	if reduced {
 		return nil, nil, fmt.Errorf("C2DMap: algebraic descriptor states are eliminated: %w", ErrDescriptorInitialState)
 	}
-	out, err := std.c2dUngated(dt, opts)
-	if err != nil && !errors.Is(err, errMatchedUnverified) {
-		return nil, nil, fmt.Errorf("C2DMap: %w", err)
-	}
+	var rec *c2dCoords
+	var out *System
 	var gerr error
-	switch {
-	case !holdGated(sys, opts.Method):
-	case !sys.IsDescriptor():
-		gerr = explicitHoldCheck(sys, out)
-	case sys.LFT != nil:
-		gerr = newHoldGate(sys).check(out)
+	if !sys.IsDescriptor() && explicitSchurRetried(sys, opts.Method) {
+		rec = &c2dCoords{}
+		out, gerr = sys.c2dExplicitGated(dt, opts, rec)
+		if gerr != nil && !carriesModel(gerr) {
+			return nil, nil, fmt.Errorf("C2DMap: %w", gerr)
+		}
+	} else {
+		out, err = std.c2dUngated(dt, opts)
+		if err != nil && !errors.Is(err, errMatchedUnverified) {
+			return nil, nil, fmt.Errorf("C2DMap: %w", err)
+		}
+		switch {
+		case !holdGated(sys, opts.Method):
+		case !sys.IsDescriptor():
+			gerr = explicitHoldCheck(sys, out)
+		case sys.LFT != nil:
+			gerr = newHoldGate(sys).check(out)
+		}
 	}
 	if !conversionCanMapState(std, out, opts.Method, dt) || (opts.ThiranOrder > 0 && conversionInitialMapHasFraction(std, dt)) {
 		return nil, nil, fmt.Errorf("C2DMap: no exact initial-condition map for this delay structure: %w", ErrOptionUnsupported)
 	}
-	G, err := conversionStateMap(std, out, opts.Method, opts.PrewarpFrequency, false)
+	var G *mat.Dense
+	if rec != nil && rec.z != nil {
+		G, err = rec.stateMap(sys, out, opts.Method, opts.PrewarpFrequency)
+	} else {
+		G, err = conversionStateMap(std, out, opts.Method, opts.PrewarpFrequency, false)
+	}
 	if err != nil {
 		return nil, nil, fmt.Errorf("C2DMap: %w", err)
 	}
