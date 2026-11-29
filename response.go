@@ -427,8 +427,10 @@ func validateUniformTimeGrid(context string, t []float64) (float64, error) {
 // that solves the pencil exactly certifies its gain. A 0 within that bound
 // has no correct digit and asserts a zero gain, so it is certified only where the bound is itself 0;
 // otherwise the solve refines on, and the exact solve decides a 0 that
-// persists, or above order 16 it keeps ErrAccuracyUnverified: D cancelling
-// C(I−A)⁻¹B to rounding returns the float model's gain, not 0.
+// persists, or above order 16 it keeps ErrAccuracyUnverified unless no path
+// in the zero pattern of A, B and C joins the entry's input to its output,
+// where the gain is D_ij exactly: D cancelling C(I−A)⁻¹B to rounding
+// returns the float model's gain, not 0.
 // Where I−A (A) is singular to working precision, a nil error
 // means the exact limit of the float model at DC, entry by entry (a signed
 // Inf at its poles), for models of order up to 16, except that an entry
