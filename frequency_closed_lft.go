@@ -65,6 +65,7 @@ type closedLFT struct {
 	lu, x, r            []complex128
 	piv                 []int
 	rowScale, rowW      []float64
+	t2Shared            []float64     // the tail on s summed over the columns
 	kW, yb              []float64     // q: |κ| rounded up on state rows, 1 on loop rows; bound's buffer
 	ib                  *inverseBound // the approximate-inverse tier at the point, or nil
 	absT, absPd         []float64     // q×q: termwise magnitudes (κ form, identities in), data magnitudes
@@ -160,7 +161,7 @@ func newClosedLFT(sys *System) *closedLFT {
 	cl.lu, cl.x, cl.r = make([]complex128, q*q), make([]complex128, q*m), make([]complex128, q*m)
 	cl.piv = make([]int, q)
 	cl.rowScale, cl.rowW = make([]float64, q), make([]float64, q)
-	cl.kW, cl.yb = make([]float64, q), make([]float64, q)
+	cl.kW, cl.yb, cl.t2Shared = make([]float64, q), make([]float64, q), make([]float64, q)
 	cl.absT, cl.absPd = make([]float64, q*q), make([]float64, q*q)
 	cl.absLU, cl.absDiag = make([]float64, q*q), make([]float64, q)
 	cl.s, cl.sAll, cl.t, cl.t2, cl.w = make([]float64, q*m), make([]float64, q), make([]float64, q), make([]float64, q), make([]float64, q)
@@ -1087,12 +1088,16 @@ func (cl *closedLFT) certify() (rowsOK, ok bool) {
 			cl.sAll[i] += v
 		}
 	}
-	if !cl.tail() {
-		return true, false
+	shared := cl.tail()
+	if shared {
+		copy(cl.t2Shared, cl.t2)
 	}
 	for j := range m {
-		if cl.columnOK(j, thetaR) {
-			continue
+		if shared {
+			copy(cl.t2, cl.t2Shared)
+			if cl.columnOK(j, thetaR) {
+				continue
+			}
 		}
 		copy(cl.sAll, cl.s[j*q:(j+1)*q])
 		if !cl.tail() || !cl.columnOK(j, thetaR) {
