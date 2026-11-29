@@ -32,9 +32,8 @@ import (
 // its w0 columns are those of the split model. A model returned with an error
 // wrapping ErrAccuracyUnverified comes with its G. The error is C2D's
 // verdict on the DC gain of the model; G itself is not checked. By Tustin
-// off the parts, G is the map of the returned model, exact for its A_d and
-// B_d: [2(I+A_d)⁻¹·T −(I+A_d)⁻¹·B_d], T the map of the descriptor state
-// into the coordinates C2D took. So does an
+// on the E⁻¹A fold, G is the map of the returned model, exact for its A_d
+// and B_d: [2(I+A_d)⁻¹ −(I+A_d)⁻¹·B_d]. So does an
 // explicit model by ZOH, FOH or Tustin: its model and error are those of
 // C2D, and G maps its state into the coordinates C2D took (its own, or for
 // ZOH and FOH the real Schur form of A). Other descriptors take
@@ -266,8 +265,8 @@ func partShare(part *System, riders *mat.Dense, fast bool) *mat.Dense {
 // k its own map (conversionStateMap; for FOH [I −Γ1] with the Γ1 of the
 // part's hold, fohInputIntegrals) composed with diag(W_k, I); on the
 // plan route, the map of cont composed with diag(T, I), T = zᵀ·t (t = I for
-// the fold); by Tustin without internal delays that of cont is out's own
-// (tustinModelMap).
+// the fold); by Tustin on the fold without internal delays that of cont
+// is out's own (tustinModelMap).
 func (c *c2dCoords) stateMap(sys, out *System, method C2DMethod, prewarp float64) (*mat.Dense, error) {
 	n, m, _ := sys.Dims()
 	nt, _, _ := out.Dims()
@@ -309,7 +308,7 @@ func (c *c2dCoords) stateMap(sys, out *System, method C2DMethod, prewarp float64
 		return nil, err
 	}
 	nc, _, _ := c.cont.Dims()
-	if method == C2DMethodTustin && nt == nc && !c.cont.HasInternalDelay() {
+	if method == C2DMethodTustin && c.t == nil && nt == nc && !c.cont.HasInternalDelay() {
 		if g, ok := tustinModelMap(out); ok {
 			gc = g
 		}
@@ -342,7 +341,9 @@ func (c *c2dCoords) stateMap(sys, out *System, method C2DMethod, prewarp float64
 // 2(βI−A)⁻¹·B, so it equals ((βI−A)/β, −B/β) of the source, but consistent
 // with the rounding of the returned A_d, B_d and C_d. On a fold of a stiff
 // descriptor ‖(βI−A)/β‖ is about cond(E), and the source's map multiplies
-// C_d's rounding by it. ok is false where I+A_d is exactly singular.
+// C_d's rounding by it. On the real Schur forms of stiffDescriptorExplicit
+// the source's map is accurate and this one is not: a fast part's I+A_d is
+// nearly singular. ok is false where I+A_d is exactly singular.
 func tustinModelMap(out *System) (*mat.Dense, bool) {
 	nt, m, _ := out.Dims()
 	P := mat.DenseCopyOf(out.A)

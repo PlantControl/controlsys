@@ -123,3 +123,33 @@ func TestTustinModelMapSingularity(t *testing.T) {
 		t.Errorf("G_u[1] = %g, want −2⁵³", g)
 	}
 }
+
+// With an input delay of whole samples, a stiff descriptor takes the real
+// Schur forms of its parts (stiffDescriptorExplicit), where Tustin's G
+// keeps the source's map: the free response from G·x0 is the delay-free
+// one, on the parts, that the input delay does not act on. (The model map
+// there is 5.6e-9 off on stfr/399 at 0.01.)
+func TestC2DMapTustinInputDelaySchurParts(t *testing.T) {
+	for _, name := range []string{"stfr/399", "cluster"} {
+		sys := c2dMapRowSystem(t, name)
+		n, _, _ := sys.Dims()
+		x0 := c2dMapRefX0(n)
+		for _, dt := range []float64{1e-2, 1} {
+			opts := C2DOptions{Method: C2DMethodTustin}
+			delayed := sys.Copy()
+			delayed.InputDelay = []float64{3 * dt}
+			d, g, err := delayed.C2DMap(dt, opts)
+			if d == nil {
+				t.Fatalf("%s@%g: %v", name, dt, err)
+			}
+			d0, g0, err := sys.C2DMap(dt, opts)
+			if d0 == nil {
+				t.Fatalf("%s@%g core: %v", name, dt, err)
+			}
+			e := responseError(mapResponse(d, g, x0, nil, 21), mapResponse(d0, g0, x0, nil, 21))
+			if !(e <= 1e-12) {
+				t.Errorf("%s@%g: free response from G·x0 %.3g off the delay-free one", name, dt, e)
+			}
+		}
+	}
+}
