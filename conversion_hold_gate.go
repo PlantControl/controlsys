@@ -20,15 +20,27 @@ func holdUnverified(format string, args ...any) error {
 }
 
 // holdGated reports a C2D of sys by method that holdGate judges: a
-// continuous descriptor (I/O and internal delays allowed) by ZOH, FOH or
-// Tustin.
+// continuous model, explicit or descriptor (I/O and internal delays
+// allowed), by ZOH, FOH or Tustin.
 func holdGated(sys *System, method C2DMethod) bool {
 	switch method {
 	case "", C2DMethodZOH, C2DMethodFOH, C2DMethodTustin:
 	default:
 		return false
 	}
-	return sys.IsContinuous() && sys.IsDescriptor()
+	return sys.IsContinuous()
+}
+
+// explicitHoldCheck is the verdict of holdGate on out, the ZOH, FOH or
+// Tustin C2D of the continuous explicit sys, the caller's model. Where
+// some entries of DCGain of sys are ±Inf and others finite (an integrator
+// in one channel), out is not gated: no bar exists beside a DC pole yet.
+func explicitHoldCheck(sys, out *System) error {
+	gate := newHoldGate(sys)
+	if gate.besidePole {
+		return nil
+	}
+	return gate.check(out)
 }
 
 // holdGate is the DC gate of ZOH, FOH and Tustin C2D of a descriptor: the
@@ -62,6 +74,8 @@ type holdGate struct {
 	bar     dcBar
 	gated   bool
 	refused error
+	// besidePole reports g0 with both ±Inf and finite entries.
+	besidePole bool
 }
 
 func newHoldGate(sys *System) *holdGate {
@@ -102,6 +116,7 @@ func newHoldGate(sys *System) *holdGate {
 		return gate
 	}
 	if gate.err != nil {
+		gate.besidePole = true
 		return gate
 	}
 	gate.bar = newDCBarSolved(barRef, solved)

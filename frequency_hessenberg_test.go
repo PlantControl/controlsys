@@ -83,7 +83,7 @@ func stiffChain(t *testing.T, n int, lo, hi, dt float64) *System {
 		return sys
 	}
 	d, err := sys.C2D(dt, C2DOptions{})
-	if err != nil {
+	if err != nil && (d == nil || !errors.Is(err, ErrAccuracyUnverified)) {
 		t.Fatal(err)
 	}
 	return d

@@ -122,7 +122,7 @@ func fzC2DChecks(t *testing.T, s *fzSpec, sys *System, dt float64) {
 
 	td, err := sys.C2D(dt, C2DOptions{Method: C2DMethodTustin})
 	fzContract(t, s, "C2D(tustin)", td != nil, err)
-	fzErr(t, s, "C2D(tustin)", err)
+	fzErrModel(t, s, "C2D(tustin)", err)
 	if td.Dt != dt {
 		t.Fatalf("C2D(tustin) dt = %g, want %g\n%s", td.Dt, dt, s)
 	}
@@ -167,14 +167,14 @@ func fzC2DChecks(t *testing.T, s *fzSpec, sys *System, dt float64) {
 	}
 	zd, err := sys.C2D(dt, C2DOptions{})
 	fzContract(t, s, "C2D(zoh)", zd != nil, err)
-	fzErr(t, s, "C2D(zoh)", err)
+	fzErrModel(t, s, "C2D(zoh)", err)
 	zm := fzMatsOf(zd)
 	if zd.Dt != dt || zm.n != n || !slices.Equal(zm.d, s.D) {
 		t.Fatalf("C2D(zoh): dt=%g n=%d D=%v, want %g %d %v\n%s", zd.Dt, zm.n, zm.d, dt, n, s.D, s)
 	}
 	fd, err := sys.C2D(dt, C2DOptions{Method: C2DMethodFOH})
 	fzContract(t, s, "C2D(foh)", fd != nil, err)
-	fzErr(t, s, "C2D(foh)", err)
+	fzErrModel(t, s, "C2D(foh)", err)
 	fm := fzMatsOf(fd)
 	growth := math.Exp(math.Min(s.NormJ*dt, 20)) * s.CondT
 	ke := kk * s.CondT * s.CondT
@@ -281,7 +281,7 @@ func fzD2CChecks(t *testing.T, s *fzSpec, sys *System) {
 	inv := 1 / math.Max(fzUnitGap(orig), 1e-8)
 	back, err := cont.C2D(dt, C2DOptions{})
 	fzContract(t, s, "C2D(D2C(zoh))", back != nil, err)
-	fzErr(t, s, "C2D(D2C(zoh))", err)
+	fzErrModel(t, s, "C2D(D2C(zoh))", err)
 	bm := fzMatsOf(back)
 	for _, x := range fzConvPoints(s) {
 		hd, ok1 := orig.resp(x)
