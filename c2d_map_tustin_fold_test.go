@@ -204,7 +204,7 @@ func c2dMapIntegratorBesidePole(t *testing.T) *System {
 // t = 0 identity residual: the model's on integ/4 (source residual 6e10 at
 // dt 1, model's 4e-10), the source's on integ/57 (7e-13 against 1.4e-11;
 // its response from G is then 2.9e-7 off the exact one, the model map's
-// 1.5e-6). The map is composed with the identity, which may turn −0 into
+// 1.5e-6). FOH keeps the source map. The map is composed with the identity, which may turn −0 into
 // 0, so equality is by value.
 func TestC2DMapTustinFoldPicksSmallerIdentityResidual(t *testing.T) {
 	for _, c := range []struct {
@@ -232,5 +232,62 @@ func TestC2DMapTustinFoldPicksSmallerIdentityResidual(t *testing.T) {
 		if !ok || !mat.Equal(G, want) {
 			t.Errorf("%s: G is not the %s map", c.name, map[bool]string{true: "model", false: "source"}[c.model])
 		}
+		fold, _, _, err := conversionStandardFormScaled(c.sys, "test")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, dtf := range []float64{0.01, 1} {
+			df, Gf, _ := c.sys.C2DMap(dtf, C2DOptions{Method: C2DMethodFOH})
+			if df == nil || Gf == nil {
+				t.Fatalf("%s FOH@%g: no model and map", c.name, dtf)
+			}
+			wf, err := conversionStateMap(fold, df, C2DMethodFOH, 0, false)
+			if err != nil || !mat.Equal(Gf, wf) {
+				t.Errorf("%s FOH@%g: G is not the source map [I −Γ1]", c.name, dtf)
+			}
+		}
+	}
+}
+
+// tustinIdentityResidual is ‖C_d·G_x − C‖² + ‖C_d·G_u + D_d − D‖²; with no
+// outputs it is 0.
+func TestTustinIdentityResidual(t *testing.T) {
+	src := &System{C: mat.NewDense(1, 2, []float64{1, 2}), D: mat.NewDense(1, 1, []float64{3})}
+	out := &System{A: mat.NewDense(2, 2, nil), B: mat.NewDense(2, 1, nil), C: mat.NewDense(1, 2, []float64{2, 1}), D: mat.NewDense(1, 1, []float64{0.5}), Dt: 1}
+	G := mat.NewDense(2, 3, []float64{1, 0, 0.25, 0, 1, 0.5})
+	if r := tustinIdentityResidual(src, out, G); r != 4.25 {
+		t.Errorf("residual %g, want 4.25", r)
+	}
+	none := &System{C: newDense(0, 2), D: newDense(0, 1)}
+	noOut := &System{A: mat.NewDense(2, 2, nil), B: mat.NewDense(2, 1, nil), C: newDense(0, 2), D: newDense(0, 1), Dt: 1}
+	if r := tustinIdentityResidual(none, noOut, G); r != 0 {
+		t.Errorf("residual without outputs %g, want 0", r)
+	}
+}
+
+// Only Tustin takes the model's map: FOH keeps [I −Γ1] even where the
+// Tustin formula would reproduce y(0) better (here the model is a Tustin
+// one, whose C_d is not C).
+func TestC2DMapFOHNeverTakesTustinModelMap(t *testing.T) {
+	sys := c2dMapIntegratorFold(t)
+	fold, _, _, err := conversionStandardFormScaled(sys, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := fold.discretizeTustin(1, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := &c2dCoords{cont: fold}
+	G, err := c.stateMap(sys, out, C2DMethodFOH, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := conversionStateMap(fold, out, C2DMethodFOH, 0, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !mat.Equal(G, want) {
+		t.Error("FOH G is not [I −Γ1]")
 	}
 }

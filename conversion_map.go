@@ -29,7 +29,7 @@ import (
 // descriptor with internal delays, by ZOH, FOH or Tustin, whose E has an
 // LU condition estimate of 1e6 or more (C2D's stiff LFT split): there G
 // maps the descriptor state into the real Schur forms of the parts, and
-// its w0 columns are those of the split model. On the E⁻¹A fold of a
+// its w0 columns are those of the split model. Off the parts, for a
 // descriptor without internal delays, the Tustin G is the source's map or
 // that of the returned model, exact for its A_d and B_d, [2(I+A_d)⁻¹
 // −(I+A_d)⁻¹·B_d], whichever reproduces y(0) = C·x0 + D·u0 closer: the
@@ -267,9 +267,9 @@ func partShare(part *System, riders *mat.Dense, fast bool) *mat.Dense {
 // k its own map (conversionStateMap; for FOH [I −Γ1] with the Γ1 of the
 // part's hold, fohInputIntegrals) composed with diag(W_k, I); on the
 // plan route, the map of cont composed with diag(T, I), T = zᵀ·t (t = I for
-// the fold); by Tustin on the fold without internal delays that of cont
-// is out's own (tustinModelMap) where its t = 0 identity residual is the
-// smaller (tustinIdentityResidual).
+// the fold); by Tustin without internal delays that of cont is out's own
+// (tustinModelMap) where its t = 0 identity residual is the smaller
+// (tustinIdentityResidual).
 func (c *c2dCoords) stateMap(sys, out *System, method C2DMethod, prewarp float64) (*mat.Dense, error) {
 	n, m, _ := sys.Dims()
 	nt, _, _ := out.Dims()
@@ -311,7 +311,7 @@ func (c *c2dCoords) stateMap(sys, out *System, method C2DMethod, prewarp float64
 		return nil, err
 	}
 	nc, _, _ := c.cont.Dims()
-	if method == C2DMethodTustin && c.t == nil && !c.cont.HasInternalDelay() {
+	if method == C2DMethodTustin && !c.cont.HasInternalDelay() {
 		if g, ok := tustinModelMap(out); ok && tustinIdentityResidual(c.cont, out, g) < tustinIdentityResidual(c.cont, out, gc) {
 			gc = g
 		}
@@ -345,8 +345,9 @@ func (c *c2dCoords) stateMap(sys, out *System, method C2DMethod, prewarp float64
 // with the rounding of the returned A_d, B_d and C_d. On a fold of a stiff
 // descriptor ‖(βI−A)/β‖ is about cond(E), and the source's map multiplies
 // C_d's rounding by it. On the real Schur forms of stiffDescriptorExplicit
-// the source's map is accurate and this one is not: a fast part's I+A_d is
-// nearly singular. ok is false where I+A_d is exactly singular.
+// the source's map is accurate and this one is not (a fast part's I+A_d is
+// nearly singular); the identity residual keeps the source's there. ok is
+// false where I+A_d is exactly singular.
 func tustinModelMap(out *System) (*mat.Dense, bool) {
 	nt, m, _ := out.Dims()
 	P := mat.DenseCopyOf(out.A)
