@@ -20,7 +20,8 @@ type c2dPlan struct {
 	lsSlow          *System
 	matchedRef      *System
 	// gate judges the result of a public ZOH, FOH or Tustin C2D of a
-	// descriptor (holdGate); nil otherwise.
+	// descriptor, or ZOH or FOH of an explicit model (holdGate); nil
+	// otherwise.
 	gate *holdGate
 	// rec, for C2DMap, records the model discretizeMethod discretized.
 	rec *c2dCoords
@@ -150,7 +151,8 @@ func (p c2dPlan) discretizeInternalDelay() (*System, error) {
 // ZOH or FOH result of a dense workSys that fails it is discretized again
 // from the real Schur form of workSys, in those coordinates and without
 // state names, and the first result that passes is returned, else the
-// first with the gate's error. A fold of a dense, non-normal E⁻¹A with
+// first with the gate's error. A gate that cannot pass (a refused split,
+// no reference or no bar) takes no retry. A fold of a dense, non-normal E⁻¹A with
 // ‖A·dt‖ ≫ 1 holds DC poorly in its own coordinates, where even its
 // rounded exact hold is far off; orthogonal ones keep it. z is the Schur
 // vectors of that retry (src's state is z times the result's), else nil.
@@ -160,7 +162,7 @@ func (p c2dPlan) discretizeMethod() (*System, *System, *mat.Dense, error) {
 		return disc, p.workSys, nil, err
 	}
 	gerr := p.gate.check(disc)
-	if gerr == nil || p.gate.refused != nil || (p.method != C2DMethodZOH && p.method != C2DMethodFOH) || upperQuasiTriangular(p.workSys.A) {
+	if gerr == nil || p.gate.refused != nil || p.gate.err != nil || (p.method != C2DMethodZOH && p.method != C2DMethodFOH) || upperQuasiTriangular(p.workSys.A) {
 		return disc, p.workSys, nil, gerr
 	}
 	schur, z, ok := realSchurPartZ(p.workSys)
