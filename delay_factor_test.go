@@ -244,6 +244,26 @@ func TestFreqResponseDiscreteIODelayMatrixExact(t *testing.T) {
 	}
 }
 
+// z = 0 is an exact pole of z^{−k}: delayed entries are Inf with nil, an
+// undelayed one keeps its value.
+func TestEvalFrDiscreteIODelayPoleAtZero(t *testing.T) {
+	sys, err := New(mat.NewDense(1, 1, []float64{0.5}), mat.NewDense(1, 2, []float64{1, 1}), mat.NewDense(1, 1, []float64{1}), mat.NewDense(1, 2, nil), 0.1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sys.InputDelay = []float64{3, 0}
+	g, err := sys.EvalFr(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := g[0][0]; real(v) != math.Inf(1) || imag(v) != math.Inf(1) {
+		t.Errorf("delayed entry at z = 0: %v, want cmplx.Inf()", v)
+	}
+	if v := g[0][1]; v != -2 {
+		t.Errorf("undelayed entry at z = 0: %v, want -2", v)
+	}
+}
+
 func TestFreqResponseIODelayOverflow(t *testing.T) {
 	sys := firstOrderLag(t, 0)
 	sys.InputDelay = []float64{10}
@@ -252,6 +272,12 @@ func TestFreqResponseIODelayOverflow(t *testing.T) {
 	}
 	if g, err := sys.EvalFr(complex(0, 1e308)); g != nil || !errors.Is(err, ErrOverflow) {
 		t.Errorf("EvalFr at ωτ = 1e309: %v, %v; want nil, ErrOverflow", g, err)
+	}
+	if resp, err := sys.FreqResponse([]float64{1, math.Inf(1)}); resp != nil || !errors.Is(err, ErrOverflow) {
+		t.Errorf("FreqResponse at ω = +Inf: %v, %v; want nil, ErrOverflow", resp, err)
+	}
+	if g, err := sys.EvalFr(complex(0, math.Inf(1))); g != nil || !errors.Is(err, ErrOverflow) {
+		t.Errorf("EvalFr at s = j·Inf: %v, %v; want nil, ErrOverflow", g, err)
 	}
 	if g, err := sys.EvalFr(complex(-1e4, 1)); g != nil || !errors.Is(err, ErrOverflow) {
 		t.Errorf("EvalFr at e^{1e5}: %v, %v; want nil, ErrOverflow", g, err)
