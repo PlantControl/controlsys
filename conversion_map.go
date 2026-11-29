@@ -29,11 +29,12 @@ import (
 // descriptor with internal delays, by ZOH, FOH or Tustin, whose E has an
 // LU condition estimate of 1e6 or more (C2D's stiff LFT split): there G
 // maps the descriptor state into the real Schur forms of the parts, and
-// its w0 columns are those of the split model. A model returned with an error
+// its w0 columns are those of the split model. On the E⁻¹A fold of a
+// descriptor without internal delays, the Tustin G is that of the returned
+// model, exact for its A_d and B_d: [2(I+A_d)⁻¹ −(I+A_d)⁻¹·B_d]. A model
+// returned with an error
 // wrapping ErrAccuracyUnverified comes with its G. The error is C2D's
-// verdict on the DC gain of the model; G itself is not checked. By Tustin
-// on the E⁻¹A fold, G is the map of the returned model, exact for its A_d
-// and B_d: [2(I+A_d)⁻¹ −(I+A_d)⁻¹·B_d]. So does an
+// verdict on the DC gain of the model; G itself is not checked. So does an
 // explicit model by ZOH, FOH or Tustin: its model and error are those of
 // C2D, and G maps its state into the coordinates C2D took (its own, or for
 // ZOH and FOH the real Schur form of A). Other descriptors take
@@ -308,7 +309,7 @@ func (c *c2dCoords) stateMap(sys, out *System, method C2DMethod, prewarp float64
 		return nil, err
 	}
 	nc, _, _ := c.cont.Dims()
-	if method == C2DMethodTustin && c.t == nil && nt == nc && !c.cont.HasInternalDelay() {
+	if method == C2DMethodTustin && c.t == nil && !c.cont.HasInternalDelay() {
 		if g, ok := tustinModelMap(out); ok {
 			gc = g
 		}

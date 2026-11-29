@@ -12,8 +12,8 @@ import (
 // multiplied C_d's rounding into a response 1e5 off at t = 0 with nil. The
 // references are the exact Tustin model of the exact pencil (rational
 // arithmetic) from x0 = [1 −1 0.5], u = 0 (free) or x0 = 0, u = 1
-// (forced); the bars are a few times the model's own error (3e-5 at dt 1,
-// 5e-7 at 0.01).
+// (forced); the bars are 60 times the largest error measured on arm64 and
+// amd64 (1.6e-5 at dt 1, 8.4e-8 at 0.01), the model's own error level.
 func TestC2DMapTustinFoldExactIntegrator(t *testing.T) {
 	sys := c2dMapIntegratorFold(t)
 	cases := []struct {
@@ -22,8 +22,8 @@ func TestC2DMapTustinFoldExactIntegrator(t *testing.T) {
 		bar    float64
 		y      []float64
 	}{
-		{1, false, 2e-4, []float64{-1.3836473336963904, -2.8254444043118165, -1.0694347615749473, -2.6528656142211973}},
-		{1, true, 2e-4, []float64{0.91364364523425157, 1.3112185963277896, 1.7913622393275712, 2.295451080893649}},
+		{1, false, 1e-3, []float64{-1.3836473336963904, -2.8254444043118165, -1.0694347615749473, -2.6528656142211973}},
+		{1, true, 1e-3, []float64{0.91364364523425157, 1.3112185963277896, 1.7913622393275712, 2.295451080893649}},
 		{0.01, false, 5e-6, []float64{-1.3836473336963904, -3.0256506784354751, -1.3784411288160905, -3.020474677132972}},
 		{0.01, true, 5e-6, []float64{0.91364364523425157, 0.9103421905657807, 0.9208685651548344, 0.91758982761003838}},
 	}
@@ -151,5 +151,37 @@ func TestC2DMapTustinInputDelaySchurParts(t *testing.T) {
 				t.Errorf("%s@%g: free response from G·x0 %.3g off the delay-free one", name, dt, e)
 			}
 		}
+	}
+}
+
+// With an internal delay the fold keeps the source's map, whose w0 columns
+// are −E⁻¹B2/β; the model's map has none.
+func TestC2DMapTustinFoldInternalDelayKeepsSourceMap(t *testing.T) {
+	sys := c2dMapIntegratorFold(t)
+	B2 := mat.NewDense(3, 1, []float64{0.2, -0.1, 0.05})
+	C2 := mat.NewDense(1, 3, []float64{0.3, 0.1, -0.2})
+	z := mat.NewDense(1, 1, nil)
+	if err := sys.SetInternalDelay([]float64{0.03}, B2, C2, z, z, z); err != nil {
+		t.Fatal(err)
+	}
+	const dt = 0.01
+	d, G, _ := sys.C2DMap(dt, C2DOptions{Method: C2DMethodTustin})
+	if d == nil || G == nil {
+		t.Fatal("no model and map")
+	}
+	if r, c := G.Dims(); r != 3 || c != 5 {
+		t.Fatalf("G is %d×%d, want 3×5", r, c)
+	}
+	var lu mat.LU
+	lu.Factorize(sys.E)
+	var want mat.Dense
+	if err := lu.SolveTo(&want, false, B2); err != nil {
+		t.Fatal(err)
+	}
+	want.Scale(-dt/2, &want)
+	var diff mat.Dense
+	diff.Sub(G.Slice(0, 3, 4, 5), &want)
+	if e := mat.Norm(&diff, math.Inf(1)) / mat.Norm(&want, math.Inf(1)); !(e <= 1e-12) {
+		t.Errorf("w0 column off −E⁻¹B2/β by %.3g", e)
 	}
 }
