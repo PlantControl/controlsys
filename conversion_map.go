@@ -3,6 +3,7 @@ package controlsys
 import (
 	"errors"
 	"fmt"
+	"math"
 
 	"plantcontrol.org/v1/gonum/mat"
 )
@@ -30,7 +31,10 @@ import (
 // maps the descriptor state into the real Schur forms of the parts, and
 // its w0 columns are those of the split model. A model returned with an error
 // wrapping ErrAccuracyUnverified comes with its G. The error is C2D's
-// verdict on the DC gain of the model; G itself is not checked. So does an
+// verdict on the DC gain of the model; G itself is not checked. By Tustin
+// off the parts, G is the map of the returned model, exact for its A_d and
+// B_d: [2(I+A_d)⁻¹·T −(I+A_d)⁻¹·B_d], T the map of the descriptor state
+// into the coordinates C2D took. So does an
 // explicit model by ZOH, FOH or Tustin: its model and error are those of
 // C2D, and G maps its state into the coordinates C2D took (its own, or for
 // ZOH and FOH the real Schur form of A). Other descriptors take
@@ -262,7 +266,8 @@ func partShare(part *System, riders *mat.Dense, fast bool) *mat.Dense {
 // k its own map (conversionStateMap; for FOH [I −Γ1] with the Γ1 of the
 // part's hold, fohInputIntegrals) composed with diag(W_k, I); on the
 // plan route, the map of cont composed with diag(T, I), T = zᵀ·t (t = I for
-// the fold).
+// the fold); by Tustin without internal delays that of cont is out's own
+// (tustinModelMap).
 func (c *c2dCoords) stateMap(sys, out *System, method C2DMethod, prewarp float64) (*mat.Dense, error) {
 	n, m, _ := sys.Dims()
 	nt, _, _ := out.Dims()
@@ -304,6 +309,11 @@ func (c *c2dCoords) stateMap(sys, out *System, method C2DMethod, prewarp float64
 		return nil, err
 	}
 	nc, _, _ := c.cont.Dims()
+	if method == C2DMethodTustin && nt == nc && !c.cont.HasInternalDelay() {
+		if g, ok := tustinModelMap(out); ok {
+			gc = g
+		}
+	}
 	T := c.t
 	if T == nil {
 		T = newDense(nc, n)
@@ -325,6 +335,37 @@ func (c *c2dCoords) stateMap(sys, out *System, method C2DMethod, prewarp float64
 		G.Slice(0, nt, n, n+cols-nc).(*mat.Dense).Copy(gc.Slice(0, nt, nc, cols))
 	}
 	return G, nil
+}
+
+// tustinModelMap is the Tustin G of the bilinear model out in its own
+// coordinates, [2(I+A_d)⁻¹ −(I+A_d)⁻¹·B_d]: I+A_d = 2β(βI−A)⁻¹ and B_d =
+// 2(βI−A)⁻¹·B, so it equals ((βI−A)/β, −B/β) of the source, but consistent
+// with the rounding of the returned A_d, B_d and C_d. On a fold of a stiff
+// descriptor ‖(βI−A)/β‖ is about cond(E), and the source's map multiplies
+// C_d's rounding by it. ok is false where I+A_d is exactly singular.
+func tustinModelMap(out *System) (*mat.Dense, bool) {
+	nt, m, _ := out.Dims()
+	P := mat.DenseCopyOf(out.A)
+	pr := P.RawMatrix()
+	for i := range nt {
+		pr.Data[i*pr.Stride+i]++
+	}
+	var lu mat.LU
+	lu.Factorize(P)
+	rhs := newDense(nt, nt+m)
+	rr := rhs.RawMatrix()
+	for i := range nt {
+		rr.Data[i*rr.Stride+i] = 2
+	}
+	if m > 0 {
+		rhs.Slice(0, nt, nt, nt+m).(*mat.Dense).Scale(-1, out.B)
+	}
+	var G mat.Dense
+	var cond mat.Condition
+	if err := lu.SolveTo(&G, false, rhs); errors.As(err, &cond) && math.IsInf(float64(cond), 1) {
+		return nil, false
+	}
+	return &G, true
 }
 
 // lftFOHMap is the FOH G of the stiff LFT route: [T −Γ1], Γ1 the hold of
