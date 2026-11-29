@@ -299,9 +299,6 @@
 {"version":1,"task_id":"UWKLHU","kind":"created","at":"2026-11-29T00:28:07.898185Z"}
 {"version":1,"task_id":"DWHSOE","kind":"created","at":"2026-11-29T00:28:07.932941Z"}
 {"version":1,"task_id":"BFLCVN","kind":"created","at":"2026-11-29T00:28:07.969094Z"}
-{"version":1,"task_id":"NAFKUE","kind":"claim","at":"2026-11-29T00:28:17.431821Z","agent":"coordinator@nafkue"}
-{"version":1,"task_id":"46DBRP","kind":"created","at":"2026-11-29T00:56:31.369493Z"}
-{"version":1,"task_id":"LOY2JA","kind":"created","at":"2026-11-29T02:01:17.839898Z"}
 {"version":1,"task_id":"PIZE5Y","kind":"created","at":"2026-11-29T02:01:17.878873Z"}
 {"version":1,"task_id":"UFOFMX","kind":"created","at":"2026-11-29T02:01:17.916434Z"}
 {"version":1,"task_id":"7ZT5XQ","kind":"created","at":"2026-11-29T03:33:35.478276Z"}
@@ -309,7 +306,4 @@
 {"version":1,"task_id":"GGCWW4","kind":"created","at":"2026-11-29T08:51:28.335346Z"}
 {"version":1,"task_id":"46DBRP","kind":"claim","at":"2026-11-29T09:46:04.217204Z","agent":"coordinator@46dbrp"}
 {"version":1,"task_id":"4MZ7IO","kind":"created","at":"2026-11-29T10:08:51.854121Z"}
-{"version":1,"task_id":"NAFKUE","kind":"done","at":"2026-11-29T10:16:59.943864Z","agent":"coordinator@nafkue","text":"merged #583: exact I/O delay factor; GGCWW4 filed"}
-{"version":1,"task_id":"LOY2JA","kind":"claim","at":"2026-11-29T10:17:11.250177Z","agent":"coordinator@loy2ja"}
 {"version":1,"task_id":"CG3W27","kind":"created","at":"2026-11-29T13:53:31.822199Z"}
-{"version":1,"task_id":"LOY2JA","kind":"done","at":"2026-11-29T16:14:46.304637Z","agent":"coordinator@loy2ja","text":"merged #584: Pidtune plant point one certified path with FreqResponse"}
