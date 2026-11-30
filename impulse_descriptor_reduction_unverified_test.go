@@ -13,7 +13,7 @@ import (
 // whose E is singular to the rank floor, so Step and Impulse take the
 // Weierstrass reduction, unverified on arm64 and amd64 (YCNOZV census:
 // stfr/1505).
-func reductionDiscreteDescriptor(t *testing.T) *System {
+func reductionDiscreteDescriptor(t testing.TB) *System {
 	t.Helper()
 	sys, err := NewDescriptor(
 		mat.NewDense(5, 5, []float64{-0.15953795000388057, -0.14824955553328434, -0.20512008854298297, -0.7957451268617672, -0.2596380951727044, 0.35591107248873244, -0.6365458310660904, -0.8103260148184238, -0.08193486717793547, 0.6055380387264087, -0.35269306786195265, -0.9676175996677194, 0.1834701635188849, -0.049928877226772805, 0.29813621722109684, -0.572857046307243, 0.6083663579612645, -0.5674578537307309, -0.7453134304569593, 0.4271781914245421, 0.1240491367703628, 0.33892013275008753, 0.4014619778496895, -0.5922238536810732, 0.11888100181654732}),
@@ -33,10 +33,15 @@ type reductionImpulseCase struct {
 	sys  *System
 }
 
-func reductionImpulseCases(t *testing.T) []reductionImpulseCase {
+func reductionImpulseCases(t testing.TB) []reductionImpulseCase {
+	t.Helper()
 	var cs []reductionImpulseCase
 	for _, k := range reductionDescriptorCases {
-		cs = append(cs, reductionImpulseCase{k.name, k.sys(t)})
+		sys, err := NewDescriptor(k.a, k.b, k.c, k.d, k.e, 0)
+		if err != nil {
+			t.Fatalf("%s: %v", k.name, err)
+		}
+		cs = append(cs, reductionImpulseCase{k.name, sys})
 	}
 	return append(cs, reductionImpulseCase{"stfr/1505 (discrete)", reductionDiscreteDescriptor(t)})
 }
