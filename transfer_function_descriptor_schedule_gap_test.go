@@ -116,14 +116,15 @@ func requireNilWithinDenseSweep(t *testing.T, sys *System, lo, hi float64) {
 	}
 }
 
-// TestTransferFunctionDescriptorWindowExitJudged: kd family seed 200
+// TestTransferFunctionDescriptorGuardedStretchJudged: kd family seed 200
 // (XF4IFE), an improper index chain whose TF numerator has zeros at
 // ±56.6 + 56.3i with rounding windows reaching the axis up to 103.5i.
 // The response just past that exit is 3.4× the bar (107i), and the next
 // scheduled point, 197i, reads 0.12×, so base certified the TF with nil.
-// The window-exit probe refutes it; TransferFunction then returns a TF
+// 100i, inside the window, is determined but unverified, so the stretch
+// to 197i is bisected and refuted; TransferFunction then returns a TF
 // within 0.008× the bar.
-func TestTransferFunctionDescriptorWindowExitJudged(t *testing.T) {
+func TestTransferFunctionDescriptorGuardedStretchJudged(t *testing.T) {
 	A := mat.NewDense(7, 7, []float64{1.9057922917755032, 1.65102977572173, -3.5906103824375686, -0.9093783971529023, 0.08807571273641303, -4.249708233569052, -0.6734510783949961, -1.0505596627081362, -0.29262058094789284, -4.186633318083158, -1.2503985459425704, 0.1611418942321724, -2.3399271211874124, -0.03404423345154154, 6.9492390352430045, 2.0657719156882894, -0.8805008835177188, 3.338325126482913, -1.125953482807458, -4.080380325506394, -3.684890577474131, -0.5944959965438592, 0.6183054731202557, -0.6508838557488905, 0.33033538663845075, -2.3344066260567966, -1.1506598633973857, -2.4013853786884628e-05, 4.81597621601619, 1.6638770618003145, 1.20759985195146, 0.820195293518612, 0.5959508330570065, -1.9233047222125674, -1.0539716988501195, -3.106442657167515, -0.39411653511479905, -1.7204127769959379, 0.11252778490119779, 1.0624495624794688, -0.15756955185021215, 0.4963988639417133, 1.8298282199543199, 0.07914355824728643, 1.7379037592248587, -0.39904925203099406, -4.294005404562341, 1.100700854085994, -0.6166832603897341})
 	B := mat.NewDense(7, 1, []float64{0.06166329759713322, 0.8821392111098829, 3.638555630568339, -0.1987226040672664, -0.7642063633201251, -0.07906943341400814, 2.2977927177673645})
 	C := mat.NewDense(1, 7, []float64{4.392530821616523, -0.2700299318482829, -1.6312446279538375, -0.3463970191074437, 2.363160522670167, -2.5044622201441284, -0.7251467134322284})
@@ -179,77 +180,34 @@ func TestTransferFunctionDescriptorUnverifiedGapJudged(t *testing.T) {
 	requireNilWithinDenseSweep(t, sys, 1e-3, 12.644207375185122)
 }
 
-func TestWindowExitProbesFirstPointOutside(t *testing.T) {
-	cases := []struct {
-		name     string
-		discrete bool
-		c        complex128
-		r        float64
-		want     []float64
-	}{
-		{"continuous two crossings", false, complex(1, 5), 2, []float64{5 - math.Sqrt(3), 5 + math.Sqrt(3)}},
-		{"continuous lower crossing below zero", false, complex(0.5, 0.1), 2, []float64{0.1 + math.Sqrt(3.75)}},
-		{"continuous off the axis", false, complex(-3, 5), 2, nil},
-		{"discrete two crossings", true, cmplx.Rect(0.9, 0.5), 0.2, nil},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			win := tfWindows{pole: poleWindows{centre: []complex128{tc.c}, radius: []float64{tc.r}}}
-			pts := windowExitProbes(win, tc.discrete)
-			if tc.discrete {
-				ac := cmplx.Abs(tc.c)
-				d := math.Acos((ac*ac + 1 - tc.r*tc.r) / (2 * ac))
-				tc.want = []float64{cmplx.Phase(tc.c) - d, cmplx.Phase(tc.c) + d}
+func TestUnverifiedGapMidpoints(t *testing.T) {
+	for _, discrete := range []bool{false, true} {
+		at := func(w float64) complex128 { return axisPoint(discrete, w) }
+		seen := map[complex128]bool{at(0.1): true, at(0.4): true, at(1.6): true, at(3): true, complex(0.5, 0.5): true, complex(0, -0.2): true}
+		if discrete {
+			seen[1] = true
+		} else {
+			seen[0] = true
+		}
+		unv := map[complex128]bool{at(0.4): true}
+		got := unverifiedGapMidpoints(seen, unv, discrete)
+		want := []float64{0.2, 0.8}
+		if len(got) != len(want) {
+			t.Fatalf("discrete %v: got %v, want frequencies %v", discrete, got, want)
+		}
+		for k, s := range got {
+			if w, ok := axisFrequency(s, discrete); !ok || math.Abs(w-want[k]) > 1e-15 {
+				t.Errorf("discrete %v: midpoint %d: %v, want frequency %g", discrete, k, s, want[k])
 			}
-			if len(pts) != len(tc.want) {
-				t.Fatalf("got %v, want crossings %v", pts, tc.want)
-			}
-			for k, s := range pts {
-				w, ok := axisFrequency(s, tc.discrete)
-				if !ok {
-					t.Fatalf("%v off the axis", s)
-				}
-				if win.contain(s) {
-					t.Errorf("%v inside the window", s)
-				}
-				if math.Abs(w-tc.want[k]) > 1e-12*tc.want[k] {
-					t.Errorf("%v at w %.17g, crossing %.17g", s, w, tc.want[k])
-				}
-				if (w-tc.want[k])*(tc.want[k]-imagOrPhase(tc.c, tc.discrete)) < 0 {
-					t.Errorf("%v not outward of the crossing %.17g", s, tc.want[k])
-				}
-			}
-		})
-	}
-}
-
-func imagOrPhase(c complex128, discrete bool) float64 {
-	if discrete {
-		return cmplx.Phase(c)
-	}
-	return imag(c)
-}
-
-func TestUnverifiedGapMidpointsDiscrete(t *testing.T) {
-	at := func(w float64) complex128 { return axisPoint(true, w) }
-	seen := map[complex128]bool{at(0.1): true, at(0.4): true, at(1.6): true, at(3): true, 1: true, complex(0.5, 0.5): true}
-	unv := map[complex128]bool{at(0.4): true}
-	got := unverifiedGapMidpoints(seen, unv, true)
-	want := []float64{0.2, 0.8}
-	if len(got) != len(want) {
-		t.Fatalf("got %v, want arguments %v", got, want)
-	}
-	for k, s := range got {
-		if w, ok := axisFrequency(s, true); !ok || math.Abs(w-want[k]) > 1e-15 {
-			t.Errorf("midpoint %d: %v, want argument %g", k, s, want[k])
 		}
 	}
 }
 
 // TestDescriptorScheduleBisectsUnverifiedStretch: with every point
-// verified except those in [10, 10^1.5], unverified, three rounds of
-// bisection split the half-decade between them into eighths, and a
-// refutation only the third round reaches is found.
+// verified except those in [10, 10^1.5], unverified, and those above
+// 10^3, undetermined, three rounds of bisection split the half-decade
+// between 10 and 10^1.5 into eighths, leave the undetermined stretch
+// alone, and find a refutation only the third round reaches.
 func TestDescriptorScheduleBisectsUnverifiedStretch(t *testing.T) {
 	sys, err := NewDescriptor(mat.NewDense(1, 1, []float64{-1}), mat.NewDense(1, 1, []float64{1}), mat.NewDense(1, 1, []float64{1}), mat.NewDense(1, 1, []float64{0}), mat.NewDense(1, 1, []float64{1}), 0)
 	if err != nil {
@@ -269,10 +227,12 @@ func TestDescriptorScheduleBisectsUnverifiedStretch(t *testing.T) {
 						out[k] = descriptorTFPoint{determined: true, refuted: true}
 					case ok && w >= lo && w <= hi:
 						out[k] = descriptorTFPoint{determined: true}
+					case ok && w > 1e3:
+						out[k] = descriptorTFPoint{}
 					default:
 						out[k] = descriptorTFPoint{determined: true, verified: true}
 					}
-					if ok && w > lo && w < hi {
+					if ok && (w > lo && w < hi || w > 1e4 && w < math.Pow(10, 4.5)) {
 						inside = append(inside, w)
 					}
 				}

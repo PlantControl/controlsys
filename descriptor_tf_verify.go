@@ -1107,13 +1107,11 @@ func judgeDescriptorCached(sys *System, rows descriptorRows, pts []complex128, f
 // 4·2^r points (r = 0, 1, 2) are judged whatever the count, and the ladder
 // continues below 10⁻³·lo, a point at a time, down to belowLadderFloor,
 // skipping undetermined points: there the response tends to its static
-// value, which the stored data determine. Once the count is met, two
-// further sets of points can refute but are never counted: the first
-// point outside each axis crossing of every window (windowExitProbes),
-// where a guarded stretch ends, and three rounds, as many as the fixed
-// fill rounds, of geometric midpoints of the adjacent axis points of which
-// one is determined but unverified (unverifiedGapMidpoints), which split
-// a half-decade gap into eighths. The schedule stays sampled: a narrower
+// value, which the stored data determine. Once the count is met, three
+// rounds, as many as the fixed fill rounds, of geometric midpoints of the
+// adjacent axis points of which one is determined but unverified
+// (unverifiedGapMidpoints) are judged; they can refute but are never
+// counted, and split a half-decade gap into eighths. The schedule stays sampled: a narrower
 // excursion between points is not judged. The census of these models
 // judges descriptorTFPoints.
 func descriptorTFVerified(sys *System, tf *TransferFunc) bool {
@@ -1357,9 +1355,6 @@ func descriptorScheduleWhy(sys *System, tf *TransferFunc, mk func(poles []comple
 	if verified < need {
 		return false, nil, fmt.Sprintf("short: %d verified of %d needed", verified, need)
 	}
-	if !judgeNew(windowExitProbes(tfPoleWindows(tf, poles, math.Sqrt(eps())), discrete)) {
-		return false, refuted, why
-	}
 	for range 3 {
 		mids := unverifiedGapMidpoints(seen, unverified, discrete)
 		if len(mids) == 0 {
@@ -1381,56 +1376,6 @@ func axisFrequency(s complex128, discrete bool) (float64, bool) {
 		return w, w > 0 && math.Abs(cmplx.Abs(s)-1) <= 4*eps()
 	}
 	return imag(s), real(s) == 0 && imag(s) > 0
-}
-
-// windowExitProbes returns, for every window of win (pole and zero) and
-// each of its two axis crossings, the first point with w > 0 outward of
-// the crossing, by steps of ε·|w| doubling, that no window contains: a
-// guarded stretch of the axis ends there, and the response just past it
-// is judged against the stored model.
-func windowExitProbes(win tfWindows, discrete bool) []complex128 {
-	var pts []complex128
-	add := func(c complex128, r float64) {
-		var lo, hi float64
-		if discrete {
-			ac := cmplx.Abs(c)
-			if ac == 0 {
-				return
-			}
-			q := (ac*ac + 1 - r*r) / (2 * ac)
-			if !(q > -1 && q < 1) {
-				return
-			}
-			phi, d := cmplx.Phase(c), math.Acos(q)
-			lo, hi = phi-d, phi+d
-		} else {
-			if !(r > math.Abs(real(c))) || math.IsInf(r, 0) {
-				return
-			}
-			d := math.Sqrt((r - real(c)) * (r + real(c)))
-			lo, hi = imag(c)-d, imag(c)+d
-		}
-		for _, x := range [2][2]float64{{lo, -1}, {hi, 1}} {
-			w, step := x[0], x[1]*eps()*math.Abs(x[0])
-			for range 64 {
-				w += step
-				if !(w > 0) || math.IsInf(w, 0) || discrete && w > math.Pi {
-					break
-				}
-				if s := axisPoint(discrete, w); !win.contain(s) {
-					pts = append(pts, s)
-					break
-				}
-				step *= 2
-			}
-		}
-	}
-	for _, w := range append([]poleWindows{win.pole}, win.zero...) {
-		for i, c := range w.centre {
-			add(c, w.radius[i])
-		}
-	}
-	return pts
 }
 
 // unverifiedGapMidpoints returns the geometric midpoints in w of the
@@ -1467,8 +1412,8 @@ func unverifiedGapMidpoints(seen, unverified map[complex128]bool, discrete bool)
 // transfer function with roots: descriptorTFProbes, the upward ladder to
 // dominatedFrequency (continuous), the fixed fill rounds of
 // zpkFillProbes(roots, 4·2^r), r = 0, 1, 2, and the downward ladder to
-// belowLadderFloor; not the shortfall fills, ∞, the window exits nor
-// the midpoints of unverified stretches.
+// belowLadderFloor; not the shortfall fills, ∞ nor the midpoints of
+// unverified stretches.
 func descriptorTFPoints(sys *System, roots []complex128) []complex128 {
 	pts := descriptorTFProbes(sys, roots)
 	push := func(s complex128) {
