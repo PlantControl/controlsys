@@ -1372,7 +1372,7 @@ func descriptorScheduleWhy(sys *System, tf *TransferFunc, mk func(poles []comple
 		}
 		open = make(map[complex128]bool)
 		for k, s := range mids {
-			if w, ok := unverified[s]; ok && w > max(unverified[ends[k][0]], unverified[ends[k][1]]) {
+			if unverified[s] > max(unverified[ends[k][0]], unverified[ends[k][1]]) {
 				open[s] = true
 			}
 		}

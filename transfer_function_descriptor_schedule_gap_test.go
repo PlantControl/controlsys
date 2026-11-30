@@ -5,6 +5,7 @@ import (
 	"math"
 	"math/cmplx"
 	"slices"
+	"strings"
 	"testing"
 
 	"plantcontrol.org/v1/gonum/mat"
@@ -208,8 +209,8 @@ func TestGapMidpoints(t *testing.T) {
 
 // TestDescriptorScheduleBisectsUnverifiedStretch: every point is
 // verified except those in [10, 10^1.5], unverified with worst
-// wf(w), and those above 10^3, undetermined. A flat worst gets one
-// midpoint (10^1.25) and no more; a tent peaking at 10^1.33 makes
+// wf(w), and those above 10^3, undetermined. A flat or rising worst
+// gets one midpoint (10^1.25) and no more; a tent peaking at 10^1.33 makes
 // 10^1.25 and then 10^1.375 bumps, so the third round judges 10^1.3125,
 // where a refutation is found. The undetermined stretch is not bisected.
 func TestDescriptorScheduleBisectsUnverifiedStretch(t *testing.T) {
@@ -254,6 +255,10 @@ func TestDescriptorScheduleBisectsUnverifiedStretch(t *testing.T) {
 	if len(inside) != 1 || math.Abs(math.Log10(inside[0])-1.25) > 1e-12 {
 		t.Fatalf("flat worst: judged %v inside, want only 10^1.25", inside)
 	}
+	v, inside = run(func(w float64) float64 { return math.Log10(w) - 0.9 }, never)
+	if !v || len(inside) != 1 {
+		t.Fatalf("rising worst: verified %v, judged %v inside, want only 10^1.25", v, inside)
+	}
 	tent := func(w float64) float64 { return 0.5 - 0.4*math.Abs(math.Log10(w)-1.33) }
 	third := func(w float64) bool { return math.Abs(math.Log10(w)-1.3125) < 1e-12 }
 	v, inside = run(tent, never)
@@ -265,5 +270,28 @@ func TestDescriptorScheduleBisectsUnverifiedStretch(t *testing.T) {
 	}
 	if v, _ := run(tent, third); v {
 		t.Error("refutation at the third-round midpoint missed")
+	}
+}
+
+// TestDescriptorScheduleShortStaysShort: bisection midpoints are judged
+// only once the verified count is met, so they never count toward it.
+func TestDescriptorScheduleShortStaysShort(t *testing.T) {
+	sys, err := NewDescriptor(mat.NewDense(1, 1, []float64{-1}), mat.NewDense(1, 1, []float64{1}), mat.NewDense(1, 1, []float64{1}), mat.NewDense(1, 1, []float64{0}), mat.NewDense(1, 1, []float64{1}), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tf := &TransferFunc{Num: [][][]float64{{{1}}}, Den: [][]float64{{1, 1}}}
+	mk := func([]complex128) pointJudge {
+		return func(pts []complex128) []descriptorTFPoint {
+			out := make([]descriptorTFPoint, len(pts))
+			for k, s := range pts {
+				w, _ := axisFrequency(s, false)
+				out[k] = descriptorTFPoint{determined: true, verified: w > 10 && w < math.Pow(10, 1.5), worst: 0.5}
+			}
+			return out
+		}
+	}
+	if v, _, why := descriptorScheduleWhy(sys, tf, mk, func() bool { return false }); v || !strings.HasPrefix(why, "short") {
+		t.Errorf("got %v %q, want short", v, why)
 	}
 }
