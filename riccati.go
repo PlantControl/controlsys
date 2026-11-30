@@ -1927,7 +1927,7 @@ func gainOfX(A, B, Q, R *mat.Dense, opts *RiccatiOpts, red *reducedInputs, res *
 			return c, cd.units(gainFloor), false
 		}
 		if red != nil && cd.tol > gainFloor {
-			if h, ok := hewerSolution(A, B, Q, R, opts, red, c); ok {
+			if h, _, ok := hewerSolution(A, B, Q, R, opts, red, c); ok {
 				return h, 0, true
 			}
 			return c, cd.units(gainFloor), false

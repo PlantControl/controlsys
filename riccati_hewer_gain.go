@@ -26,7 +26,8 @@ const hewerGainPrecMin = 128
 // X 9.7e-11 off the 320-bit X, that ddGain was 1.2e-4 from a K within 2e-17
 // of the 320-bit gain, at a tolerance of 1.7e-9.
 func hewerGainSubstituted(A, B, Q, R *mat.Dense, opts *RiccatiOpts, red *reducedInputs, res *RiccatiResult) (*RiccatiResult, bool) {
-	return hewerGain(A, B, Q, R, opts, red, res, false, false)
+	r, _, ok := hewerGain(A, B, Q, R, opts, red, res, false, false)
+	return r, ok
 }
 
 // hewerGainConverged is hewerGainSubstituted with the Hewer sequence run on
@@ -41,7 +42,8 @@ func hewerGainSubstituted(A, B, Q, R *mat.Dense, opts *RiccatiOpts, red *reduced
 // matching the 320-bit gain where the K of X was 1.35e-5 off it (2.76e-3
 // on rv49v 4080, Q(1 - 171 eps)).
 func hewerGainConverged(A, B, Q, R *mat.Dense, opts *RiccatiOpts, red *reducedInputs, res *RiccatiResult) (*RiccatiResult, bool) {
-	return hewerGain(A, B, Q, R, opts, red, res, true, false)
+	r, _, ok := hewerGain(A, B, Q, R, opts, red, res, true, false)
+	return r, ok
 }
 
 // hewerSolution is hewerGainConverged run until Y converges with K. It
@@ -49,23 +51,26 @@ func hewerGainConverged(A, B, Q, R *mat.Dense, opts *RiccatiOpts, red *reducedIn
 // gainFloor of that solution, the extended Hewer fixed point certifying
 // them: near a stability boundary (closed-loop margin 7.9e-11) the
 // rounded Hewer gain failed stableLoop where the K of res, 4.8e-12 off,
-// was stabilizing. Otherwise it takes one Hewer step on and replaces K,
-// X and EᵀXE (xe) by that iterate's, rounded once, rather than failing:
-// res.X need not be within newtonTol of the solution where
-// newtonUnproven voids its certificate. Under cheap control K converged
-// within newtonTol while Y was still 2.8e-4 off.
-func hewerSolution(A, B, Q, R *mat.Dense, opts *RiccatiOpts, red *reducedInputs, res *RiccatiResult) (*RiccatiResult, bool) {
-	r, ok := hewerGain(A, B, Q, R, opts, red, res, true, true)
+// was stabilizing. Otherwise it takes one Hewer step on and replaces K by
+// that iterate's, and X and EᵀXE (xe) too unless res.X is within
+// newtonTol of it, rounded once, rather than failing: res.X need not be
+// within newtonTol of the solution where newtonUnproven voids its
+// certificate. Under cheap control K converged within newtonTol while Y
+// was still 2.8e-4 off. y is EᵀXE of the fixed point, rounded once, with
+// E given, else nil: the certificate of X does not bound the EᵀXE of a
+// kept X, which E carried from 3.7e-11 to 1.7e-7 off (rv48 758).
+func hewerSolution(A, B, Q, R *mat.Dense, opts *RiccatiOpts, red *reducedInputs, res *RiccatiResult) (r *RiccatiResult, y *mat.Dense, ok bool) {
+	r, y, ok = hewerGain(A, B, Q, R, opts, red, res, true, true)
 	if ok {
 		r.confirm()
 	}
-	return r, ok
+	return r, y, ok
 }
 
-func hewerGain(A, B, Q, R *mat.Dense, opts *RiccatiOpts, red *reducedInputs, res *RiccatiResult, converge, takeX bool) (*RiccatiResult, bool) {
+func hewerGain(A, B, Q, R *mat.Dense, opts *RiccatiOpts, red *reducedInputs, res *RiccatiResult, converge, takeX bool) (*RiccatiResult, *mat.Dense, bool) {
 	k0, cond, ok := gainIn(A, B, R, opts, red)(res.X)
 	if !ok {
-		return nil, false
+		return nil, nil, false
 	}
 	n, _ := A.Dims()
 	var E *mat.Dense
@@ -77,7 +82,7 @@ func hewerGain(A, B, Q, R *mat.Dense, opts *RiccatiOpts, red *reducedInputs, res
 		var lu mat.LU
 		lu.Factorize(E)
 		if luNearSingular(&lu) {
-			return nil, false
+			return nil, nil, false
 		}
 		cond = max(cond, lu.Cond())
 	} else {
@@ -87,7 +92,7 @@ func hewerGain(A, B, Q, R *mat.Dense, opts *RiccatiOpts, red *reducedInputs, res
 	d := extendedDare{A: A, B: B, Q: Q, R: R, S: crossTerm(opts), E: model}
 	sol, ok := d.model(prec, nil)
 	if !ok {
-		return nil, false
+		return nil, nil, false
 	}
 	steps := 2
 	if converge {
@@ -96,15 +101,15 @@ func hewerGain(A, B, Q, R *mat.Dense, opts *RiccatiOpts, red *reducedInputs, res
 	k, y, last := xFrom(k0, prec), xMat{}, math.Inf(1)
 	for i := 0; ; i++ {
 		if i == steps {
-			return nil, false
+			return nil, nil, false
 		}
 		yPrev := y
 		if y, ok = sol.hewer(k); !ok {
-			return nil, false
+			return nil, nil, false
 		}
 		k1, ok := d.gain(sol, y)
 		if !ok {
-			return nil, false
+			return nil, nil, false
 		}
 		prev := k
 		k = k1
@@ -120,47 +125,61 @@ func hewerGain(A, B, Q, R *mat.Dense, opts *RiccatiOpts, red *reducedInputs, res
 			continue
 		}
 		if !converge || i >= 2 && !(move < last) {
-			return nil, false
+			return nil, nil, false
 		}
 		last = move
 	}
 	if takeX {
 		if x, ok := sol.xOf(y); ok && xRel(x, xFrom(res.X, prec)) <= newtonTol && xRel(xFrom(res.K, prec), k) <= gainFloor {
-			return res, true
+			return res, roundedY(y, E), true
 		}
 		if y, ok = sol.hewer(k); !ok {
-			return nil, false
+			return nil, nil, false
 		}
 		if k, ok = d.gain(sol, y); !ok {
-			return nil, false
+			return nil, nil, false
 		}
 	}
 	K := k.dense()
 	if !stableLoop(d.closedLoop(sol, K)) {
-		return nil, false
+		return nil, nil, false
 	}
 	eig := make([]complex128, len(res.Eig))
 	if !closedLoopStable(A, B, K, E, eig) {
-		return nil, false
+		return nil, nil, false
 	}
 	c := *res
 	c.K, c.Eig = K, eig
 	x, ok := sol.xOf(y)
 	if !ok {
-		return nil, false
+		return nil, nil, false
 	}
 	if takeX && !(xRel(x, xFrom(res.X, prec)) <= newtonTol) {
 		c.X, c.step, c.x1 = x.dense(), 0, nil
 		if E != nil {
-			c.xe = y.dense()
-			symmetrize(c.xe.RawMatrix().Data, n, n)
+			c.xe = roundedY(y, E)
 		}
 		symmetrize(c.X.RawMatrix().Data, n, n)
 		c.xeStep, c.xeX, c.xeLoose = 0, 0, false
-		return &c, true
+		return &c, c.xe, true
 	}
 	if !(xRel(x, xFrom(res.X, prec)) <= newtonTol) {
-		return nil, false
+		return nil, nil, false
 	}
-	return &c, true
+	var Y *mat.Dense
+	if takeX {
+		Y = roundedY(y, E)
+	}
+	return &c, Y, true
+}
+
+// roundedY is y rounded once and symmetrized with E given, else nil.
+func roundedY(y xMat, E *mat.Dense) *mat.Dense {
+	if E == nil {
+		return nil
+	}
+	Y := y.dense()
+	n, _ := Y.Dims()
+	symmetrize(Y.RawMatrix().Data, n, n)
+	return Y
 }
