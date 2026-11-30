@@ -1107,13 +1107,16 @@ func judgeDescriptorCached(sys *System, rows descriptorRows, pts []complex128, f
 // 4·2^r points (r = 0, 1, 2) are judged whatever the count, and the ladder
 // continues below 10⁻³·lo, a point at a time, down to belowLadderFloor,
 // skipping undetermined points: there the response tends to its static
-// value, which the stored data determine. Once the count is met, three
-// rounds, as many as the fixed fill rounds, of geometric midpoints of the
-// adjacent axis points of which one is determined but unverified
-// (unverifiedGapMidpoints) are judged; they can refute but are never
-// counted, and split a half-decade gap into eighths. The schedule stays
-// sampled: a narrower excursion between points is not judged. The census of these models
-// judges descriptorTFPoints.
+// value, which the stored data determine. Once the count is met, the
+// stretches next to determined but unverified points are bisected: the
+// geometric midpoint of every adjacent pair of axis points of which one
+// is unverified (gapMidpoints), then, for at most two more rounds (three
+// in all, as many as the fixed fill rounds), the midpoints of the two
+// halves about each midpoint that is unverified with a larger worst
+// than both its ends, a bump between them. These points can refute but
+// are never counted. The schedule stays sampled: a narrower excursion
+// between points is not judged. The census of these models judges
+// descriptorTFPoints.
 func descriptorTFVerified(sys *System, tf *TransferFunc) bool {
 	return descriptorTFVerifiedCached(sys, tf, nil)
 }
@@ -1282,7 +1285,7 @@ func descriptorScheduleWhy(sys *System, tf *TransferFunc, mk func(poles []comple
 	judge := mk(poles)
 	need := n + nf + polyDeg + 1
 	seen := make(map[complex128]bool, 128)
-	unverified := make(map[complex128]bool)
+	unverified := make(map[complex128]float64)
 	var refuted []int
 	why := ""
 	verified := 0
@@ -1306,7 +1309,7 @@ func descriptorScheduleWhy(sys *System, tf *TransferFunc, mk func(poles []comple
 			if jp.verified {
 				verified += probeWeight(pts[k])
 			} else if jp.determined {
-				unverified[pts[k]] = true
+				unverified[pts[k]] = jp.worst
 			}
 		}
 		return true
@@ -1355,13 +1358,23 @@ func descriptorScheduleWhy(sys *System, tf *TransferFunc, mk func(poles []comple
 	if verified < need {
 		return false, nil, fmt.Sprintf("short: %d verified of %d needed", verified, need)
 	}
+	open := make(map[complex128]bool, len(unverified))
+	for s := range unverified {
+		open[s] = true
+	}
 	for range 3 {
-		mids := unverifiedGapMidpoints(seen, unverified, discrete)
+		mids, ends := gapMidpoints(seen, open, discrete)
 		if len(mids) == 0 {
 			break
 		}
 		if !judgeNew(mids) {
 			return false, refuted, why
+		}
+		open = make(map[complex128]bool)
+		for k, s := range mids {
+			if w, ok := unverified[s]; ok && w > max(unverified[ends[k][0]], unverified[ends[k][1]]) {
+				open[s] = true
+			}
 		}
 	}
 	return true, nil, ""
@@ -1379,12 +1392,10 @@ func axisFrequency(s complex128, discrete bool) (float64, bool) {
 	return imag(s), real(s) == 0 && imag(s) > 0
 }
 
-// unverifiedGapMidpoints returns the geometric midpoints in w of the
-// adjacent pairs of seen axis points (axisFrequency) of which at least one
-// is determined but unverified: the model there is within the data's
-// rounding but not within the tolerance, and the stretch to the next
-// point is otherwise not judged.
-func unverifiedGapMidpoints(seen, unverified map[complex128]bool, discrete bool) []complex128 {
+// gapMidpoints returns the geometric midpoints in w of the adjacent pairs
+// of seen axis points (axisFrequency) of which at least one is open, with
+// each midpoint's pair.
+func gapMidpoints(seen, open map[complex128]bool, discrete bool) (mids []complex128, ends [][2]complex128) {
 	type pw struct {
 		s complex128
 		w float64
@@ -1396,17 +1407,17 @@ func unverifiedGapMidpoints(seen, unverified map[complex128]bool, discrete bool)
 		}
 	}
 	slices.SortFunc(axis, func(a, b pw) int { return cmp.Compare(a.w, b.w) })
-	var mids []complex128
 	for k := 1; k < len(axis); k++ {
 		a, b := axis[k-1], axis[k]
-		if !unverified[a.s] && !unverified[b.s] {
+		if !open[a.s] && !open[b.s] {
 			continue
 		}
 		if w := math.Sqrt(a.w) * math.Sqrt(b.w); w > a.w && w < b.w {
 			mids = append(mids, axisPoint(discrete, w))
+			ends = append(ends, [2]complex128{a.s, b.s})
 		}
 	}
-	return mids
+	return mids, ends
 }
 
 // descriptorTFPoints returns the points descriptorTFVerified judges for a
@@ -1414,7 +1425,7 @@ func unverifiedGapMidpoints(seen, unverified map[complex128]bool, discrete bool)
 // dominatedFrequency (continuous), the fixed fill rounds of
 // zpkFillProbes(roots, 4·2^r), r = 0, 1, 2, and the downward ladder to
 // belowLadderFloor; not the shortfall fills, ∞ nor the midpoints of
-// unverified stretches.
+// stretches next to unverified points.
 func descriptorTFPoints(sys *System, roots []complex128) []complex128 {
 	pts := descriptorTFProbes(sys, roots)
 	push := func(s complex128) {

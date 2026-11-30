@@ -180,7 +180,7 @@ func TestTransferFunctionDescriptorUnverifiedGapJudged(t *testing.T) {
 	requireNilWithinDenseSweep(t, sys, 1e-3, 12.644207375185122)
 }
 
-func TestUnverifiedGapMidpoints(t *testing.T) {
+func TestGapMidpoints(t *testing.T) {
 	for _, discrete := range []bool{false, true} {
 		at := func(w float64) complex128 { return axisPoint(discrete, w) }
 		seen := map[complex128]bool{at(0.1): true, at(0.4): true, at(1.6): true, at(3): true}
@@ -189,25 +189,29 @@ func TestUnverifiedGapMidpoints(t *testing.T) {
 		} else {
 			seen[0], seen[complex(0, -0.2)], seen[complex(0.5, 0.5)] = true, true, true
 		}
-		unv := map[complex128]bool{at(0.4): true}
-		got := unverifiedGapMidpoints(seen, unv, discrete)
+		mids, ends := gapMidpoints(seen, map[complex128]bool{at(0.4): true}, discrete)
 		want := []float64{0.2, 0.8}
-		if len(got) != len(want) {
-			t.Fatalf("discrete %v: got %v, want frequencies %v", discrete, got, want)
+		wantEnds := [][2]complex128{{at(0.1), at(0.4)}, {at(0.4), at(1.6)}}
+		if len(mids) != len(want) {
+			t.Fatalf("discrete %v: got %v, want frequencies %v", discrete, mids, want)
 		}
-		for k, s := range got {
+		for k, s := range mids {
 			if w, ok := axisFrequency(s, discrete); !ok || math.Abs(w-want[k]) > 1e-15 {
 				t.Errorf("discrete %v: midpoint %d: %v, want frequency %g", discrete, k, s, want[k])
+			}
+			if ends[k] != wantEnds[k] {
+				t.Errorf("discrete %v: midpoint %d ends %v, want %v", discrete, k, ends[k], wantEnds[k])
 			}
 		}
 	}
 }
 
-// TestDescriptorScheduleBisectsUnverifiedStretch: with every point
-// verified except those in [10, 10^1.5], unverified, and those above
-// 10^3, undetermined, three rounds of bisection split the half-decade
-// between 10 and 10^1.5 into eighths, leave the undetermined stretch
-// alone, and find a refutation only the third round reaches.
+// TestDescriptorScheduleBisectsUnverifiedStretch: every point is
+// verified except those in [10, 10^1.5], unverified with worst
+// wf(w), and those above 10^3, undetermined. A flat worst gets one
+// midpoint (10^1.25) and no more; a tent peaking at 10^1.33 makes
+// 10^1.25 and then 10^1.375 bumps, so the third round judges 10^1.3125,
+// where a refutation is found. The undetermined stretch is not bisected.
 func TestDescriptorScheduleBisectsUnverifiedStretch(t *testing.T) {
 	sys, err := NewDescriptor(mat.NewDense(1, 1, []float64{-1}), mat.NewDense(1, 1, []float64{1}), mat.NewDense(1, 1, []float64{1}), mat.NewDense(1, 1, []float64{0}), mat.NewDense(1, 1, []float64{1}), 0)
 	if err != nil {
@@ -215,7 +219,7 @@ func TestDescriptorScheduleBisectsUnverifiedStretch(t *testing.T) {
 	}
 	tf := &TransferFunc{Num: [][][]float64{{{1}}}, Den: [][]float64{{1, 1}}}
 	lo, hi := 10.0, math.Pow(10, 1.5)
-	run := func(refute func(w float64) bool) (bool, []float64) {
+	run := func(wf func(w float64) float64, refute func(w float64) bool) (bool, []float64) {
 		var inside []float64
 		mk := func([]complex128) pointJudge {
 			return func(pts []complex128) []descriptorTFPoint {
@@ -226,7 +230,7 @@ func TestDescriptorScheduleBisectsUnverifiedStretch(t *testing.T) {
 					case ok && refute(w):
 						out[k] = descriptorTFPoint{determined: true, refuted: true}
 					case ok && w >= lo && w <= hi:
-						out[k] = descriptorTFPoint{determined: true}
+						out[k] = descriptorTFPoint{determined: true, worst: wf(w)}
 					case ok && w > 1e3:
 						out[k] = descriptorTFPoint{}
 					default:
@@ -242,19 +246,24 @@ func TestDescriptorScheduleBisectsUnverifiedStretch(t *testing.T) {
 		v, _, _ := descriptorScheduleWhy(sys, tf, mk, func() bool { return false })
 		return v, inside
 	}
-	v, inside := run(func(float64) bool { return false })
+	never := func(float64) bool { return false }
+	v, inside := run(func(float64) float64 { return 0.5 }, never)
 	if !v {
 		t.Fatal("not verified with no refutation")
 	}
-	if len(inside) != 7 {
-		t.Fatalf("judged %d points inside (10, 10^1.5), want 7: %v", len(inside), inside)
+	if len(inside) != 1 || math.Abs(math.Log10(inside[0])-1.25) > 1e-12 {
+		t.Fatalf("flat worst: judged %v inside, want only 10^1.25", inside)
 	}
-	slices.Sort(inside)
-	third := inside[0]
-	if r := third / lo; math.Abs(math.Log10(r)-1.0/16) > 1e-12 {
-		t.Fatalf("first point above 10 at ratio 10^%g, want 10^(1/16)", math.Log10(r))
+	tent := func(w float64) float64 { return 0.5 - 0.4*math.Abs(math.Log10(w)-1.33) }
+	third := func(w float64) bool { return math.Abs(math.Log10(w)-1.3125) < 1e-12 }
+	v, inside = run(tent, never)
+	if !v {
+		t.Fatal("tent: not verified with no refutation")
 	}
-	if v, _ := run(func(w float64) bool { return w == third }); v {
+	if !slices.ContainsFunc(inside, third) {
+		t.Fatalf("tent: 10^1.3125 not judged: %v", inside)
+	}
+	if v, _ := run(tent, third); v {
 		t.Error("refutation at the third-round midpoint missed")
 	}
 }
