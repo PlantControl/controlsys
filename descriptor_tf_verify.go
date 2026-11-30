@@ -1107,8 +1107,15 @@ func judgeDescriptorCached(sys *System, rows descriptorRows, pts []complex128, f
 // 4·2^r points (r = 0, 1, 2) are judged whatever the count, and the ladder
 // continues below 10⁻³·lo, a point at a time, down to belowLadderFloor,
 // skipping undetermined points: there the response tends to its static
-// value, which the stored data determine. The census of these models
-// judges the same points.
+// value, which the stored data determine. Once the count is met, two
+// further sets of points can refute but are never counted: the first
+// point outside each axis crossing of every window (windowExitProbes),
+// where a guarded stretch ends, and three rounds, as many as the fixed
+// fill rounds, of geometric midpoints of the adjacent axis points of which
+// one is determined but unverified (unverifiedGapMidpoints), which split
+// a half-decade gap into eighths. The schedule stays sampled: a narrower
+// excursion between points is not judged. The census of these models
+// judges descriptorTFPoints.
 func descriptorTFVerified(sys *System, tf *TransferFunc) bool {
 	return descriptorTFVerifiedCached(sys, tf, nil)
 }
@@ -1460,7 +1467,8 @@ func unverifiedGapMidpoints(seen, unverified map[complex128]bool, discrete bool)
 // transfer function with roots: descriptorTFProbes, the upward ladder to
 // dominatedFrequency (continuous), the fixed fill rounds of
 // zpkFillProbes(roots, 4·2^r), r = 0, 1, 2, and the downward ladder to
-// belowLadderFloor; not the shortfall fills nor ∞.
+// belowLadderFloor; not the shortfall fills, ∞, the window exits nor
+// the midpoints of unverified stretches.
 func descriptorTFPoints(sys *System, roots []complex128) []complex128 {
 	pts := descriptorTFProbes(sys, roots)
 	push := func(s complex128) {
