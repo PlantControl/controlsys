@@ -106,3 +106,20 @@ func TestDlqrDescriptorKeptXExplicitSolution(t *testing.T) {
 		}
 	}
 }
+
+// TestDareTier2KeptXOwnExplicitSolution: a result reaching tier 2 with
+// an EᵀXE of its own (xe, refined in double-double) keeps it and its
+// looseness, which explicitRiccatiSolution demotes, when tier 2 keeps X.
+func TestDareTier2KeptXOwnExplicitSolution(t *testing.T) {
+	c := dareTier2KeptXRows()[1]
+	n, _ := c.A.Dims()
+	own := mat.DenseCopyOf(c.Y)
+	opts := &RiccatiOpts{S: c.S, E: c.E}
+	r := dareTier2(c.A, c.B, c.Q, c.R, opts, &RiccatiResult{X: mat.DenseCopyOf(c.X), K: mat.DenseCopyOf(c.K), Eig: make([]complex128, n), xe: own, xeLoose: true})
+	if r.accuracy != 0 || !mat.Equal(r.X, c.X) {
+		t.Fatalf("tier 2 Accuracy %d, X kept %v; want 0, true", r.accuracy, mat.Equal(r.X, c.X))
+	}
+	if r.xe != own || !r.xeLoose {
+		t.Errorf("tier 2 replaced the result's own EᵀXE")
+	}
+}
