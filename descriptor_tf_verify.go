@@ -1,6 +1,7 @@
 package controlsys
 
 import (
+	"cmp"
 	"encoding/binary"
 	"fmt"
 	"math"
@@ -1276,6 +1277,7 @@ func descriptorScheduleWhy(sys *System, tf *TransferFunc, mk func(poles []comple
 	judge := mk(poles)
 	need := n + nf + polyDeg + 1
 	seen := make(map[complex128]bool, 128)
+	unverified := make(map[complex128]bool)
 	var refuted []int
 	why := ""
 	verified := 0
@@ -1298,6 +1300,8 @@ func descriptorScheduleWhy(sys *System, tf *TransferFunc, mk func(poles []comple
 			}
 			if jp.verified {
 				verified += probeWeight(pts[k])
+			} else if jp.determined {
+				unverified[pts[k]] = true
 			}
 		}
 		return true
@@ -1346,7 +1350,110 @@ func descriptorScheduleWhy(sys *System, tf *TransferFunc, mk func(poles []comple
 	if verified < need {
 		return false, nil, fmt.Sprintf("short: %d verified of %d needed", verified, need)
 	}
+	if !judgeNew(windowExitProbes(tfPoleWindows(tf, poles, math.Sqrt(eps())), discrete)) {
+		return false, refuted, why
+	}
+	for range 3 {
+		mids := unverifiedGapMidpoints(seen, unverified, discrete)
+		if len(mids) == 0 {
+			break
+		}
+		if !judgeNew(mids) {
+			return false, refuted, why
+		}
+	}
 	return true, nil, ""
+}
+
+// axisFrequency is w of the axis point s (axisPoint): Im s for a
+// continuous model, arg s for a discrete one; false off the axis or at
+// w ≤ 0.
+func axisFrequency(s complex128, discrete bool) (float64, bool) {
+	if discrete {
+		w := cmplx.Phase(s)
+		return w, w > 0 && math.Abs(cmplx.Abs(s)-1) <= 4*eps()
+	}
+	return imag(s), real(s) == 0 && imag(s) > 0
+}
+
+// windowExitProbes returns, for every window of win (pole and zero) and
+// each of its two axis crossings, the first point with w > 0 outward of
+// the crossing, by steps of ε·|w| doubling, that no window contains: a
+// guarded stretch of the axis ends there, and the response just past it
+// is judged against the stored model.
+func windowExitProbes(win tfWindows, discrete bool) []complex128 {
+	var pts []complex128
+	add := func(c complex128, r float64) {
+		var lo, hi float64
+		if discrete {
+			ac := cmplx.Abs(c)
+			if ac == 0 {
+				return
+			}
+			q := (ac*ac + 1 - r*r) / (2 * ac)
+			if !(q > -1 && q < 1) {
+				return
+			}
+			phi, d := cmplx.Phase(c), math.Acos(q)
+			lo, hi = phi-d, phi+d
+		} else {
+			if !(r > math.Abs(real(c))) || math.IsInf(r, 0) {
+				return
+			}
+			d := math.Sqrt((r - real(c)) * (r + real(c)))
+			lo, hi = imag(c)-d, imag(c)+d
+		}
+		for _, x := range [2][2]float64{{lo, -1}, {hi, 1}} {
+			w, step := x[0], x[1]*eps()*math.Abs(x[0])
+			for range 64 {
+				w += step
+				if !(w > 0) || math.IsInf(w, 0) || discrete && w > math.Pi {
+					break
+				}
+				if s := axisPoint(discrete, w); !win.contain(s) {
+					pts = append(pts, s)
+					break
+				}
+				step *= 2
+			}
+		}
+	}
+	for _, w := range append([]poleWindows{win.pole}, win.zero...) {
+		for i, c := range w.centre {
+			add(c, w.radius[i])
+		}
+	}
+	return pts
+}
+
+// unverifiedGapMidpoints returns the geometric midpoints in w of the
+// adjacent pairs of seen axis points (axisFrequency) of which at least one
+// is determined but unverified: the model there is within the data's
+// rounding but not within the tolerance, and the stretch to the next
+// point is otherwise not judged.
+func unverifiedGapMidpoints(seen, unverified map[complex128]bool, discrete bool) []complex128 {
+	type pw struct {
+		s complex128
+		w float64
+	}
+	var axis []pw
+	for s := range seen {
+		if w, ok := axisFrequency(s, discrete); ok {
+			axis = append(axis, pw{s, w})
+		}
+	}
+	slices.SortFunc(axis, func(a, b pw) int { return cmp.Compare(a.w, b.w) })
+	var mids []complex128
+	for k := 1; k < len(axis); k++ {
+		a, b := axis[k-1], axis[k]
+		if !unverified[a.s] && !unverified[b.s] {
+			continue
+		}
+		if w := math.Sqrt(a.w) * math.Sqrt(b.w); w > a.w && w < b.w {
+			mids = append(mids, axisPoint(discrete, w))
+		}
+	}
+	return mids
 }
 
 // descriptorTFPoints returns the points descriptorTFVerified judges for a
