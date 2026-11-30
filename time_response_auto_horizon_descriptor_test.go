@@ -98,6 +98,8 @@ func TestStepAutoHorizonDescriptorFullRankE(t *testing.T) {
 	requireOverflow(t, "descriptor Step with input delay", resp, err)
 	resp, err = Impulse(desc, 0)
 	requireOverflow(t, "descriptor Impulse with input delay", resp, err)
+	resp, err = Initial(desc, x0, 0)
+	requireOverflow(t, "descriptor Initial with input delay", resp, err)
 }
 
 // Census rows cond/310 (n = 3, cond(E) 1.9e11) and cond/1407 (n = 5,
