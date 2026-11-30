@@ -313,3 +313,4 @@
 {"type":"snapshot_dependency","from_id":"IP4PC3","to_id":"ELT76F"}
 {"type":"snapshot_dependency","from_id":"SJHCSB","to_id":"XBDPRF"}
 {"type":"transaction","version":1,"events":[{"type":"claim","ts":"2026-11-30T00:51:32.828523Z","data":{"id":"5ZDIEH","agent_id":"coordinator@5zdieh","ts":"2026-11-30T00:51:32.828523Z"}},{"type":"state","ts":"2026-11-30T00:51:32.828523Z","data":{"id":"5ZDIEH","state":"doing","ts":"2026-11-30T00:51:32.828523Z"}}]}
+{"type":"transaction","version":1,"events":[{"type":"unclaim","ts":"2026-11-30T01:53:47.036215Z","data":{"id":"NVRLPD","ts":"2026-11-30T01:53:47.036215Z"}},{"type":"state","ts":"2026-11-30T01:53:47.036215Z","data":{"id":"NVRLPD","state":"done","ts":"2026-11-30T01:53:47.036215Z"}}]}

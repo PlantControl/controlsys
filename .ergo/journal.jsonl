@@ -309,3 +309,4 @@
 {"version":1,"task_id":"UB2GZA","kind":"created","at":"2026-11-29T19:49:30.815848Z"}
 {"version":1,"task_id":"7WPQXF","kind":"created","at":"2026-11-29T19:56:31.373254Z"}
 {"version":1,"task_id":"5ZDIEH","kind":"claim","at":"2026-11-30T00:51:32.828523Z","agent":"coordinator@5zdieh"}
+{"version":1,"task_id":"NVRLPD","kind":"done","at":"2026-11-30T01:53:47.036215Z","agent":"coordinator@nvrlpd","text":"merged #587: unstable explicit default horizon 7/σmax (user); descriptor/internal-delay → VD7USZ"}
