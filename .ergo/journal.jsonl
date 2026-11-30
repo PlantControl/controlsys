@@ -268,10 +268,8 @@
 {"version":1,"task_id":"GTWPF6","kind":"created","at":"2026-11-26T14:40:46.178328Z"}
 {"version":1,"task_id":"EEJUPH","kind":"created","at":"2026-11-26T14:40:46.198443Z"}
 {"version":1,"task_id":"UIYDKF","kind":"created","at":"2026-11-26T22:16:37.470868Z"}
-{"version":1,"task_id":"4CL6F3","kind":"created","at":"2026-11-27T10:19:42.686816Z"}
 {"version":1,"task_id":"U3IWY4","kind":"created","at":"2026-11-27T10:19:42.707027Z"}
 {"version":1,"task_id":"EHHD4B","kind":"created","at":"2026-11-27T13:57:14.224617Z"}
-{"version":1,"task_id":"4CL6F3","kind":"result","at":"2026-11-27T13:57:14.249533Z","text":"Direction (T3IVBX ruling Q4): runtime t=0 identity check C_d·G_x = C, C_d·G_u + D_d = D as path to a documented G bar."}
 {"version":1,"task_id":"UWAQWX","kind":"result","at":"2026-11-27T13:57:14.270503Z","text":"T3IVBX ruling Q3: C2DMap FOH +27% (amd64 +21%) vs C2D on cond/13 because Γ1 computed twice."}
 {"version":1,"task_id":"YR6FKO","kind":"result","at":"2026-11-27T13:57:14.298021Z","text":"T3IVBX ruling Q4: amd64 extra nil G cell \u003e1e-6: cond/957 FOH dt 0.01, forced response 2.2e-6."}
 {"version":1,"task_id":"WPRALU","kind":"created","at":"2026-11-27T13:57:40.034822Z"}
@@ -286,7 +284,6 @@
 {"version":1,"task_id":"FCC7BC","kind":"created","at":"2026-11-28T04:36:35.357583Z"}
 {"version":1,"task_id":"ZYIPZL","kind":"created","at":"2026-11-28T05:46:53.797742Z"}
 {"version":1,"task_id":"R3M5GX","kind":"created","at":"2026-11-28T06:05:51.018107Z"}
-{"version":1,"task_id":"NVRLPD","kind":"created","at":"2026-11-28T06:42:18.533347Z"}
 {"version":1,"task_id":"FWIAFU","kind":"created","at":"2026-11-28T06:42:18.571061Z"}
 {"version":1,"task_id":"YNERCR","kind":"created","at":"2026-11-28T16:37:51.427694Z"}
 {"version":1,"task_id":"VU2XLG","kind":"created","at":"2026-11-28T16:38:50.350698Z"}
@@ -306,10 +303,8 @@
 {"version":1,"task_id":"GGCWW4","kind":"created","at":"2026-11-29T08:51:28.335346Z"}
 {"version":1,"task_id":"4MZ7IO","kind":"created","at":"2026-11-29T10:08:51.854121Z"}
 {"version":1,"task_id":"CG3W27","kind":"created","at":"2026-11-29T13:53:31.822199Z"}
-{"version":1,"task_id":"4CL6F3","kind":"claim","at":"2026-11-29T18:22:37.372701Z","agent":"coordinator@4cl6f3"}
 {"version":1,"task_id":"NVRLPD","kind":"claim","at":"2026-11-29T18:22:37.6974Z","agent":"coordinator@nvrlpd"}
 {"version":1,"task_id":"ZQKYZF","kind":"created","at":"2026-11-29T18:36:28.119531Z"}
 {"version":1,"task_id":"VD7USZ","kind":"created","at":"2026-11-29T19:12:07.650701Z"}
 {"version":1,"task_id":"UB2GZA","kind":"created","at":"2026-11-29T19:49:30.815848Z"}
 {"version":1,"task_id":"7WPQXF","kind":"created","at":"2026-11-29T19:56:31.373254Z"}
-{"version":1,"task_id":"4CL6F3","kind":"done","at":"2026-11-30T00:50:49.651307Z","agent":"coordinator@4cl6f3","text":"merged #586: Tustin fold G by t=0 identity residual; ZQKYZF filed"}
