@@ -3087,11 +3087,17 @@ func step(sys *System, tFinal float64) (*TimeResponse, error) {
 // for one common delay length within the chain budget, else by the
 // approximate ZOH discretization). Continuous models without internal
 // delays are sampled exactly as C·e^{A·t}·B, shifted by their I/O delays.
-// tFinal, models without inputs or outputs and a response beyond float64
-// range are handled as in Step.
+// tFinal, models without inputs or outputs, a proper singular-E descriptor
+// whose reduction TransferFunction does not verify (its response with an
+// error wrapping ErrAccuracyUnverified) and a response beyond float64 range
+// are handled as in Step.
 func Impulse(sys *System, tFinal float64) (*TimeResponse, error) {
 	resp, err := impulse(sys, tFinal)
-	return boundedTimeResponse("Impulse", resp, err)
+	resp, err = boundedTimeResponse("Impulse", resp, err)
+	if err == nil && sys.reductionUnverified() {
+		err = fmt.Errorf("Impulse: descriptor reduction: %w", ErrAccuracyUnverified)
+	}
+	return resp, err
 }
 
 func impulse(sys *System, tFinal float64) (*TimeResponse, error) {
