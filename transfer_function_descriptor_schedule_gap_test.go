@@ -273,8 +273,10 @@ func TestDescriptorScheduleBisectsUnverifiedStretch(t *testing.T) {
 	}
 }
 
-// TestDescriptorScheduleShortStaysShort: bisection midpoints are judged
-// only once the verified count is met, so they never count toward it.
+// TestDescriptorScheduleShortStaysShort: only points strictly inside
+// (10, 10^1.5) and (100, 10^2.5), where no scheduled point lies, verify,
+// so the count is short; bisection midpoints there would meet it, but
+// they are judged only once the count is met.
 func TestDescriptorScheduleShortStaysShort(t *testing.T) {
 	sys, err := NewDescriptor(mat.NewDense(1, 1, []float64{-1}), mat.NewDense(1, 1, []float64{1}), mat.NewDense(1, 1, []float64{1}), mat.NewDense(1, 1, []float64{0}), mat.NewDense(1, 1, []float64{1}), 0)
 	if err != nil {
@@ -286,7 +288,7 @@ func TestDescriptorScheduleShortStaysShort(t *testing.T) {
 			out := make([]descriptorTFPoint, len(pts))
 			for k, s := range pts {
 				w, _ := axisFrequency(s, false)
-				out[k] = descriptorTFPoint{determined: true, verified: w > 10 && w < math.Pow(10, 1.5), worst: 0.5}
+				out[k] = descriptorTFPoint{determined: true, verified: w > 10 && w < math.Pow(10, 1.5) || w > 100 && w < math.Pow(10, 2.5), worst: 0.5}
 			}
 			return out
 		}
