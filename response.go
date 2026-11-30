@@ -126,20 +126,41 @@ func autoTimeScales(sys *System) (tFinal, maxWn, unstableTf float64, err error) 
 	return bound(tFinal), maxWn, unstableTf, nil
 }
 
-// explicitAutoHorizon resolves tFinal = 0 of an unstable explicit sys to
-// unstableTf of autoTimeScales, so the response shows the divergence
-// without leaving float64 range. Any other tFinal, a stable sys, a
-// descriptor sys and one with internal delays (whose Poles are those of the
-// zero-delay approximation, unstable on some stable delay models) are
-// returned as they are.
-func explicitAutoHorizon(sys *System, tFinal float64) float64 {
-	if tFinal != 0 || sys.IsDescriptor() || sys.HasInternalDelay() {
+// autoHorizon resolves tFinal = 0 of an unstable sys to unstableTf of
+// autoTimeScales, so the response shows the divergence without leaving
+// float64 range. It applies to explicit models; to descriptors without
+// delays whose E has full rank (eRankDeficient), continuous and discrete;
+// and to continuous explicit models with internal delays when IsStable
+// returns (false, nil), since their Poles are those of the zero-delay
+// approximation, which grows on some stable delay models. Any other
+// tFinal, a stable sys and every other model are returned as they are.
+func autoHorizon(sys *System, tFinal float64) float64 {
+	if tFinal != 0 {
 		return tFinal
 	}
-	if _, _, unstableTf, err := autoTimeScales(sys); err == nil && unstableTf > 0 {
-		return unstableTf
+	switch {
+	case sys.HasInternalDelay():
+		if sys.IsDiscrete() {
+			return tFinal
+		}
+	case sys.IsDescriptor():
+		if sys.HasDelay() {
+			return tFinal
+		}
 	}
-	return tFinal
+	_, _, unstableTf, err := autoTimeScales(sys)
+	if err != nil || unstableTf == 0 {
+		return tFinal
+	}
+	if sys.IsDescriptor() && descriptorERankDeficient(sys.E) {
+		return tFinal
+	}
+	if sys.HasInternalDelay() {
+		if stable, err := sys.IsStable(); err != nil || stable {
+			return tFinal
+		}
+	}
+	return unstableTf
 }
 
 func responseDelaySpan(sys *System) float64 {
@@ -3001,9 +3022,14 @@ func Damp(sys *System) ([]DampInfo, error) {
 // MATLAB step(sys): seven time constants of the slowest pole plus the
 // delays, at most 1e4. An unstable explicit model instead takes seven time
 // constants of its fastest-growing pole, so the response shows the
-// divergence (growth about e⁷) without leaving float64 range; a descriptor
-// model and one with internal delays keep the slowest-pole horizon. A
-// negative or non-finite tFinal returns ErrInvalidArgument. A model without
+// divergence (growth about e⁷) without leaving float64 range. So does a
+// descriptor model without delays whose E has full rank (MATLAB rank), and
+// a continuous model with internal delays that IsStable finds unstable,
+// from the growing poles of its zero-delay approximation; other descriptor
+// and internal-delay models keep the slowest-pole horizon. On an
+// ill-conditioned E a nil error promises the response of a model within the
+// rounding of E (σmin(E) moved by at most n·eps(σmax(E))), not of the
+// stored E, whose fast modes that rounding moves. A negative or non-finite tFinal returns ErrInvalidArgument. A model without
 // inputs or outputs returns ErrDimensionMismatch. A proper singular-E descriptor whose reduction
 // TransferFunction does not verify returns its response with an error
 // wrapping ErrAccuracyUnverified. Where TransferFunction certifies the
@@ -3021,7 +3047,7 @@ func Step(sys *System, tFinal float64) (*TimeResponse, error) {
 	if rg.kind == regimeExact && rg.v.polyDeg > 0 {
 		return nil, fmt.Errorf("Step: descriptor has a polynomial part of degree %d: %w", rg.v.polyDeg, ErrImproperModel)
 	}
-	resp, err := step(sys, explicitAutoHorizon(sys, tFinal))
+	resp, err := step(sys, autoHorizon(sys, tFinal))
 	resp, err = boundedTimeResponse("Step", resp, err)
 	if rg.kind == regimeExact && errors.Is(err, ErrImproperModel) {
 		return nil, fmt.Errorf("Step: float reduction disagrees with the certified proper model: %w", ErrDescriptorSingular)
@@ -3087,10 +3113,12 @@ func step(sys *System, tFinal float64) (*TimeResponse, error) {
 // for one common delay length within the chain budget, else by the
 // approximate ZOH discretization). Continuous models without internal
 // delays are sampled exactly as C·e^{A·t}·B, shifted by their I/O delays.
-// tFinal, models without inputs or outputs, a proper singular-E descriptor
-// whose reduction TransferFunction does not verify (its response with an
-// error wrapping ErrAccuracyUnverified) and a response beyond float64 range
-// are handled as in Step.
+// tFinal (including the default horizon of unstable descriptor and
+// internal-delay models and what a nil promises on an ill-conditioned E),
+// models without inputs or outputs, a proper singular-E descriptor whose
+// reduction TransferFunction does not verify (its response with an error
+// wrapping ErrAccuracyUnverified) and a response beyond float64 range are
+// handled as in Step.
 func Impulse(sys *System, tFinal float64) (*TimeResponse, error) {
 	resp, err := impulse(sys, tFinal)
 	resp, err = boundedTimeResponse("Impulse", resp, err)
@@ -3104,7 +3132,7 @@ func impulse(sys *System, tFinal float64) (*TimeResponse, error) {
 	if err := requireTimeResponse("Impulse", sys, tFinal); err != nil {
 		return nil, err
 	}
-	tFinal = explicitAutoHorizon(sys, tFinal)
+	tFinal = autoHorizon(sys, tFinal)
 	if sp, ok := stiffContinuousDescriptorParts(sys); ok {
 		if err := sp.within(1); err != nil {
 			return nil, fmt.Errorf("Impulse: %w", err)
@@ -3463,8 +3491,10 @@ func delayChainAuto(sys *System, tFinal float64, kind standardInputResponse) (*T
 // that discretization of its parts where Step does on the automatic grid,
 // from x0 mapped to the parts' coordinates.
 //
-// tFinal and a response beyond float64 range are handled as in Step. A
-// model without outputs returns ErrDimensionMismatch; one without inputs is
+// tFinal (including the default horizon of unstable descriptor and
+// internal-delay models and what a nil promises on an ill-conditioned E)
+// and a response beyond float64 range are handled as in Step. A model
+// without outputs returns ErrDimensionMismatch; one without inputs is
 // valid.
 func Initial(sys *System, x0 *mat.VecDense, tFinal float64) (*TimeResponse, error) {
 	resp, err := initial(sys, x0, tFinal)
@@ -3487,11 +3517,13 @@ func initial(sys *System, x0 *mat.VecDense, tFinal float64) (*TimeResponse, erro
 	if x0 == nil {
 		return nil, fmt.Errorf("Initial: x0 must not be nil: %w", ErrInvalidArgument)
 	}
-	if n, _, _ := sys.Dims(); tFinal == 0 && !sys.IsDescriptor() && x0.Len() == n {
+	if sys.IsDescriptor() {
+		tFinal = autoHorizon(sys, tFinal)
+	} else if n, _, _ := sys.Dims(); tFinal == 0 && x0.Len() == n {
 		if split, err := sys.splitIODelayForInitialState(x0); err == nil {
 			free := *split
 			free.InputDelay, free.Delay = nil, nil
-			tFinal = explicitAutoHorizon(&free, tFinal)
+			tFinal = autoHorizon(&free, tFinal)
 		}
 	}
 	if n, _, _ := sys.Dims(); x0.Len() == n {
