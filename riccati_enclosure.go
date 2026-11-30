@@ -1771,6 +1771,6 @@ func withY(res *RiccatiResult, y *mat.Dense) *RiccatiResult {
 		return res
 	}
 	c := *res
-	c.xe, c.xeStep, c.xeX, c.xeLoose = y, 0, 0, false
+	c.xe = y
 	return &c
 }
