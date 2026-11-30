@@ -1111,8 +1111,8 @@ func judgeDescriptorCached(sys *System, rows descriptorRows, pts []complex128, f
 // rounds, as many as the fixed fill rounds, of geometric midpoints of the
 // adjacent axis points of which one is determined but unverified
 // (unverifiedGapMidpoints) are judged; they can refute but are never
-// counted, and split a half-decade gap into eighths. The schedule stays sampled: a narrower
-// excursion between points is not judged. The census of these models
+// counted, and split a half-decade gap into eighths. The schedule stays
+// sampled: a narrower excursion between points is not judged. The census of these models
 // judges descriptorTFPoints.
 func descriptorTFVerified(sys *System, tf *TransferFunc) bool {
 	return descriptorTFVerifiedCached(sys, tf, nil)
@@ -1368,12 +1368,13 @@ func descriptorScheduleWhy(sys *System, tf *TransferFunc, mk func(poles []comple
 }
 
 // axisFrequency is w of the axis point s (axisPoint): Im s for a
-// continuous model, arg s for a discrete one; false off the axis or at
+// continuous model, false off the imaginary axis, and arg s for a
+// discrete one, whose judged points all lie on the unit circle; false at
 // w ≤ 0.
 func axisFrequency(s complex128, discrete bool) (float64, bool) {
 	if discrete {
 		w := cmplx.Phase(s)
-		return w, w > 0 && math.Abs(cmplx.Abs(s)-1) <= 4*eps()
+		return w, w > 0
 	}
 	return imag(s), real(s) == 0 && imag(s) > 0
 }

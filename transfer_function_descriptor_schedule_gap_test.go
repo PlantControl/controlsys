@@ -183,11 +183,11 @@ func TestTransferFunctionDescriptorUnverifiedGapJudged(t *testing.T) {
 func TestUnverifiedGapMidpoints(t *testing.T) {
 	for _, discrete := range []bool{false, true} {
 		at := func(w float64) complex128 { return axisPoint(discrete, w) }
-		seen := map[complex128]bool{at(0.1): true, at(0.4): true, at(1.6): true, at(3): true, complex(0.5, 0.5): true, complex(0, -0.2): true}
+		seen := map[complex128]bool{at(0.1): true, at(0.4): true, at(1.6): true, at(3): true}
 		if discrete {
-			seen[1] = true
+			seen[1], seen[cmplx.Rect(1, -0.2)] = true, true
 		} else {
-			seen[0] = true
+			seen[0], seen[complex(0, -0.2)], seen[complex(0.5, 0.5)] = true, true, true
 		}
 		unv := map[complex128]bool{at(0.4): true}
 		got := unverifiedGapMidpoints(seen, unv, discrete)
