@@ -3,6 +3,7 @@ package controlsys
 import (
 	"errors"
 	"fmt"
+	"math"
 
 	"plantcontrol.org/v1/gonum/mat"
 )
@@ -28,7 +29,11 @@ import (
 // descriptor with internal delays, by ZOH, FOH or Tustin, whose E has an
 // LU condition estimate of 1e6 or more (C2D's stiff LFT split): there G
 // maps the descriptor state into the real Schur forms of the parts, and
-// its w0 columns are those of the split model. A model returned with an error
+// its w0 columns are those of the split model. Off the parts, for a
+// descriptor without internal delays, the Tustin G is the source's map or
+// that of the returned model, exact for its A_d and B_d, [2(I+A_d)⁻¹
+// −(I+A_d)⁻¹·B_d], whichever reproduces y(0) = C·x0 + D·u0 closer: the
+// smaller ‖C_d·G − [C D−D_d]‖_F. A model returned with an error
 // wrapping ErrAccuracyUnverified comes with its G. The error is C2D's
 // verdict on the DC gain of the model; G itself is not checked. So does an
 // explicit model by ZOH, FOH or Tustin: its model and error are those of
@@ -262,7 +267,9 @@ func partShare(part *System, riders *mat.Dense, fast bool) *mat.Dense {
 // k its own map (conversionStateMap; for FOH [I −Γ1] with the Γ1 of the
 // part's hold, fohInputIntegrals) composed with diag(W_k, I); on the
 // plan route, the map of cont composed with diag(T, I), T = zᵀ·t (t = I for
-// the fold).
+// the fold); by Tustin without internal delays that of cont is out's own
+// (tustinModelMap) where its t = 0 identity residual is the smaller
+// (tustinIdentityResidual).
 func (c *c2dCoords) stateMap(sys, out *System, method C2DMethod, prewarp float64) (*mat.Dense, error) {
 	n, m, _ := sys.Dims()
 	nt, _, _ := out.Dims()
@@ -304,6 +311,11 @@ func (c *c2dCoords) stateMap(sys, out *System, method C2DMethod, prewarp float64
 		return nil, err
 	}
 	nc, _, _ := c.cont.Dims()
+	if method == C2DMethodTustin && !c.cont.HasInternalDelay() {
+		if g, ok := tustinModelMap(out); ok && tustinIdentityResidual(c.cont, out, g) < tustinIdentityResidual(c.cont, out, gc) {
+			gc = g
+		}
+	}
 	T := c.t
 	if T == nil {
 		T = newDense(nc, n)
@@ -325,6 +337,65 @@ func (c *c2dCoords) stateMap(sys, out *System, method C2DMethod, prewarp float64
 		G.Slice(0, nt, n, n+cols-nc).(*mat.Dense).Copy(gc.Slice(0, nt, nc, cols))
 	}
 	return G, nil
+}
+
+// tustinModelMap is the Tustin G of the bilinear model out in its own
+// coordinates, [2(I+A_d)⁻¹ −(I+A_d)⁻¹·B_d]: I+A_d = 2β(βI−A)⁻¹ and B_d =
+// 2(βI−A)⁻¹·B, so it equals ((βI−A)/β, −B/β) of the source, but consistent
+// with the rounding of the returned A_d, B_d and C_d. On a fold of a stiff
+// descriptor ‖(βI−A)/β‖ is about cond(E), and the source's map multiplies
+// C_d's rounding by it. On the real Schur forms of stiffDescriptorExplicit
+// the source's map is accurate and this one is not (a fast part's I+A_d is
+// nearly singular); the identity residual keeps the source's there. ok is
+// false where I+A_d is exactly singular.
+func tustinModelMap(out *System) (*mat.Dense, bool) {
+	nt, m, _ := out.Dims()
+	P := mat.DenseCopyOf(out.A)
+	pr := P.RawMatrix()
+	for i := range nt {
+		pr.Data[i*pr.Stride+i]++
+	}
+	var lu mat.LU
+	lu.Factorize(P)
+	rhs := newDense(nt, nt+m)
+	rr := rhs.RawMatrix()
+	for i := range nt {
+		rr.Data[i*rr.Stride+i] = 2
+	}
+	if m > 0 {
+		rhs.Slice(0, nt, nt, nt+m).(*mat.Dense).Scale(-1, out.B)
+	}
+	var G mat.Dense
+	var cond mat.Condition
+	if err := lu.SolveTo(&G, false, rhs); errors.As(err, &cond) && math.IsInf(float64(cond), 1) {
+		return nil, false
+	}
+	return &G, true
+}
+
+// tustinIdentityResidual is ‖C_d·G − [C D−D_d]‖_F² of the Tustin map G of
+// src into out: the output at t = 0 against y(0) = C·x0 + D·u0.
+func tustinIdentityResidual(src, out *System, G *mat.Dense) float64 {
+	nt, m, p := out.Dims()
+	if p == 0 {
+		return 0
+	}
+	var r mat.Dense
+	r.Mul(out.C, G.Slice(0, nt, 0, nt+m))
+	rr := r.RawMatrix()
+	sc, sd, dd := src.C.RawMatrix(), src.D.RawMatrix(), out.D.RawMatrix()
+	s := 0.0
+	for i := range p {
+		for j := range nt {
+			v := rr.Data[i*rr.Stride+j] - sc.Data[i*sc.Stride+j]
+			s += v * v
+		}
+		for j := range m {
+			v := rr.Data[i*rr.Stride+nt+j] + dd.Data[i*dd.Stride+j] - sd.Data[i*sd.Stride+j]
+			s += v * v
+		}
+	}
+	return s
 }
 
 // lftFOHMap is the FOH G of the stiff LFT route: [T −Γ1], Γ1 the hold of
