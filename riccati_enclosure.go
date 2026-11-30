@@ -1727,8 +1727,8 @@ func dareGate(A, B, Q, R *mat.Dense, opts *RiccatiOpts, res *RiccatiResult) *Ric
 func dareTier2(A, B, Q, R *mat.Dense, opts *RiccatiOpts, res *RiccatiResult) *RiccatiResult {
 	n, _ := B.Dims()
 	red, _ := reduceInputs(A, B, Q, R, opts)
-	if h, ok := hewerSolution(A, B, Q, R, opts, red, res); ok && h.accuracy == 0 {
-		return h
+	if h, y, ok := hewerSolution(A, B, Q, R, opts, red, res); ok && h.accuracy == 0 {
+		return withY(h, y)
 	}
 	var o RiccatiOpts
 	if opts != nil {
@@ -1755,9 +1755,22 @@ func dareTier2(A, B, Q, R *mat.Dense, opts *RiccatiOpts, res *RiccatiResult) *Ri
 	var dx mat.Dense
 	dx.Sub(res.X, r.X)
 	if encMeasure(&dx, r.X) <= newtonTol && relDist(res.K, r.K) <= gainFloor {
-		res.confirm()
-		return res
+		c := withY(res, r.xe)
+		c.confirm()
+		return c
 	}
 	r.confirm()
 	return r
+}
+
+// withY returns res carrying y, the EᵀXE tier 2 certified with its X, as
+// xe, unless y is nil or res carries an xe of its own: an X kept within
+// newtonTol leaves EᵀXE formed from it unbounded.
+func withY(res *RiccatiResult, y *mat.Dense) *RiccatiResult {
+	if y == nil || res.xe != nil {
+		return res
+	}
+	c := *res
+	c.xe, c.xeStep, c.xeX, c.xeLoose = y, 0, 0, false
+	return &c
 }

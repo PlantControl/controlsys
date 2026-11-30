@@ -109,7 +109,7 @@ func unprovenReduced(A, B, Q, R *mat.Dense, opts *RiccatiOpts, red *reducedInput
 	if !newtonUnproven(A, B, opts, red, res.X, res.K, res.step) {
 		return res, 0, true
 	}
-	if h, ok := hewerSolution(A, B, Q, R, opts, red, res); ok {
+	if h, _, ok := hewerSolution(A, B, Q, R, opts, red, res); ok {
 		return h, 0, true
 	}
 	return res, d.units(gainFloor), false
