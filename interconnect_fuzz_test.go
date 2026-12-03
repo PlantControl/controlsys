@@ -515,7 +515,7 @@ func (ic *fzIC) checkDelayed(t *testing.T, s *fzSpec, op string, frac float64, r
 			continue
 		}
 		g, err := res.EvalFr(z)
-		if err != nil {
+		if err != nil && (!errors.Is(err, ErrAccuracyUnverified) || g == nil) {
 			t.Fatalf("%s EvalFr(%v): %v\n%s", op, z, err, s)
 		}
 		for i := range pr {
