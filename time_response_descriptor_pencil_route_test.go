@@ -25,6 +25,9 @@ type pencilRouteCase struct {
 	initialRef    [][2]float64
 	impulseRef    [][2]float64
 	stepRef       [][2]float64
+	// lsimTFinal, if set, rescales bandLsimInput's times to end there
+	// (an unstable row whose response overflows by 2).
+	lsimTFinal float64
 	// initialWitnessRefs are Initial of witnesses (VD7USZ U1-A), models
 	// with σn(E) moved within one rank floor (n·ulp(σ1)/2), one per arch
 	// whose response differs.
@@ -46,7 +49,7 @@ func (k pencilRouteCase) run(t *testing.T, api string) (*TimeResponse, error) {
 	t.Helper()
 	sys := k.sys(t)
 	x0 := mat.NewVecDense(len(k.x0), append([]float64(nil), k.x0...))
-	tt, u := bandLsimInput()
+	tt, u := k.lsimInput()
 	switch api {
 	case "Step":
 		return Step(sys, k.tFinal)
@@ -58,6 +61,17 @@ func (k pencilRouteCase) run(t *testing.T, api string) (*TimeResponse, error) {
 		return Lsim(sys, u, tt, nil)
 	}
 	return Lsim(sys, u, tt, x0)
+}
+
+func (k pencilRouteCase) lsimInput() ([]float64, *mat.Dense) {
+	tt, u := bandLsimInput()
+	if k.lsimTFinal > 0 {
+		s := k.lsimTFinal / tt[len(tt)-1]
+		for i := range tt {
+			tt[i] *= s
+		}
+	}
+	return tt, u
 }
 
 // rel is the largest error of output 0 of resp against the references of
@@ -136,7 +150,7 @@ func (k pencilRouteCase) foldResponse(t *testing.T, api string) (*TimeResponse, 
 	if err != nil {
 		t.Fatal(err)
 	}
-	tt, u := bandLsimInput()
+	tt, u := k.lsimInput()
 	switch api {
 	case "Step":
 		return Step(fold, k.tFinal)
@@ -199,6 +213,35 @@ func TestLsimInitialStateEitherSplitRefused(t *testing.T) {
 		t.Errorf("%s Initial: off the reference by %.3g over the line %.3g", k.name, rel, k.line)
 	}
 	for _, api := range []string{"Step", "Impulse", "LsimX0"} {
+		checkRefusedFold(t, k, api)
+	}
+}
+
+// TestLsimInitialStateFreeSplitRefused: cond/813 from a second census x0
+// (arm64 generation) has a certified forced split and a refused free one.
+// Step and zero-state Lsim take the parts with nil, Step within the line;
+// Initial and Lsim from x0 return the LU fold's response unverified, Lsim
+// because either refusal sends it to the whole fold (KFHDB7 R2).
+func TestLsimInitialStateFreeSplitRefused(t *testing.T) {
+	k := bandFreeRefusedCase
+	for _, api := range []string{"Step", "Lsim"} {
+		resp, err := k.run(t, api)
+		if err != nil || resp == nil {
+			t.Fatalf("%s %s: err %v", k.name, api, err)
+		}
+		if !allFiniteDense(resp.Y) {
+			t.Errorf("%s %s: not finite", k.name, api)
+		}
+	}
+	resp, _ := k.run(t, "Step")
+	if rel, ok := k.rel(t, "Step", resp); !ok || !(rel <= k.line) {
+		t.Errorf("%s Step: off the reference by %.3g over the line %.3g", k.name, rel, k.line)
+	}
+	for _, api := range []string{"Initial", "LsimX0"} {
+		want, err := k.foldResponse(t, api)
+		if err != nil || want == nil || !allFiniteDense(want.Y) {
+			t.Fatalf("%s %s: fold not finite: %v", k.name, api, err)
+		}
 		checkRefusedFold(t, k, api)
 	}
 }
@@ -556,6 +599,20 @@ var bandEquilibratedCase = pencilRouteCase{
 
 // bandMixedVerdictCase: strad1m/33, band row with a refused forced split
 // and a certified free split.
+var bandFreeRefusedCase = pencilRouteCase{
+	name:       "cond/813#1",
+	a:          mat.NewDense(5, 5, []float64{-0.17258718554950625, -0.3289983061532421, 1.1701124098675586, 0.4792195825989942, 0.005678865984842241, 0.08585422326963174, 0.7777909760834822, 0.7288252183881383, 0.16779160692588502, 0.37928954801957687, 0.6371697994241934, -0.5121704301248042, 0.3312927598679084, 0.6070800469910637, 0.991261400563511, -0.26456768365831596, -0.29788139035941064, -0.24497068110306408, -0.4377429814965823, -0.18572570222912974, 0.20338456603426439, -1.1469323406827794, 0.2792651107959476, -0.3763831272367879, -0.2132810085138343}),
+	b:          mat.NewDense(5, 1, []float64{-1.7740380848958388, -0.6987722883707685, 1.0247788581406798, -0.7382018312495757, -1.4976085335860838}),
+	c:          mat.NewDense(1, 5, []float64{-0.4083465645328853, -0.8552878812489961, 1.5900513651251225, -0.16454247861054627, 0.9554901134443674}),
+	d:          mat.NewDense(1, 1, []float64{-0.26085410484787874}),
+	e:          mat.NewDense(5, 5, []float64{0.13842887308802515, -0.22798912433318047, 0.17660068197222575, 0.3884137765149996, -0.03269079039077617, -0.14150812516595782, -0.17580893265771108, 0.016749758630356455, 0.27395644893979015, 0.408284536282962, 0.47904206489189094, 0.6051701405779009, 0.24295323797238058, 0.31988898963280726, -0.21245974753871108, 0.1856044153130515, 0.08531968879760357, 0.25882182832486345, 0.2230314062419822, -0.07665211239154186, 0.16181043458712527, -0.056367880463976026, -0.17768670682221183, 0.3998028651409047, 0.027292197567575817}),
+	x0:         []float64{-0.18555030213372967, 0.3280633680468587, -0.13370623237020096, 0.8232153603974303, 0.6469928203506257},
+	line:       1e-7,
+	tFinal:     0.02,
+	lsimTFinal: 0.02,
+	stepRef:    [][2]float64{{0.005034013605442177, -48.819615688038354}, {0.010068027210884354, -355.4761279428869}, {0.01510204081632653, -2302.480273771691}, {0.02, -13958.325066885654}},
+}
+
 var bandMixedVerdictCase = pencilRouteCase{
 	name:       "strad1m/33",
 	a:          mat.NewDense(5, 5, []float64{-0.7912855411995324, -1.4392771242537565, -0.8202475822352305, 0.3785163055842314, 0.35608292864039087, -0.8514858500861348, -0.5533502890283765, -0.33713362399298724, -0.2677849374641444, -0.10349748230400746, -0.29118024969731915, 1.127679959039293, 0.46291240999472943, 0.41544098886701897, 0.1403505363006791, -0.13114837511387334, 0.8068760079266643, 0.9300584851673328, -0.7250045005770713, -0.123626564726246, -0.14567616663004077, 0.7175624481316832, -0.4773364597628918, 0.08620853982082134, -0.6314464073554442}),
