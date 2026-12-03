@@ -318,3 +318,5 @@
 {"version":1,"task_id":"2WUKGC","kind":"created","at":"2026-12-03T01:35:46.569734Z"}
 {"version":1,"task_id":"3OZPH7","kind":"created","at":"2026-12-03T01:35:46.606184Z"}
 {"version":1,"task_id":"P5DSL2","kind":"created","at":"2026-12-03T01:35:46.643399Z"}
+{"version":1,"task_id":"VD7USZ","kind":"done","at":"2026-12-03T02:42:37.252329Z","agent":"coordinator@vd7usz","text":"merged #590: unstable default horizon for full-rank-E descriptors and internal-delay models (user U1-A/U2-A); L5JDVN filed"}
+{"version":1,"task_id":"7WPQXF","kind":"done","at":"2026-12-03T02:42:37.285304Z","text":"closed by #590: under VD7USZ U1-A every cell has a witness within the rank floor; rescore 0 fail both arches"}
