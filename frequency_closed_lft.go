@@ -1151,7 +1151,7 @@ func (cl *closedLFT) certified(pt frequencyPoint, dst []complex128) (value, ok b
 	}
 	rowsOK, ok := cl.certify()
 	refined := false
-	for step := 0; !rowsOK && step < 2*maxRefineSteps; step++ {
+	for step := 0; !rowsOK && step < maxRefineSteps; step++ {
 		cl.refineStep()
 		cl.output()
 		copy(dst, cl.h)
