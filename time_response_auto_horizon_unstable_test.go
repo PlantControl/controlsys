@@ -131,42 +131,12 @@ func TestStepAutoHorizonUnstableDiscrete(t *testing.T) {
 	requireOverflow(t, "Step z = 1e40 over the 10-sample floor", resp, err)
 }
 
-// A descriptor keeps the slowest-pole horizon (NVRLPD changed only explicit
-// models; the descriptor default is VD7USZ): the repro model with E = 2I
-// still takes 7/0.01 = 1400 s and overflows, as before, while the same
-// dynamics as an explicit model take 7/1.5 s.
-func TestStepAutoHorizonDescriptorUnchanged(t *testing.T) {
-	a := mat.NewDense(2, 2, []float64{-0.01, 0.6, 0, 3})
-	b := mat.NewDense(2, 1, []float64{2, 2})
-	c := mat.NewDense(1, 2, []float64{1, 1})
-	d := mat.NewDense(1, 1, []float64{0.5})
-	desc, err := NewDescriptor(a, b, c, d, mat.NewDense(2, 2, []float64{2, 0, 0, 2}), 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp, err := Step(desc, 0)
-	requireOverflow(t, "descriptor Step", resp, err)
-	resp, err = Impulse(desc, 0)
-	requireOverflow(t, "descriptor Impulse", resp, err)
-	resp, err = Step(desc, 7.0/1.5)
-	requireFiniteOrNoResponse(t, "descriptor Step tFinal 7/1.5", resp, err)
-
-	var ea mat.Dense
-	ea.Scale(0.5, a)
-	var eb mat.Dense
-	eb.Scale(0.5, b)
-	explicit, err := New(&ea, &eb, c, d, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp, err = Step(explicit, 0)
-	requireAutoHorizon(t, "explicit Step", resp, err, 141, 7.0/1.5, nil)
-}
-
 // Census row exidel/110 (NVRLPD, literal from arm64): IsStable decides the
 // delay model stable, while Poles (the zero-delay approximation) has the
-// growing pair 0.037±1.378i. A model with internal delays keeps the
-// slowest-pole horizon, 7/1.379 + τ = 6.418 s, rather than 7/0.037 s.
+// growing pair 0.037±1.378i. VD7USZ takes the growth horizon on an
+// internal-delay model only where IsStable is (false, nil), so this one
+// keeps the slowest-pole horizon, 7/1.379 + τ = 6.418 s, rather than
+// 7/0.037 s.
 func TestStepAutoHorizonInternalDelayUnchanged(t *testing.T) {
 	sys, err := New(
 		mat.NewDense(2, 2, []float64{-0.62693460362223286, 2.6302545316929882, -1.0872940460014888, 0.65697572371037261}),
@@ -192,6 +162,80 @@ func TestStepAutoHorizonInternalDelayUnchanged(t *testing.T) {
 	requireAutoHorizon(t, "Impulse", resp, err, 178, 6.4183022211791858, nil)
 	resp, err = Initial(sys, mat.NewVecDense(2, []float64{1, -1}), 0)
 	requireAutoHorizon(t, "Initial", resp, err, 178, 6.4183022211791858, nil)
+}
+
+// Census row exidel/74 (VD7USZ, literal from arm64): IsStable finds the
+// delay model unstable and the zero-delay approximation grows at 2.94/s, so
+// the horizon is 7/2.94 + τ = 3.828 s, finite with nil, where the
+// slowest-pole horizon of 3884 s overflowed.
+func TestStepAutoHorizonInternalDelayUnstable(t *testing.T) {
+	sys := autoHorizonExidel74(t, nil)
+	if stable, err := sys.IsStable(); err != nil || stable {
+		t.Fatalf("IsStable = %v, %v; want false", stable, err)
+	}
+	for api, run := range autoHorizonResponses(sys, mat.NewVecDense(3, []float64{-1.0366743686747366, 0.16936921638553834, 0.87068151465801913})) {
+		resp, err := run()
+		requireAutoHorizon(t, api, resp, err, 447, 3.8275776992378514, nil)
+	}
+}
+
+// exidel/74 scaled to E = 2I: IsStable does not support a descriptor with
+// internal delays, so the model keeps the slowest-pole horizon and
+// overflows as before.
+func TestStepAutoHorizonInternalDelayDescriptorUnchanged(t *testing.T) {
+	sys := autoHorizonExidel74(t, mat.NewDense(3, 3, []float64{2, 0, 0, 0, 2, 0, 0, 0, 2}))
+	if _, err := sys.IsStable(); !errors.Is(err, ErrDescriptorUnsupported) {
+		t.Fatalf("IsStable error %v, want ErrDescriptorUnsupported", err)
+	}
+	for api, run := range autoHorizonResponses(sys, mat.NewVecDense(3, []float64{1, 0, -1})) {
+		resp, err := run()
+		requireOverflow(t, api, resp, err)
+	}
+}
+
+func autoHorizonExidel74(t *testing.T, e *mat.Dense) *System {
+	t.Helper()
+	a := mat.NewDense(3, 3, []float64{0.73052397373914779, 7.666337466286735, 8.1685737429736385, -3.3515270890134232, 9.1608624512199039, 17.843959607207395, 2.0696381655472251, -4.890169497562912, -6.9390021571725393})
+	b := mat.NewDense(3, 1, []float64{-2.3836193950652538, 0.10244859117345562, 0.10631000671841612})
+	b2 := mat.NewDense(3, 1, []float64{-0.061977069208576117, 0.2229546321211141, -0.11499167433536504})
+	if e != nil {
+		a.Mul(e, a)
+		b.Mul(e, b)
+		b2.Mul(e, b2)
+	}
+	sys, err := NewDescriptor(a, b,
+		mat.NewDense(1, 3, []float64{-0.13313331972754494, -0.3462409316885674, 0.64374956074790723}),
+		mat.NewDense(1, 1, []float64{0.0074252680671608312}), e, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sys.SetInternalDelay([]float64{1.4465839468731891}, b2,
+		mat.NewDense(1, 3, []float64{0.25630324233023805, 0.063242018169627573, 0.12398131101395668}),
+		mat.NewDense(1, 1, []float64{0.43971375666774504}),
+		mat.NewDense(1, 1, nil), mat.NewDense(1, 1, nil)); err != nil {
+		t.Fatal(err)
+	}
+	return sys
+}
+
+// A discrete model with internal delays keeps the slowest-pole horizon
+// (VD7USZ: no census family), here 7/|ln 0.999|·Dt + 3 samples ≈ 153 s,
+// not 7/(ln 1.5/Dt) s of its growing pole.
+func TestStepAutoHorizonInternalDelayDiscreteUnchanged(t *testing.T) {
+	sys, err := New(mat.NewDense(2, 2, []float64{1.5, 0.2, 0, 0.999}), mat.NewDense(2, 1, []float64{1, 1}), mat.NewDense(1, 2, []float64{1, -1}), mat.NewDense(1, 1, nil), 0.1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sys.SetInternalDelay([]float64{3}, mat.NewDense(2, 1, []float64{0.1, 0.2}), mat.NewDense(1, 2, []float64{0.3, 0.1}), mat.NewDense(1, 1, []float64{0.2}), mat.NewDense(1, 1, nil), mat.NewDense(1, 1, nil)); err != nil {
+		t.Fatal(err)
+	}
+	if stable, err := sys.IsStable(); err != nil || stable {
+		t.Fatalf("IsStable = %v, %v; want false", stable, err)
+	}
+	for api, run := range autoHorizonResponses(sys, mat.NewVecDense(2, []float64{1, -1})) {
+		resp, err := run()
+		requireAutoHorizon(t, api, resp, err, 1532, 153.1, nil)
+	}
 }
 
 // ModelArray.Step on the automatic horizon returns each model's own Step,
