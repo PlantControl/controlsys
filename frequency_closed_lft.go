@@ -74,6 +74,7 @@ type closedLFT struct {
 	h                   []complex128
 	xm                  []float64
 	lamUp               float64
+	hErr                []float64 // p×m: output's bound on |ĥ − (c·x̂ + D)|
 	factored, nonFinite bool
 
 	base   func(frequencyPoint, []complex128) error
@@ -165,7 +166,7 @@ func newClosedLFT(sys *System) *closedLFT {
 	cl.absT, cl.absPd = make([]float64, q*q), make([]float64, q*q)
 	cl.absLU, cl.absDiag = make([]float64, q*q), make([]float64, q)
 	cl.s, cl.sAll, cl.t, cl.t2, cl.w = make([]float64, q*m), make([]float64, q), make([]float64, q), make([]float64, q), make([]float64, q)
-	cl.h, cl.xm = make([]complex128, p*m), make([]float64, q*m)
+	cl.h, cl.xm, cl.hErr = make([]complex128, p*m), make([]float64, q*m), make([]float64, p*m)
 	return cl
 }
 
@@ -463,7 +464,14 @@ func (cl *closedLFT) solve(r []complex128) {
 
 // solveInto sets cl.x to the solution of the closed pencil at cl's point,
 // refined with up to maxRefineSteps corrections where refine is set, and
-// cl.h to its output, each entry rounded once.
+// cl.h to its output, each entry rounded once. The corrections take the
+// working-precision residual first; where that correction exceeds
+// refineCondition·ε of the solution, as the explicit solvers decide, the
+// pencil is ill-conditioned, as next to a pole of the delay loop, where a
+// working-precision residual leaves ε/d, and the rest take the
+// compensated residual against the exact Δ̃. Otherwise the first
+// correction stands; the certificate's row test refines further where it
+// fails.
 func (cl *closedLFT) solveInto(refine bool) {
 	q, m := cl.q, cl.m
 	for i := range q {
@@ -473,9 +481,17 @@ func (cl *closedLFT) solveInto(refine bool) {
 	}
 	cl.solve(cl.x)
 	cl.zeroUndriven()
+	compensated := false
 	for step := 0; refine && step < maxRefineSteps; step++ {
-		if d, x := cl.refineStep(); d <= termsEps*x {
+		d, x := cl.refineWith(compensated)
+		if d <= termsEps*x {
 			break
+		}
+		if step == 0 {
+			if d <= refineCondition*termsEps*x {
+				break
+			}
+			compensated = true
 		}
 	}
 	cl.output()
@@ -507,11 +523,20 @@ const closedEstimateSteps = 30
 // refineStep applies one correction against the exact κ-form pencil,
 // residual compensated, and returns its largest entry and the solution's.
 func (cl *closedLFT) refineStep() (dMax, xMax float64) {
+	return cl.refineWith(true)
+}
+
+// refineWith is refineStep with the residual compensated, or in working
+// precision term by term (residualRowPlain) where compensated is false.
+func (cl *closedLFT) refineWith(compensated bool) (dMax, xMax float64) {
 	q, m := cl.q, cl.m
 	for j := range m {
 		for i := range q {
-			r, _ := cl.residualRow(i, j)
-			cl.r[i*m+j] = r
+			if compensated {
+				cl.r[i*m+j], _ = cl.residualRow(i, j)
+			} else {
+				cl.r[i*m+j], _, _ = cl.residualRowPlain(i, cl.x, m, j, cl.rhs(i, j))
+			}
 		}
 	}
 	cl.solve(cl.r)
@@ -626,6 +651,98 @@ func (cl *closedLFT) residualRowOf(i int, x []complex128, m, j int, b complex128
 	return complex(acc.res.re.value(), acc.res.im.value()), e
 }
 
+// residualRowPlain is residualRowOf in working precision: r = b − P̂x
+// against the exact κ-form pencil with Δ̃, each group's inner sum of real
+// × complex products formed plainly and scaled by its coefficient, with S
+// the sum of the moduli (|·|₁) of every product and of b, and k the
+// number of products and coefficient scalings. Each part of r is a sum of
+// at most k + 2 rounded products and sums of those terms, so |r − r̂| ≤
+// γ_{k+5}·S ≤ (k+5)(ε/2)·S (termsCert's tier: Higham's γ with u = ε/2,
+// kε < 1 here), subnormal results aside, which rows' compensated retry
+// covers.
+func (cl *closedLFT) residualRowPlain(i int, x []complex128, m, j int, b complex128) (r complex128, S float64, k int) {
+	n, N := cl.n, cl.N
+	r = b
+	S = cabs1(b)
+	add := func(coef, inner complex128, mag float64, terms int) {
+		r -= coef * inner
+		S += cabs1(coef) * mag
+		k += terms + 2
+	}
+	if i < n {
+		var ex, ax complex128
+		var emag, amag float64
+		ek, ak := 0, 0
+		if cl.e == nil {
+			ex = x[i*m+j]
+			emag = cabs1(ex)
+		} else {
+			for l, v := range cl.e[i*n : (i+1)*n] {
+				if v != 0 {
+					xv := x[l*m+j]
+					ex += complex(v*real(xv), v*imag(xv))
+					emag += math.Abs(v) * cabs1(xv)
+					ek++
+				}
+			}
+		}
+		for l, v := range cl.a[i*n : (i+1)*n] {
+			if v != 0 {
+				xv := x[l*m+j]
+				ax += complex(v*real(xv), v*imag(xv))
+				amag += math.Abs(v) * cabs1(xv)
+				ak++
+			}
+		}
+		add(cl.pt.p, ex, emag, ek)
+		add(cl.pt.q, ax, amag, ak)
+		for kk := range N {
+			v := cl.b2[i*N+kk]
+			if v == 0 {
+				continue
+			}
+			xv := x[(n+kk)*m+j]
+			bw := complex(v*real(xv), v*imag(xv))
+			mag := math.Abs(v) * cabs1(xv)
+			add(cl.coefB2[kk], bw, mag, 1)
+			if lo := cl.coefB2Lo[kk]; lo != 0 {
+				add(lo, bw, mag, 1)
+			}
+		}
+		return r, S, k
+	}
+	kk := i - n
+	var cx complex128
+	var cmag float64
+	ck := 0
+	for l, v := range cl.c2[kk*n : (kk+1)*n] {
+		if v != 0 {
+			xv := x[l*m+j]
+			cx += complex(v*real(xv), v*imag(xv))
+			cmag += math.Abs(v) * cabs1(xv)
+			ck++
+		}
+	}
+	add(-1, cx, cmag, ck)
+	r -= x[i*m+j]
+	S += cabs1(x[i*m+j])
+	k++
+	for l := range N {
+		v := cl.d22[kk*N+l]
+		if v == 0 {
+			continue
+		}
+		xv := x[(n+l)*m+j]
+		dw := complex(v*real(xv), v*imag(xv))
+		mag := math.Abs(v) * cabs1(xv)
+		add(-cl.delta[l], dw, mag, 1)
+		if lo := cl.deltaLo[l]; lo != 0 {
+			add(-lo, dw, mag, 1)
+		}
+	}
+	return r, S, k
+}
+
 // closedRowSum accumulates residualRowOf's outer sum and its error terms.
 type closedRowSum struct {
 	res                      compensatedComplex
@@ -647,12 +764,16 @@ func (a *closedRowSum) group(coef complex128, inner *compensatedComplex, mag flo
 	a.nnz += k
 }
 
-// output sets cl.h = c·x̂ + D with Δ̂, each entry rounded once.
+// output sets cl.h = c·x̂ + D with Δ̂, each entry rounded once, and
+// cl.hErr to a bound on its distance from the exact sum with Δ̂: the
+// compensated sum's own bound plus the final rounding, ε/2 per part.
 func (cl *closedLFT) output() {
 	for i := range cl.p {
 		for j := range cl.m {
-			v, _ := cl.outputSum(i, j, 0)
-			cl.h[i*cl.m+j] = complex(v.re.value(), v.im.value())
+			v, e := cl.outputSum(i, j, 0)
+			h := complex(v.re.value(), v.im.value())
+			cl.h[i*cl.m+j] = h
+			cl.hErr[i*cl.m+j] = e + termsEps/2*cabs1(h)*(1+2*termsEps)
 		}
 	}
 }
@@ -762,9 +883,11 @@ func (cl *closedLFT) deltaChargeOf(i int, xm []float64, m, j int) float64 {
 
 // rows reports whether column j passes termsCert's row test against the
 // exact closed pencil, |rᵢ| ≤ θ'sᵢ with s = |P_d||x̂| + |b| (identities
-// exact, no room), and returns θ' ≤ θ = u/2. Each row's residual is
-// formed in compensated arithmetic (residualRow), Δ̂ charged
-// (deltaCharge), and state rows divided by |κ|.
+// exact, no room), and returns θ' ≤ θ = u/2. A row passes first on its
+// working-precision residual plus that residual's rounding bound
+// (residualRowPlain); a row that fails it is formed again in compensated
+// arithmetic (residualRow), as termsCert's rows. Δ̂ is charged
+// (deltaCharge), and state rows are divided by |κ|.
 func (cl *closedLFT) rows(j int) (ok bool, thetaR float64) {
 	q, m := cl.q, cl.m
 	theta := termsU(q) / 2
@@ -786,10 +909,18 @@ func (cl *closedLFT) rows(j int) (ok bool, thetaR float64) {
 		}
 		s *= 1 + 2*float64(q+2)*termsEps
 		cl.s[j*q+i] = s
-		rc, e := cl.residualRow(i, j)
-		rb := termsAbs(rc)*(1+4*termsEps)*(1+2*termsEps) + e*(1+4*termsEps) + cl.deltaCharge(i, j)
+		charge := cl.deltaCharge(i, j)
+		rp, S, k := cl.residualRowPlain(i, cl.x, m, j, cl.rhs(i, j))
+		rb := (termsAbs(rp)+float64(k+5)*termsEps/2*S)*(1+2*termsEps) + charge
 		if i < cl.n {
 			rb /= kLow
+		}
+		if !(rb <= theta*s) {
+			rc, e := cl.residualRow(i, j)
+			rb = termsAbs(rc)*(1+4*termsEps)*(1+2*termsEps) + e*(1+4*termsEps) + charge
+			if i < cl.n {
+				rb /= kLow
+			}
 		}
 		if !(rb <= theta*s) {
 			return false, 0
@@ -1050,8 +1181,7 @@ func (cl *closedLFT) outputOK(i, j int, theta float64) bool {
 	u := termsU(cl.q)
 	grow := 1 + 8*float64(cl.q)*termsEps
 	h := cl.h[i*m+j]
-	v, e := cl.outputSum(i, j, h)
-	o := termsAbs(complex(v.re.value(), v.im.value()))*(1+2*termsEps) + e
+	o := cl.hErr[i*m+j]
 	var l, ct float64
 	for k, c := range cl.c[i*n : (i+1)*n] {
 		if c != 0 {
