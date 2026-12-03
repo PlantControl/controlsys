@@ -326,3 +326,6 @@
 {"version":1,"task_id":"FB3BXA","kind":"created","at":"2026-12-03T15:08:23.201678Z"}
 {"version":1,"task_id":"LBYZHI","kind":"created","at":"2026-12-03T15:08:23.221678Z"}
 {"version":1,"task_id":"6I64LC","kind":"created","at":"2026-12-03T15:08:23.241737Z"}
+{"version":1,"task_id":"YNERCR","kind":"claim","at":"2026-12-03T15:08:33.647287Z","agent":"coordinator@2wukgc-pr1"}
+{"version":1,"task_id":"VYL6H5","kind":"claim","at":"2026-12-03T15:08:33.674918Z","agent":"coordinator@2wukgc-pr2"}
+{"version":1,"task_id":"PPXVDS","kind":"done","at":"2026-12-03T15:10:24.688938Z","agent":"coordinator@ppxvds","text":"merged #593: certified closed-pencil FR for internal-delay LFT with Δ charges; perf waived 1.73×/1.98× of explicit; DCGain decoupled-loop finding filed"}
