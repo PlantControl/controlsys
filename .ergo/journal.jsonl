@@ -313,3 +313,5 @@
 {"version":1,"task_id":"2WUKGC","kind":"created","at":"2026-12-03T01:35:46.569734Z"}
 {"version":1,"task_id":"3OZPH7","kind":"created","at":"2026-12-03T01:35:46.606184Z"}
 {"version":1,"task_id":"P5DSL2","kind":"created","at":"2026-12-03T01:35:46.643399Z"}
+{"version":1,"task_id":"UB2GZA","kind":"done","at":"2026-12-03T03:43:36.70244Z","text":"not wrong under user U2-A (2026-12-02): explicit line = max(1e-7, own bar); 0 of 12000 cells per arch (census/kfhdb7/arb/ruling.md)"}
+{"version":1,"task_id":"43H73S","kind":"open","at":"2026-12-03T03:43:36.791406Z"}
