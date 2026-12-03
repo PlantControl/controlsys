@@ -25,7 +25,7 @@ type stiffLFTRow struct {
 	stepRef, initialRef, impulseRef []float64
 }
 
-func (r stiffLFTRow) system(t *testing.T) *System {
+func (r stiffLFTRow) system(t testing.TB) *System {
 	t.Helper()
 	sys, err := NewDescriptor(mat.NewDense(r.n, r.n, r.a), mat.NewDense(r.n, r.m, r.b), mat.NewDense(r.p, r.n, r.c),
 		mat.NewDense(r.p, r.m, r.d), mat.NewDense(r.n, r.n, r.e), 0)
@@ -39,7 +39,7 @@ func (r stiffLFTRow) system(t *testing.T) *System {
 	return sys
 }
 
-func stiffLFTRowNamed(t *testing.T, name string) stiffLFTRow {
+func stiffLFTRowNamed(t testing.TB, name string) stiffLFTRow {
 	t.Helper()
 	for _, r := range stiffLFTRows {
 		if r.name == name {
