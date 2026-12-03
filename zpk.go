@@ -1,6 +1,7 @@
 package controlsys
 
 import (
+	"errors"
 	"fmt"
 	"math/cmplx"
 	"slices"
@@ -315,17 +316,22 @@ func (tf *TransferFunc) ZPK() (*ZPK, error) {
 // nowhere between them. A form that does not verify is returned with an
 // error wrapping ErrAccuracyUnverified. Delayed and LFT models keep the transfer-function
 // roots with no such certificate.
+//
+// Where TransferFunction's own route is unverified (a descriptor reduction
+// or split it does not certify), the form built from its value is returned
+// with an error wrapping ErrAccuracyUnverified, whatever the checks above
+// find. An error with no value is returned only where no form exists.
 func (sys *System) ZPKModel(opts *TransferFuncOpts) (*ZPKResult, error) {
-	tfResult, err := sys.transferFunction(opts, false)
-	if err != nil {
-		return nil, fmt.Errorf("ZPKModel: %w", err)
+	tfResult, tfErr := sys.transferFunction(opts, false)
+	if tfErr != nil && (tfResult == nil || !errors.Is(tfErr, ErrAccuracyUnverified)) {
+		return nil, fmt.Errorf("ZPKModel: %w", tfErr)
 	}
 	zpk, err := tfResult.TF.ZPK()
 	if err != nil {
 		return nil, fmt.Errorf("ZPKModel: %w", err)
 	}
 	bad := sys.zpkModelRows(zpk, tfResult.RowDegrees)
-	descBad := sys.IsDescriptor() && !sys.HasDelay() && sys.LFT == nil && !descriptorZPKVerified(sys, tfResult.TF, zpk)
+	descBad := tfErr == nil && sys.IsDescriptor() && !sys.HasDelay() && sys.LFT == nil && !descriptorZPKVerified(sys, tfResult.TF, zpk)
 	zpk.InputName = copyStringSlice(sys.InputName)
 	zpk.OutputName = copyStringSlice(sys.OutputName)
 	res := &ZPKResult{
@@ -338,6 +344,9 @@ func (sys *System) ZPKModel(opts *TransferFuncOpts) (*ZPKResult, error) {
 	}
 	if descBad {
 		return res, fmt.Errorf("ZPKModel: zero-pole-gain form not verified against the descriptor pencil's response: %w", ErrAccuracyUnverified)
+	}
+	if tfErr != nil {
+		return res, fmt.Errorf("ZPKModel: %w", tfErr)
 	}
 	return res, nil
 }
