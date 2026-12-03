@@ -118,6 +118,27 @@ func TestDCGainDescriptorSingularPencilExactLimit(t *testing.T) {
 	}
 }
 
+// TestDCGainDescriptorSingularPencilZeroEntry checks xsd/170 with an
+// identically zero second output: the exact limit is not formed there, so
+// where the fold's x0·I − A is exactly nonsingular DCGain returns the fold's
+// gain with ErrAccuracyUnverified, never nil.
+func TestDCGainDescriptorSingularPencilZeroEntry(t *testing.T) {
+	tc := singularPencilCases()[1]
+	tc.c = mat.NewDense(2, 2, []float64{2.009765625, 3.4150390625, 0, 0})
+	tc.d = mat.NewDense(2, 1, []float64{2.93359375, 0})
+	sys := tc.system(t)
+	if _, ok := closedPencilExactLimit(sys); ok {
+		t.Fatal("exact limit formed for an identically zero entry")
+	}
+	g, err := sys.DCGain()
+	if g == nil || !errors.Is(err, ErrAccuracyUnverified) {
+		t.Fatalf("DCGain %v, %v; want a value with ErrAccuracyUnverified", g, err)
+	}
+	if v := g.At(1, 0); v != 0 {
+		t.Errorf("DCGain[1] = %v, want 0", v)
+	}
+}
+
 // TestFreqResponseDescriptorDCIsDCGain checks that a delay-free descriptor's
 // FreqResponse and EvalFr at DC return DCGain's value and error (7MLOE7,
 // VT53OV), and that a DC point left unverified does not drop the rest of

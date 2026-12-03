@@ -166,10 +166,11 @@ func unwrapBodePhase(phase []float64, p, m, nw int) {
 // singular to working precision the delay-free response is solved in
 // double-double arithmetic, and the frequency is a pole where that is
 // singular too or puts a pole within about 2e-15 times the largest pole
-// magnitude of the frequency. At DC (s = 0, z = 1) of a delay-free
-// descriptor model it is instead a pole when a computed
-// pole lies within 1e-3 relative and a 1e-5 fraction of the next pole's
-// distance (at s = 0 also within 1e-6 of the largest pole magnitude). A
+// magnitude of the frequency. At DC (s = 0, z = 1) a delay-free
+// descriptor model returns DCGain's value and error where DCGain returns a
+// value; otherwise the pole-limit evaluation's value, with
+// ErrAccuracyUnverified, and a sweep holding that point is returned in
+// full with the error. A
 // frequency merely near a pole, as beside a lightly damped pair, gives large
 // finite values. ErrSingularTransform remains for models singular at every
 // frequency near omega, such as det(sE-A) ≡ 0.
