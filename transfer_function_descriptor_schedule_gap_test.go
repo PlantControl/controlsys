@@ -297,3 +297,50 @@ func TestDescriptorScheduleShortStaysShort(t *testing.T) {
 		t.Errorf("got %v %q, want short", v, why)
 	}
 }
+
+// TestDescriptorScheduleMidpointsSkipExactEvaluation: the reduction case
+// desc/184 leaves one bisection midpoint open; it is conceded without the
+// exact evaluation, so the schedule fills no exact entry of the cache.
+func TestDescriptorScheduleMidpointsSkipExactEvaluation(t *testing.T) {
+	saved := tfVerdictMemo
+	tfVerdictMemo = false
+	t.Cleanup(func() { tfVerdictMemo = saved })
+	for _, k := range reductionDescriptorCases {
+		if k.name != "desc/184" {
+			continue
+		}
+		sys, err := NewDescriptor(k.a, k.b, k.c, k.d, k.e, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := sys.TransferFunction(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c := newPencilCache()
+		open := 0
+		mk := func(poles []complex128) pointJudge {
+			j := pencilPointJudge(sys, res.TF, newTFRows(res.TF), c)(poles)
+			return func(pts []complex128, exact bool) []descriptorTFPoint {
+				out := j(pts, exact)
+				for _, p := range out {
+					if p.open && !exact {
+						open++
+					}
+				}
+				return out
+			}
+		}
+		if v, _, why := descriptorScheduleWhy(sys, res.TF, mk, func() bool { return descriptorTFInfinityRefutesCached(sys, res.TF, c) }); !v {
+			t.Fatalf("not verified: %s", why)
+		}
+		if open == 0 {
+			t.Fatal("no open midpoint")
+		}
+		if len(c.exact) != 0 {
+			t.Errorf("%d exact evaluations", len(c.exact))
+		}
+		return
+	}
+	t.Fatal("desc/184 not found")
+}
