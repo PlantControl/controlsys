@@ -3028,7 +3028,15 @@ func Damp(sys *System) ([]DampInfo, error) {
 // kept (as C2D), instead of the exact chain of E⁻¹A when the fold's
 // cond(E)·ε error exceeds the discretization's dt·ρ on the automatic grid,
 // ρ the largest slow pole modulus of the pencil, or that chain cannot fit
-// its work budget.
+// its work budget. A fast mode feeding the delay channel makes the held
+// response wrong by the size of its jump at the sample after each delay
+// event. From a condition estimate of 1e6 only the certified parts return
+// a nil error: the fold's exact chain, and the fold wherever the parts do
+// not apply (a diagonal E included), return the response with an error
+// wrapping ErrAccuracyUnverified; a refused split returns ErrSchurFailed.
+// The ZOH model of the parts is checked by the DC gate of C2D, and a model
+// that gate does not pass returns the same response with an error wrapping
+// ErrAccuracyUnverified.
 //
 // tFinal = 0 selects the horizon automatically from the poles and delays, as
 // MATLAB step(sys): seven time constants of the slowest pole plus the
@@ -3071,10 +3079,11 @@ func Step(sys *System, tFinal float64) (*TimeResponse, error) {
 }
 
 func step(sys *System, tFinal float64) (*TimeResponse, error) {
+	caller := sys
 	var zs zeroStateForm
 	var zsErr error
 	formed := false
-	ex, _, ok, err := stiffLFTSampledAuto(sys, nil, func(out *System) float64 {
+	ex, _, parts, fold, err := stiffLFTSampledAuto(sys, nil, func(out *System) float64 {
 		_, dt, _ := newTimeResponsePlanner(out).grid(tFinal, 0)
 		return dt
 	}, func() bool {
@@ -3088,7 +3097,7 @@ func step(sys *System, tFinal float64) (*TimeResponse, error) {
 	if err != nil {
 		return nil, fmt.Errorf("Step: %w", err)
 	}
-	if ok {
+	if parts {
 		sys, zs = ex, zeroStateForm{sys: ex}
 	} else {
 		if !formed {
@@ -3097,6 +3106,7 @@ func step(sys *System, tFinal float64) (*TimeResponse, error) {
 		if zsErr != nil {
 			return nil, fmt.Errorf("Step: %w", zsErr)
 		}
+		zs.fold = zs.fold.either(fold)
 		sys = zs.sys
 		if resp, ok, err := delayChainAuto(sys, tFinal, stepResponse); err != nil {
 			return nil, fmt.Errorf("Step: %w", err)
@@ -3112,7 +3122,23 @@ func step(sys *System, tFinal float64) (*TimeResponse, error) {
 	if err != nil {
 		return nil, fmt.Errorf("Step: %w", err)
 	}
+	if parts {
+		zs.fold = partsHoldVerdict(caller, plan.sim)
+	}
 	return zs.result("Step", resp)
+}
+
+// partsHoldVerdict is the verdict on a response simulated from sim, the
+// ZOH model of the certified pencil parts of the stiff internal-delay
+// descriptor sys (stiffLFTSampledAuto, stiffLFTSampledWithin): unverified
+// unless holdGate of sys passes sim. A fast mode feeding the delay channel
+// can move the held response by the size of its jump at the sample after
+// each delay event, which the parts' certificate does not see.
+func partsHoldVerdict(sys, sim *System) foldVerdict {
+	if err := newHoldGate(sys).check(sim); err != nil {
+		return foldVerdict{uncertified: true, why: fmt.Sprintf("ZOH model of the pencil parts not verified: %v", err)}
+	}
+	return foldVerdict{}
 }
 
 // Impulse returns the impulse response of each input channel. For
@@ -3123,7 +3149,15 @@ func step(sys *System, tFinal float64) (*TimeResponse, error) {
 // ErrInternalDelayImpulse; MATLAB's impulse rejects every continuous
 // internal-delay model, while this library samples the D21 = 0 case (exactly
 // for one common delay length within the chain budget, else by the
-// approximate ZOH discretization). Continuous models without internal
+// approximate ZOH discretization). A continuous descriptor with internal
+// delays, D21 = 0 and a full-rank E with an LU condition estimate of 1e4
+// or more follows its LU fold E⁻¹A: off the exact chain, without I/O
+// delays, each input's response is the free response of the fold from
+// x(0⁺) = (E⁻¹B)_j with zero delay history, sampled as Initial; a nil
+// error then means that response below 1e6, while from 1e6 the fold is
+// outside its certificate and the response comes with an error wrapping
+// ErrAccuracyUnverified on either route (with I/O delays, off the chain
+// from 1e4). Continuous models without internal
 // delays are sampled exactly as C·e^{A·t}·B, shifted by their I/O delays.
 // A descriptor whose E is singular within the rank floor follows the
 // E-singular model, as in Step: a nil error means the impulse response of
@@ -3165,53 +3199,115 @@ func impulse(sys *System, tFinal float64) (*TimeResponse, error) {
 		}
 		return resp, nil
 	}
-	resp, err := foldImpulse(sys, tFinal)
+	resp, v, err := foldImpulse(sys, tFinal)
 	if err != nil {
 		return nil, err
 	}
-	return r.fold.result("Impulse", resp)
+	return r.fold.either(v).result("Impulse", resp)
 }
 
 // foldImpulse is the impulse response of sys on the automatic grid to
-// tFinal through timeResponseForm, the LU fold of a full-rank E.
-func foldImpulse(sys *System, tFinal float64) (*TimeResponse, error) {
-	sys, _, _, err := sys.timeResponseForm(nil)
+// tFinal through timeResponseForm, the LU fold of a full-rank E, with its
+// verdict. A continuous descriptor with internal delays and a full-rank E
+// whose LU condition estimate is illConditionedECond or more (stiffLFTFold)
+// takes the fold's exact delay chain where it fits, else, without I/O
+// delays, the free response of the fold from each column of its B
+// (foldInitial): the step form of impulseAsStepModel would cancel C·B
+// against a state of size cond(E). From foldAccurateECond the fold is
+// outside its certificate, and with I/O delays the step form is kept
+// unverified off the chain.
+func foldImpulse(sys *System, tFinal float64) (*TimeResponse, foldVerdict, error) {
+	stiff, cond := stiffLFTFold(sys)
+	sys, _, reduced, err := sys.timeResponseForm(nil)
 	if err != nil {
-		return nil, fmt.Errorf("Impulse: %w", err)
+		return nil, foldVerdict{}, fmt.Errorf("Impulse: %w", err)
+	}
+	stiff = stiff && !reduced
+	var fold foldVerdict
+	if stiff && cond >= foldAccurateECond {
+		fold = foldVerdict{uncertified: true, why: "LU fold's impulse response simulated"}
 	}
 	kind := impulseResponse
 	if sys.IsContinuous() {
 		if sys.LFT != nil && sys.HasInternalDelay() && !allZeroDense(sys.LFT.D21) {
-			return nil, fmt.Errorf("Impulse: %w", ErrInternalDelayImpulse)
+			return nil, fold, fmt.Errorf("Impulse: %w", ErrInternalDelayImpulse)
 		}
 		if resp, ok, err := delayChainAuto(sys, tFinal, impulseResponse); err != nil {
-			return nil, fmt.Errorf("Impulse: %w", err)
+			return nil, fold, fmt.Errorf("Impulse: %w", err)
 		} else if ok {
-			return resp, nil
+			return resp, fold, nil
 		}
 		if n, _, _ := sys.Dims(); n > 0 && sys.LFT == nil {
 			resp, err := explicitImpulse(sys, tFinal)
 			if err != nil {
-				return nil, fmt.Errorf("Impulse: %w", err)
+				return nil, fold, fmt.Errorf("Impulse: %w", err)
 			}
-			return resp, nil
+			return resp, fold, nil
+		}
+		if stiff && !hasIODelay(sys) {
+			resp, err := freeImpulse(sys, tFinal)
+			return resp, fold, err
+		}
+		if stiff {
+			fold = foldVerdict{uncertified: true, why: "LU fold's impulse response with I/O delays simulated as a step response"}
 		}
 		derived, err := impulseAsStepModel(sys)
 		if err != nil {
-			return nil, fmt.Errorf("Impulse: %w", err)
+			return nil, fold, fmt.Errorf("Impulse: %w", err)
 		}
 		sys, kind = derived, stepResponse
 	}
 	plan, err := prepareAutoTimeResponse(sys, tFinal, 0)
 	if err != nil {
-		return nil, fmt.Errorf("Impulse: %w", err)
+		return nil, fold, fmt.Errorf("Impulse: %w", err)
 	}
 
 	resp, err := plan.allInputResponse(kind)
 	if err != nil {
-		return nil, fmt.Errorf("Impulse: %w", err)
+		return nil, fold, fmt.Errorf("Impulse: %w", err)
 	}
-	return resp, nil
+	return resp, fold, nil
+}
+
+// stiffLFTFold reports a continuous descriptor sys with internal delays
+// whose E has an LU condition estimate cond of illConditionedECond or more.
+func stiffLFTFold(sys *System) (bool, float64) {
+	if !sys.IsContinuous() || !sys.IsDescriptor() || !sys.HasInternalDelay() {
+		return false, 0
+	}
+	var lu mat.LU
+	lu.Factorize(sys.E)
+	cond := lu.Cond()
+	return cond >= illConditionedECond, cond
+}
+
+// hasIODelay reports a nonzero input, output or I/O delay.
+func hasIODelay(sys *System) bool {
+	return delayMatrixHasNonzero(sys.Delay) || delaySliceHasNonzero(sys.InputDelay) || delaySliceHasNonzero(sys.OutputDelay)
+}
+
+// freeImpulse is the impulse response of the continuous explicit sys
+// without I/O delays and with LFT.D21 = 0: for each input j the free
+// response from x(0⁺) = B_j with zero delay history (foldInitial), stacked
+// as allInputResponse.
+func freeImpulse(sys *System, tFinal float64) (*TimeResponse, error) {
+	n, m, p := sys.Dims()
+	var out *TimeResponse
+	for j := range m {
+		x0 := mat.NewVecDense(n, nil)
+		x0.CopyVec(sys.B.ColView(j))
+		resp, _, err := foldInitial(sys, x0, tFinal)
+		if err != nil {
+			return nil, fmt.Errorf("Impulse: input %d: %w", j, err)
+		}
+		if out == nil {
+			out = &TimeResponse{T: resp.T, Y: mat.NewDense(p*m, len(resp.T), nil), OutputName: resp.OutputName}
+		}
+		for i := range p {
+			out.Y.SetRow(j*p+i, resp.Y.RawRowView(i))
+		}
+	}
+	return out, nil
 }
 
 // pencilRoute is how a time response of a continuous descriptor follows
@@ -3249,16 +3345,22 @@ func newPencilRoute(sp stiffSplit, ok bool) pencilRoute {
 
 // foldVerdict is why the LU fold's response of a continuous descriptor is
 // not certified: refused, the error of a split refused below
-// foldAccurateECond, or uncertified, parts that do not apply at or above it.
+// foldAccurateECond, or uncertified, a response at or above it that is not
+// the certified parts' own, why saying what was simulated instead when the
+// parts do not merely fail to apply.
 type foldVerdict struct {
 	refused     error
 	uncertified bool
+	why         string
 }
 
 // either is the verdict on a response that sums the responses of v and w.
 func (v foldVerdict) either(w foldVerdict) foldVerdict {
 	if v.refused == nil {
 		v.refused = w.refused
+	}
+	if !v.uncertified {
+		v.why = w.why
 	}
 	v.uncertified = v.uncertified || w.uncertified
 	return v
@@ -3280,6 +3382,8 @@ func (v foldVerdict) result(op string, resp *TimeResponse) (*TimeResponse, error
 		return resp, fmt.Errorf("%s: pencil split refused, LU fold simulated: %v: %w", op, v.refused, ErrAccuracyUnverified)
 	case !finite:
 		return nil, fmt.Errorf("%s: response exceeds float64 range: %w", op, ErrOverflow)
+	case v.why != "":
+		return resp, fmt.Errorf("%s: E with condition estimate of foldAccurateECond or more: %s: %w", op, v.why, ErrAccuracyUnverified)
 	}
 	return resp, fmt.Errorf("%s: pencil parts do not apply, LU fold of an E with condition estimate of foldAccurateECond or more simulated: %w", op, ErrAccuracyUnverified)
 }
@@ -3571,7 +3675,12 @@ func delayChainAuto(sys *System, tFinal float64, kind standardInputResponse) (*T
 // internal-delay models use the approximate ZOH discretization of the delay
 // channels, as MATLAB does. A stiff-E descriptor with internal delays takes
 // that discretization of its parts where Step does on the automatic grid,
-// from x0 mapped to the parts' coordinates.
+// from x0 mapped to the parts' coordinates. From a condition estimate of
+// 1e6 only the certified parts return a nil error, and only where the DC
+// gate of C2D passes the ZOH model they simulate; the fold's exact chain,
+// the fold wherever the parts do not apply (a diagonal E included), and
+// parts that gate does not pass return the response with an error
+// wrapping ErrAccuracyUnverified (as in Step).
 //
 // tFinal (including the default horizon of unstable descriptor and
 // internal-delay models and what a nil promises on an ill-conditioned E)
@@ -3625,24 +3734,27 @@ func initial(sys *System, x0 *mat.VecDense, tFinal float64) (*TimeResponse, erro
 			fold = r.fold
 		}
 	}
-	resp, err := foldInitial(sys, x0, tFinal)
+	resp, v, err := foldInitial(sys, x0, tFinal)
 	if err != nil {
 		return nil, err
 	}
-	return fold.result("Initial", resp)
+	return fold.either(v).result("Initial", resp)
 }
 
 // foldInitial is the free response of sys from x0 on the automatic grid to
 // tFinal through timeResponseForm, the LU fold of a full-rank E, or the
-// stiff internal-delay route.
-func foldInitial(sys *System, x0 *mat.VecDense, tFinal float64) (*TimeResponse, error) {
+// stiff internal-delay route, with the verdict of that route
+// (stiffLFTSampledAuto, partsHoldVerdict).
+func foldInitial(sys *System, x0 *mat.VecDense, tFinal float64) (*TimeResponse, foldVerdict, error) {
+	caller := sys
 	stiffLFT := false
+	var fold foldVerdict
 	var sim *System
 	var simX0 *mat.VecDense
 	var reduced, formRan bool
 	var err error
 	if n, _, _ := sys.Dims(); x0.Len() == n {
-		ex, xt, ok, serr := stiffLFTSampledAuto(sys, x0, func(out *System) float64 {
+		ex, xt, ok, v, serr := stiffLFTSampledAuto(sys, x0, func(out *System) float64 {
 			free := *out
 			free.InputDelay, free.Delay = nil, nil
 			_, dt, _ := newTimeResponsePlanner(&free).grid(tFinal, 0)
@@ -3658,17 +3770,18 @@ func foldInitial(sys *System, x0 *mat.VecDense, tFinal float64) (*TimeResponse, 
 			return err != nil || delayChainWithinBudget(&free, dt, len(t), 0, delayShiftCount(&free))
 		})
 		if serr != nil {
-			return nil, fmt.Errorf("Initial: %w", serr)
+			return nil, fold, fmt.Errorf("Initial: %w", serr)
 		}
 		if ok {
 			sys, x0, stiffLFT, formRan = ex, xt, true, false
 		}
+		fold = v
 	}
 	if !formRan {
 		sim, simX0, reduced, err = sys.timeResponseForm(x0)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("Initial: %w", err)
+		return nil, fold, fmt.Errorf("Initial: %w", err)
 	}
 	if reduced {
 		simX0 = &mat.VecDense{}
@@ -3682,25 +3795,26 @@ func foldInitial(sys *System, x0 *mat.VecDense, tFinal float64) (*TimeResponse, 
 	free.Delay = nil
 
 	if free.IsContinuous() && !free.HasInternalDelay() && !free.IsDescriptor() {
-		return free.continuousFreeResponse(x0, tFinal)
+		resp, err := free.continuousFreeResponse(x0, tFinal)
+		return resp, fold, err
 	}
 	if _, _, ok := delayChainModel(free); ok && !stiffLFT {
 		t, dt, err := newTimeResponsePlanner(free).grid(tFinal, 0)
 		if err != nil {
-			return nil, fmt.Errorf("Initial: %w", err)
+			return nil, fold, fmt.Errorf("Initial: %w", err)
 		}
 		Y, ok, err := delayChainForcedResponse(free, x0, nil, dt, len(t))
 		if err != nil {
-			return nil, fmt.Errorf("Initial: %w", err)
+			return nil, fold, fmt.Errorf("Initial: %w", err)
 		}
 		if ok {
-			return &TimeResponse{T: t, Y: Y, OutputName: copyStringSlice(free.OutputName)}, nil
+			return &TimeResponse{T: t, Y: Y, OutputName: copyStringSlice(free.OutputName)}, fold, nil
 		}
 	}
 
 	plan, err := prepareAutoTimeResponse(free, tFinal, 0)
 	if err != nil {
-		return nil, fmt.Errorf("Initial: %w", err)
+		return nil, fold, fmt.Errorf("Initial: %w", err)
 	}
 
 	ds := plan.sim
@@ -3710,10 +3824,13 @@ func foldInitial(sys *System, x0 *mat.VecDense, tFinal float64) (*TimeResponse, 
 	_, m, _ := ds.Dims()
 	resp, err := ds.simulate(mat.NewDense(m, plan.steps, nil), x0, nil)
 	if err != nil {
-		return nil, fmt.Errorf("Initial: %w", err)
+		return nil, fold, fmt.Errorf("Initial: %w", err)
 	}
 
-	return plan.response(resp.Y), nil
+	if stiffLFT {
+		fold = partsHoldVerdict(caller, plan.sim)
+	}
+	return plan.response(resp.Y), fold, nil
 }
 
 // stiffFreeParts returns the split of (A, E, [E·x0, A·x0], C, 0) for a
@@ -3953,7 +4070,13 @@ func (sys *System) continuousFreeSamples(x0 *mat.VecDense, steps int, dt float64
 // discretization of its generalized Schur parts, from x0 mapped to the
 // parts' coordinates, instead of the exact chain of E⁻¹A when the fold's
 // cond(E)·ε error exceeds the discretization's dt·ρ on the grid t, ρ the
-// largest slow pole modulus of the pencil.
+// largest slow pole modulus of the pencil. From a condition estimate of
+// 1e6 only the certified parts return a nil error, with or without x0: the
+// fold's exact chain, and the fold wherever the parts do not apply (a
+// diagonal E included), return the response with an error wrapping
+// ErrAccuracyUnverified. The ZOH model of the parts is checked by the DC
+// gate of C2D, and a model that gate does not pass returns the same
+// response with an error wrapping ErrAccuracyUnverified.
 //
 // t must be a finite, uniform, increasing grid of at least 2 samples (with
 // spacing Dt for discrete models) and u is len(t)×m; a model without outputs
@@ -3982,19 +4105,22 @@ func lsim(sys *System, u *mat.Dense, t []float64, x0 *mat.VecDense) (*TimeRespon
 	}
 	var err error
 	var freeX0 *mat.VecDense
+	caller := sys
 	stiffLFT := false
+	var stiffFold foldVerdict
 	if n, _, _ := sys.Dims(); x0 == nil || x0.Len() == n {
 		dt := 0.0
 		if len(t) >= 2 {
 			dt = t[1] - t[0]
 		}
-		ex, xt, ok, serr := stiffLFTSampledWithin(sys, x0, dt)
+		ex, xt, ok, v, serr := stiffLFTSampledWithin(sys, x0, dt)
 		if serr != nil {
 			return nil, fmt.Errorf("Lsim: %w", serr)
 		}
 		if ok {
 			sys, x0, stiffLFT = ex, xt, true
 		}
+		stiffFold = v
 	}
 	var r pencilRoute
 	var free *pencilRoute
@@ -4008,7 +4134,7 @@ func lsim(sys *System, u *mat.Dense, t []float64, x0 *mat.VecDense) (*TimeRespon
 	case sys.IsContinuous():
 		_, r.keep = foldInaccurateParts(ioDelayFreeCore(sys))
 	}
-	form := zeroStateForm{fold: r.fold}
+	form := zeroStateForm{fold: r.fold.either(stiffFold)}
 	if r.keep {
 		form.parts = r.parts
 		if n, _, _ := sys.Dims(); x0 != nil && x0.Len() != n {
@@ -4064,7 +4190,9 @@ func lsim(sys *System, u *mat.Dense, t []float64, x0 *mat.VecDense) (*TimeRespon
 	if err := addStiffFreeSamples(sys, freeX0, free, plan, resp.Y); err != nil {
 		return nil, fmt.Errorf("Lsim: %w", err)
 	}
-
+	if stiffLFT {
+		form.fold = partsHoldVerdict(caller, plan.sim)
+	}
 	return form.result("Lsim", plan.response(resp.Y))
 }
 
