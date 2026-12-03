@@ -315,3 +315,5 @@
 {"version":1,"task_id":"6I64LC","kind":"created","at":"2026-12-03T15:08:23.241737Z"}
 {"version":1,"task_id":"YNERCR","kind":"claim","at":"2026-12-03T15:08:33.647287Z","agent":"coordinator@2wukgc-pr1"}
 {"version":1,"task_id":"VYL6H5","kind":"claim","at":"2026-12-03T15:08:33.674918Z","agent":"coordinator@2wukgc-pr2"}
+{"version":1,"task_id":"43H73S","kind":"done","at":"2026-12-03T16:28:38.777045Z","text":"closed by KFHDB7 PR-2 (#594); strad1m-lft/212 moved to FW6QOL"}
+{"version":1,"task_id":"SULGHY","kind":"done","at":"2026-12-03T16:28:38.804662Z","text":"closed by KFHDB7 PR-2 (#594); strad1m-lft/212 moved to FW6QOL"}
