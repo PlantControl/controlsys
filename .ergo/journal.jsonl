@@ -316,3 +316,4 @@
 {"version":1,"task_id":"UB2GZA","kind":"done","at":"2026-12-03T03:43:36.70244Z","text":"not wrong under user U2-A (2026-12-02): explicit line = max(1e-7, own bar); 0 of 12000 cells per arch (census/kfhdb7/arb/ruling.md)"}
 {"version":1,"task_id":"43H73S","kind":"open","at":"2026-12-03T03:43:36.791406Z"}
 {"version":1,"task_id":"KFHDB7","kind":"claim","at":"2026-12-03T03:44:59.97929Z","agent":"coordinator@kfhdb7-pr1"}
+{"version":1,"task_id":"XF4IFE","kind":"done","at":"2026-12-03T06:45:49.920415Z","agent":"coordinator@xf4ife","text":"merged #591: descriptor TF schedule bisects unverified gaps, midpoints refute from bounds only; kd/200 and sst/293 fixed; flips within the ruled table"}
