@@ -10,7 +10,8 @@ import (
 // 3.3e6) keep the ZOH discretization of the generalized Schur parts
 // (DIUI37): cond(E)·ε is below dt·ρ on the 1.2e-3 grid, but the exact
 // chain of the LU fold exceeds delayChainMaxWork there, so the fold would
-// take the ZOH discretization too, after building the rejected chain.
+// take the ZOH discretization too, after building the rejected chain. The
+// parts' verdict is holdGate's on their ZOH model (KFHDB7 R8).
 func TestStepInternalDelayStiffDescriptorKeepsPartsWhenFoldChainOverBudget(t *testing.T) {
 	const tf = 120
 	tc := stiffQZFoldCases[0]
@@ -64,9 +65,7 @@ func TestStepInternalDelayStiffDescriptorKeepsPartsWhenFoldChainOverBudget(t *te
 		t.Fatal(err)
 	}
 	st, err := Step(sys, tf)
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireStiffLFTResponse(t, "Step", st, err, false)
 	if len(st.T) != len(want.T) || !mat.Equal(st.Y, want.Y) {
 		t.Error("Step is not the ZOH step response of the parts")
 	}
@@ -92,9 +91,7 @@ func TestStepInternalDelayStiffDescriptorKeepsPartsWhenFoldChainOverBudget(t *te
 	}
 	wanti := plani.response(resp.Y)
 	in, err := Initial(sys, x0, tf)
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireStiffLFTResponse(t, "Initial", in, err, false)
 	if len(in.T) != len(wanti.T) || !mat.Equal(in.Y, wanti.Y) {
 		t.Error("Initial is not the ZOH free response of the parts")
 	}
