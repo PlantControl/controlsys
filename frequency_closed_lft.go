@@ -332,7 +332,9 @@ func (cl *closedLFT) setPoint(pt frequencyPoint) bool {
 	cl.closedDeltaErr()
 	for k, tau := range cl.tau[:N] {
 		var f, lo, c, clo complex128
-		if cont {
+		if k > 0 && tau == cl.tau[k-1] {
+			f, lo, c, clo = cl.delta[k-1], cl.deltaLo[k-1], cl.coefB2[k-1], cl.coefB2Lo[k-1]
+		} else if cont {
 			f = delayFactor(s, tau)
 			c = pt.q * f
 		} else if w, ok := sampleDelayFactorDD(pt, tau); ok {
