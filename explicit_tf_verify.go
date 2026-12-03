@@ -100,7 +100,7 @@ func explicitTFJudge(pencil, model *System, fb *foldBound, tf *TransferFunc, c *
 	mk := func(poles []complex128) pointJudge {
 		judge := slow(poles)
 		var buf []descriptorTFPoint
-		return func(pts []complex128) []descriptorTFPoint {
+		return func(pts []complex128, exact bool) []descriptorTFPoint {
 			if fast == nil {
 				fast = newExplicitFastTier(model, rows)
 				fast.fold = fb
@@ -116,7 +116,7 @@ func explicitTFJudge(pencil, model *System, fb *foldBound, tf *TransferFunc, c *
 					continue
 				}
 				np++
-				if out[k] = judge([]complex128{s})[0]; out[k].refuted {
+				if out[k] = judge([]complex128{s}, exact)[0]; out[k].refuted {
 					break
 				}
 			}
