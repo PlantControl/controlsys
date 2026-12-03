@@ -1144,7 +1144,7 @@ func (cl *closedLFT) certified(pt frequencyPoint, dst []complex128) (value, ok b
 	if !cl.setPoint(pt) {
 		return false, false
 	}
-	cl.solveInto(false)
+	cl.solveInto(true)
 	copy(dst, cl.h)
 	if !finiteComplexSlice(dst) {
 		return true, false
