@@ -539,3 +539,128 @@ func TestClosedLFTCertificateBounds(t *testing.T) {
 		}
 	}
 }
+
+// Census cells (PPXVDS) where the old route returned nil far over the bar:
+// the exact Δ at ε·ωτ ≥ 1 (mimo/212, d22n/356) and the closed pencil next
+// to a delay-loop pole (d22s/432, ωτ = 10π, D22 = 1). Each is now nil,
+// finite and within δ of the closed pencil with Δ exact.
+func TestFreqResponseInternalDelayCensusRows(t *testing.T) {
+	for _, c := range []struct {
+		key string
+		w   float64
+	}{
+		{"strad1m-lft:mimo/212", 976344322922331.25},
+		{"strad1m-lft:d22n/356", 2.7695895739173386e+18},
+		{"strad2-lft:d22s/432", 628.31853071795854},
+	} {
+		sys := censusLFTRows[c.key]()
+		resp, err := sys.FreqResponse([]float64{c.w})
+		if err != nil {
+			t.Fatalf("%s ω=%g: %v", c.key, c.w, err)
+		}
+		s := complex(0, c.w)
+		delta := make([]complex128, len(sys.LFT.Tau))
+		for k, tau := range sys.LFT.Tau {
+			delta[k] = delayFactor(s, tau)
+		}
+		h, bar := closedOracle(sys, s, delta)
+		for k := range h {
+			if d := cmplx.Abs(resp.Data[k] - h[k]); !(d <= bar[k]) || cmplx.IsInf(resp.Data[k]) {
+				t.Errorf("%s ω=%g entry %d: %v, want %v within %.3g", c.key, c.w, k, resp.Data[k], h[k], bar[k])
+			}
+		}
+	}
+}
+
+// FR(0) on census rows is DCGain's: the task's repro d22n/392 finite with
+// nil, singnz/8 −Inf with nil, and on the ZOH of singnz/140, where DCGain is
+// unverified at +Inf, DCGain's value with ErrAccuracyUnverified.
+func TestFreqResponseInternalDelayCensusDC(t *testing.T) {
+	for _, c := range []struct {
+		key        string
+		discrete   bool
+		unverified bool
+	}{
+		{"strad1m-lft:d22n/392", false, false},
+		{"strad1h-lft:singnz/8", false, false},
+		{"strad1h-lft:singnz/140", true, true},
+	} {
+		sys := censusLFTRows[c.key]()
+		if c.discrete {
+			d, err := sys.C2D(0.05, C2DOptions{Method: C2DMethodZOH})
+			if d == nil {
+				t.Fatalf("%s C2D: %v", c.key, err)
+			}
+			sys = d
+		}
+		g, gerr := sys.DCGain()
+		resp, err := sys.FreqResponse([]float64{0})
+		if g == nil || resp == nil {
+			t.Fatalf("%s: DCGain %v, FR %v", c.key, gerr, err)
+		}
+		if (gerr != nil) != c.unverified || (err != nil) != c.unverified || (c.unverified && !errors.Is(err, ErrAccuracyUnverified)) {
+			t.Errorf("%s: DCGain err %v, FR err %v", c.key, gerr, err)
+		}
+		if v := resp.At(0, 0, 0); v != complex(g.At(0, 0), 0) {
+			t.Errorf("%s: FR(0) %v, DCGain %v", c.key, v, g.At(0, 0))
+		}
+	}
+	if g, _ := censusLFTRows["strad1h-lft:singnz/8"]().DCGain(); !math.IsInf(g.At(0, 0), -1) {
+		t.Errorf("singnz/8 DCGain %v, want −Inf", g.At(0, 0))
+	}
+}
+
+// Beside the pole at z = 1 (ZOH of singnz/216, ω = 6.7e-16) the bar is
+// larger than |g|; a nil there may not come from the rounded z^{−k}: the
+// point is either unverified or within δ of the closed pencil with z^{−k}
+// in double-double.
+func TestFreqResponseInternalDelayCensusBesideZ1(t *testing.T) {
+	d, err := censusLFTRows["strad2-lft:singnz/216"]().C2D(0.05, C2DOptions{Method: C2DMethodZOH})
+	if d == nil {
+		t.Fatal(err)
+	}
+	const w = 6.6613381477509501e-16
+	resp, err := d.FreqResponse([]float64{w})
+	if err != nil {
+		if !errors.Is(err, ErrAccuracyUnverified) {
+			t.Fatal(err)
+		}
+		return
+	}
+	pt := newTimeDomain(d.Dt).frequencyPoint(w)
+	delta := make([]complex128, len(d.LFT.Tau))
+	for k, tau := range d.LFT.Tau {
+		dd, _ := sampleDelayFactorDD(pt, tau)
+		delta[k] = complex(dd.re.hi, dd.im.hi)
+	}
+	h, bar := closedOracle(d, pt.value(), delta)
+	if dist := cmplx.Abs(resp.Data[0] - h[0]); !(dist <= bar[0]) {
+		t.Errorf("nil %v, want %v within %.3g", resp.Data[0], h[0], bar[0])
+	}
+}
+
+// A row and its exactly equivalent rescalings (sc+6, rs20; n2 and n2s)
+// have the same class at every frequency of the grid.
+func TestFreqResponseInternalDelayCensusRescaled(t *testing.T) {
+	for _, set := range [][]string{
+		{"strad1h-lft:lftc/0", "strad1h-lft:sc+6/0", "strad1h-lft:rs20/0"},
+		{"strad1h-lft:n2/0", "strad1h-lft:n2s/0"},
+	} {
+		omega, err := censusLFTRows[set[0]]().DefaultFrequencyGrid(20)
+		if err != nil {
+			t.Fatal(err)
+		}
+		omega = append(omega, 0)
+		for _, w := range omega {
+			var first error
+			for k, key := range set {
+				_, err := censusLFTRows[key]().FreqResponse([]float64{w})
+				if k == 0 {
+					first = err
+				} else if (err == nil) != (first == nil) {
+					t.Errorf("ω=%g: %s %v, %s %v", w, set[0], first, key, err)
+				}
+			}
+		}
+	}
+}
