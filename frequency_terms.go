@@ -507,6 +507,13 @@ func newInverseBound(br *balancedRealization, absA []float64, pt frequencyPoint,
 			return nil
 		}
 	}
+	ib.setLow(y)
+	return ib
+}
+
+// setLow sets ib.mLow ≤ |M| from Y and the weighed R̄ (newInverseBound).
+func (ib *inverseBound) setLow(y []complex128) {
+	n := ib.n
 	f := ib.q / (1 - ib.q) * (1 + 4*termsEps)
 	cmax := make([]float64, n)
 	for k := range n {
@@ -533,7 +540,6 @@ func newInverseBound(br *balancedRealization, absA []float64, pt frequencyPoint,
 			ib.mLow[i*n+j] = max(termsAbs(y[i*n+j])*(1-2*termsEps)-ej, 0)
 		}
 	}
-	return ib
 }
 
 // weigh sets ib.v and ib.q < 1/2 with R̄v ≤ qv, reporting false where the

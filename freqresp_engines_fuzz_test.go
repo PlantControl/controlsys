@@ -143,7 +143,7 @@ func FuzzFreqResponseInternalDelay(f *testing.F) {
 				}
 			}
 		}
-		fzErr(t, s, "FreqResponse", err)
+		fzErrModel(t, s, "FreqResponse", err)
 		for k, w := range ws {
 			d := fzFRInternalOracle(s, b2, c2, w)
 			fzFRCheck(t, s, "internal-delay FreqResponse", w, fzFRAt(fr, k), d.gd, d.beta, d.cond, d.slack)

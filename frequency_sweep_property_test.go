@@ -284,6 +284,9 @@ func evalFrAtPoint(sys *System, pt frequencyPoint) ([][]complex128, error) {
 	if pt.isPlain() {
 		return sys.EvalFr(pt.value())
 	}
+	if sys.HasInternalDelay() {
+		return newFrequencyEvaluator(sys).lftEvalAt(pt)
+	}
 	return newFrequencyEvaluator(sys).evalPoint(pt, true)
 }
 
@@ -347,12 +350,36 @@ func TestFreqResponseDescriptorSweepRandomized(t *testing.T) {
 	}
 }
 
+// sweepWithinClosedBar reports whether the sweep's entries at pt are
+// within the 200-bit closed pencil's terms bar (the internal-delay
+// contract), for points the fixed tolerance against the float closure
+// rejects.
+func sweepWithinClosedBar(sys *System, pt frequencyPoint, got []complex128) bool {
+	delta := make([]complex128, len(sys.LFT.Tau))
+	for k, tau := range sys.LFT.Tau {
+		if sys.IsDiscrete() {
+			dd, _ := sampleDelayFactorDD(pt, tau)
+			delta[k] = complex(dd.re.hi, dd.im.hi)
+		} else {
+			delta[k] = delayFactor(pt.value(), tau)
+		}
+	}
+	h, bar := closedOracle(sys, pt.value(), delta)
+	for i, v := range got {
+		if !(cmplx.Abs(v-h[i]) <= bar[i]) {
+			return false
+		}
+	}
+	return true
+}
+
 // Internal-delay sweeps, explicit and descriptor, are held to the LFT closure
 // of the refined oracle on the well-scaled twin of the augmented plant
 // [B B2; C C2]. The delay inputs are scaled by a power of two g so that the
 // closure is well conditioned, ‖gH22‖∞ ≤ 1/2 and ‖gH12‖∞‖H21‖∞ ≤ ‖H11‖∞/2,
 // and G cannot cancel far below the terms GEPP computes it from. EvalFr must
 // agree with the sweep bit for bit.
+// A point the closure rejects passes within the closed pencil's terms bar.
 func TestFreqResponseInternalDelaySweepRandomized(t *testing.T) {
 	t.Parallel()
 	skipSlowUnderRace(t)
@@ -431,7 +458,11 @@ func TestFreqResponseInternalDelaySweepRandomized(t *testing.T) {
 							t.Fatalf("seed=%d ω=%g: EvalFr %v != sweep %v", seed, omega[k], ge[i/m][i%m], got.Data[k*p*m+i])
 						}
 					}
-					if e := diff / norm; !(e <= worst) {
+					e := diff / norm
+					if e > tol && sweepWithinClosedBar(sys, pt, got.Data[k*p*m:(k+1)*p*m]) {
+						continue
+					}
+					if !(e <= worst) {
 						worst, at = e, omega[k]
 					}
 				}

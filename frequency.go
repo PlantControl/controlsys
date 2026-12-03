@@ -134,10 +134,7 @@ func unwrapBodePhase(phase []float64, p, m, nw int) {
 // z = (1+jν)/(1−jν) with ν = tan(ωDt/2), rather than as e^{jωDt} rounded to
 // complex128, which lies up to ε off the circle and would move the response
 // by about ε/d relative at distance d from a lightly damped pole. Near such a
-// pole the solve is refined against the exact pencil; a discrete internal
-// delay loop near one is evaluated with its delays absorbed as states, up to
-// 256 states in all. Beyond that, Δ = z^{-k} formed in complex128 leaves
-// about kε/d relative error.
+// pole the solve is refined against the exact pencil.
 //
 // For an explicit model without internal delays the response is within
 // terms: a nil error certifies each entry ĥ within the rounding of the
@@ -176,6 +173,31 @@ func unwrapBodePhase(phase []float64, p, m, nw int) {
 // frequency merely near a pole, as beside a lightly damped pair, gives large
 // finite values. ErrSingularTransform remains for models singular at every
 // frequency near omega, such as det(sE-A) ≡ 0.
+//
+// For a model with internal delays the response is the stored model's at
+// the exact point λ (jω, or the exact on-circle z) with each internal delay
+// factor Δ_k = e^{−λτ_k} (z^{−τ_k}) for the stored τ_k exactly, formed
+// within a few ε, at any ωτ: h = c·P⁻¹·b + D of the closed pencil
+// P = [λE − A, −B2·Δ; −C2, I − D22·Δ], b = [B; D21], c = [C, D12·Δ]. It is
+// within terms: a nil error certifies each entry ĥ within
+// δ = u(|c||M||P_d||M||b| + |c||M||b| + |D|), M = P⁻¹, u = 4(n+N+5)ε,
+// |P_d| = [|λ||E| + |A|, |B2||Δ|; |C2|, |D22||Δ|]: only stored entries get
+// room, and the delay loop's identity, a missing E's identity, λ and Δ are
+// exact. Where C2, D21 and D22 are zero the delays do not reach the
+// response, and it is the delay-free core's under the core's own promise.
+// At DC (s = 0, z = 1) the response is DCGain's value and Inf pattern where
+// DCGain returns nil, its value and error where DCGain is unverified, and,
+// where DCGain finds I − D22 singular and returns no value, the computed
+// response with ErrAccuracyUnverified. An entry is infinite only where the
+// closed pencil is exactly singular, shown on a diagonal block of order up
+// to 16 of its block-triangular form that no delay channel enters; a
+// pencil singular only within rounding, or near-singular where I − D22·Δ
+// nearly vanishes, is no pole, and its response is finite. A point not
+// certified keeps its best estimate: the result is returned in full with
+// ErrAccuracyUnverified, naming the first such ω. Margin, AllMargin,
+// HinfNorm, Nyquist's encirclement count and Pidtune's evaluator keep
+// their own route for internal-delay models and may differ from
+// FreqResponse by rounding there.
 //
 // I/O delays (InputDelay, OutputDelay, Delay) are exact: each channel's
 // factor e^{−sτ} (z^{−k} discrete) is formed within a few ε of its exact
@@ -236,7 +258,9 @@ func (sys *System) Bode(omega []float64, nPoints int) (*BodeResult, error) {
 }
 
 // EvalFr evaluates the response at the complex point s (z for discrete
-// models), as given. At a pole it follows the FreqResponse contract. For
+// models), as given. At a pole it follows the FreqResponse contract, as it
+// does on an internal-delay model at any s, with |Δ_k| = e^{−Re(s)τ_k} in
+// δ: a value it does not certify comes with ErrAccuracyUnverified. For
 // continuous models EvalFr(jω) is bit-identical to FreqResponse at ω. A
 // discrete FreqResponse evaluates exactly on the unit circle, a point no
 // complex128 z represents, so EvalFr(e^{jωDt}) agrees with it only to the
@@ -309,16 +333,7 @@ func unverifiedResponse[T any](resp *T, err error) (*T, error) {
 
 func (e frequencyEvaluator) response(omega []float64) (*FreqResponseMatrix, error) {
 	if e.sys.HasInternalDelay() {
-		resp, err := freqResponseLFT(e.sys, omega, e.p, e.m)
-		if err != nil {
-			return nil, err
-		}
-		if err := applyIODelayPhase(e.sys, omega, resp.Data, e.p, e.m, true); err != nil {
-			return nil, err
-		}
-		resp.InputName = copyStringSlice(e.sys.InputName)
-		resp.OutputName = copyStringSlice(e.sys.OutputName)
-		return resp, nil
+		return e.lftResponse(omega, false)
 	}
 
 	data := make([]complex128, len(omega)*e.p*e.m)
@@ -344,8 +359,11 @@ func (e frequencyEvaluator) response(omega []float64) (*FreqResponseMatrix, erro
 // a one-element sweep: balanced dense solve, the pole limit where it is
 // singular, then the I/O delay phase.
 func (e frequencyEvaluator) responsePointwise(omega []float64) (*FreqResponseMatrix, error) {
-	if e.sys.HasInternalDelay() || e.sys.IsDescriptor() {
-		// These paths already evaluate one frequency at a time with
+	if e.sys.HasInternalDelay() {
+		return e.lftResponse(omega, true)
+	}
+	if e.sys.IsDescriptor() {
+		// This path already evaluates one frequency at a time with
 		// batch-size-independent arithmetic.
 		return e.response(omega)
 	}
@@ -429,6 +447,9 @@ func sweepPointErr(w float64, err error) error {
 }
 
 func (e frequencyEvaluator) eval(s complex128) ([][]complex128, error) {
+	if e.sys.HasInternalDelay() {
+		return e.lftEval(s)
+	}
 	return e.evalPoint(pointAt(s), true)
 }
 
@@ -943,18 +964,6 @@ func complexFlatToGrid(data []complex128, p, m int) [][]complex128 {
 		result[i] = data[i*m : (i+1)*m : (i+1)*m]
 	}
 	return result
-}
-
-func freqResponseLFT(sys *System, omega []float64, p, m int) (*FreqResponseMatrix, error) {
-	data := make([]complex128, len(omega)*p*m)
-	eval := newFrequencyEvaluator(sys).pointEval()
-	td := newTimeDomain(sys.Dt)
-	for k, w := range omega {
-		if err := evalWithPoleLimit(eval, sys, td.frequencyPoint(w), data[k*p*m:(k+1)*p*m]); err != nil {
-			return nil, atFrequency(w, err)
-		}
-	}
-	return newFreqResponseMatrix(data, omega, p, m, nil, nil), nil
 }
 
 type lftWorkspace struct {
