@@ -512,7 +512,7 @@ func TestClosedLFTCertificateBounds(t *testing.T) {
 	if !cl.setPoint(pointAt(complex(-0.4933, 0.9495))) {
 		t.Fatal("setPoint failed")
 	}
-	cl.solveInto()
+	cl.solveInto(true)
 	cl.certify()
 	y := append([]float64(nil), cl.sAll...)
 	if cl.upper(y) {
@@ -522,7 +522,7 @@ func TestClosedLFTCertificateBounds(t *testing.T) {
 	if !cl.setPoint(pointAt(complex(0, 1e3))) {
 		t.Fatal("setPoint failed")
 	}
-	cl.solveInto()
+	cl.solveInto(true)
 	for j := range cl.m {
 		ok, th := cl.rows(j)
 		if !ok {

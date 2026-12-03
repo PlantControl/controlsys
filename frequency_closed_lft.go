@@ -461,9 +461,10 @@ func (cl *closedLFT) solve(r []complex128) {
 	cLUSolve(cl.lu, cl.piv, r, cl.q, m)
 }
 
-// solveInto sets cl.x to the refined solution of the closed pencil at
-// cl's point and cl.h to its output, each entry rounded once.
-func (cl *closedLFT) solveInto() {
+// solveInto sets cl.x to the solution of the closed pencil at cl's point,
+// refined with up to maxRefineSteps corrections where refine is set, and
+// cl.h to its output, each entry rounded once.
+func (cl *closedLFT) solveInto(refine bool) {
 	q, m := cl.q, cl.m
 	for i := range q {
 		for j := range m {
@@ -472,7 +473,7 @@ func (cl *closedLFT) solveInto() {
 	}
 	cl.solve(cl.x)
 	cl.zeroUndriven()
-	for range maxRefineSteps {
+	for step := 0; refine && step < maxRefineSteps; step++ {
 		if d, x := cl.refineStep(); d <= termsEps*x {
 			break
 		}
@@ -542,31 +543,18 @@ func (cl *closedLFT) residualRow(i, j int) (r complex128, e float64) {
 // x[l*m+j]) with right side b.
 func (cl *closedLFT) residualRowOf(i int, x []complex128, m, j int, b complex128) (r complex128, e float64) {
 	n, N := cl.n, cl.N
-	var res compensatedComplex
-	var outer, innerErr, maxCoef float64
-	groups, nnz := 0, 0
-	live := false
-	group := func(coef complex128, inner compensatedComplex, mag float64, k int) {
-		live = live || mag != 0
-		res.addScaled(coef, inner)
-		ca := cabs1(coef)
-		outer += ca * (math.Abs(inner.re.s) + math.Abs(inner.re.c) + math.Abs(inner.im.s) + math.Abs(inner.im.c))
-		innerErr += ca * dot2Err(k) * mag
-		maxCoef = max(maxCoef, ca)
-		groups++
-		nnz += k
-	}
-	live = b != 0
-	res.re.add(real(b))
-	res.im.add(imag(b))
-	outer += cabs1(b)
+	var acc closedRowSum
+	acc.live = b != 0
+	acc.res.re.add(real(b))
+	acc.res.im.add(imag(b))
+	acc.outer += cabs1(b)
 	if i < n {
 		var ex, ax compensatedComplex
 		var emag, amag float64
 		ek, ak := 0, 0
 		if cl.e == nil {
 			ex.re.s, ex.im.s = real(x[i*m+j]), imag(x[i*m+j])
-			live = live || x[i*m+j] != 0
+			acc.live = acc.live || x[i*m+j] != 0
 		} else {
 			for l, v := range cl.e[i*n : (i+1)*n] {
 				if v != 0 {
@@ -583,8 +571,8 @@ func (cl *closedLFT) residualRowOf(i int, x []complex128, m, j int, b complex128
 				ak++
 			}
 		}
-		group(-cl.pt.p, ex, emag, ek)
-		group(-cl.pt.q, ax, amag, ak)
+		acc.group(-cl.pt.p, &ex, emag, ek)
+		acc.group(-cl.pt.q, &ax, amag, ak)
 		for k := range N {
 			v := cl.b2[i*N+k]
 			if v == 0 {
@@ -592,9 +580,10 @@ func (cl *closedLFT) residualRowOf(i int, x []complex128, m, j int, b complex128
 			}
 			var bw compensatedComplex
 			bw.addProd(complex(v, 0), x[(n+k)*m+j])
-			group(-cl.coefB2[k], bw, math.Abs(v)*cabs1(x[(n+k)*m+j]), 1)
+			mag := math.Abs(v) * cabs1(x[(n+k)*m+j])
+			acc.group(-cl.coefB2[k], &bw, mag, 1)
 			if lo := cl.coefB2Lo[k]; lo != 0 {
-				group(-lo, bw, math.Abs(v)*cabs1(x[(n+k)*m+j]), 1)
+				acc.group(-lo, &bw, mag, 1)
 			}
 		}
 	} else {
@@ -609,12 +598,12 @@ func (cl *closedLFT) residualRowOf(i int, x []complex128, m, j int, b complex128
 				ck++
 			}
 		}
-		group(1, cx, cmag, ck)
+		acc.group(1, &cx, cmag, ck)
 		wk := x[i*m+j]
-		live = live || wk != 0
-		res.re.add(-real(wk))
-		res.im.add(-imag(wk))
-		outer += cabs1(wk)
+		acc.live = acc.live || wk != 0
+		acc.res.re.add(-real(wk))
+		acc.res.im.add(-imag(wk))
+		acc.outer += cabs1(wk)
 		for l := range N {
 			v := cl.d22[k*N+l]
 			if v == 0 {
@@ -622,18 +611,40 @@ func (cl *closedLFT) residualRowOf(i int, x []complex128, m, j int, b complex128
 			}
 			var dw compensatedComplex
 			dw.addProd(complex(v, 0), x[(n+l)*m+j])
-			group(cl.delta[l], dw, math.Abs(v)*cabs1(x[(n+l)*m+j]), 1)
+			mag := math.Abs(v) * cabs1(x[(n+l)*m+j])
+			acc.group(cl.delta[l], &dw, mag, 1)
 			if lo := cl.deltaLo[l]; lo != 0 {
-				group(lo, dw, math.Abs(v)*cabs1(x[(n+l)*m+j]), 1)
+				acc.group(lo, &dw, mag, 1)
 			}
 		}
 	}
-	if !live {
+	if !acc.live {
 		return 0, 0
 	}
-	e = (dot2Err(3+4*groups)*outer+innerErr)*(1+float64(nnz+16)*termsEps) +
-		(float64(4*nnz)*max(maxCoef, 1)+64)*0x1p-1074
-	return complex(res.re.value(), res.im.value()), e
+	e = (dot2Err(3+4*acc.groups)*acc.outer+acc.innerErr)*(1+float64(acc.nnz+16)*termsEps) +
+		(float64(4*acc.nnz)*max(acc.maxCoef, 1)+64)*0x1p-1074
+	return complex(acc.res.re.value(), acc.res.im.value()), e
+}
+
+// closedRowSum accumulates residualRowOf's outer sum and its error terms.
+type closedRowSum struct {
+	res                      compensatedComplex
+	outer, innerErr, maxCoef float64
+	groups, nnz              int
+	live                     bool
+}
+
+// group adds coef times the unrounded inner sum of k products of moduli
+// summing to mag.
+func (a *closedRowSum) group(coef complex128, inner *compensatedComplex, mag float64, k int) {
+	a.live = a.live || mag != 0
+	a.res.addScaled(coef, *inner)
+	ca := cabs1(coef)
+	a.outer += ca * (math.Abs(inner.re.s) + math.Abs(inner.re.c) + math.Abs(inner.im.s) + math.Abs(inner.im.c))
+	a.innerErr += ca * dot2Err(k) * mag
+	a.maxCoef = max(a.maxCoef, ca)
+	a.groups++
+	a.nnz += k
 }
 
 // output sets cl.h = c·x̂ + D with Δ̂, each entry rounded once.
@@ -1133,14 +1144,14 @@ func (cl *closedLFT) certified(pt frequencyPoint, dst []complex128) (value, ok b
 	if !cl.setPoint(pt) {
 		return false, false
 	}
-	cl.solveInto()
+	cl.solveInto(false)
 	copy(dst, cl.h)
 	if !finiteComplexSlice(dst) {
 		return true, false
 	}
 	rowsOK, ok := cl.certify()
 	refined := false
-	for step := 0; !rowsOK && step < maxRefineSteps; step++ {
+	for step := 0; !rowsOK && step < 2*maxRefineSteps; step++ {
 		cl.refineStep()
 		cl.output()
 		copy(dst, cl.h)
@@ -1176,7 +1187,7 @@ func (cl *closedLFT) valueAt(pt frequencyPoint, dst []complex128) error {
 	if !cl.setPoint(pt) {
 		return errSingularPencil
 	}
-	cl.solveInto()
+	cl.solveInto(true)
 	copy(dst, cl.h)
 	return finiteResponse(dst)
 }
