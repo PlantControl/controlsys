@@ -286,3 +286,33 @@ func TestFreqResponseDescriptorDCWithoutDCGainValue(t *testing.T) {
 		}
 	}
 }
+
+// TestDCGainDescriptorFoldSingularAtDC checks the R1.4 split: the fold of
+// a descriptor with a zero column in A keeps x0·I − A exactly singular, and
+// xsd/170's fold (the YNERCR row) is exactly nonsingular at z = 1.
+func TestDCGainDescriptorFoldSingularAtDC(t *testing.T) {
+	integ, err := NewDescriptor(
+		mat.NewDense(3, 3, []float64{0, 1.25, -0.5, 0, -2.5, 0.375, 0, 0.625, -3.25}),
+		mat.NewDense(3, 1, []float64{1, -0.5, 0.25}),
+		mat.NewDense(1, 3, []float64{0.5, 1, -0.25}),
+		mat.NewDense(1, 1, nil),
+		mat.NewDense(3, 3, []float64{1.5, 0.25, -0.125, -0.5, 2, 0.375, 0.125, -0.75, 1.25}),
+		0,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name string
+		sys  *System
+		want bool
+	}{{"integrating", integ, true}, {"xsd/170", singularPencilCases()[1].system(t), false}} {
+		fold, err := tc.sys.ToExplicit()
+		if err != nil {
+			t.Fatalf("%s: ToExplicit: %v", tc.name, err)
+		}
+		if got := foldSingularAtDC(fold); got != tc.want {
+			t.Errorf("%s: foldSingularAtDC = %t, want %t", tc.name, got, tc.want)
+		}
+	}
+}
