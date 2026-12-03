@@ -223,7 +223,7 @@ func TestDescriptorScheduleBisectsUnverifiedStretch(t *testing.T) {
 	run := func(wf func(w float64) float64, refute func(w float64) bool) (bool, []float64) {
 		var inside []float64
 		mk := func([]complex128) pointJudge {
-			return func(pts []complex128) []descriptorTFPoint {
+			return func(pts []complex128, _ bool) []descriptorTFPoint {
 				out := make([]descriptorTFPoint, len(pts))
 				for k, s := range pts {
 					w, ok := axisFrequency(s, false)
@@ -284,7 +284,7 @@ func TestDescriptorScheduleShortStaysShort(t *testing.T) {
 	}
 	tf := &TransferFunc{Num: [][][]float64{{{1}}}, Den: [][]float64{{1, 1}}}
 	mk := func([]complex128) pointJudge {
-		return func(pts []complex128) []descriptorTFPoint {
+		return func(pts []complex128, _ bool) []descriptorTFPoint {
 			out := make([]descriptorTFPoint, len(pts))
 			for k, s := range pts {
 				w, _ := axisFrequency(s, false)

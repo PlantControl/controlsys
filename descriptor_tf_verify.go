@@ -990,6 +990,12 @@ func (zr zpkRows) at(i int, s complex128, r []complex128, mag []float64) bool {
 // refutes nothing itself; the finite entries are judged as ever, so their
 // refutations stand whatever the order of the rows.
 func judgeDescriptorCached(sys *System, rows descriptorRows, pts []complex128, full pencilBoundedResp, win tfWindows, c *pencilCache) []descriptorTFPoint {
+	return judgeDescriptorPoints(sys, rows, pts, full, win, c, true)
+}
+
+// judgeDescriptorPoints is judgeDescriptorCached, evaluating open entries
+// exactly only when exact is set; otherwise they are conceded.
+func judgeDescriptorPoints(sys *System, rows descriptorRows, pts []complex128, full pencilBoundedResp, win tfWindows, c *pencilCache, exact bool) []descriptorTFPoint {
 	_, m, p := sys.Dims()
 	tol := math.Sqrt(eps())
 	pm := p * m
@@ -1002,7 +1008,7 @@ func judgeDescriptorCached(sys *System, rows descriptorRows, pts []complex128, f
 		}
 		jp := descriptorTFPoint{determined: true, verified: true}
 		var ur, ui [][]*big.Rat
-		exact := false
+		tried := !exact
 		for i := range p {
 			if !rows.at(i, s, r, mag) {
 				jp.verified = false
@@ -1036,8 +1042,8 @@ func judgeDescriptorCached(sys *System, rows descriptorRows, pts []complex128, f
 					continue
 				}
 				if !ver && !ref && !in && (canRef || canVer || !tfPruneExact) {
-					if !exact {
-						exact = true
+					if !tried {
+						tried = true
 						if n, _, _ := sys.Dims(); n <= exactDetMaxOrder {
 							ur, ui = c.exactAt(sys, s)
 						}
@@ -1113,8 +1119,8 @@ func judgeDescriptorCached(sys *System, rows descriptorRows, pts []complex128, f
 // is unverified (gapMidpoints), then, for at most two more rounds (three
 // in all, as many as the fixed fill rounds), the midpoints of the two
 // halves about each midpoint that is unverified with a larger worst
-// than both its ends, a bump between them. These points can refute but
-// are never counted. The schedule stays sampled: a narrower excursion
+// than both its ends, a bump between them. These points refute from the
+// bounds alone, without exact evaluation, and are never counted. The schedule stays sampled: a narrower excursion
 // between points is not judged. The census of these models judges
 // descriptorTFPoints.
 func descriptorTFVerified(sys *System, tf *TransferFunc) bool {
@@ -1251,8 +1257,9 @@ func descriptorJudgeWhy(sys *System, tf *TransferFunc, rows descriptorRows, c *p
 
 // pointJudge judges a model at pts: a point where the stored data do not
 // determine the response (η ≥ 1, a zero pivot) neither verifies nor
-// refutes.
-type pointJudge func(pts []complex128) []descriptorTFPoint
+// refutes. exact allows the exact evaluation of open entries
+// (judgeDescriptorPoints).
+type pointJudge func(pts []complex128, exact bool) []descriptorTFPoint
 
 // pencilPointJudge returns, for tf's row poles, the pointJudge of
 // judgeDescriptorCached against the bounded pencil response of sys, the
@@ -1260,12 +1267,12 @@ type pointJudge func(pts []complex128) []descriptorTFPoint
 func pencilPointJudge(sys *System, tf *TransferFunc, rows descriptorRows, c *pencilCache) func(poles []complex128) pointJudge {
 	return func(poles []complex128) pointJudge {
 		var win *tfWindows
-		return func(pts []complex128) []descriptorTFPoint {
+		return func(pts []complex128, exact bool) []descriptorTFPoint {
 			if win == nil {
 				w := tfPoleWindows(tf, poles, math.Sqrt(eps()))
 				win = &w
 			}
-			return judgeDescriptorCached(sys, rows, pts, c.response(sys, pts), *win, c)
+			return judgeDescriptorPoints(sys, rows, pts, c.response(sys, pts), *win, c, exact)
 		}
 	}
 }
@@ -1289,7 +1296,7 @@ func descriptorScheduleWhy(sys *System, tf *TransferFunc, mk func(poles []comple
 	var refuted []int
 	why := ""
 	verified := 0
-	judgeNew := func(cand []complex128) bool {
+	judgeNew := func(cand []complex128, exact bool) bool {
 		var pts []complex128
 		for _, s := range cand {
 			if !seen[s] {
@@ -1300,7 +1307,7 @@ func descriptorScheduleWhy(sys *System, tf *TransferFunc, mk func(poles []comple
 		if len(pts) == 0 {
 			return true
 		}
-		for k, jp := range judge(pts) {
+		for k, jp := range judge(pts, exact) {
 			if jp.refuted {
 				refuted = jp.refutedEntries
 				why = fmt.Sprintf("refuted at %.4g (%.3g× the threshold), entries %v", pts[k], jp.worst, jp.refutedEntries)
@@ -1314,7 +1321,7 @@ func descriptorScheduleWhy(sys *System, tf *TransferFunc, mk func(poles []comple
 		}
 		return true
 	}
-	if !judgeNew(descriptorTFProbes(sys, roots)) {
+	if !judgeNew(descriptorTFProbes(sys, roots), true) {
 		return false, refuted, why
 	}
 	if sys.Dt == 0 {
@@ -1325,7 +1332,7 @@ func descriptorScheduleWhy(sys *System, tf *TransferFunc, mk func(poles []comple
 			if !(w <= sdom) {
 				break
 			}
-			if !judgeNew([]complex128{complex(0, w)}) {
+			if !judgeNew([]complex128{complex(0, w)}, true) {
 				return false, refuted, why
 			}
 		}
@@ -1334,12 +1341,12 @@ func descriptorScheduleWhy(sys *System, tf *TransferFunc, mk func(poles []comple
 		return false, nil, "refuted at ∞"
 	}
 	for r := range 3 {
-		if !judgeNew(zpkFillProbes(roots, nil, sys.Dt != 0, 4<<r)) {
+		if !judgeNew(zpkFillProbes(roots, nil, sys.Dt != 0, 4<<r), true) {
 			return false, refuted, why
 		}
 	}
 	for r := 0; r < 3 && verified < need; r++ {
-		if !judgeNew(zpkFillProbes(roots, nil, sys.Dt != 0, (need-verified+1)/2<<r)) {
+		if !judgeNew(zpkFillProbes(roots, nil, sys.Dt != 0, (need-verified+1)/2<<r), true) {
 			return false, refuted, why
 		}
 	}
@@ -1351,7 +1358,7 @@ func descriptorScheduleWhy(sys *System, tf *TransferFunc, mk func(poles []comple
 		if !(w > floor) {
 			break
 		}
-		if !judgeNew([]complex128{axisPoint(discrete, w)}) {
+		if !judgeNew([]complex128{axisPoint(discrete, w)}, true) {
 			return false, refuted, why
 		}
 	}
@@ -1367,7 +1374,7 @@ func descriptorScheduleWhy(sys *System, tf *TransferFunc, mk func(poles []comple
 		if len(mids) == 0 {
 			break
 		}
-		if !judgeNew(mids) {
+		if !judgeNew(mids, false) {
 			return false, refuted, why
 		}
 		open = make(map[complex128]bool)
