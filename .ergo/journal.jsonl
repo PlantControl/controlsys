@@ -313,3 +313,5 @@
 {"version":1,"task_id":"6I64LC","kind":"created","at":"2026-12-03T15:08:23.241737Z"}
 {"version":1,"task_id":"YNERCR","kind":"claim","at":"2026-12-03T15:08:33.647287Z","agent":"coordinator@2wukgc-pr1"}
 {"version":1,"task_id":"VYL6H5","kind":"claim","at":"2026-12-03T15:08:33.674918Z","agent":"coordinator@2wukgc-pr2"}
+{"version":1,"task_id":"3SXQON","kind":"done","at":"2026-12-03T21:40:53.144723Z","text":"R2.1 merged #595 (ZPKModel value + unverified when TF unverified)."}
+{"version":1,"task_id":"FVYEBH","kind":"done","at":"2026-12-03T21:40:53.166808Z","text":"Duplicate of 3SXQON; closed by #595."}
