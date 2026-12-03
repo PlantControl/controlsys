@@ -65,7 +65,7 @@ func TestStepInternalDelayStiffDescriptorKeepsPartsWhenFoldChainOverBudget(t *te
 		t.Fatal(err)
 	}
 	st, err := Step(sys, tf)
-	requireStiffLFTResponse(t, "Step", st, err, true, false)
+	requireStiffLFTResponse(t, "Step", st, err, false)
 	if len(st.T) != len(want.T) || !mat.Equal(st.Y, want.Y) {
 		t.Error("Step is not the ZOH step response of the parts")
 	}
@@ -91,7 +91,7 @@ func TestStepInternalDelayStiffDescriptorKeepsPartsWhenFoldChainOverBudget(t *te
 	}
 	wanti := plani.response(resp.Y)
 	in, err := Initial(sys, x0, tf)
-	requireStiffLFTResponse(t, "Initial", in, err, true, false)
+	requireStiffLFTResponse(t, "Initial", in, err, false)
 	if len(in.T) != len(wanti.T) || !mat.Equal(in.Y, wanti.Y) {
 		t.Error("Initial is not the ZOH free response of the parts")
 	}

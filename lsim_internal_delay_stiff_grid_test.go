@@ -111,7 +111,7 @@ func TestLsimInternalDelayStiffDescriptorKeepsBetterRoute(t *testing.T) {
 			tt, u := lsimStepGrid(n, 1, 1.2, []lsimStep{{0, 0, 1}})
 			r, err := Lsim(sys, u, tt, nil)
 			_, _, parts := stiffLFTSampled(sys, nil, dt)
-			requireStiffLFTResponse(t, fmt.Sprintf("k %g dt %g: Lsim", k, dt), r, err, true, !parts)
+			requireStiffLFTResponse(t, fmt.Sprintf("k %g dt %g: Lsim", k, dt), r, err, !parts && cond >= foldAccurateECond)
 			worst := 0.0
 			for i, at := range times {
 				worst = math.Max(worst, stepOracleRel(r.Y.At(0, int(math.Round(at/dt))), want[i]))

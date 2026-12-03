@@ -29,7 +29,7 @@ func TestStepInternalDelayStiffDescriptorRouteFollowsAutoGrid(t *testing.T) {
 		lu.Factorize(sys.E)
 		cond := lu.Cond()
 		st, err := Step(sys, 1)
-		requireStiffLFTResponse(t, "Step", st, err, true, tc.fold)
+		requireStiffLFTResponse(t, "Step", st, err, tc.fold)
 		var want *TimeResponse
 		if tc.fold {
 			form, err := sys.zeroStateResponseForm()
@@ -60,7 +60,7 @@ func TestStepInternalDelayStiffDescriptorRouteFollowsAutoGrid(t *testing.T) {
 		o := newLFTStepOracle(t, sys)
 		x0 := []float64{0.7, -0.4, 1.1}
 		in, err := Initial(sys, mat.NewVecDense(3, x0), 1)
-		requireStiffLFTResponse(t, "Initial", in, err, true, tc.fold)
+		requireStiffLFTResponse(t, "Initial", in, err, tc.fold)
 		worstStep, worstInitial := 0.0, 0.0
 		for _, s := range lftOracleSamples(len(st.T)) {
 			if !nearDelayGrid(st.T[s], o.tau) {
@@ -161,9 +161,9 @@ func TestStepInternalDelayStiffDescriptorFoldAccurateOnFineAutoGrid(t *testing.T
 			x0[i] = math.Cos(float64(3*i + 1))
 		}
 		st, err := Step(sys, 1.2)
-		requireStiffLFTResponse(t, fmt.Sprintf("seed %d: Step", tc.seed), st, err, true, true)
+		requireStiffLFTResponse(t, fmt.Sprintf("seed %d: Step", tc.seed), st, err, true)
 		in, err := Initial(sys, mat.NewVecDense(tc.n, x0), 1.2)
-		requireStiffLFTResponse(t, fmt.Sprintf("seed %d: Initial", tc.seed), in, err, true, true)
+		requireStiffLFTResponse(t, fmt.Sprintf("seed %d: Initial", tc.seed), in, err, true)
 		o := newLFTStepOracle(t, sys)
 		worstStep, worstInitial := 0.0, 0.0
 		for _, s := range lftOracleSamples(len(st.T)) {

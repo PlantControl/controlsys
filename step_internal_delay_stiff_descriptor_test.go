@@ -418,17 +418,16 @@ func TestLFTStepOracleMatchesWellConditionedDescriptor(t *testing.T) {
 }
 
 // requireStiffLFTResponse fails t unless resp of what is a value with a nil
-// error or, where unverified is allowed, one wrapping ErrAccuracyUnverified;
-// a required verdict (must) fails t on a nil error. From cond(E) 1e6 a
-// stiff internal-delay descriptor returns nil only from the certified
-// parts whose ZOH model passes holdGate, a rounding-sensitive verdict.
-func requireStiffLFTResponse(t *testing.T, what string, resp *TimeResponse, err error, unverified, must bool) {
+// error or one wrapping ErrAccuracyUnverified, and on a nil error where
+// must is set. From cond(E) 1e6 a stiff internal-delay descriptor returns
+// nil only from the certified parts whose ZOH model passes holdGate, a
+// rounding-sensitive verdict.
+func requireStiffLFTResponse(t *testing.T, what string, resp *TimeResponse, err error, must bool) {
 	t.Helper()
 	switch {
 	case err == nil && must:
 		t.Fatalf("%s: nil error, want ErrAccuracyUnverified", what)
-	case err == nil:
-	case !unverified || !errors.Is(err, ErrAccuracyUnverified):
+	case err != nil && !errors.Is(err, ErrAccuracyUnverified):
 		t.Fatalf("%s: %v", what, err)
 	}
 	if resp == nil || resp.Y == nil {
