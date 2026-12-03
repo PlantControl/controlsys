@@ -167,10 +167,10 @@ func unwrapBodePhase(phase []float64, p, m, nw int) {
 // double-double arithmetic, and the frequency is a pole where that is
 // singular too or puts a pole within about 2e-15 times the largest pole
 // magnitude of the frequency. At DC (s = 0, z = 1) a delay-free
-// descriptor model returns DCGain's value and error where DCGain returns a
-// value; otherwise the pole-limit evaluation's value, with
-// ErrAccuracyUnverified, and a sweep holding that point is returned in
-// full with the error. A
+// descriptor model returns DCGain's gain where DCGain returns nil;
+// otherwise the pole-limit evaluation, with ErrAccuracyUnverified unless
+// the DC pencil is exactly singular (n ≤ 16), and a sweep holding such a
+// point is returned in full with the error. A
 // frequency merely near a pole, as beside a lightly damped pair, gives large
 // finite values. ErrSingularTransform remains for models singular at every
 // frequency near omega, such as det(sE-A) ≡ 0.
@@ -617,25 +617,26 @@ func (e frequencyEvaluator) descriptorSweepInto(omega []float64, dst []complex12
 }
 
 // descriptorDCInto sets dst to the response of a delay-free descriptor
-// model at its DC point (s = 0, or z = 1): DCGain's value and error where
-// DCGain returns a value; otherwise the pole-limit evaluation's value with
-// ErrAccuracyUnverified, or its error where it has no value. done is false
-// off DC and for a model without inputs or outputs.
+// model at its DC point (s = 0, or z = 1): DCGain's gain where DCGain
+// returns nil; otherwise the pole-limit evaluation, nil where the DC pencil
+// is exactly singular (a pole at DC, descriptorDCPencilSingular) and with
+// ErrAccuracyUnverified elsewhere, or its error where it has no value. done
+// is false off DC and for a model without inputs or outputs.
 func (e frequencyEvaluator) descriptorDCInto(eval func(frequencyPoint, []complex128) error, pt frequencyPoint, dst []complex128) (done bool, err error) {
 	if e.m == 0 || e.p == 0 || pt.value() != dcPoint(e.sys) {
 		return false, nil
 	}
 	g, gerr := e.sys.DCGain()
-	if g != nil && (gerr == nil || errors.Is(gerr, ErrAccuracyUnverified)) {
+	if gerr == nil {
 		raw := g.RawMatrix()
 		for i := range e.p {
 			for j := range e.m {
 				dst[i*e.m+j] = complex(raw.Data[i*raw.Stride+j], 0)
 			}
 		}
-		return true, gerr
+		return true, nil
 	}
-	if err := evalWithPoleLimit(eval, e.sys, pt, dst); err != nil {
+	if err := evalWithPoleLimit(eval, e.sys, pt, dst); err != nil || descriptorDCPencilSingular(e.sys) {
 		return true, err
 	}
 	return true, fmt.Errorf("at DC, where %v: %w", gerr, ErrAccuracyUnverified)

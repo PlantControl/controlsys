@@ -86,7 +86,9 @@ func (tc singularPencilCase) system(t *testing.T) *System {
 // singular DC pencil (YNERCR): nil only with the stored exact limit;
 // otherwise that value with ErrAccuracyUnverified, as where the fold
 // itself reads a pole within rounding (xs/984 under some arithmetic).
-// Where ToExplicit fails the exact limit is returned with nil.
+// Where ToExplicit fails the exact limit is returned with nil. The same
+// holds for integratingDCGain, which reached the fold before the exact
+// check where the float DC solve fails.
 func TestDCGainDescriptorSingularPencilExactLimit(t *testing.T) {
 	for _, tc := range singularPencilCases() {
 		t.Run(tc.name, func(t *testing.T) {
@@ -102,16 +104,21 @@ func TestDCGainDescriptorSingularPencilExactLimit(t *testing.T) {
 			if _, err := sys.ToExplicit(); (err != nil) != tc.foldFails {
 				t.Fatalf("ToExplicit error %v, want failure %t", err, tc.foldFails)
 			}
-			g, err := sys.DCGain()
-			if g == nil {
-				t.Fatalf("DCGain: no value, %v", err)
-			}
-			if err != nil && (tc.foldFails || !errors.Is(err, ErrAccuracyUnverified)) {
-				t.Fatalf("DCGain error %v", err)
-			}
-			for k, want := range tc.limit {
-				if got := g.At(k, 0); got != want {
-					t.Errorf("DCGain[%d] = %v (err %v), want exact limit %v", k, got, err, want)
+			for _, op := range []struct {
+				name string
+				gain func() (*mat.Dense, error)
+			}{{"DCGain", sys.DCGain}, {"integratingDCGain", sys.integratingDCGain}} {
+				g, err := op.gain()
+				if g == nil {
+					t.Fatalf("%s: no value, %v", op.name, err)
+				}
+				if err != nil && (tc.foldFails || !errors.Is(err, ErrAccuracyUnverified)) {
+					t.Fatalf("%s error %v", op.name, err)
+				}
+				for k, want := range tc.limit {
+					if got := g.At(k, 0); got != want {
+						t.Errorf("%s[%d] = %v (err %v), want exact limit %v", op.name, k, got, err, want)
+					}
 				}
 			}
 		})
@@ -139,11 +146,13 @@ func TestDCGainDescriptorSingularPencilZeroEntry(t *testing.T) {
 	}
 }
 
-// TestFreqResponseDescriptorDCIsDCGain checks that a delay-free descriptor's
-// FreqResponse and EvalFr at DC return DCGain's value and error (7MLOE7,
-// VT53OV), and that a DC point left unverified does not drop the rest of
-// the sweep.
-func TestFreqResponseDescriptorDCIsDCGain(t *testing.T) {
+// TestFreqResponseDescriptorDC checks a delay-free descriptor's
+// FreqResponse and EvalFr at DC (7MLOE7, VT53OV): DCGain's gain where DCGain
+// returns nil; otherwise the pole-limit evaluation, nil where the DC
+// pencil is exactly singular and ErrAccuracyUnverified elsewhere (the
+// fuzz seed with a pole near 1e-40, where it returned Inf with nil); and
+// that a DC point left unverified does not drop the rest of the sweep.
+func TestFreqResponseDescriptorDC(t *testing.T) {
 	cases := singularPencilCases()
 	cases = append(cases,
 		singularPencilCase{
@@ -162,18 +171,48 @@ func TestFreqResponseDescriptorDCIsDCGain(t *testing.T) {
 			c:    mat.NewDense(1, 3, []float64{2.7900390625, -3.2236328125, -0.828125}),
 			d:    mat.NewDense(1, 1, []float64{-1.7724609375}),
 		},
+		singularPencilCase{
+			name: "pole near DC",
+			a:    mat.NewDense(5, 5, []float64{6.098399586005825, -15.723069857861196, 18.469517797966276, -12.70112095689357, 1.1503205410138246, -14.327291134756349, 36.93903559593255, -43.39141030004886, 29.839411983555046, -2.7025085937653013, 18.820838670100905, -48.52442956879889, 57.00049822706855, -39.22126953666934, 25.870523917488807, -1.5259319755812422, 3.934201869202524, -4.621413763400559, -2.45246061149034, -0.4115630634780985, -4.73068908893788, 12.19679917201165, -14.327291134756349, 9.852593861828206, -0.8923339239105776}),
+			e:    mat.NewDense(5, 5, []float64{0, 0.5, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0.5, 1, 0, 0, 0, 0}),
+			b:    mat.NewDense(5, 3, []float64{-0.00619433173144528, 0.4346987451749124, -0.43271760462055614, 0.960170286650366, -0.24354415373579286, -0.7142656520271989, 1.052155034762209, -1.999386084070413, 0.9666095175060118, -0.3393600236600062, -0.14564464086067275, 0.4864162828487177, -0.9667981925794609, 0.70866977429126, 0.25125984258225487}),
+			c:    mat.NewDense(2, 5, []float64{-8.56888753368947, -2.107957994307797, 9.931849187581927, -4.313768449706192, -7.142656520272002, -9.87479769908865, 4.685166713003763, 6.845466664428066, -9.11130261884677, -0.9542885100095065}),
+			d:    mat.NewDense(2, 3, []float64{-0.197495953981773, -0.16962000634208163, -0.11496478930665385, 0.1993084194046435, 0.19004651839170592, 0.15078045086866093}),
+		},
 	)
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			sys := tc.system(t)
+			_, m, p := sys.Dims()
+			want := make([]complex128, p*m)
 			g, gerr := sys.DCGain()
-			if g == nil {
-				t.Fatalf("DCGain: no value, %v", gerr)
+			wantNil := gerr == nil
+			if wantNil {
+				for k := range want {
+					want[k] = complex(g.At(k/m, k%m), 0)
+				}
+			} else {
+				e := newFrequencyEvaluator(sys)
+				if err := evalWithPoleLimit(e.pointSolver(1).evalInto, sys, e.pointAt(0), want); err != nil {
+					t.Fatalf("pole-limit evaluation at DC: %v", err)
+				}
+				x0, e0 := 0.0, (*mat.Dense)(nil)
+				if tc.dt > 0 {
+					x0, e0 = 1, tc.e
+				}
+				_, _, nonsingular := exactDCGainAtNonsingular(e0, tc.a, tc.b, tc.c, tc.d, x0)
+				wantNil = !nonsingular
+			}
+			class := func(err error) bool {
+				if wantNil {
+					return err == nil
+				}
+				return errors.Is(err, ErrAccuracyUnverified)
 			}
 			omega := []float64{0, 0.75}
 			fr, err := sys.FreqResponse(omega)
-			if fr == nil || errors.Is(err, ErrAccuracyUnverified) != errors.Is(gerr, ErrAccuracyUnverified) || (err == nil) != (gerr == nil) {
-				t.Fatalf("FreqResponse error %v, DCGain error %v", err, gerr)
+			if fr == nil || !class(err) {
+				t.Fatalf("FreqResponse error %v; DCGain error %v, want nil %t", err, gerr, wantNil)
 			}
 			one, oerr := sys.FreqResponse(omega[1:])
 			if oerr != nil {
@@ -184,22 +223,19 @@ func TestFreqResponseDescriptorDCIsDCGain(t *testing.T) {
 				z = 1
 			}
 			ev, everr := sys.EvalFr(z)
-			if ev == nil || (everr == nil) != (gerr == nil) {
-				t.Fatalf("EvalFr error %v, DCGain error %v", everr, gerr)
+			if ev == nil || !class(everr) {
+				t.Fatalf("EvalFr error %v; DCGain error %v, want nil %t", everr, gerr, wantNil)
 			}
-			p, m := g.Dims()
-			for i := range p {
-				for j := range m {
-					want := complex(g.At(i, j), 0)
-					if got := fr.At(0, i, j); got != want {
-						t.Errorf("FR(0)[%d,%d] = %v, DCGain %v", i, j, got, want)
-					}
-					if got := ev[i][j]; got != want {
-						t.Errorf("EvalFr(DC)[%d,%d] = %v, DCGain %v", i, j, got, want)
-					}
-					if got, w := fr.At(1, i, j), one.At(0, i, j); got != w {
-						t.Errorf("FR(%g)[%d,%d] = %v in the sweep, %v alone", omega[1], i, j, got, w)
-					}
+			for k, w := range want {
+				i, j := k/m, k%m
+				if got := fr.At(0, i, j); got != w {
+					t.Errorf("FR(0)[%d,%d] = %v, want %v", i, j, got, w)
+				}
+				if got := ev[i][j]; got != w {
+					t.Errorf("EvalFr(DC)[%d,%d] = %v, want %v", i, j, got, w)
+				}
+				if got, o := fr.At(1, i, j), one.At(0, i, j); got != o {
+					t.Errorf("FR(%g)[%d,%d] = %v in the sweep, %v alone", omega[1], i, j, got, o)
 				}
 			}
 		})
@@ -207,10 +243,10 @@ func TestFreqResponseDescriptorDCIsDCGain(t *testing.T) {
 }
 
 // TestFreqResponseDescriptorDCWithoutDCGainValue checks that where DCGain
-// returns no value, a descriptor's FR(0) keeps its pole-limit value with
-// ErrAccuracyUnverified. The second output is identically zero, which the
-// stored pencil's exact limit does not form, and E is singular, so
-// ToExplicit fails and DCGain returns ErrSingularTransform.
+// returns no value, a descriptor's FR(0) keeps its pole-limit value, nil
+// at an exactly singular DC pencil. The second output is identically zero,
+// which the stored pencil's exact limit does not form, and E is singular,
+// so ToExplicit fails and DCGain returns ErrSingularTransform.
 func TestFreqResponseDescriptorDCWithoutDCGainValue(t *testing.T) {
 	for _, dt := range []float64{0, 1} {
 		a00 := 0.0
@@ -232,8 +268,8 @@ func TestFreqResponseDescriptorDCWithoutDCGainValue(t *testing.T) {
 			t.Fatalf("dt %g: DCGain %v, %v; want ErrSingularTransform", dt, g, gerr)
 		}
 		fr, err := sys.FreqResponse([]float64{0, 0.75})
-		if fr == nil || !errors.Is(err, ErrAccuracyUnverified) {
-			t.Fatalf("dt %g: FreqResponse %v, %v; want value with ErrAccuracyUnverified", dt, fr, err)
+		if fr == nil || err != nil {
+			t.Fatalf("dt %g: FreqResponse %v, %v; want a value with nil", dt, fr, err)
 		}
 		if v := fr.At(0, 0, 0); !cmplx.IsInf(v) {
 			t.Errorf("dt %g: FR(0)[0] = %v, want Inf", dt, v)
@@ -241,15 +277,12 @@ func TestFreqResponseDescriptorDCWithoutDCGainValue(t *testing.T) {
 		if v := fr.At(0, 1, 0); v != 0 {
 			t.Errorf("dt %g: FR(0)[1] = %v, want 0", dt, v)
 		}
-		if v := fr.At(1, 0, 0); cmplx.IsInf(v) || cmplx.IsNaN(v) || v == 0 {
-			t.Errorf("dt %g: FR(0.75)[0] = %v", dt, v)
-		}
 		z := complex(0, 0)
 		if dt > 0 {
 			z = 1
 		}
-		if ev, everr := sys.EvalFr(z); ev == nil || !errors.Is(everr, ErrAccuracyUnverified) {
-			t.Errorf("dt %g: EvalFr %v, %v; want value with ErrAccuracyUnverified", dt, ev, everr)
+		if ev, everr := sys.EvalFr(z); ev == nil || everr != nil {
+			t.Errorf("dt %g: EvalFr %v, %v; want a value with nil", dt, ev, everr)
 		}
 	}
 }

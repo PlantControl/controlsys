@@ -650,6 +650,22 @@ func (sys *System) dcGainSingularDescriptor(offPole bool) (*mat.Dense, error) {
 	return g, fmt.Errorf("DCGain: DC pencil exactly singular where its explicit fold is not, and its exact limit not formed; Reduce the model for a certified gain: %w", ErrAccuracyUnverified)
 }
 
+// descriptorDCPencilSingular reports whether the DC pencil of the
+// delay-free descriptor sys, −A at s = 0 or E − A at z = 1, of order up to
+// exactDetMaxOrder, is exactly singular: DCGain's exact solve.
+func descriptorDCPencilSingular(sys *System) bool {
+	n, _, _ := sys.Dims()
+	if n == 0 || n > exactDetMaxOrder {
+		return false
+	}
+	x0, e := 0.0, (*mat.Dense)(nil)
+	if sys.IsDiscrete() {
+		x0, e = 1, sys.E
+	}
+	_, _, ok := exactDCGainAtNonsingular(e, sys.A, sys.B, sys.C, sys.D, x0)
+	return !ok
+}
+
 // foldSingularAtDC reports whether x0·I − A of the explicit fold, of order
 // up to exactDetMaxOrder, is exactly singular at DC.
 func foldSingularAtDC(fold *System) bool {
@@ -883,7 +899,8 @@ func exactDelayClosed(sys *System) (*System, bool) {
 
 // dcGainPencil is dcGainDescriptor with route in place of the model's own
 // dcGainByRoute, and singular where the exact solve shows the pencil
-// singular.
+// singular. With offPole unset, a failed solve of order up to
+// exactDetMaxOrder takes that exact check before route.
 func (sys *System) dcGainPencil(offPole bool, route, singular func() (*mat.Dense, error)) (*mat.Dense, error) {
 	n, _, _ := sys.Dims()
 	x0 := 0.0
@@ -897,6 +914,11 @@ func (sys *System) dcGainPencil(offPole bool, route, singular func() (*mat.Dense
 	case solved && r.certified:
 		return r.g, nil
 	case !offPole && !(solved && n <= exactDetMaxOrder):
+		if n <= exactDetMaxOrder {
+			if _, _, ok := exactDCGainAtNonsingular(e, sys.A, sys.B, sys.C, sys.D, x0); !ok {
+				return singular()
+			}
+		}
 		g, err := route()
 		if g == nil && solved {
 			return r.g, fmt.Errorf("DCGain: ill-conditioned DC solve beyond the exact check (order %d > %d); Reduce the model for a certified gain: %w", n, exactDetMaxOrder, ErrAccuracyUnverified)
