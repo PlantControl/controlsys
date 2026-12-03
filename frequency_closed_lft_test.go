@@ -681,3 +681,20 @@ func TestClosedLFTRowTestRejects(t *testing.T) {
 		t.Error("row test passed a perturbed solution")
 	}
 }
+
+// The row test charges the computed Δ̂: a factor known only to 1e-6
+// relative cannot pass rows whose terms carry Δ.
+func TestClosedLFTRowTestChargesDelta(t *testing.T) {
+	cl := newClosedLFT(closedTestLoop(t, false))
+	if !cl.setPoint(pointAt(complex(0, 2))) {
+		t.Fatal("setPoint failed")
+	}
+	cl.solveInto(true)
+	if ok, _ := cl.rows(0); !ok {
+		t.Fatal("refined solution fails the row test")
+	}
+	cl.deltaErr = 1e-6
+	if ok, _ := cl.rows(0); ok {
+		t.Error("row test passed with a 1e-6 charge on Δ")
+	}
+}
