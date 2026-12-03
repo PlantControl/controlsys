@@ -221,7 +221,6 @@
 {"version":1,"task_id":"JKGO7L","kind":"created","at":"2026-11-19T20:53:25.510593Z"}
 {"version":1,"task_id":"OL66TX","kind":"created","at":"2026-11-20T03:44:01.649845Z"}
 {"version":1,"task_id":"OS2KLR","kind":"created","at":"2026-11-20T07:40:40.284574Z"}
-{"version":1,"task_id":"VYL6H5","kind":"created","at":"2026-11-20T13:52:05.97904Z"}
 {"version":1,"task_id":"EQ4BCD","kind":"created","at":"2026-11-20T13:52:06.020111Z"}
 {"version":1,"task_id":"PWLO63","kind":"created","at":"2026-11-20T13:52:06.060502Z"}
 {"version":1,"task_id":"XYJEAB","kind":"created","at":"2026-11-20T13:52:06.099343Z"}
@@ -269,7 +268,6 @@
 {"version":1,"task_id":"UWAQWX","kind":"result","at":"2026-11-27T13:57:14.270503Z","text":"T3IVBX ruling Q3: C2DMap FOH +27% (amd64 +21%) vs C2D on cond/13 because Γ1 computed twice."}
 {"version":1,"task_id":"YR6FKO","kind":"result","at":"2026-11-27T13:57:14.298021Z","text":"T3IVBX ruling Q4: amd64 extra nil G cell \u003e1e-6: cond/957 FOH dt 0.01, forced response 2.2e-6."}
 {"version":1,"task_id":"WPRALU","kind":"created","at":"2026-11-27T13:57:40.034822Z"}
-{"version":1,"task_id":"7PXISH","kind":"created","at":"2026-11-27T13:57:40.091745Z"}
 {"version":1,"task_id":"EO2WBX","kind":"created","at":"2026-11-27T13:57:40.115888Z"}
 {"version":1,"task_id":"AAT6H2","kind":"created","at":"2026-11-27T13:57:40.154423Z"}
 {"version":1,"task_id":"DPTLBE","kind":"created","at":"2026-11-27T13:57:40.17788Z"}
@@ -281,13 +279,10 @@
 {"version":1,"task_id":"ZYIPZL","kind":"created","at":"2026-11-28T05:46:53.797742Z"}
 {"version":1,"task_id":"R3M5GX","kind":"created","at":"2026-11-28T06:05:51.018107Z"}
 {"version":1,"task_id":"FWIAFU","kind":"created","at":"2026-11-28T06:42:18.571061Z"}
-{"version":1,"task_id":"YNERCR","kind":"created","at":"2026-11-28T16:37:51.427694Z"}
-{"version":1,"task_id":"VU2XLG","kind":"created","at":"2026-11-28T16:38:50.350698Z"}
 {"version":1,"task_id":"A22K3J","kind":"created","at":"2026-11-28T22:09:58.091421Z"}
 {"version":1,"task_id":"C5FXQC","kind":"created","at":"2026-11-28T22:43:37.540195Z"}
 {"version":1,"task_id":"XJLGUT","kind":"created","at":"2026-11-28T22:57:45.367311Z"}
 {"version":1,"task_id":"OO2ZLM","kind":"created","at":"2026-11-28T22:57:45.406571Z"}
-{"version":1,"task_id":"PPXVDS","kind":"claim","at":"2026-11-28T23:26:35.252642Z","agent":"coordinator@ppxvds"}
 {"version":1,"task_id":"7MLOE7","kind":"created","at":"2026-11-28T23:41:02.334653Z"}
 {"version":1,"task_id":"UWKLHU","kind":"created","at":"2026-11-29T00:28:07.898185Z"}
 {"version":1,"task_id":"DWHSOE","kind":"created","at":"2026-11-29T00:28:07.932941Z"}
@@ -301,10 +296,7 @@
 {"version":1,"task_id":"CG3W27","kind":"created","at":"2026-11-29T13:53:31.822199Z"}
 {"version":1,"task_id":"ZQKYZF","kind":"created","at":"2026-11-29T18:36:28.119531Z"}
 {"version":1,"task_id":"J6Z4QN","kind":"created","at":"2026-11-30T02:10:31.848294Z"}
-{"version":1,"task_id":"26E55S","kind":"created","at":"2026-11-30T02:10:31.889891Z"}
-{"version":1,"task_id":"XMN5DH","kind":"created","at":"2026-11-30T03:05:38.24845Z"}
 {"version":1,"task_id":"FSVUMS","kind":"created","at":"2026-11-30T07:01:19.470415Z"}
-{"version":1,"task_id":"L5JDVN","kind":"created","at":"2026-11-30T08:14:30.684652Z"}
 {"version":1,"task_id":"3SXQON","kind":"created","at":"2026-11-30T08:53:27.86023Z"}
 {"version":1,"task_id":"2WUKGC","kind":"created","at":"2026-12-03T01:35:46.569734Z"}
 {"version":1,"task_id":"3OZPH7","kind":"created","at":"2026-12-03T01:35:46.606184Z"}
@@ -314,11 +306,6 @@
 {"version":1,"task_id":"VFOWTR","kind":"created","at":"2026-12-03T12:40:54.831207Z"}
 {"version":1,"task_id":"Y3UNFZ","kind":"created","at":"2026-12-03T12:40:54.851359Z"}
 {"version":1,"task_id":"5T32FS","kind":"created","at":"2026-12-03T12:40:54.873101Z"}
-{"version":1,"task_id":"7PXISH","kind":"done","at":"2026-12-03T13:24:07.343763Z","text":"closed by KFHDB7 PR-1 (#592)"}
-{"version":1,"task_id":"XMN5DH","kind":"done","at":"2026-12-03T13:24:07.366294Z","text":"closed by KFHDB7 PR-1 (#592)"}
-{"version":1,"task_id":"L5JDVN","kind":"done","at":"2026-12-03T13:24:07.388641Z","text":"closed by KFHDB7 PR-1 (#592)"}
-{"version":1,"task_id":"26E55S","kind":"done","at":"2026-12-03T13:24:07.408061Z","text":"closed by KFHDB7 PR-1 (#592)"}
-{"version":1,"task_id":"VU2XLG","kind":"done","at":"2026-12-03T13:24:07.429986Z","text":"closed by KFHDB7 PR-1 (#592)"}
 {"version":1,"task_id":"LGZFH6","kind":"created","at":"2026-12-03T14:14:34.844056Z"}
 {"version":1,"task_id":"ZTL3UH","kind":"created","at":"2026-12-03T15:08:23.141553Z"}
 {"version":1,"task_id":"LXJJFU","kind":"created","at":"2026-12-03T15:08:23.161475Z"}
@@ -328,4 +315,3 @@
 {"version":1,"task_id":"6I64LC","kind":"created","at":"2026-12-03T15:08:23.241737Z"}
 {"version":1,"task_id":"YNERCR","kind":"claim","at":"2026-12-03T15:08:33.647287Z","agent":"coordinator@2wukgc-pr1"}
 {"version":1,"task_id":"VYL6H5","kind":"claim","at":"2026-12-03T15:08:33.674918Z","agent":"coordinator@2wukgc-pr2"}
-{"version":1,"task_id":"PPXVDS","kind":"done","at":"2026-12-03T15:10:24.688938Z","agent":"coordinator@ppxvds","text":"merged #593: certified closed-pencil FR for internal-delay LFT with Δ charges; perf waived 1.73×/1.98× of explicit; DCGain decoupled-loop finding filed"}
