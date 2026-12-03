@@ -1,6 +1,7 @@
 package controlsys
 
 import (
+	"fmt"
 	"math"
 	"testing"
 
@@ -13,7 +14,8 @@ import (
 // exact delay chain of the LU fold, at its cond(E)·ε accuracy; at about
 // 1e13, where the fold would lose the slow modes, it stays the ZOH step
 // response of the generalized Schur parts, within lftStepTol. Both against
-// the 320-bit method of steps.
+// the 320-bit method of steps. The fold's response is unverified from
+// cond(E) 1e6 (KFHDB7 R4); the parts' verdict is holdGate's (R8).
 func TestStepInternalDelayStiffDescriptorRouteFollowsAutoGrid(t *testing.T) {
 	for _, tc := range []struct {
 		k    float64
@@ -27,9 +29,7 @@ func TestStepInternalDelayStiffDescriptorRouteFollowsAutoGrid(t *testing.T) {
 		lu.Factorize(sys.E)
 		cond := lu.Cond()
 		st, err := Step(sys, 1)
-		if err != nil {
-			t.Fatal(err)
-		}
+		requireStiffLFTResponse(t, "Step", st, err, true, tc.fold)
 		var want *TimeResponse
 		if tc.fold {
 			form, err := sys.zeroStateResponseForm()
@@ -60,9 +60,7 @@ func TestStepInternalDelayStiffDescriptorRouteFollowsAutoGrid(t *testing.T) {
 		o := newLFTStepOracle(t, sys)
 		x0 := []float64{0.7, -0.4, 1.1}
 		in, err := Initial(sys, mat.NewVecDense(3, x0), 1)
-		if err != nil {
-			t.Fatal(err)
-		}
+		requireStiffLFTResponse(t, "Initial", in, err, true, tc.fold)
 		worstStep, worstInitial := 0.0, 0.0
 		for _, s := range lftOracleSamples(len(st.T)) {
 			if !nearDelayGrid(st.T[s], o.tau) {
@@ -150,7 +148,8 @@ var stiffQZFoldCases = []stiffQZFoldCase{
 // 2.2e9) stay within 10·cond(E)·ε of the 320-bit method of steps, I/O
 // delays included (PJIDAF): the 1.2e-5 auto grid takes the exact chain of
 // the fold, where the ZOH discretization of the parts was off by up to
-// 2.4e-5 (seed 50, cond(E) 3.3e6, bound 7.3e-9).
+// 2.4e-5 (seed 50, cond(E) 3.3e6, bound 7.3e-9). The fold's response is
+// unverified from cond(E) 1e6 (KFHDB7 R4).
 func TestStepInternalDelayStiffDescriptorFoldAccurateOnFineAutoGrid(t *testing.T) {
 	for _, tc := range stiffQZFoldCases {
 		sys := tc.system(t)
@@ -162,13 +161,9 @@ func TestStepInternalDelayStiffDescriptorFoldAccurateOnFineAutoGrid(t *testing.T
 			x0[i] = math.Cos(float64(3*i + 1))
 		}
 		st, err := Step(sys, 1.2)
-		if err != nil {
-			t.Fatalf("seed %d: Step: %v", tc.seed, err)
-		}
+		requireStiffLFTResponse(t, fmt.Sprintf("seed %d: Step", tc.seed), st, err, true, true)
 		in, err := Initial(sys, mat.NewVecDense(tc.n, x0), 1.2)
-		if err != nil {
-			t.Fatalf("seed %d: Initial: %v", tc.seed, err)
-		}
+		requireStiffLFTResponse(t, fmt.Sprintf("seed %d: Initial", tc.seed), in, err, true, true)
 		o := newLFTStepOracle(t, sys)
 		worstStep, worstInitial := 0.0, 0.0
 		for _, s := range lftOracleSamples(len(st.T)) {

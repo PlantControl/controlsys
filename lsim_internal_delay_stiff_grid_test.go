@@ -1,6 +1,7 @@
 package controlsys
 
 import (
+	"fmt"
 	"math"
 	"testing"
 
@@ -87,7 +88,8 @@ func TestLsimInternalDelayStiffDescriptorRouteMovesWithGridSpacing(t *testing.T)
 // (43H73S): below the crossover the exact chain of the fold keeps its
 // cond(E)·ε accuracy (1e-6 where the ZOH discretization of the parts was
 // off by 1e-3 at dt 1e-2), above it the parts stay within their dt·ρ
-// (lftStepTol on the fine grid) where the fold was off by up to 0.1.
+// (lftStepTol on the fine grid) where the fold was off by up to 0.1. The
+// fold's response is unverified (KFHDB7 R4).
 func TestLsimInternalDelayStiffDescriptorKeepsBetterRoute(t *testing.T) {
 	skipSlowUnderRace(t)
 	times := []float64{0.11, 0.29, 0.43, 0.61, 0.79, 0.97, 1.13}
@@ -108,9 +110,8 @@ func TestLsimInternalDelayStiffDescriptorKeepsBetterRoute(t *testing.T) {
 			n := int(math.Round(1.2 / dt))
 			tt, u := lsimStepGrid(n, 1, 1.2, []lsimStep{{0, 0, 1}})
 			r, err := Lsim(sys, u, tt, nil)
-			if err != nil {
-				t.Fatalf("k %g dt %g: Lsim: %v", k, dt, err)
-			}
+			_, _, parts := stiffLFTSampled(sys, nil, dt)
+			requireStiffLFTResponse(t, fmt.Sprintf("k %g dt %g: Lsim", k, dt), r, err, true, !parts)
 			worst := 0.0
 			for i, at := range times {
 				worst = math.Max(worst, stepOracleRel(r.Y.At(0, int(math.Round(at/dt))), want[i]))

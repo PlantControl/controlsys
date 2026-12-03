@@ -1,6 +1,7 @@
 package controlsys
 
 import (
+	"errors"
 	"math"
 	"math/big"
 	"testing"
@@ -413,5 +414,24 @@ func TestLFTStepOracleMatchesWellConditionedDescriptor(t *testing.T) {
 	}
 	if worst > 1e-10 {
 		t.Errorf("oracle off Step/Initial by %.3g", worst)
+	}
+}
+
+// requireStiffLFTResponse fails t unless resp of what is a value with a nil
+// error or, where unverified is allowed, one wrapping ErrAccuracyUnverified;
+// a required verdict (must) fails t on a nil error. From cond(E) 1e6 a
+// stiff internal-delay descriptor returns nil only from the certified
+// parts whose ZOH model passes holdGate, a rounding-sensitive verdict.
+func requireStiffLFTResponse(t *testing.T, what string, resp *TimeResponse, err error, unverified, must bool) {
+	t.Helper()
+	switch {
+	case err == nil && must:
+		t.Fatalf("%s: nil error, want ErrAccuracyUnverified", what)
+	case err == nil:
+	case !unverified || !errors.Is(err, ErrAccuracyUnverified):
+		t.Fatalf("%s: %v", what, err)
+	}
+	if resp == nil || resp.Y == nil {
+		t.Fatalf("%s: no response", what)
 	}
 }
