@@ -208,8 +208,8 @@ func TestDescriptorFullRankEWithSingularLUConditionIsExplicit(t *testing.T) {
 		t.Errorf("Poles = %v, %v; want 2 finite", pol, err)
 	}
 	st, err := Step(sys, 5)
-	if err != nil {
-		t.Fatalf("Step: %v", err)
+	if st == nil || !errors.Is(err, ErrAccuracyUnverified) {
+		t.Fatalf("Step: response %t, err %v; want a response, unverified (KFHDB7 R3: base was 0.22 off with nil)", st != nil, err)
 	}
 	_, cols := st.Y.Dims()
 	for k := range cols {
@@ -254,21 +254,33 @@ func TestTransferFunctionNearSingularEModelMatchesPencil(t *testing.T) {
 	checkERankAgreementTF(t, sys, twin)
 }
 
+// checkERankAgreementTF checks IsProper, Step and TransferFunction of sys
+// against the pencil of twin. TransferFunction judges the fallback parts of
+// a deflated split, which Step has no route for: on a full-rank E at a
+// condition estimate of 1e6 or more whose parts do not apply (KFHDB7 R3)
+// Step is never nil, and its unverified verdict may differ from TF's (base
+// Step there was 0.9 to 51 off the stored model with nil).
 func checkERankAgreementTF(t *testing.T, sys, twin *System) {
 	t.Helper()
 	pr, perr := sys.IsProper()
 	if valueErr(perr) != nil || !pr {
 		t.Errorf("IsProper = %v, %v; want true", pr, perr)
 	}
-	_, serr := Step(sys, 5)
+	st, serr := Step(sys, 5)
 	if responseValueErr(serr) != nil {
 		t.Errorf("Step: %v", serr)
+	}
+	sp, ok := stiffDescriptorParts(sys)
+	r3 := !ok && sp.foldUncertified
+	if r3 && (serr == nil || (st != nil && !errors.Is(serr, ErrAccuracyUnverified))) {
+		t.Errorf("Step on the uncertified LU fold: response %t, err %v; want unverified or ErrOverflow", st != nil, serr)
 	}
 	res, err := sys.TransferFunction(nil)
 	if valueErr(err) != nil {
 		t.Fatalf("TransferFunction: %v", err)
 	}
-	if !errors.Is(err, ErrAccuracyUnverified) && (errors.Is(perr, ErrAccuracyUnverified) || errors.Is(serr, ErrAccuracyUnverified)) {
+	stepUnv := errors.Is(serr, ErrAccuracyUnverified) && !r3
+	if !errors.Is(err, ErrAccuracyUnverified) && (errors.Is(perr, ErrAccuracyUnverified) || stepUnv) {
 		t.Errorf("verdicts differ: TF %v, IsProper %v, Step %v", err, perr, serr)
 	}
 	if rel := maxPencilRel(t, twin, []complex128{0.05i, 0.37i, complex(0.5, 3), 10i}, func(s complex128) [][]complex128 {

@@ -12,8 +12,10 @@ import (
 )
 
 // stiffHoldOracleChecks compares C2D (ZOH, FOH, impulse) at dt and Step(5)
-// of sys with the exact methods applied to the 320-bit modes.
-func stiffHoldOracleChecks(t *testing.T, name string, sys *System, modes stepOracleModes, dt, c2dTol, stepTol float64) {
+// of sys with the exact methods applied to the 320-bit modes. Step returns
+// nil, or with stepUnverified a response with an error wrapping
+// ErrAccuracyUnverified.
+func stiffHoldOracleChecks(t *testing.T, name string, sys *System, modes stepOracleModes, dt, c2dTol, stepTol float64, stepUnverified bool) {
 	t.Helper()
 	_, m, p := sys.Dims()
 	for _, mt := range []struct {
@@ -49,7 +51,12 @@ func stiffHoldOracleChecks(t *testing.T, name string, sys *System, modes stepOra
 		}
 	}
 	st, err := Step(sys, 5)
-	if err != nil {
+	if stepUnverified {
+		if st == nil || !errors.Is(err, ErrAccuracyUnverified) {
+			t.Errorf("%s: Step: response %t, err %v; want a response, unverified", name, st != nil, err)
+			return
+		}
+	} else if err != nil {
 		t.Errorf("%s: Step: %v", name, err)
 		return
 	}
@@ -72,7 +79,11 @@ func stiffHoldOracleChecks(t *testing.T, name string, sys *System, modes stepOra
 // equilibrates to the same explicit model): one exponential of [A B; 0 0]·T
 // rounds the slow mode to ε·|f|·T (f = -1e14: C2D 3e-3, Step 8e-4 off).
 // ZOH, FOH and impulse C2D and Step decouple the modes and match the exact
-// holds; ZOH keeps the state coordinates, Ad and Bd in closed form.
+// holds; ZOH keeps the state coordinates, Ad and Bd in closed form. The
+// twin's Step value matches the exact response but is returned unverified
+// (KFHDB7 R3): no certificate covers the LU fold route at this cond(E),
+// and with the states swapped the same model is off by 1.1e-3 at
+// f = -1e14.
 func TestC2DStiffTriangularExplicitMatchesExactHold(t *testing.T) {
 	const dt = 0.1
 	for _, f := range []float64{-1e9, -1e12, -6e12, -1e14} {
@@ -97,7 +108,7 @@ func TestC2DStiffTriangularExplicitMatchesExactHold(t *testing.T) {
 			if !ok {
 				t.Fatalf("%s: oracle did not resolve the poles %v", label, pol)
 			}
-			stiffHoldOracleChecks(t, label, s, modes, dt, 1e-12, 1e-9)
+			stiffHoldOracleChecks(t, label, s, modes, dt, 1e-12, 1e-9, name == "diagonal E")
 		}
 
 		d, err := sys.C2D(dt, C2DOptions{})
@@ -201,7 +212,7 @@ func TestC2DTwoStiffSingularValuesFollowPencil(t *testing.T) {
 			continue
 		}
 		resolved++
-		stiffHoldOracleChecks(t, name, sys, modes, 0.1, 1e-9, 1e-8)
+		stiffHoldOracleChecks(t, name, sys, modes, 0.1, 1e-9, 1e-8, false)
 	}
 	if resolved < 2 {
 		t.Fatalf("only %d models resolved", resolved)
@@ -230,5 +241,5 @@ func TestC2DAllStiffDenseMatchesExactHold(t *testing.T) {
 	if !ok {
 		t.Fatalf("oracle did not resolve the poles %v", pol)
 	}
-	stiffHoldOracleChecks(t, "all stiff", sys, modes, 0.1, 1e-12, 1e-9)
+	stiffHoldOracleChecks(t, "all stiff", sys, modes, 0.1, 1e-12, 1e-9, false)
 }
