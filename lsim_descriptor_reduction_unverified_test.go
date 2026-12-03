@@ -134,7 +134,7 @@ func TestLsimReductionAndRefusedSplitMarkersDistinct(t *testing.T) {
 	tt, u := bandLsimInput()
 	for _, k := range bandRefusedCases {
 		sys := k.sys(t)
-		if _, _, refused := sys.zeroStateRoute(); refused == nil || sys.reductionUnverified() {
+		if refused := sys.zeroStateRoute().fold.refused; refused == nil || sys.reductionUnverified() {
 			t.Fatalf("%s: refused %v, reduction unverified %t; want refused only", k.name, refused, sys.reductionUnverified())
 		}
 		resp, err := Lsim(sys, u, tt, nil)
@@ -144,7 +144,7 @@ func TestLsimReductionAndRefusedSplitMarkersDistinct(t *testing.T) {
 	}
 	for _, k := range reductionDescriptorCases {
 		sys := k.sys(t)
-		if _, _, refused := sys.zeroStateRoute(); refused != nil {
+		if refused := sys.zeroStateRoute().fold.refused; refused != nil {
 			t.Fatalf("%s: refused %v on a reduced descriptor", k.name, refused)
 		}
 		_, err := Lsim(sys, u, tt, nil)

@@ -424,13 +424,19 @@ func stiffExplicitParts(sys *System) (parts []*System, deflated, ok bool) {
 // splits that built them, 0 without a split. err, wrapping ErrSchurFailed,
 // reports that a split with modes on both sides of its cut failed or was
 // not certified; parts then hold its fallback, for TransferFunction only.
-// eCond is the LU condition estimate of the E of sys.
+// eCond is the LU condition estimate of the E of sys; with ok false it is
+// set only on a full-rank E the split could not take (equilibrated cond(E)
+// under illConditionedECond, a failed fold of the whole pencil).
+// foldUncertified, set by stiffDescriptorPartsRiders with ok false, reports
+// such an E (or a deflated one) at foldAccurateECond or more: the parts do
+// not apply, and the LU fold is outside its certificate.
 type stiffSplit struct {
-	parts    []*System
-	deflated bool
-	zeta     float64
-	err      error
-	eCond    float64
+	parts           []*System
+	deflated        bool
+	foldUncertified bool
+	zeta            float64
+	err             error
+	eCond           float64
 	// riders holds, per part, the riders of stiffExplicitSplitRiders
 	// through that part's transformations; nil without riders.
 	riders []*mat.Dense
@@ -482,12 +488,12 @@ func stiffExplicitSplit(sys *System) (sp stiffSplit, ok bool) {
 func stiffExplicitSplitRiders(sys *System, riders *mat.Dense) (sp stiffSplit, ok bool) {
 	eq, slow, fast, zeta, eCond, err, ok, rd := stiffPencilSplitRiders(sys, riders)
 	if !ok {
-		return stiffSplit{}, false
+		return stiffSplit{eCond: eCond}, false
 	}
 	whole := func(sp stiffSplit) (stiffSplit, bool) {
 		w, wr, ok := svdExplicitRiders(eq, rd.eq)
 		if !ok {
-			return stiffSplit{}, false
+			return stiffSplit{eCond: eCond}, false
 		}
 		sp.parts, sp.eCond = []*System{w}, eCond
 		if riders != nil {
@@ -522,7 +528,8 @@ type pencilRiders struct {
 // is folded: eq is the equilibrated sys, whose svdExplicit is the whole
 // fold, slow the explicit slow part and fast the descriptor fast part (nil
 // when the modes do not split), zeta the split's ζ″ and eCond the LU
-// condition estimate of the E of sys. err reports a split with modes on
+// condition estimate of the E of sys (with ok false, set only when the
+// equilibrated E is well conditioned). err reports a split with modes on
 // both sides that failed or was not certified.
 func stiffPencilSplit(sys *System) (eq, slow, fast *System, zeta, eCond float64, err error, ok bool) {
 	eq, slow, fast, zeta, eCond, err, ok, _ = stiffPencilSplitRiders(sys, nil)
@@ -544,7 +551,7 @@ func stiffPencilSplitRiders(sys *System, riders *mat.Dense) (eq, slow, fast *Sys
 	eq, rd.eq = equilibrateDescriptorRiders(sys, riders)
 	lu.Factorize(eq.E)
 	if lu.Cond() < illConditionedECond {
-		return nil, nil, nil, 0, 0, nil, false, rd
+		return nil, nil, nil, 0, eCond, nil, false, rd
 	}
 	normA, normE := mat.Norm(eq.A, 2), mat.Norm(eq.E, 2)
 	if normA == 0 {
@@ -614,8 +621,11 @@ func splitsBothSides(mods []float64, cut float64) bool {
 // columns of (A, C, E, C2) scaled by powers of two so E has unit row and
 // column maxima, as LAPACK DGEEQU. The scaling is exact barring overflow or
 // subnormal underflow and leaves the transfer function unchanged; badly
-// scaled E (e.g. diagonal) then no longer looks ill-conditioned, where the
-// LU E⁻¹A is already componentwise accurate.
+// scaled E (e.g. diagonal) then no longer looks ill-conditioned. For a
+// diagonal E the LU E⁻¹A is then exact to one rounding per entry, but not
+// for a triangular one, and an accurate fold does not make a response
+// accurate: the explicit model's rows of size cond(E) hold its slow modes
+// only to cond(E)·ε (see stiffDescriptorPartsRiders, foldUncertified).
 func equilibrateDescriptor(sys *System) *System {
 	out, _ := equilibrateDescriptorRiders(sys, nil)
 	return out

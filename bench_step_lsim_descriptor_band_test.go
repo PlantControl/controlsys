@@ -87,6 +87,35 @@ func BenchmarkLsimInitialStateDescriptorBand(b *testing.B) {
 	}
 }
 
+func BenchmarkInitialDescriptorBand(b *testing.B) {
+	for _, c := range []string{"certified", "refused"} {
+		b.Run(c, func(b *testing.B) {
+			sys := benchDescriptorClass(b, c)
+			n, _, _ := sys.Dims()
+			x0 := mat.NewVecDense(n, nil)
+			for i := range n {
+				x0.SetVec(i, 1)
+			}
+			b.ReportAllocs()
+			for b.Loop() {
+				_, _ = Initial(sys, x0, 2)
+			}
+		})
+	}
+}
+
+func BenchmarkImpulseDescriptorBand(b *testing.B) {
+	for _, c := range []string{"certified", "refused"} {
+		b.Run(c, func(b *testing.B) {
+			sys := benchDescriptorClass(b, c)
+			b.ReportAllocs()
+			for b.Loop() {
+				_, _ = Impulse(sys, 2)
+			}
+		})
+	}
+}
+
 func BenchmarkC2DDescriptorBand(b *testing.B) {
 	for _, c := range []string{"certified", "refused"} {
 		b.Run(c, func(b *testing.B) {

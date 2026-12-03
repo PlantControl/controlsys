@@ -122,8 +122,8 @@ func TestStepLsimBandCertificateMarginAccuracy(t *testing.T) {
 // stiffHoldZeta and within the Step and Lsim limit 1 (Q3).
 func TestStepLsimBandCertifiedPencilParts(t *testing.T) {
 	for _, k := range bandCertifiedCases {
-		if form, err := k.sys(t).zeroStateResponseForm(); err != nil || form.parts == nil || form.refused != nil {
-			t.Fatalf("%s: zero-state form: %d parts, refused %v, err %v; want the pencil parts", k.name, len(form.parts), form.refused, err)
+		if form, err := k.sys(t).zeroStateResponseForm(); err != nil || form.parts == nil || form.fold != (foldVerdict{}) {
+			t.Fatalf("%s: zero-state form: %d parts, fold %v, err %v; want the pencil parts", k.name, len(form.parts), form.fold, err)
 		}
 		checkBandResponses(t, k, func(api string, resp *TimeResponse, err error) {
 			if err != nil || resp == nil {
@@ -142,8 +142,8 @@ func TestStepLsimFoldRouteUnchanged(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, sys := range []*System{desc, fold} {
-		if keep, parts, refused := sys.zeroStateRoute(); keep || parts != nil || refused != nil {
-			t.Fatalf("zeroStateRoute = %t, %d parts, %v; want the fold", keep, len(parts), refused)
+		if r := sys.zeroStateRoute(); r.keep || r.parts != nil || r.fold != (foldVerdict{}) {
+			t.Fatalf("zeroStateRoute = %+v; want the fold", r)
 		}
 	}
 	same := func(api string, a, b *TimeResponse, ea, eb error) {
@@ -192,11 +192,13 @@ func sameBandSamples(t *testing.T, what string, a, b *TimeResponse, ea, eb error
 	}
 }
 
-// TestLsimBandInitialStateFoldRoute: the band route is zero-state only
-// (5ZCX6J): with x0 ≠ 0 a band descriptor, certified or refused, is
-// simulated from its LU fold, forced and free response alike, sample for
-// sample as Lsim of the fold from the scaled x0.
-func TestLsimBandInitialStateFoldRoute(t *testing.T) {
+// TestLsimBandInitialStatePencilRoute: with x0 ≠ 0 a band descriptor takes
+// the pencil parts when both the forced and the free split are certified
+// (KFHDB7 R1), within 1e-7 of the peak of Lsim of the fold from the scaled
+// x0; with either split refused (R2) it returns the fold's samples bit for
+// bit with an error wrapping ErrAccuracyUnverified (strad1m/4, refused on
+// arm64).
+func TestLsimBandInitialStatePencilRoute(t *testing.T) {
 	tt, u := bandLsimInput()
 	for _, k := range []bandDescriptorCase{bandCertifiedCases[0], bandMarginCases[0]} {
 		desc := k.sys(t)
@@ -211,8 +213,38 @@ func TestLsimBandInitialStateFoldRoute(t *testing.T) {
 		}
 		ra, ea := Lsim(desc, u, tt, x0)
 		rb, eb := Lsim(fold, u, tt, fx0)
-		sameBandSamples(t, k.name+" Lsim x0", ra, rb, ea, eb)
+		if eb != nil || rb == nil {
+			t.Fatalf("%s: Lsim of the fold: %v", k.name, eb)
+		}
+		if ea != nil {
+			if ra == nil || !errors.Is(ea, ErrAccuracyUnverified) {
+				t.Fatalf("%s: Lsim x0: response %t, err %v; want nil or unverified", k.name, ra != nil, ea)
+			}
+			sameBandSamples(t, k.name+" Lsim x0", ra, rb, nil, nil)
+			continue
+		}
+		if k.name == bandCertifiedCases[0].name && !stiffDescriptorPartsKept(desc, x0) {
+			t.Fatalf("%s: free split not certified", k.name)
+		}
+		peak, worst := 0.0, 0.0
+		ry, cy := rb.Y.Dims()
+		for i := range ry {
+			for j := range cy {
+				peak = math.Max(peak, math.Abs(rb.Y.At(i, j)))
+				worst = math.Max(worst, math.Abs(ra.Y.At(i, j)-rb.Y.At(i, j)))
+			}
+		}
+		if !(worst <= 1e-7*peak) {
+			t.Errorf("%s: Lsim x0 off the fold by %.3g of the peak %.3g", k.name, worst/peak, peak)
+		}
 	}
+}
+
+// stiffDescriptorPartsKept reports that the free split of sys from x0 is
+// certified (newPencilRoute keeps its parts).
+func stiffDescriptorPartsKept(sys *System, x0 *mat.VecDense) bool {
+	r := newPencilRoute(stiffFreeParts(sys, x0))
+	return r.keep && r.err == nil
 }
 
 // TestStepInfoForSystemBandUnverifiedStep: StepInfoForSystem passes a
