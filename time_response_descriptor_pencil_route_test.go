@@ -126,26 +126,80 @@ func TestInitialLsimBandFreePartsWithinLine(t *testing.T) {
 	}
 }
 
+// foldResponse is api of the LU fold of k (timeResponseForm, x0 scaled
+// with it), the response a refused split or an uncertified fold returns.
+func (k pencilRouteCase) foldResponse(t *testing.T, api string) (*TimeResponse, error) {
+	t.Helper()
+	sys := k.sys(t)
+	x0 := mat.NewVecDense(len(k.x0), append([]float64(nil), k.x0...))
+	fold, fx0, _, err := sys.timeResponseForm(x0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tt, u := bandLsimInput()
+	switch api {
+	case "Step":
+		return Step(fold, k.tFinal)
+	case "Impulse":
+		return Impulse(fold, k.tFinal)
+	case "Initial":
+		return Initial(fold, fx0, k.tFinal)
+	case "Lsim":
+		return Lsim(fold, u, tt, nil)
+	}
+	return Lsim(fold, u, tt, fx0)
+}
+
+// checkRefusedFold checks api on k, whose split for api is refused below
+// an LU condition estimate of 1e6: the LU fold's samples bit for bit with
+// an error wrapping ErrAccuracyUnverified, or ErrSchurFailed and no
+// response where a fold sample is not finite (KFHDB7 R2).
+func checkRefusedFold(t *testing.T, k pencilRouteCase, api string) {
+	t.Helper()
+	resp, err := k.run(t, api)
+	want, werr := k.foldResponse(t, api)
+	if werr != nil || want == nil || !allFiniteDense(want.Y) {
+		if resp != nil || !errors.Is(err, ErrSchurFailed) {
+			t.Errorf("%s %s: response %t, err %v; want ErrSchurFailed (fold: %v)", k.name, api, resp != nil, err, werr)
+		}
+		return
+	}
+	if resp == nil || !errors.Is(err, ErrAccuracyUnverified) {
+		t.Errorf("%s %s: response %t, err %v; want the fold's response, unverified", k.name, api, resp != nil, err)
+		return
+	}
+	sameBandSamples(t, k.name+" "+api, resp, want, nil, nil)
+}
+
 // TestInitialImpulseLsimBandRefusedSplitNotNil: on band rows whose splits
 // are refused beside a stiff pair (7PXISH: Initial was 2.7 and 2e34 off
-// with nil), Initial, Impulse and Lsim from x0 return an error: the LU
-// fold's response with ErrAccuracyUnverified, or ErrSchurFailed and no
-// response when a sample is not finite (KFHDB7 R2; XMN5DH for Impulse).
+// with nil), Initial, Impulse and Lsim from x0 return the LU fold's
+// response unverified, or ErrSchurFailed when it is not finite (KFHDB7
+// R2; XMN5DH for Impulse, which returned ErrSchurFailed at every cond).
 func TestInitialImpulseLsimBandRefusedSplitNotNil(t *testing.T) {
 	for _, k := range bandFreeRefusedCases {
 		for _, api := range []string{"Initial", "Impulse", "LsimX0"} {
-			resp, err := k.run(t, api)
-			switch {
-			case err == nil:
-				t.Errorf("%s %s: nil error on a refused split", k.name, api)
-			case resp != nil && !errors.Is(err, ErrAccuracyUnverified):
-				t.Errorf("%s %s: response with err %v, want ErrAccuracyUnverified", k.name, api, err)
-			case resp != nil && !allFiniteDense(resp.Y):
-				t.Errorf("%s %s: non-finite response", k.name, api)
-			case resp == nil && !errors.Is(err, ErrSchurFailed):
-				t.Errorf("%s %s: err %v, want ErrSchurFailed", k.name, api, err)
-			}
+			checkRefusedFold(t, k, api)
 		}
+	}
+}
+
+// TestLsimInitialStateEitherSplitRefused: strad1m/33 (both arches) has a
+// refused forced split and a certified free one. Initial takes the free
+// parts with nil within the line; Lsim from x0 needs both, so it returns
+// the whole LU fold's response unverified (KFHDB7 R2, a departure from
+// 5ZCX6J, which keyed Lsim on the forced split alone).
+func TestLsimInitialStateEitherSplitRefused(t *testing.T) {
+	k := bandMixedVerdictCase
+	resp, err := k.run(t, "Initial")
+	if err != nil || resp == nil {
+		t.Fatalf("%s Initial: err %v", k.name, err)
+	}
+	if rel, ok := k.rel(t, "Initial", resp); !ok || !(rel <= k.line) {
+		t.Errorf("%s Initial: off the reference by %.3g over the line %.3g", k.name, rel, k.line)
+	}
+	for _, api := range []string{"Step", "Impulse", "LsimX0"} {
+		checkRefusedFold(t, k, api)
 	}
 }
 
@@ -498,4 +552,23 @@ var bandEquilibratedCase = pencilRouteCase{
 	initialRef: [][2]float64{{0, 2.0991254510419055}, {0.49997489833827, 0.3598311769861483}, {1, 1.2964487913102305}, {1.50002510166173, 2.4024867903965625}, {2, 4.022777715203461}},
 	impulseRef: [][2]float64{{0, 4565.516464924082}, {0.49997489833827, 6.361905904757435}, {1, 13.471016226232926}, {1.50002510166173, 23.175774788476296}, {2, 38.148576358293646}},
 	stepRef:    [][2]float64{{0.49997489833827, 6.863294131152924}, {1, 11.7638022810185}, {1.50002510166173, 20.766718841897372}, {2, 35.81142423621562}},
+}
+
+// bandMixedVerdictCase: strad1m/33, band row with a refused forced split
+// and a certified free split.
+var bandMixedVerdictCase = pencilRouteCase{
+	name:       "strad1m/33",
+	a:          mat.NewDense(5, 5, []float64{-0.7912855411995324, -1.4392771242537565, -0.8202475822352305, 0.3785163055842314, 0.35608292864039087, -0.8514858500861348, -0.5533502890283765, -0.33713362399298724, -0.2677849374641444, -0.10349748230400746, -0.29118024969731915, 1.127679959039293, 0.46291240999472943, 0.41544098886701897, 0.1403505363006791, -0.13114837511387334, 0.8068760079266643, 0.9300584851673328, -0.7250045005770713, -0.123626564726246, -0.14567616663004077, 0.7175624481316832, -0.4773364597628918, 0.08620853982082134, -0.6314464073554442}),
+	b:          mat.NewDense(5, 1, []float64{1.5282208781672335, 0.12043599017898422, -0.027912455492656328, 0.05745938143527913, -0.08941167921337348}),
+	c:          mat.NewDense(1, 5, []float64{-1.3855212619675537, -1.1039084880360859, -0.5624553341537994, 1.449874654763939, 0.5169818355810525}),
+	d:          mat.NewDense(1, 1, []float64{0}),
+	e:          mat.NewDense(5, 5, []float64{0.36592323061785714, 0.6375034306961282, 0.17602579709329194, 0.008701814458460548, -0.06801603160220754, 0.34401799357053436, 0.3282324118394315, -0.0370047587691862, 0.09154758305357374, -0.19588945844220026, 0.04849010537092995, -0.328292366639097, -0.28496457229294386, 0.12806728255784947, -0.2099216788099703, 0.24887877189706525, -0.30941798816790006, -0.4352184117634045, 0.2343581863542042, -0.40787681879685633, -0.37798178571883784, -0.15841384582203102, 0.19172214305682736, -0.16275473492124118, 0.31368815481856843}),
+	x0:         []float64{-1.5959010179790596, -0.32307273419518445, 0.5998407593178833, -0.1441179078750263, 1.2598334651237886},
+	line:       1e-07,
+	tFinal:     2,
+	lsimX0Peak: 802.9743486431486,
+	lsimX0Ref:  map[int]float64{1: -192.61492332228596, 10: -464.3697728183692, 50: -452.6055223758274, 100: -293.42166243805735, 150: -354.9731122317924, 200: -385.5383864870978},
+	initialRef: [][2]float64{{0, 2.6727720066160607}, {0.5, 0.7571267722131978}, {1, 0.3719929225676308}, {1.5000000000000002, 0.20063396454765167}, {2, 0.11453056704359534}},
+	impulseRef: [][2]float64{{0, -107162.90770134472}, {0.5, -228.23737285858618}, {1, -37.31285069225132}, {1.5000000000000002, 6.340009670414376}, {2, 12.145854636863785}},
+	stepRef:    [][2]float64{{0.5, -637.0520415748222}, {1, -692.7086537432759}, {1.5000000000000002, -697.6066090303009}, {2, -692.3089877907194}},
 }
