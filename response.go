@@ -3133,16 +3133,32 @@ func impulse(sys *System, tFinal float64) (*TimeResponse, error) {
 		return nil, err
 	}
 	tFinal = autoHorizon(sys, tFinal)
-	if sp, ok := stiffContinuousDescriptorParts(sys); ok {
-		if err := sp.within(1); err != nil {
-			return nil, fmt.Errorf("Impulse: %w", err)
+	var r pencilRoute
+	if sys.IsContinuous() && !sys.HasDelay() {
+		r = newPencilRoute(stiffDescriptorParts(sys))
+	} else if sp, ok := stiffContinuousDescriptorParts(sys); ok {
+		r = pencilRoute{keep: true, parts: sp.parts, err: sp.within(1)}
+	}
+	if r.keep {
+		if r.err != nil {
+			return nil, fmt.Errorf("Impulse: %w", r.err)
 		}
-		resp, err := stiffDescriptorImpulse(sys, sp.parts, tFinal)
+		resp, err := stiffDescriptorImpulse(sys, r.parts, tFinal)
 		if err != nil {
 			return nil, fmt.Errorf("Impulse: %w", err)
 		}
 		return resp, nil
 	}
+	resp, err := foldImpulse(sys, tFinal)
+	if err != nil {
+		return nil, err
+	}
+	return r.fold.result("Impulse", resp)
+}
+
+// foldImpulse is the impulse response of sys on the automatic grid to
+// tFinal through timeResponseForm, the LU fold of a full-rank E.
+func foldImpulse(sys *System, tFinal float64) (*TimeResponse, error) {
 	sys, _, _, err := sys.timeResponseForm(nil)
 	if err != nil {
 		return nil, fmt.Errorf("Impulse: %w", err)
@@ -3182,14 +3198,84 @@ func impulse(sys *System, tFinal float64) (*TimeResponse, error) {
 	return resp, nil
 }
 
+// pencilRoute is how a time response of a continuous descriptor follows
+// the stiff split of the input columns it answers for (newPencilRoute):
+// keep reports that it stays on the pencil, from parts when they are
+// certified and else returning err; otherwise it is the LU fold's, with
+// fold saying why that is unverified, if it is.
+type pencilRoute struct {
+	keep  bool
+	parts []*System
+	err   error
+	fold  foldVerdict
+}
+
+// newPencilRoute is the route of the split sp (ok as returned by
+// stiffDescriptorParts or foldInaccurateParts): the parts certified within
+// ζ″ ≤ 1; a split refused at an LU condition estimate of E of
+// foldAccurateECond or more keeps its error; one refused below it, or parts
+// that do not apply above it (stiffSplit.foldUncertified), leave the fold
+// unverified. The split certifies only its own columns: (A, E, B, C) for
+// the zero-state response, (A, E, [E·x0, A·x0], C) for the free one.
+func newPencilRoute(sp stiffSplit, ok bool) pencilRoute {
+	if !ok {
+		return pencilRoute{fold: foldVerdict{uncertified: sp.foldUncertified}}
+	}
+	err := sp.within(1)
+	switch {
+	case err == nil:
+		return pencilRoute{keep: true, parts: sp.parts}
+	case sp.eCond >= foldAccurateECond:
+		return pencilRoute{keep: true, err: err}
+	}
+	return pencilRoute{fold: foldVerdict{refused: err}}
+}
+
+// foldVerdict is why the LU fold's response of a continuous descriptor is
+// not certified: refused, the error of a split refused below
+// foldAccurateECond, or uncertified, parts that do not apply at or above it.
+type foldVerdict struct {
+	refused     error
+	uncertified bool
+}
+
+// either is the verdict on a response that sums the responses of v and w.
+func (v foldVerdict) either(w foldVerdict) foldVerdict {
+	if v.refused == nil {
+		v.refused = w.refused
+	}
+	v.uncertified = v.uncertified || w.uncertified
+	return v
+}
+
+// result is resp of op under v: with a refused split, the fold's response
+// with an error wrapping ErrAccuracyUnverified, or the split's error and no
+// response when a sample is not finite; with parts that do not apply, the
+// same with ErrOverflow for a sample that is not finite.
+func (v foldVerdict) result(op string, resp *TimeResponse) (*TimeResponse, error) {
+	if resp == nil || (v.refused == nil && !v.uncertified) {
+		return resp, nil
+	}
+	finite := resp.Y == nil || allFiniteDense(resp.Y)
+	switch {
+	case v.refused != nil && !finite:
+		return nil, fmt.Errorf("%s: %w", op, v.refused)
+	case v.refused != nil:
+		return resp, fmt.Errorf("%s: pencil split refused, LU fold simulated: %v: %w", op, v.refused, ErrAccuracyUnverified)
+	case !finite:
+		return nil, fmt.Errorf("%s: response exceeds float64 range: %w", op, ErrOverflow)
+	}
+	return resp, fmt.Errorf("%s: pencil parts do not apply, LU fold of an E with condition estimate of foldAccurateECond or more simulated: %w", op, ErrAccuracyUnverified)
+}
+
 // zeroStateForm is the model the zero-state Step and Lsim simulate
 // (zeroStateRoute): sys, the certified pencil parts of a descriptor sys
-// that stays a descriptor, and refused, the error of a split refused on a
-// band row, whose sys is then the LU fold.
+// that stays a descriptor, and fold, the verdict on sys when it is the LU
+// fold.
 type zeroStateForm struct {
-	sys     *System
-	parts   []*System
-	refused error
+	sys   *System
+	parts []*System
+	fold  foldVerdict
 }
 
 // zeroStateResponseForm is timeResponseForm without an initial state,
@@ -3197,60 +3283,36 @@ type zeroStateForm struct {
 // descriptor: its poles are then those of the pencil and it is discretized
 // from its parts instead of the LU fold E⁻¹A.
 func (sys *System) zeroStateResponseForm() (zeroStateForm, error) {
-	keep, parts, refused := sys.zeroStateRoute()
-	if keep {
-		return zeroStateForm{sys: sys, parts: parts}, nil
+	r := sys.zeroStateRoute()
+	if r.keep {
+		return zeroStateForm{sys: sys, parts: r.parts}, nil
 	}
 	out, _, _, err := sys.timeResponseForm(nil)
-	return zeroStateForm{sys: out, refused: refused}, err
+	return zeroStateForm{sys: out, fold: r.fold}, err
 }
 
 // zeroStateRoute decides how the zero-state Step and Lsim simulate the
-// continuous sys. A delay-free descriptor takes the parts of
+// continuous sys. A delay-free descriptor takes the newPencilRoute of
 // stiffDescriptorParts, the stiffPencilSplit gate C2D uses (cond(E) 1e4):
 // the LU fold there is off by cond(E)·ε, beyond the rounding of the stored
-// data. With I/O delays the split is that of foldInaccurateParts of the
-// delay-free core, simulated through stiffDescriptorExplicit (MATLAB
-// simulates a dss with I/O delays as the shifted delay-free response).
-// keep reports that sys stays a descriptor, with parts set when they are
-// certified within ζ″ ≤ 1 and delay-free; a split refused at an LU
-// condition estimate of foldAccurateECond or more is kept and returns its
-// error on discretization. A split refused below it returns keep false and
-// refused: the response is then that of the fold, unverified
-// (zeroStateForm.result), as C2D returns it.
-func (sys *System) zeroStateRoute() (keep bool, parts []*System, refused error) {
+// data. A route kept with err (parts nil) returns it on discretization. With I/O
+// delays the split is that of foldInaccurateParts of the delay-free core,
+// simulated through stiffDescriptorExplicit (MATLAB simulates a dss with
+// I/O delays as the shifted delay-free response), and keep alone is set.
+func (sys *System) zeroStateRoute() pencilRoute {
 	if !sys.IsContinuous() {
-		return false, nil, nil
+		return pencilRoute{}
 	}
 	if sys.HasDelay() {
 		_, ok := foldInaccurateParts(ioDelayFreeCore(sys))
-		return ok, nil, nil
+		return pencilRoute{keep: ok}
 	}
-	sp, ok := stiffDescriptorParts(sys)
-	if !ok {
-		return false, nil, nil
-	}
-	err := sp.within(1)
-	switch {
-	case err == nil:
-		return true, sp.parts, nil
-	case sp.eCond >= foldAccurateECond:
-		return true, nil, nil
-	}
-	return false, nil, err
+	return newPencilRoute(stiffDescriptorParts(sys))
 }
 
-// result is resp of the zero-state form f for op: with a refused split,
-// the fold's response with an error wrapping ErrAccuracyUnverified, or the
-// split's error and no response when a sample is not finite.
+// result is resp of the zero-state form f for op (foldVerdict.result).
 func (f zeroStateForm) result(op string, resp *TimeResponse) (*TimeResponse, error) {
-	if f.refused == nil || resp == nil {
-		return resp, nil
-	}
-	if resp.Y != nil && !allFiniteDense(resp.Y) {
-		return nil, fmt.Errorf("%s: %w", op, f.refused)
-	}
-	return resp, fmt.Errorf("%s: pencil split refused, LU fold simulated: %v: %w", op, f.refused, ErrAccuracyUnverified)
+	return f.fold.result(op, resp)
 }
 
 // boundedTimeResponse is resp and err of op, or an error wrapping ErrOverflow
@@ -3526,20 +3588,34 @@ func initial(sys *System, x0 *mat.VecDense, tFinal float64) (*TimeResponse, erro
 			tFinal = autoHorizon(&free, tFinal)
 		}
 	}
+	var fold foldVerdict
 	if n, _, _ := sys.Dims(); x0.Len() == n {
 		if split, err := sys.splitIODelayForInitialState(x0); err == nil {
-			if sp, ok := stiffFreeParts(split, x0); ok {
-				if err := sp.within(1); err != nil {
-					return nil, fmt.Errorf("Initial: %w", err)
+			r := newPencilRoute(stiffFreeParts(split, x0))
+			if r.keep {
+				if r.err != nil {
+					return nil, fmt.Errorf("Initial: %w", r.err)
 				}
-				resp, err := stiffDescriptorInitial(split, sp.parts, x0, tFinal)
+				resp, err := stiffDescriptorInitial(split, r.parts, x0, tFinal)
 				if err != nil {
 					return nil, fmt.Errorf("Initial: %w", err)
 				}
 				return resp, nil
 			}
+			fold = r.fold
 		}
 	}
+	resp, err := foldInitial(sys, x0, tFinal)
+	if err != nil {
+		return nil, err
+	}
+	return fold.result("Initial", resp)
+}
+
+// foldInitial is the free response of sys from x0 on the automatic grid to
+// tFinal through timeResponseForm, the LU fold of a full-rank E, or the
+// stiff internal-delay route.
+func foldInitial(sys *System, x0 *mat.VecDense, tFinal float64) (*TimeResponse, error) {
 	stiffLFT := false
 	var sim *System
 	var simX0 *mat.VecDense
@@ -3620,8 +3696,9 @@ func initial(sys *System, x0 *mat.VecDense, tFinal float64) (*TimeResponse, erro
 	return plan.response(resp.Y), nil
 }
 
-// stiffFreeParts returns the parts of foldInaccurateParts of
-// (A, E, [E·x0, A·x0], C, 0) for a continuous descriptor. Column 0 of a
+// stiffFreeParts returns the split of (A, E, [E·x0, A·x0], C, 0) for a
+// continuous descriptor: stiffDescriptorParts without delays, the
+// foldInaccurateParts of its delay-free core with I/O delays. Column 0 of a
 // part's B is its share s of x0 and column 1 is A_part·s. Sampled from the
 // shares, the free response is an impulse response with no constant C·x0
 // to cancel in a decaying tail, unlike the step response of the input A·x0.
@@ -3642,7 +3719,13 @@ func stiffFreeParts(sys *System, x0 *mat.VecDense) (stiffSplit, bool) {
 	ax.MulVec(sys.A, x0)
 	fm.B.SetCol(0, ex.RawVector().Data)
 	fm.B.SetCol(1, ax.RawVector().Data)
-	return foldInaccurateParts(fm)
+	if !sys.HasDelay() {
+		return stiffDescriptorParts(fm)
+	}
+	if sp, ok := foldInaccurateParts(fm); ok {
+		return sp, true
+	}
+	return stiffSplit{}, false
 }
 
 // freePartShare returns the share of x0 of part k of stiffFreeParts. A fast
@@ -3891,17 +3974,19 @@ func lsim(sys *System, u *mat.Dense, t []float64, x0 *mat.VecDense) (*TimeRespon
 			sys, x0, stiffLFT = ex, xt, true
 		}
 	}
-	var keep bool
-	var parts []*System
-	var refused error
-	if x0 == nil || allZeroVec(x0) {
-		keep, parts, refused = sys.zeroStateRoute()
-	} else if sys.IsContinuous() {
-		_, keep = foldInaccurateParts(ioDelayFreeCore(sys))
+	var r pencilRoute
+	n, _, _ := sys.Dims()
+	switch {
+	case x0 == nil || allZeroVec(x0):
+		r = sys.zeroStateRoute()
+	case sys.IsContinuous() && !sys.HasDelay() && x0.Len() == n:
+		r = lsimRoute(sys.zeroStateRoute(), newPencilRoute(stiffFreeParts(sys, x0)))
+	case sys.IsContinuous():
+		_, r.keep = foldInaccurateParts(ioDelayFreeCore(sys))
 	}
-	form := zeroStateForm{refused: refused}
-	if keep {
-		form.parts = parts
+	form := zeroStateForm{fold: r.fold}
+	if r.keep {
+		form.parts = r.parts
 		if n, _, _ := sys.Dims(); x0 != nil && x0.Len() != n {
 			return nil, fmt.Errorf("Lsim: x0 length %d != state dimension %d: %w", x0.Len(), n, ErrDimensionMismatch)
 		}
@@ -3959,8 +4044,20 @@ func lsim(sys *System, u *mat.Dense, t []float64, x0 *mat.VecDense) (*TimeRespon
 	return form.result("Lsim", plan.response(resp.Y))
 }
 
+// lsimRoute is the route of Lsim from a nonzero x0 given the routes of its
+// forced and free responses: the pencil when both keep it (the forced
+// parts; an error of either returns on discretization or from
+// addStiffFreeSamples), else the LU fold of the whole response under both
+// verdicts.
+func lsimRoute(forced, free pencilRoute) pencilRoute {
+	if forced.keep && free.keep {
+		return forced
+	}
+	return pencilRoute{fold: forced.fold.either(free.fold)}
+}
+
 // addStiffFreeSamples adds to Y the free response from x0 of a continuous
-// descriptor with foldInaccurateParts on the grid of plan; a nil x0 adds
+// descriptor with stiffFreeParts on the grid of plan; a nil x0 adds
 // nothing. A pencil that does not split (not expected: the split depends on
 // (A, E) only) takes the fold E⁻¹A.
 func addStiffFreeSamples(sys *System, x0 *mat.VecDense, plan timeResponsePlan, Y *mat.Dense) (err error) {

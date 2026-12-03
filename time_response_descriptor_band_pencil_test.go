@@ -122,8 +122,8 @@ func TestStepLsimBandCertificateMarginAccuracy(t *testing.T) {
 // stiffHoldZeta and within the Step and Lsim limit 1 (Q3).
 func TestStepLsimBandCertifiedPencilParts(t *testing.T) {
 	for _, k := range bandCertifiedCases {
-		if form, err := k.sys(t).zeroStateResponseForm(); err != nil || form.parts == nil || form.refused != nil {
-			t.Fatalf("%s: zero-state form: %d parts, refused %v, err %v; want the pencil parts", k.name, len(form.parts), form.refused, err)
+		if form, err := k.sys(t).zeroStateResponseForm(); err != nil || form.parts == nil || form.fold != (foldVerdict{}) {
+			t.Fatalf("%s: zero-state form: %d parts, fold %v, err %v; want the pencil parts", k.name, len(form.parts), form.fold, err)
 		}
 		checkBandResponses(t, k, func(api string, resp *TimeResponse, err error) {
 			if err != nil || resp == nil {
@@ -142,8 +142,8 @@ func TestStepLsimFoldRouteUnchanged(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, sys := range []*System{desc, fold} {
-		if keep, parts, refused := sys.zeroStateRoute(); keep || parts != nil || refused != nil {
-			t.Fatalf("zeroStateRoute = %t, %d parts, %v; want the fold", keep, len(parts), refused)
+		if r := sys.zeroStateRoute(); r.keep || r.parts != nil || r.fold != (foldVerdict{}) {
+			t.Fatalf("zeroStateRoute = %+v; want the fold", r)
 		}
 	}
 	same := func(api string, a, b *TimeResponse, ea, eb error) {

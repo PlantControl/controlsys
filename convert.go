@@ -731,7 +731,8 @@ func zohAugmentedExp(a, b *mat.Dense, dt float64) (ad, bd *mat.Dense) {
 // cond(E)·ε, up to a stability flip, and one matrix exponential of the
 // stiff pole beside them loses the slow dynamics to the squarings. ok is
 // false when the fold is accurate, E is rank deficient, or the generalized
-// Schur form zeroed the stiff part's E (deflated). A split that is not
+// Schur form zeroed the stiff part's E (deflated); sp.foldUncertified then
+// reports a full-rank E at foldAccurateECond or more. A split that is not
 // certified is ok with sp.err set (stiffSplit): the caller returns that
 // error, never the parts.
 func stiffDescriptorParts(sys *System) (stiffSplit, bool) {
@@ -746,7 +747,7 @@ func stiffDescriptorPartsRiders(sys *System, riders *mat.Dense) (stiffSplit, boo
 	}
 	sp, ok := stiffExplicitSplitRiders(sys, riders)
 	if !ok || sp.deflated {
-		return stiffSplit{}, false
+		return stiffSplit{foldUncertified: sp.eCond >= foldAccurateECond}, false
 	}
 	return sp, true
 }
