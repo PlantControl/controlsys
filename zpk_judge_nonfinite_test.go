@@ -15,7 +15,7 @@ func TestZPKJudgeEntriesNonFinite(t *testing.T) {
 	c := &zpkRowCheck{tol: tol}
 	cand := &zpkCandidate{win: &poleWindows{}}
 	judge := func(e []zpkEntryBounds, zv []complex128) zpkPointVerdict {
-		return c.zpkJudgeEntries(cand, 1i, e, zv, make([]float64, len(e)))
+		return c.zpkJudgeEntries(cand, 1i, e, zv, make([]float64, len(e)), false)
 	}
 	if v := judge([]zpkEntryBounds{{g: 2, lo: 1, hi: 1, determined: true}, {g: complex(inf, 0), lo: 1, hi: 1, determined: true}}, []complex128{1, 1}); v != zpkPointUndetermined {
 		t.Errorf("overflowed response: %v, want undetermined", v)
