@@ -101,3 +101,41 @@ func TestImpulseInternalDelayStiffDescriptorFoldRoutes(t *testing.T) {
 		}
 	}
 }
+
+// Impulse of a two-input, two-output stiffImpulseCase (cond(E) 1e5, two
+// delay lengths) stacks the fold's free response from each column of E⁻¹B
+// as every Impulse does: row j·p + i is output i of input j.
+func TestImpulseInternalDelayStiffDescriptorFreeResponseLayout(t *testing.T) {
+	one := stiffImpulseCase(t, 5, true, 0)
+	sys, err := NewDescriptor(one.A, mat.NewDense(3, 2, []float64{1, 0.3, -0.5, 0.8, 0.7, -0.2}),
+		mat.NewDense(2, 3, []float64{0.6, -0.4, 0.9, -0.3, 0.7, 0.2}), mat.NewDense(2, 2, []float64{0.1, 0, 0.2, -0.1}), one.E, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	L := one.LFT
+	if err := sys.SetInternalDelay(L.Tau, L.B2, mat.NewDense(2, 3, []float64{0.3, 0.5, -0.4, -0.2, 0.15, 0.3}),
+		mat.NewDense(2, 2, []float64{0.5, -0.3, 0.1, 0.4}), mat.NewDense(2, 2, nil), mat.NewDense(2, 2, nil)); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Impulse(sys, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fz, _, _, err := sys.timeResponseForm(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for j := range 2 {
+		b := mat.NewVecDense(3, nil)
+		b.CopyVec(fz.B.ColView(j))
+		want, err := Initial(fz, b, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i := range 2 {
+			if !mat.Equal(got.Y.RowView(2*j+i), want.Y.RowView(i)) {
+				t.Errorf("row %d is not output %d of input %d", 2*j+i, i, j)
+			}
+		}
+	}
+}
