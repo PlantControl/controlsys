@@ -29,8 +29,8 @@ type pencilRouteCase struct {
 	// (an unstable row whose response overflows by 2).
 	lsimTFinal float64
 	// initialWitnessRefs are Initial of witnesses (VD7USZ U1-A), models
-	// with σn(E) moved within one rank floor (n·ulp(σ1)/2), one per arch
-	// whose response differs.
+	// with σn(E) moved within one rank floor (n·ulp(σ1)/2), one per build
+	// whose response differs (arm64, amd64, arm64 -race).
 	initialWitnessRefs [][][2]float64
 }
 
@@ -252,8 +252,8 @@ func TestLsimInitialStateFreeSplitRefused(t *testing.T) {
 // which one refuses depends on the arch. Every nil response is within the
 // line of the stored model or of a witness within one rank floor (stfr/685
 // Initial: 0.41 off the stored model, 2.1e-11 off a witness at 0.25 floors
-// on arm64, 3e-11 at 0.042 floors on amd64), and an error is
-// ErrSchurFailed or ErrOverflow.
+// on arm64, 3e-11 at 0.042 floors on amd64, 2.1e-11 at 0.25 floors on
+// arm64 -race), and an error is ErrSchurFailed or ErrOverflow.
 func TestTimeResponseSplitCertifiedForOwnColumns(t *testing.T) {
 	for _, k := range oneSidedSplitCases {
 		for _, api := range []string{"Step", "Impulse", "Initial"} {
@@ -490,6 +490,7 @@ var oneSidedSplitCases = []pencilRouteCase{
 		initialWitnessRefs: [][][2]float64{
 			{{0, -1.0128182741586342}, {3.071418641101341e-12, -354.90281554189335}, {6.142837282202682e-12, -2528.9709302901083}, {9.214255923304023e-12, -15885.019998994158}, {1.2285674564405364e-11, -97935.82858261256}},
 			{{0, -1.0128182741586342}, {3.0496355301715443e-12, -320.7549098845875}, {6.186403504062276e-12, -2237.6069396111757}, {9.23603903423382e-12, -12950.908487357276}, {1.2285674564405364e-11, -73449.43282276433}},
+			{{0, -1.0128182741586342}, {3.093515178087682e-12, -360.46980321714204}, {6.187030356175364e-12, -2597.82119501912}, {9.280545534263045e-12, -16523.66339866102}, {1.2285674564405364e-11, -97945.180543182}},
 		},
 		a:          mat.NewDense(3, 3, []float64{-0.7046040946665375, 0.1926194150525654, -0.7785534719566989, 0.1467595533758156, -0.20142851082095659, -1.3902446166251763, 0.22995401870812643, -0.42065946052552594, -0.07150972042163484}),
 		b:          mat.NewDense(3, 1, []float64{-0.50378508845537, 0.7695747459766982, -1.3680492651392355}),
