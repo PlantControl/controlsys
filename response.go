@@ -2999,13 +2999,25 @@ func Damp(sys *System) ([]DampInfo, error) {
 // I/O delays 1e6 or more) is simulated from its generalized Schur parts,
 // so the response follows the poles of the pencil (A, E) and a nil error
 // means the response of a model within the rounding of the stored data;
-// as in MATLAB, its I/O delays shift the delay-free response. Where the
-// stiff and slow modes of such an E cannot be separated reliably (the
-// split is not certified), Impulse and Initial return an error wrapping
-// ErrSchurFailed and no response; so do Step and Lsim from a condition
-// estimate of 1e6, while below it they return the response of the LU fold
-// with an error wrapping ErrAccuracyUnverified, or the ErrSchurFailed
-// error and no response when a sample of it is not finite. Continuous models
+// as in MATLAB, its I/O delays shift the delay-free response. The split is
+// certified for the input columns of the response returned: B for Step,
+// Lsim's forced part and Impulse, [E·x0, A·x0] for Initial and Lsim's free
+// part, so Initial can certify where Step refuses, and the reverse. Where
+// the stiff and slow modes cannot be separated reliably (the split is not
+// certified), Step, Lsim, Impulse and Initial of a delay-free model return
+// an error wrapping ErrSchurFailed and no response from a condition
+// estimate of 1e6; below it they return the response of the LU fold with
+// an error wrapping ErrAccuracyUnverified, or the ErrSchurFailed error and
+// no response when a sample of it is not finite (Lsim from a nonzero x0
+// does so when either split is refused); with I/O delays the split is
+// taken from 1e6 and a refused one returns ErrSchurFailed. A full-rank E
+// with a condition estimate of 1e6 or more whose parts do not apply, such
+// as a badly scaled diagonal E (E = diag(I, εI) of a singular perturbation
+// model) that equilibration makes well conditioned, or one whose
+// generalized Schur form zeroes the stiff part's E, is simulated by the LU
+// fold and returns its response with an error wrapping
+// ErrAccuracyUnverified: no certificate covers that route, and the
+// explicit fold holds the slow modes only to cond(E)·ε. Continuous models
 // with internal delays of one common length are sampled exactly (method of
 // steps) while the chain fits its size and work budget; past it, and for
 // other internal-delay models, they are simulated through the approximate
@@ -3113,7 +3125,11 @@ func step(sys *System, tFinal float64) (*TimeResponse, error) {
 // for one common delay length within the chain budget, else by the
 // approximate ZOH discretization). Continuous models without internal
 // delays are sampled exactly as C·e^{A·t}·B, shifted by their I/O delays.
-// tFinal (including the default horizon of unstable descriptor and
+// A descriptor whose E is singular within the rank floor follows the
+// E-singular model, as in Step: a nil error means the impulse response of
+// that model, whose algebraic part responds at once. The routes of an
+// ill-conditioned E (the pencil parts, a refused split, the unverified LU
+// fold) and tFinal (including the default horizon of unstable descriptor and
 // internal-delay models and what a nil promises on an ill-conditioned E),
 // models without inputs or outputs, a proper singular-E descriptor whose
 // reduction TransferFunction does not verify (its response with an error
@@ -3545,7 +3561,11 @@ func delayChainAuto(sys *System, tFinal float64, kind standardInputResponse) (*T
 // ErrDescriptorInitialState. A continuous descriptor without internal
 // delays whose full-rank E is too ill-conditioned for E⁻¹A (as in Step)
 // follows the pencil (A, E): the impulse response of the input E·x0,
-// delayed by the output delays.
+// delayed by the output delays. Its split is certified for the columns
+// [E·x0, A·x0] (see Step), so Initial can certify a model whose Step
+// split is refused, and the reverse; a refused split, and parts that do
+// not apply at a condition estimate of 1e6 or more (a badly scaled
+// diagonal E), return as in Step.
 // Continuous models without internal delays, or whose internal delays share
 // one length (within the chain budget, see Step), are sampled exactly; other
 // internal-delay models use the approximate ZOH discretization of the delay
@@ -3917,9 +3937,11 @@ func (sys *System) continuousFreeSamples(x0 *mat.VecDense, steps int, dt float64
 // within the rank floor included: where the reduction removes the
 // algebraic part, a nil error means the response of that singular-E model,
 // whose algebraic part follows every input jump at once; with a nonzero
-// x0 a continuous descriptor takes its generalized Schur parts only from
-// an LU condition estimate of E of 1e6 (the fold below it, forced and free
-// response alike, with no band certificate). With singular E a nonzero x0
+// x0 a continuous delay-free descriptor takes its generalized Schur parts
+// where both the forced split (of B) and the free split (of [E·x0, A·x0],
+// as Initial) are certified, and otherwise the LU fold of the whole
+// response under the routes of Step (with I/O delays the parts from an LU
+// condition estimate of E of 1e6). With singular E a nonzero x0
 // returns ErrDescriptorInitialState, as in MATLAB, and a nonzero x0 of a
 // model Step simulates by the pencil adds its free response as Initial
 // does. x0 with Delay follows Simulate.
@@ -3975,12 +3997,14 @@ func lsim(sys *System, u *mat.Dense, t []float64, x0 *mat.VecDense) (*TimeRespon
 		}
 	}
 	var r pencilRoute
+	var free *pencilRoute
 	n, _, _ := sys.Dims()
 	switch {
 	case x0 == nil || allZeroVec(x0):
 		r = sys.zeroStateRoute()
 	case sys.IsContinuous() && !sys.HasDelay() && x0.Len() == n:
-		r = lsimRoute(sys.zeroStateRoute(), newPencilRoute(stiffFreeParts(sys, x0)))
+		fr := newPencilRoute(stiffFreeParts(sys, x0))
+		r, free = lsimRoute(sys.zeroStateRoute(), fr), &fr
 	case sys.IsContinuous():
 		_, r.keep = foldInaccurateParts(ioDelayFreeCore(sys))
 	}
@@ -4015,7 +4039,7 @@ func lsim(sys *System, u *mat.Dense, t []float64, x0 *mat.VecDense) (*TimeRespon
 			return nil, fmt.Errorf("Lsim: %w", err)
 		}
 		if ok {
-			if err := addStiffFreeSamples(sys, freeX0, plan, Y); err != nil {
+			if err := addStiffFreeSamples(sys, freeX0, free, plan, Y); err != nil {
 				return nil, fmt.Errorf("Lsim: %w", err)
 			}
 			return form.result("Lsim", plan.response(Y))
@@ -4037,7 +4061,7 @@ func lsim(sys *System, u *mat.Dense, t []float64, x0 *mat.VecDense) (*TimeRespon
 		}
 		resp.Y.Add(resp.Y, free)
 	}
-	if err := addStiffFreeSamples(sys, freeX0, plan, resp.Y); err != nil {
+	if err := addStiffFreeSamples(sys, freeX0, free, plan, resp.Y); err != nil {
 		return nil, fmt.Errorf("Lsim: %w", err)
 	}
 
@@ -4057,19 +4081,24 @@ func lsimRoute(forced, free pencilRoute) pencilRoute {
 }
 
 // addStiffFreeSamples adds to Y the free response from x0 of a continuous
-// descriptor with stiffFreeParts on the grid of plan; a nil x0 adds
-// nothing. A pencil that does not split (not expected: the split depends on
-// (A, E) only) takes the fold E⁻¹A.
-func addStiffFreeSamples(sys *System, x0 *mat.VecDense, plan timeResponsePlan, Y *mat.Dense) (err error) {
+// descriptor on the grid of plan, from the parts of route when set (the
+// newPencilRoute of stiffFreeParts, kept), else of stiffFreeParts; a nil x0
+// adds nothing. A pencil that does not split (not expected: the split
+// depends on (A, E) only) takes the fold E⁻¹A.
+func addStiffFreeSamples(sys *System, x0 *mat.VecDense, route *pencilRoute, plan timeResponsePlan, Y *mat.Dense) (err error) {
 	if x0 == nil {
 		return nil
 	}
+	if route == nil {
+		r := newPencilRoute(stiffFreeParts(sys, x0))
+		route = &r
+	}
 	var free *mat.Dense
-	if sp, ok := stiffFreeParts(sys, x0); ok {
-		if err := sp.within(1); err != nil {
-			return err
+	if route.keep {
+		if route.err != nil {
+			return route.err
 		}
-		free, err = sampleFreeParts(sys, sp.parts, x0, plan.steps, plan.dt)
+		free, err = sampleFreeParts(sys, route.parts, x0, plan.steps, plan.dt)
 	} else if fold, k, ferr := sys.explicitForm("explicit form"); ferr != nil {
 		err = ferr
 	} else if x0, err = scaledInitialState(x0, k); err == nil {

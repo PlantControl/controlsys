@@ -621,8 +621,11 @@ func splitsBothSides(mods []float64, cut float64) bool {
 // columns of (A, C, E, C2) scaled by powers of two so E has unit row and
 // column maxima, as LAPACK DGEEQU. The scaling is exact barring overflow or
 // subnormal underflow and leaves the transfer function unchanged; badly
-// scaled E (e.g. diagonal) then no longer looks ill-conditioned, where the
-// LU E⁻¹A is already componentwise accurate.
+// scaled E (e.g. diagonal) then no longer looks ill-conditioned. For a
+// diagonal E the LU E⁻¹A is then exact to one rounding per entry, but not
+// for a triangular one, and an accurate fold does not make a response
+// accurate: the explicit model's rows of size cond(E) hold its slow modes
+// only to cond(E)·ε (see stiffDescriptorPartsRiders, foldUncertified).
 func equilibrateDescriptor(sys *System) *System {
 	out, _ := equilibrateDescriptorRiders(sys, nil)
 	return out
