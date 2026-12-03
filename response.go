@@ -612,10 +612,52 @@ func (sys *System) dcGain(offPole bool) (*mat.Dense, error) {
 // dcGainBalancedCertified proves it, and up to dcDescriptorExactMaxOrder
 // where the route's finite gain gives way to the exact solve's; otherwise
 // the refined gain, or else the route's, has ErrAccuracyUnverified
-// (KQVXXL).
+// (KQVXXL). An exactly singular P takes dcGainSingularDescriptor.
 func (sys *System) dcGainDescriptor(offPole bool) (*mat.Dense, error) {
 	route := func() (*mat.Dense, error) { return sys.dcGainByRoute(offPole) }
-	return sys.dcGainPencil(offPole, route, route)
+	singular := func() (*mat.Dense, error) { return sys.dcGainSingularDescriptor(offPole) }
+	return sys.dcGainPencil(offPole, route, singular)
+}
+
+// dcGainSingularDescriptor is dcGainByRoute for a delay-free descriptor
+// model whose DC pencil x0·E − A the exact solve shows singular. Where the
+// evaluation fails as singular, the explicit fold (ToExplicit) rounds E⁻¹A,
+// and its x0·I − A may be exactly nonsingular: its regular, all-finite gain
+// is then not the stored model's. There, and where the fold fails, the
+// stored pencil's exact limit (closedPencilExactLimit) decides; where that
+// is not formed, the fold's gain has ErrAccuracyUnverified and a failed
+// fold keeps the evaluation's error. A fold singular at DC, or a fold gain
+// that is not nil and all finite, stands as dcGainByRoute returns it.
+func (sys *System) dcGainSingularDescriptor(offPole bool) (*mat.Dense, error) {
+	gain, evalErr := sys.dcGainByEvaluation()
+	if evalErr == nil || !errors.Is(evalErr, ErrSingularTransform) {
+		return gain, evalErr
+	}
+	fold, err := sys.ToExplicit()
+	if err != nil {
+		if g, ok := closedPencilExactLimit(sys); ok {
+			return g, nil
+		}
+		return nil, evalErr
+	}
+	g, err := fold.dcGain(offPole)
+	if err != nil || g == nil || !allFiniteDense(g) || foldSingularAtDC(fold) {
+		return g, err
+	}
+	if lim, ok := closedPencilExactLimit(sys); ok {
+		return lim, nil
+	}
+	return g, fmt.Errorf("DCGain: DC pencil exactly singular where its explicit fold is not, and its exact limit not formed; Reduce the model for a certified gain: %w", ErrAccuracyUnverified)
+}
+
+// foldSingularAtDC reports whether x0·I − A of the explicit fold, of order
+// up to exactDetMaxOrder, is exactly singular at DC.
+func foldSingularAtDC(fold *System) bool {
+	x0 := 0.0
+	if fold.IsDiscrete() {
+		x0 = 1
+	}
+	return pencilHasZeroLine(nil, fold.A, x0) || exactShiftedDetIsZero(fold.A.RawMatrix(), x0)
 }
 
 // dcGainInternalDelay is DCGain of a model with internal delays, each the
@@ -680,10 +722,14 @@ func (sys *System) dcGainClosedSingular(offPole bool) (*mat.Dense, error) {
 // σ·blkdiag(E, 0) + [x0·E − A, −B2; −C2, I − D22] (E = I where nil), a
 // signed Inf at a pole, the rounded finite limit, or 0 where the lowest
 // term lies above σ⁰. ok is false where I − D22 is not exact in float64,
-// the order exceeds exactDetMaxOrder, or an entry's expansion fails.
+// the order exceeds exactDetMaxOrder, or an entry's expansion fails. A
+// delay-free sys (LFT nil) is the stored pencil at N = 0.
 func closedPencilExactLimit(sys *System) (*mat.Dense, bool) {
 	n, m, p := sys.Dims()
 	L := sys.LFT
+	if L == nil {
+		L = &LFTDelay{}
+	}
 	N := len(L.Tau)
 	q := n + N
 	if q > exactDetMaxOrder {
