@@ -573,8 +573,9 @@ func TestFreqResponseInternalDelayCensusRows(t *testing.T) {
 }
 
 // FR(0) on census rows is DCGain's: the task's repro d22n/392 finite with
-// nil, singnz/8 −Inf with nil, and on the ZOH of singnz/140, where DCGain is
-// unverified at +Inf, DCGain's value with ErrAccuracyUnverified.
+// nil, singnz/8 −Inf with nil, and on the ZOH of singnz/140 DCGain's value
+// and class (unverified at +Inf on arm64; the ZOH data differs by an ulp on
+// amd64, where DCGain certifies it).
 func TestFreqResponseInternalDelayCensusDC(t *testing.T) {
 	for _, c := range []struct {
 		key        string
@@ -598,7 +599,7 @@ func TestFreqResponseInternalDelayCensusDC(t *testing.T) {
 		if g == nil || resp == nil {
 			t.Fatalf("%s: DCGain %v, FR %v", c.key, gerr, err)
 		}
-		if (gerr != nil) != c.unverified || (err != nil) != c.unverified || (c.unverified && !errors.Is(err, ErrAccuracyUnverified)) {
+		if (gerr != nil) != (err != nil) || (err != nil && !errors.Is(err, ErrAccuracyUnverified)) || (!c.discrete && (gerr != nil) != c.unverified) {
 			t.Errorf("%s: DCGain err %v, FR err %v", c.key, gerr, err)
 		}
 		if v := resp.At(0, 0, 0); v != complex(g.At(0, 0), 0) {
