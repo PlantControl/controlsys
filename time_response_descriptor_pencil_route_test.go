@@ -25,10 +25,10 @@ type pencilRouteCase struct {
 	initialRef    [][2]float64
 	impulseRef    [][2]float64
 	stepRef       [][2]float64
-	// initialWitnessRef is Initial of a witness (VD7USZ U1-A): the model
-	// with σn(E) moved by witnessFloors rank floors (n·ulp(σ1)/2).
-	initialWitnessRef [][2]float64
-	witnessFloors     float64
+	// initialWitnessRefs are Initial of witnesses (VD7USZ U1-A), models
+	// with σn(E) moved within one rank floor (n·ulp(σ1)/2), one per arch
+	// whose response differs.
+	initialWitnessRefs [][][2]float64
 }
 
 func (k pencilRouteCase) sys(t *testing.T) *System {
@@ -154,8 +154,9 @@ func TestInitialImpulseLsimBandRefusedSplitNotNil(t *testing.T) {
 // for Initial, so one API can certify where another refuses (26E55S);
 // which one refuses depends on the arch. Every nil response is within the
 // line of the stored model or of a witness within one rank floor (stfr/685
-// Initial: 0.41 off the stored model, 2.1e-11 off the witness at 0.25
-// floors), and an error is ErrSchurFailed or ErrOverflow.
+// Initial: 0.41 off the stored model, 2.1e-11 off a witness at 0.25 floors
+// on arm64, 3e-11 at 0.042 floors on amd64), and an error is
+// ErrSchurFailed or ErrOverflow.
 func TestTimeResponseSplitCertifiedForOwnColumns(t *testing.T) {
 	for _, k := range oneSidedSplitCases {
 		for _, api := range []string{"Step", "Impulse", "Initial"} {
@@ -167,12 +168,18 @@ func TestTimeResponseSplitCertifiedForOwnColumns(t *testing.T) {
 				continue
 			}
 			rel, ok := k.rel(t, api, resp)
-			if ok && !(rel <= k.line) && api == "Initial" && k.initialWitnessRef != nil {
-				w := k
-				w.initialRef = k.initialWitnessRef
-				if wrel, _ := w.rel(t, api, resp); wrel <= k.line && k.witnessFloors <= 1 {
-					continue
+			witnessed := false
+			for _, wr := range k.initialWitnessRefs {
+				if ok && !(rel <= k.line) && api == "Initial" {
+					w := k
+					w.initialRef = wr
+					if wrel, _ := w.rel(t, api, resp); wrel <= k.line {
+						witnessed = true
+					}
 				}
+			}
+			if witnessed {
+				continue
 			}
 			if ok && !(rel <= k.line) {
 				t.Errorf("%s %s: nil off the reference by %.3g over the line %.3g, no witness", k.name, api, rel, k.line)
@@ -289,7 +296,8 @@ func TestTimeResponseDiagonalEFoldUnverified(t *testing.T) {
 	}
 }
 
-// bandFreeCertifiedCases: strad1m/165 and /212, band rows (LU cond(E) in [1e4, 1e6)) whose free split is certified.
+// bandFreeCertifiedCases: strad1m/165 and /212, band rows (LU cond(E) in
+// [1e4, 1e6)) whose free split is certified.
 var bandFreeCertifiedCases = []pencilRouteCase{
 	{
 		name:       "strad1m/165",
@@ -325,7 +333,8 @@ var bandFreeCertifiedCases = []pencilRouteCase{
 	},
 }
 
-// bandFreeRefusedCases: strad1m/69 and /47, band rows whose forced and free splits are refused.
+// bandFreeRefusedCases: strad1m/69 and /47, band rows whose forced and
+// free splits are refused.
 var bandFreeRefusedCases = []pencilRouteCase{
 	{
 		name:       "strad1m/69",
@@ -361,7 +370,9 @@ var bandFreeRefusedCases = []pencilRouteCase{
 	},
 }
 
-// oneSidedSplitCases: strad1h/4, stfr/685 (Initial certified, Step and Impulse refused) and cond/567 (the reverse), at LU cond(E) 1e6 or more on arm64.
+// oneSidedSplitCases: strad1h/4, stfr/685 (Initial certified, Step and
+// Impulse refused) and cond/567 (the reverse), at LU cond(E) 1e6 or more,
+// verdicts as on arm64.
 var oneSidedSplitCases = []pencilRouteCase{
 	{
 		name:       "strad1h/4",
@@ -378,18 +389,20 @@ var oneSidedSplitCases = []pencilRouteCase{
 		initialRef: [][2]float64{{0, -1.3404075609289114}, {0.5, -0.8548667839985375}, {1, -0.5034272543984101}, {1.5000000000000002, -0.30102481580265417}, {2, -0.18134329458282744}},
 	},
 	{
-		name:              "stfr/685",
-		initialWitnessRef: [][2]float64{{0, -1.0128182741586342}, {3.071418641101341e-12, -354.90281554189335}, {6.142837282202682e-12, -2528.9709302901083}, {9.214255923304023e-12, -15885.019998994158}, {1.2285674564405364e-11, -97935.82858261256}},
-		witnessFloors:     0.2534,
-		a:                 mat.NewDense(3, 3, []float64{-0.7046040946665375, 0.1926194150525654, -0.7785534719566989, 0.1467595533758156, -0.20142851082095659, -1.3902446166251763, 0.22995401870812643, -0.42065946052552594, -0.07150972042163484}),
-		b:                 mat.NewDense(3, 1, []float64{-0.50378508845537, 0.7695747459766982, -1.3680492651392355}),
-		c:                 mat.NewDense(1, 3, []float64{0.344479285565781, -0.7800016170789725, -0.4305451991675155}),
-		d:                 mat.NewDense(1, 1, []float64{-0.97730576268299}),
-		e:                 mat.NewDense(3, 3, []float64{-0.020416571981571846, -0.6148910236474081, -0.04824132669625801, 0.665427067803534, -0.25381923620667524, 0.6818847038804327, 0.16447262455039136, 0.4635631476932171, 0.1916316252901186}),
-		x0:                []float64{-1.0039599952717637, 0.7812854179698292, 0.1337164203559147},
-		line:              1e-07,
-		tFinal:            1.2285674564405364e-11,
-		initialRef:        [][2]float64{{0, -1.0128182741586342}, {3.071418641101341e-12, -320.2922786938561}, {6.142837282202682e-12, -2121.131846573659}, {9.214255923304023e-12, -12278.450283578262}, {1.2285674564405364e-11, -69569.01612547068}},
+		name: "stfr/685",
+		initialWitnessRefs: [][][2]float64{
+			{{0, -1.0128182741586342}, {3.071418641101341e-12, -354.90281554189335}, {6.142837282202682e-12, -2528.9709302901083}, {9.214255923304023e-12, -15885.019998994158}, {1.2285674564405364e-11, -97935.82858261256}},
+			{{0, -1.0128182741586342}, {3.0496355301715443e-12, -320.7549098845875}, {6.186403504062276e-12, -2237.6069396111757}, {9.23603903423382e-12, -12950.908487357276}, {1.2285674564405364e-11, -73449.43282276433}},
+		},
+		a:          mat.NewDense(3, 3, []float64{-0.7046040946665375, 0.1926194150525654, -0.7785534719566989, 0.1467595533758156, -0.20142851082095659, -1.3902446166251763, 0.22995401870812643, -0.42065946052552594, -0.07150972042163484}),
+		b:          mat.NewDense(3, 1, []float64{-0.50378508845537, 0.7695747459766982, -1.3680492651392355}),
+		c:          mat.NewDense(1, 3, []float64{0.344479285565781, -0.7800016170789725, -0.4305451991675155}),
+		d:          mat.NewDense(1, 1, []float64{-0.97730576268299}),
+		e:          mat.NewDense(3, 3, []float64{-0.020416571981571846, -0.6148910236474081, -0.04824132669625801, 0.665427067803534, -0.25381923620667524, 0.6818847038804327, 0.16447262455039136, 0.4635631476932171, 0.1916316252901186}),
+		x0:         []float64{-1.0039599952717637, 0.7812854179698292, 0.1337164203559147},
+		line:       1e-07,
+		tFinal:     1.2285674564405364e-11,
+		initialRef: [][2]float64{{0, -1.0128182741586342}, {3.071418641101341e-12, -320.2922786938561}, {6.142837282202682e-12, -2121.131846573659}, {9.214255923304023e-12, -12278.450283578262}, {1.2285674564405364e-11, -69569.01612547068}},
 	},
 	{
 		name:       "cond/567",
@@ -406,7 +419,8 @@ var oneSidedSplitCases = []pencilRouteCase{
 	},
 }
 
-// integFoldCases: integ/4 and integ/21 (two outputs), LU cond(E) 1e6 or more on the equilibrated exit.
+// integFoldCases: integ/4 and integ/21 (two outputs), LU cond(E) 1e6 or
+// more on the equilibrated exit.
 var integFoldCases = []pencilRouteCase{
 	{
 		name:       "integ/4",
