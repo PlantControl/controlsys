@@ -664,3 +664,20 @@ func TestFreqResponseInternalDelayCensusRescaled(t *testing.T) {
 		}
 	}
 }
+
+// The row test rejects a solution off by more than the rounding of the
+// terms: x̂ perturbed by 1e-8 relative fails it, on both tiers.
+func TestClosedLFTRowTestRejects(t *testing.T) {
+	cl := newClosedLFT(closedTestLoop(t, false))
+	if !cl.setPoint(pointAt(complex(0, 2))) {
+		t.Fatal("setPoint failed")
+	}
+	cl.solveInto(true)
+	if ok, _ := cl.rows(0); !ok {
+		t.Fatal("refined solution fails the row test")
+	}
+	cl.x[0] *= 1 + 1e-8
+	if ok, _ := cl.rows(0); ok {
+		t.Error("row test passed a perturbed solution")
+	}
+}

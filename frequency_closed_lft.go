@@ -255,19 +255,19 @@ func (cl *closedLFT) zeroUndriven() {
 // closedDeltaErr sets the error bounds of the computed delay factors:
 // deltaErr bounds |Δ̃ − Δ|/|Δ| of the factor the residuals and the output
 // use, hiErr that of its rounded Δ̂ in the pencil, and coefErr that of the
-// state rows' coefficient q·Δ̃. Continuous, Δ̃ = Δ̂ = delayFactor: two
-// math.Sincos pairs and four products on the axis, two math.Exp and two
-// more products off it, each libm result within an ulp; q·Δ̂ is rounded.
-// Discrete, Δ̃ is sampleDelayFactorDD's double-double z^{−k}, whose 2k
-// double-double products, square root and division keep it within
-// (8k + 64)·2⁻¹⁰⁴, and Δ̂ its rounding. A factor not formed so (a delay of
-// 2⁵² samples or more, or z = 0 or not finite) is refused: deltaErr Inf.
+// state rows' coefficient q·Δ̃. Continuous, Δ̃ = Δ̂ = delayFactor
+// (delayFactorErr: 4ε on the axis, 5ε from |ωτ| = 2⁵³, 8ε off it); q·Δ̂
+// is rounded, 2ε more. Discrete, Δ̃ is sampleDelayFactorDD's double-double
+// z^{−k} (sampleDelayFactorDDErr), Δ̂ its rounding, ε more. A factor not
+// formed so (a delay of 2⁵² samples or more, or z = 0 or not finite) is
+// refused: deltaErr Inf; so is, in setPoint, a continuous Δ̂ whose
+// modulus is subnormal or zero, where its relative error is unbounded.
 func (cl *closedLFT) closedDeltaErr() {
 	cl.coefErr = 2 * termsEps
 	if cl.sys.IsContinuous() {
-		cl.deltaErr = 4 * termsEps
-		if real(cl.pt.value()) != 0 {
-			cl.deltaErr = 8 * termsEps
+		cl.deltaErr = 0
+		for _, tau := range cl.tau[:cl.N] {
+			cl.deltaErr = max(cl.deltaErr, delayFactorErr(cl.pt.value(), tau))
 		}
 		cl.hiErr = cl.deltaErr
 		return
@@ -285,7 +285,7 @@ func (cl *closedLFT) closedDeltaErr() {
 		cl.deltaErr, cl.hiErr = math.Inf(1), math.Inf(1)
 		return
 	}
-	cl.deltaErr = (8*kMax + 64) * 0x1p-104
+	cl.deltaErr = sampleDelayFactorDDErr(kMax)
 	cl.hiErr = termsEps + cl.deltaErr
 	cl.coefErr = 64 * 0x1p-104
 }
@@ -350,6 +350,9 @@ func (cl *closedLFT) setPoint(pt frequencyPoint) bool {
 		}
 		cl.delta[k], cl.deltaLo[k], cl.coefB2[k], cl.coefB2Lo[k] = f, lo, c, clo
 		mag := termsAbs(f)
+		if cont && !(mag >= 0x1p-1022) {
+			cl.deltaErr, cl.hiErr = math.Inf(1), math.Inf(1)
+		}
 		cl.dUp[k] = mag * (1 + cl.hiErr) * (1 + 2*termsEps)
 		cl.dLow[k] = mag * (1 - cl.hiErr) * (1 - 2*termsEps)
 	}
@@ -1202,7 +1205,7 @@ func (cl *closedLFT) outputOK(i, j int, theta float64) bool {
 		o += cl.deltaErr * c * cl.dUp[k] * cl.xm[(n+k)*m+j]
 	}
 	if cl.ioDelayed[i*m+j] {
-		o += 8 * termsEps * termsAbs(h)
+		o += cl.ioCharge(i, j) * termsAbs(h)
 	}
 	t2 := theta * theta * ct * grow
 	if !(o <= math.MaxFloat64 && t2 <= math.MaxFloat64) {
@@ -1214,6 +1217,25 @@ func (cl *closedLFT) outputOK(i, j int, theta float64) bool {
 		lo = max(lo, cl.xLow(i, j))
 	}
 	return o+t2 <= ((u-theta)*lo+u*d)*(1-4*termsEps)
+}
+
+// ioCharge bounds the relative error the I/O delay factor of channel
+// (i, j) adds to its entry at cl's point: ioDelayFactorErr of the exact
+// delay sum (continuous); 8ε plus sampleDelayFactorDDErr (discrete),
+// refused (Inf) where sampleDelayFactor does not form z^{−k} to ε, and 0
+// at z = 0, where the delayed entry is the exact pole Inf.
+func (cl *closedLFT) ioCharge(i, j int) float64 {
+	if cl.sys.IsContinuous() {
+		return ioDelayFactorErr(cl.pt.value(), ioDelaySum(cl.sys, i, j))
+	}
+	if cl.pt.p == 0 {
+		return 0
+	}
+	k := math.Round(ioDelaySum(cl.sys, i, j).hi)
+	if !(k >= 0 && k < 0x1p52) {
+		return math.Inf(1)
+	}
+	return 8*termsEps + sampleDelayFactorDDErr(k)
 }
 
 // certify runs the closed-pencil certificate on cl.x and cl.h.

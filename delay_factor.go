@@ -154,3 +154,80 @@ func (x dd) addExact(y float64) dd {
 	s, e := twoSum(x.hi, y)
 	return dd{s, x.lo + e}
 }
+
+// Primitive error bounds of the delay factors, from which their charges in
+// a certificate are derived (PPXVDS charges ruling; derivations in
+// census/ppxvds/arb/chg/derivation.md). Each is the modulus error of a
+// computed complex number relative to its exact value, as a multiple of
+// termsEps = ε:
+//
+//   - sincosPairErrSmall, sincosPairErr, sincosPairErrLarge: the pair
+//     (cos x, sin x) of math.Sincos for |x| ≤ ½ (no reduction), |x| < 2²⁹
+//     (Cody–Waite) and above (trigReduce), read from the Go source; a
+//     single result can be far less accurate near a zero, the pair cannot;
+//   - expRelErr: math.Exp's relative error, assumed from measurement
+//     (assembly on arm64 and amd64);
+//   - complexProductErr: one complex product in double, fused or not.
+//
+// TestDelayFactorPrimitiveBounds pins all of them; a failure means the
+// toolchain changed a primitive, and the charges are derived again.
+const (
+	sincosPairErrSmall = 0.6 * termsEps
+	sincosPairErr      = 1.25 * termsEps
+	sincosPairErrLarge = 1.8 * termsEps
+	expRelErr          = 1.5 * termsEps
+	complexProductErr  = 1.21 * termsEps
+)
+
+// delayFactorSplit is the argument |Im(s)·τ| from which the low part of
+// delayFactor's exact product is no longer below ½, and is reduced as a
+// general argument.
+const delayFactorSplit = 0x1p53
+
+// ceilEps rounds the bound b up to a whole multiple of ε.
+func ceilEps(b float64) float64 { return math.Ceil(b/termsEps) * termsEps }
+
+// delayFactorErr bounds |Δ̂ − Δ|/|Δ| for Δ̂ = delayFactor(s, τ) of one
+// stored τ while |Δ̂| is normal: cis(−hi)·cis(−lo) is two Sincos pairs and
+// a complex product, the low part's pair unreduced below delayFactorSplit
+// (4ε) and a general one from it (5ε); off the axis the modulus
+// e^{−mh}·e^{−ml} adds expRelErr, ε for e^{−ml} and its product, and ε/2
+// for the scaling (8ε). Where |Δ̂| is subnormal or zero the relative
+// error is unbounded, and callers refuse the point.
+func delayFactorErr(s complex128, tau float64) float64 {
+	lo := sincosPairErrSmall
+	if math.Abs(imag(s)*tau) >= delayFactorSplit {
+		lo = sincosPairErrLarge
+	}
+	if real(s) != 0 {
+		return ceilEps(2*sincosPairErrLarge + complexProductErr + expRelErr + 1.5*termsEps)
+	}
+	return ceilEps(sincosPairErrLarge + lo + complexProductErr)
+}
+
+// ioDelayFactorErr bounds the relative error of an entry multiplied by the
+// continuous I/O factor delayFactorSum(s, τ): the factor's bound plus one
+// complex product, 8ε, and 10ε off the axis from delayFactorSplit; where
+// the delay is a sum with a low part, exactProduct's rounding of the cross
+// term and of the low parts' sum moves the phase by up to ε²·|Im(s)|·τ.
+func ioDelayFactorErr(s complex128, tau dd) float64 {
+	on := 2*sincosPairErrLarge + complexProductErr
+	offBelow := sincosPairErrLarge + sincosPairErrSmall + complexProductErr + expRelErr + 1.5*termsEps
+	b := max(on, offBelow) + complexProductErr
+	if real(s) != 0 && math.Abs(imag(s)*tau.hi) >= delayFactorSplit {
+		b = 2*sincosPairErrLarge + complexProductErr + expRelErr + 1.5*termsEps + complexProductErr
+	}
+	c := ceilEps(b)
+	if tau.lo != 0 {
+		c += termsEps * termsEps * math.Abs(imag(s)) * (math.Abs(tau.hi) + math.Abs(tau.lo))
+	}
+	return c
+}
+
+// sampleDelayFactorDDErr bounds the relative error of
+// sampleDelayFactorDD's z^{−k}: binary powering to K ≤ 2k carries K − 1
+// double-double products of ddOpErr each, and the normalization or
+// reciprocal tens of u², inside 64·2⁻¹⁰⁴: (32k + 64)·2⁻¹⁰⁴.
+func sampleDelayFactorDDErr(k float64) float64 {
+	return 2*k*ddOpErr + 64*0x1p-104
+}
