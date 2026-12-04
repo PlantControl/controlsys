@@ -503,7 +503,7 @@ func (c *zpkRowCheck) probe(cand *zpkCandidate, structured, pts []complex128, ve
 		}
 		for p := math.Sqrt(10); ; p *= math.Sqrt(10) {
 			t := e.t0 + (e.tb-e.t0)*p
-			if !(t >= 0 && t <= hiT) {
+			if !(t >= 0 && t <= hiT) || math.IsInf(t, 0) {
 				break
 			}
 			s := complex(0, t)
