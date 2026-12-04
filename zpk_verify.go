@@ -34,7 +34,12 @@ const (
 // zpkRowCheck verifies candidate zero-pole-gain forms of one output row
 // against ref, the row's structurally minimal part (Sminreal), an explicit
 // single-output model of order n_r: the stored model's response restricted
-// exactly. evals are the eigenvalues of ref's A (no eigenvectors); ρ₀ =
+// exactly. ref is held I/O-normalised (ioNormalized): all of B and the C
+// row scaled exactly by powers of two and D to match, every candidate gain
+// compared rescaled by 2^−gainExp as rounded, so exact power-of-two
+// scalings of B and of the C row give the same verdict to the same
+// candidate; where a scaling is inexact the stored row is used. evals are
+// the eigenvalues of ref's A (no eigenvectors); ρ₀ =
 // n_r·ε·‖Â‖_F, Â the power-of-two balanced A of boundedResponse; the
 // rounding bounds β (eigenRoundingBounds) and the per-pole resolutions
 // ρ_k = min(ρ₀, 2n_r·β_k) of the poles resolved from zero (modelPoles) are
@@ -64,6 +69,7 @@ type zpkRowCheck struct {
 	zv       []complex128
 	zb       []float64
 	ddw      zpkDDWork
+	gainExp  int
 }
 
 // zpkResponseMemo is the candidate-independent outcome of a response
@@ -82,6 +88,10 @@ func newZPKRowCheck(ref *System) (*zpkRowCheck, bool) {
 	c := &zpkRowCheck{ref: ref, n: n, m: m, discrete: ref.Dt != 0, tol: math.Sqrt(eps())}
 	if n == 0 {
 		return c, false
+	}
+	if nr, eb, ec, ok := ioNormalized(ref); ok && nr != ref {
+		c.ref, ref = nr, nr
+		c.gainExp = eb + ec[0]
 	}
 	var eig mat.Eigen
 	if !eig.Factorize(ref.A, mat.EigenNone) {
@@ -244,11 +254,27 @@ func (c *zpkRowCheck) gap() (float64, bool) {
 // contract leaves out the windows and the check the drop disks, so the
 // first point outside each is where the nil first claims agreement.
 func (c *zpkRowCheck) check(cand *zpkCandidate) zpkVerdict {
-	v, structured, pts, verdicts := c.checkPoints(cand)
+	nc := c.normalised(cand)
+	v, structured, pts, verdicts := c.checkPoints(nc)
 	if v == zpkVerified {
-		v, pts, verdicts = c.probe(cand, structured, pts, verdicts)
+		v, pts, verdicts = c.probe(nc, structured, pts, verdicts)
 	}
-	return c.done(cand, v, pts, verdicts)
+	v = c.done(nc, v, pts, verdicts)
+	cand.win = nc.win
+	return v
+}
+
+// normalised is cand as compared with the I/O-normalised ref: every gain
+// rescaled by 2^−gainExp, as rounded; cand itself when gainExp is 0.
+func (c *zpkRowCheck) normalised(cand *zpkCandidate) *zpkCandidate {
+	if c.gainExp == 0 {
+		return cand
+	}
+	g := make([]float64, len(cand.gains))
+	for j, x := range cand.gains {
+		g[j] = math.Ldexp(x, -c.gainExp)
+	}
+	return &zpkCandidate{zeros: cand.zeros, poles: cand.poles, gains: g, win: cand.win}
 }
 
 // checkPoints is check up to the probes: its verdict, the structured

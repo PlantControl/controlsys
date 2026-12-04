@@ -79,7 +79,7 @@ func zpkProbeCheck(t *testing.T, sys *System, z *ZPK, i int) zpkProbeRun {
 	r.v = c.check(r.cand)
 
 	c2, _ := newZPKRowCheck(ref)
-	cand2 := zpkRowCandidate(z, i, nil, nil, nil)
+	cand2 := c2.normalised(zpkRowCandidate(z, i, nil, nil, nil))
 	_, structured, sampled, _ := c2.checkPoints(cand2)
 	r.sampled = sampled
 	if c2.ensureBeta() {
@@ -193,7 +193,7 @@ func TestZPKRowCheckProbeDoubleDoubleDataRefutes(t *testing.T) {
 		t.Fatalf("verdict %v, want refuted", r.v)
 	}
 	c, _ := newZPKRowCheck(r.c.ref)
-	cand := zpkRowCandidate(axisHid88Cand(), 0, nil, nil, nil)
+	cand := r.c.normalised(zpkRowCandidate(axisHid88Cand(), 0, nil, nil, nil))
 	if vs, _ := c.judge(cand, []complex128{s}, false, true); vs[0] == zpkPointRefuted {
 		t.Errorf("double refutes at %v, want only double-double", s)
 	}
@@ -260,7 +260,7 @@ func TestZPKRowCheckProbeWalkRefutesBesideDropDisk(t *testing.T) {
 		t.Errorf("refuted at %v by a %s point, want a walked edge probe beside −1", s, k)
 	}
 	c, _ := newZPKRowCheck(r.c.ref)
-	cand := zpkRowCandidate(axisKept197Cand(), 0, nil, nil, nil)
+	cand := r.c.normalised(zpkRowCandidate(axisKept197Cand(), 0, nil, nil, nil))
 	if vs, _ := c.judge(cand, []complex128{s}, false, true); vs[0] == zpkPointRefuted {
 		t.Errorf("double refutes at %v, want only double-double", s)
 	}
@@ -278,7 +278,7 @@ func TestZPKRowCheckProbeWalkDoubleDoubleRefutes(t *testing.T) {
 		t.Errorf("refuted at %v by a %s point, want a walked edge probe", s, k)
 	}
 	c, _ := newZPKRowCheck(r.c.ref)
-	cand := zpkRowCandidate(axisHid100Amd64Cand(), 0, nil, nil, nil)
+	cand := r.c.normalised(zpkRowCandidate(axisHid100Amd64Cand(), 0, nil, nil, nil))
 	if vs, _ := c.judge(cand, []complex128{s}, false, true); vs[0] == zpkPointRefuted {
 		t.Errorf("double refutes at %v, want only double-double", s)
 	}
@@ -381,7 +381,7 @@ func TestZPKRowCheckDoubleDoubleDataNoOverflow(t *testing.T) {
 	}
 	s := complex(0, 0x1.2008a9770df56p-12)
 	c, _ := newZPKRowCheck(r.c.ref)
-	cand := zpkRowCandidate(z, 1, nil, nil, nil)
+	cand := r.c.normalised(zpkRowCandidate(z, 1, nil, nil, nil))
 	v, ok := c.ddPoint(cand, s, false, true)
 	if !ok || v != zpkPointRefuted {
 		t.Errorf("double-double at %v: %v ok=%v, want refuted", s, v, ok)
