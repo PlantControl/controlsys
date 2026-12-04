@@ -319,3 +319,4 @@
 {"version":1,"task_id":"ESTTH6","kind":"created","at":"2026-12-04T16:16:26.202942Z"}
 {"version":1,"task_id":"4DA4FO","kind":"created","at":"2026-12-04T18:06:24.8738Z"}
 {"version":1,"task_id":"DQUFG5","kind":"created","at":"2026-12-04T18:06:24.894574Z"}
+{"version":1,"task_id":"YNERCR","kind":"done","at":"2026-12-04T19:05:20.280956Z","agent":"coordinator@2wukgc-pr1","text":"PR #597 merged (DCGain exact limit on singular descriptor pencil; FR(0)=DCGain; waiver advisor 2026-12-04)."}
