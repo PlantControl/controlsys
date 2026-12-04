@@ -23,9 +23,16 @@ func zpkEvalBoundedFrexp(zs, ps []complex128, k float64, s complex128) (complex1
 		acc = complex(math.Ldexp(real(acc), -e), math.Ldexp(imag(acc), -e))
 		ex += e
 	}
+	norm()
 	for i := 0; i < len(zs) || i < len(ps); i++ {
 		if i < len(zs) {
-			acc *= s - zs[i]
+			w := s - zs[i]
+			if mx := math.Max(math.Abs(real(w)), math.Abs(imag(w))); mx != 0 && !math.IsInf(mx, 0) && !math.IsNaN(mx) {
+				_, e := math.Frexp(mx)
+				w = complex(math.Ldexp(real(w), -e), math.Ldexp(imag(w), -e))
+				ex += e
+			}
+			acc *= w
 			norm()
 		}
 		if i < len(ps) {
@@ -71,6 +78,44 @@ func TestFrexpExpLdexpNegMatchMath(t *testing.T) {
 		e := rng.IntN(2200) - 1100
 		if got, want := ldexpNeg(x, e), math.Ldexp(x, -e); math.Float64bits(got) != math.Float64bits(want) {
 			t.Fatalf("ldexpNeg(%g, %d) = %g, math.Ldexp %g", x, e, got, want)
+		}
+	}
+}
+
+func TestComplexExpMatchesFrexpOfLargerPart(t *testing.T) {
+	rng := rand.New(rand.NewPCG(5, 13))
+	parts := []float64{0, math.Copysign(0, -1), math.SmallestNonzeroFloat64, -0x1p-1074 * 3, 0x1p-1023, 0x1p-1022, 1, -0.5, math.MaxFloat64}
+	for range 2000 {
+		x := math.Ldexp(rng.Float64()+0.5, rng.IntN(2098)-1075)
+		if rng.IntN(2) == 0 {
+			x = -x
+		}
+		parts = append(parts, x)
+	}
+	for _, a := range parts {
+		for _, b := range parts[:200] {
+			for _, w := range []complex128{complex(a, b), complex(b, a)} {
+				mx := math.Max(math.Abs(real(w)), math.Abs(imag(w)))
+				got, ok := complexExp(w)
+				if mx == 0 {
+					if ok {
+						t.Fatalf("complexExp(%v) = %d, true; want false", w, got)
+					}
+					continue
+				}
+				if _, want := math.Frexp(mx); !ok || got != want {
+					t.Fatalf("complexExp(%v) = %d, %v; math.Frexp %d", w, got, ok, want)
+				}
+			}
+		}
+	}
+	for _, bad := range []float64{math.Inf(1), math.Inf(-1), math.NaN()} {
+		for _, other := range []float64{0, 1, math.SmallestNonzeroFloat64, math.MaxFloat64, math.Inf(1), math.NaN()} {
+			for _, w := range []complex128{complex(bad, other), complex(other, bad)} {
+				if e, ok := complexExp(w); ok {
+					t.Fatalf("complexExp(%v) = %d, true; want false", w, e)
+				}
+			}
 		}
 	}
 }

@@ -1711,39 +1711,43 @@ func zpkSharedPoleWindows(mp modelPoles, poles [][]complex128, tol float64) pole
 // with relative error at most u; a pole's reciprocal is w̄/|w|², w first
 // scaled by a power of two, with relative error at most γ₃; each complex
 // product errs by at most √5·u ≤ γ₃ relative (Brent, Percival and
-// Zimmermann; 2u with a fused multiply-add), and the running product is
-// rescaled by powers of two, exactly. A zero factor costs γ₄ and a pole
-// factor γ₇, so the computed v satisfies |v − Z| ≤ γ_K·|Z|, K = 4·n_z +
-// 7·n_p, hence |v − Z| ≤ γ_K·|v|/(1 − γ_K); two units of the smallest
-// subnormal cover the final unscaling.
+// Zimmermann; 2u with a fused multiply-add). The gain, every zero factor
+// and every pole factor are scaled by an exact power of two into [1/2, 1)
+// before they enter a product, and the running product after it, the
+// exponents carried, so no operand or product is subnormal and the
+// relative bounds hold. A zero factor costs γ₄ and a pole factor γ₇, so
+// the computed v satisfies |v − Z| ≤ γ_K·|Z|, K = 4·n_z + 7·n_p, hence
+// |v − Z| ≤ γ_K·|v|/(1 − γ_K); two units of the smallest subnormal cover
+// the final unscaling.
 func zpkEvalBounded(zs, ps []complex128, k float64, s complex128) (complex128, float64, bool) {
 	if k == 0 {
 		return 0, 0, true
 	}
 	acc, ex := complex(k, 0), 0
 	norm := func() {
-		mx := math.Max(math.Abs(real(acc)), math.Abs(imag(acc)))
-		if mx == 0 || math.IsInf(mx, 0) || math.IsNaN(mx) {
-			return
+		if e, ok := complexExp(acc); ok {
+			acc = complex(ldexpNeg(real(acc), e), ldexpNeg(imag(acc), e))
+			ex += e
 		}
-		e := frexpExp(mx)
-		acc = complex(ldexpNeg(real(acc), e), ldexpNeg(imag(acc), e))
-		ex += e
 	}
+	norm()
 	for i := 0; i < len(zs) || i < len(ps); i++ {
 		if i < len(zs) {
-			acc *= s - zs[i]
+			w := s - zs[i]
+			if e, ok := complexExp(w); ok {
+				w = complex(ldexpNeg(real(w), e), ldexpNeg(imag(w), e))
+				ex += e
+			}
+			acc *= w
 			norm()
 		}
 		if i < len(ps) {
 			w := s - ps[i]
-			a, b := real(w), imag(w)
-			mx := math.Max(math.Abs(a), math.Abs(b))
-			if mx == 0 || math.IsInf(mx, 0) || math.IsNaN(mx) {
+			e, ok := complexExp(w)
+			if !ok {
 				return 0, 0, false
 			}
-			e := frexpExp(mx)
-			a, b = ldexpNeg(a, e), ldexpNeg(b, e)
+			a, b := ldexpNeg(real(w), e), ldexpNeg(imag(w), e)
 			q := a*a + b*b
 			acc *= complex(a/q, -b/q)
 			ex -= e
@@ -1756,6 +1760,24 @@ func zpkEvalBounded(zs, ps []complex128, k float64, s complex128) (complex128, f
 	}
 	g := gammaN(4*len(zs) + 7*len(ps))
 	return v, g*cmplx.Abs(v)/(1-g) + 2*math.SmallestNonzeroFloat64, true
+}
+
+// complexExp returns frexpExp(max(|re w|, |im w|)), and false where w is 0
+// or has an infinite or NaN part.
+func complexExp(w complex128) (int, bool) {
+	ea := int(math.Float64bits(real(w)) >> 52 & 0x7ff)
+	eb := int(math.Float64bits(imag(w)) >> 52 & 0x7ff)
+	if ea == 0x7ff || eb == 0x7ff {
+		return 0, false
+	}
+	if be := max(ea, eb); be != 0 {
+		return be - 1022, true
+	}
+	mx := math.Max(math.Abs(real(w)), math.Abs(imag(w)))
+	if mx == 0 {
+		return 0, false
+	}
+	return frexpExp(mx), true
 }
 
 // frexpExp is the exponent math.Frexp returns for the finite x > 0.
