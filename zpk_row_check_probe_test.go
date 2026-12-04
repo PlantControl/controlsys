@@ -158,7 +158,7 @@ func TestZPKRowCheckProbeEdgeRefutesMisplacedPole(t *testing.T) {
 
 // axis-kept/188-unobs (EQ4BCD): the edge probe beside the axis eigenvalue
 // at z = 1 is too close for double or double-double to bound; moved
-// outward by a decade of its distance it is judged and refutes.
+// outward by half-decades of its distance it is judged and refutes.
 func TestZPKRowCheckProbeWalkRefutes(t *testing.T) {
 	r := zpkProbeCheck(t, axisKept188Row(), axisKept188Cand(), 0)
 	s, ok := r.refuting()
@@ -229,6 +229,142 @@ func TestZPKRowCheckProbeKeepsWindowedRow(t *testing.T) {
 	for i := range 3 {
 		if r := zpkProbeCheck(t, fz1617Row(), fz1617Cand(), i); r.v != zpkVerified {
 			t.Errorf("row %d: verdict %v, want verified", i, r.v)
+		}
+	}
+}
+
+// fz/169 (EQ4BCD): output 0's candidate is over the bar only from 2.4 to
+// 3.2 times its window edge's distance to z = 1, narrower than a decade;
+// the half-decade walk's first point, 3.16 times, refutes it.
+func TestZPKRowCheckProbeWalkRefutesBesideWindow(t *testing.T) {
+	r := zpkProbeCheck(t, fz169Row(), fz169Cand(), 0)
+	s, ok := r.refuting()
+	if r.v != zpkRefuted || !ok {
+		t.Fatalf("verdict %v, want refuted", r.v)
+	}
+	if k := r.kind(s); k != "walk" {
+		t.Errorf("refuted at %v by a %s point, want a walked edge probe", s, k)
+	}
+}
+
+// axis-kept/197-unobs (EQ4BCD): beside z = −1 the edge of the drop disk is
+// left open and the candidate is over the bar further out; the walk
+// refutes it there in double-double, double alone being undetermined.
+func TestZPKRowCheckProbeWalkRefutesBesideDropDisk(t *testing.T) {
+	r := zpkProbeCheck(t, axisKept197Row(), axisKept197Cand(), 0)
+	s, ok := r.refuting()
+	if r.v != zpkRefuted || !ok {
+		t.Fatalf("verdict %v, want refuted", r.v)
+	}
+	if k := r.kind(s); k != "walk" || real(s) > -0.5 {
+		t.Errorf("refuted at %v by a %s point, want a walked edge probe beside −1", s, k)
+	}
+	c, _ := newZPKRowCheck(r.c.ref)
+	cand := zpkRowCandidate(axisKept197Cand(), 0, nil, nil, nil)
+	if vs, _ := c.judge(cand, []complex128{s}, false, true); vs[0] == zpkPointRefuted {
+		t.Errorf("double refutes at %v, want only double-double", s)
+	}
+}
+
+// axis-hid/100-unc on amd64 (EQ4BCD): the first walk point beyond the
+// edge at z = 1 is undetermined in double and refuted in double-double.
+func TestZPKRowCheckProbeWalkDoubleDoubleRefutes(t *testing.T) {
+	r := zpkProbeCheck(t, axisHid100Amd64Row(), axisHid100Amd64Cand(), 0)
+	s, ok := r.refuting()
+	if r.v != zpkRefuted || !ok {
+		t.Fatalf("verdict %v, want refuted", r.v)
+	}
+	if k := r.kind(s); k != "walk" {
+		t.Errorf("refuted at %v by a %s point, want a walked edge probe", s, k)
+	}
+	c, _ := newZPKRowCheck(r.c.ref)
+	cand := zpkRowCandidate(axisHid100Amd64Cand(), 0, nil, nil, nil)
+	if vs, _ := c.judge(cand, []complex128{s}, false, true); vs[0] == zpkPointRefuted {
+		t.Errorf("double refutes at %v, want only double-double", s)
+	}
+}
+
+// axis-hid/100-unc on arm64 (EQ4BCD): the walk from the edge at z = 1
+// passes points both tiers leave open and ends at the first one a tier
+// verifies; the candidate stays verified.
+func TestZPKRowCheckProbeWalkEndsVerified(t *testing.T) {
+	r := zpkProbeCheck(t, axisHid100Row(), axisHid100Cand(), 0)
+	if r.v != zpkVerified {
+		t.Fatalf("verdict %v, want verified", r.v)
+	}
+	var walk []zpkPointVerdict
+	for k, s := range r.pts {
+		if r.kind(s) == "walk" {
+			walk = append(walk, r.verdicts[k])
+		}
+	}
+	if len(walk) < 2 {
+		t.Fatalf("%d walk points, want an open one before the last", len(walk))
+	}
+	for k, v := range walk {
+		if last := k == len(walk)-1; last != (v == zpkPointVerified) {
+			t.Errorf("walk point %d of %d: verdict %v", k, len(walk), v)
+		}
+	}
+}
+
+// ddEtaD is η_d = ε·‖|M⁻¹||A|‖_∞ of the stored A, M = sI − A, though
+// formed from the balanced inverse: on a non-symmetric A scaled by powers
+// of two over many decades it matches the exact stored-frame value.
+func TestZPKRowCheckStoredEtaBalanced(t *testing.T) {
+	a0 := []float64{
+		-1.5, 2, 0.25, -3,
+		0.5, -2.25, 1, 0.75,
+		-4, 1.25, -0.5, 2,
+		0.125, -1, 3, -6,
+	}
+	dExp := []int{0, 24, -40, 60}
+	const n = 4
+	a := mat.NewDense(n, n, nil)
+	b := mat.NewDense(n, 1, nil)
+	c := mat.NewDense(1, n, nil)
+	for i := range n {
+		for j := range n {
+			a.Set(i, j, math.Ldexp(a0[i*n+j], dExp[i]-dExp[j]))
+		}
+		b.Set(i, 0, math.Ldexp(float64(i+1), dExp[i]))
+		c.Set(0, i, math.Ldexp(float64(n-i), -dExp[i]))
+	}
+	ref := &System{A: a, B: b, C: c, D: mat.NewDense(1, 1, nil)}
+	chk, ok := newZPKRowCheck(ref)
+	if !ok {
+		t.Fatal("no row check")
+	}
+	if !slices.ContainsFunc(chk.dinv, func(x float64) bool { return x != 1 }) {
+		t.Fatal("balancing left D = I; test needs a scaled frame")
+	}
+	inv := &System{A: a, E: eyeDense(n), B: eyeDense(n), C: mat.NewDense(1, n, nil), D: mat.NewDense(1, n, nil)}
+	for _, s := range []complex128{0, 0.3i, 2.5i, 40i, complex(0, 1e3)} {
+		if _, _, ok := zpkDDResponseWork(&chk.br, s, &chk.ddw); !ok {
+			t.Fatalf("s=%v: double-double solve failed", s)
+		}
+		got := chk.ddEtaD()
+		ur, ui := exactPencilAt(inv, s)
+		if ur == nil {
+			t.Fatalf("s=%v: singular", s)
+		}
+		want := 0.0
+		for i := range n {
+			x := 0.0
+			for l := range n {
+				re, _ := ur[i][l].Float64()
+				im, _ := ui[i][l].Float64()
+				w := 0.0
+				for q := range n {
+					w += math.Abs(a.At(l, q))
+				}
+				x += math.Hypot(re, im) * w
+			}
+			want = math.Max(want, x)
+		}
+		want *= eps()
+		if math.Abs(got-want) > 1e-12*want {
+			t.Errorf("s=%v: η_d %g, want %g", s, got, want)
 		}
 	}
 }

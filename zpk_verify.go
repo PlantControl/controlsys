@@ -412,19 +412,23 @@ type zpkEdgeProbe struct {
 //   - continuous, that grid continued to its first point above the largest
 //     eigenvalue or root of cand;
 //
-// skipping points already judged, dropped or inside a window. A missing or
-// misplaced pole deviates most at the edge of the zone that hides it;
-// below an unresolved slow pole the deviation and the data bound both fall
-// as 1/ω, so any mid-band point decides; above every pole and zero the
-// relative deviation is constant. A probe refutes when |Ĝ − Ẑ| − δ_G,comp
-// − δ_Z − γ₁|Ĝ| > tol·max(scale, T̂ + δ_T) + δ_data, δ_data the change of
-// the response under a componentwise ε-rounding of the stored A, B and C,
-// formed by the tier that judges the point: double, and double-double
-// where double leaves it open or undetermined. A tier that cannot form
-// δ_data does not refute. An edge probe no tier can judge moves outward by
-// decades of its distance to its structured point until one can, or to the
-// end of the axis. A probe never verifies, counts or blocks: cand stays
-// verified unless one refutes it.
+// skipping points already judged, dropped or inside a window. A probe
+// refutes when |Ĝ − Ẑ| − δ_G,comp − δ_Z − γ₁|Ĝ| > tol·max(scale, T̂ + δ_T)
+// + δ_data, δ_data the change of the response under a componentwise
+// ε-rounding of the stored A, B and C, formed by the tier that judges the
+// point: double, and double-double where double leaves it open or
+// undetermined. A tier that cannot form δ_data does not refute.
+//
+// Between an edge and the first point a tier verifies the deviation can
+// exceed the bar's data term, so from every edge probe no tier verifies
+// probes continue outward at t0 + (tb − t0)·10^(k/2), the half-decade
+// ladder of descriptorTFLadder, until a tier verifies one (a point already
+// verified counts), one refutes, or the axis ends: θ > π, or continuous
+// t > 10× the largest eigenvalue or root. Points inside a zone or already
+// judged and not verified are skipped. Continuous with no finite nonzero
+// eigenvalue or root, the walk ends at its first point a tier judges. A
+// probe never verifies, counts or blocks: cand stays verified unless one
+// refutes it.
 func (c *zpkRowCheck) probe(cand *zpkCandidate, structured, pts []complex128, verdicts []zpkPointVerdict) (zpkVerdict, []complex128, []zpkPointVerdict) {
 	if !c.ensureBeta() {
 		return zpkVerified, pts, verdicts
@@ -454,8 +458,8 @@ func (c *zpkRowCheck) probe(cand *zpkCandidate, structured, pts []complex128, ve
 	for _, s := range grid {
 		add(s)
 	}
-	if !c.discrete && len(grid) > 0 {
-		top := 0.0
+	top := 0.0
+	if !c.discrete {
 		for _, e := range c.evals {
 			top = math.Max(top, cmplx.Abs(e))
 		}
@@ -466,6 +470,8 @@ func (c *zpkRowCheck) probe(cand *zpkCandidate, structured, pts []complex128, ve
 				}
 			}
 		}
+	}
+	if !c.discrete && len(grid) > 0 {
 		for w := imag(grid[len(grid)-1]); w <= top && !math.IsInf(w, 0); {
 			w *= 10
 			add(complex(0, w))
@@ -478,23 +484,24 @@ func (c *zpkRowCheck) probe(cand *zpkCandidate, structured, pts []complex128, ve
 	}
 	base := len(pts)
 	pts, verdicts = append(pts, probes...), append(verdicts, vs...)
-	settled := make([]bool, len(probes))
 	for k := range probes {
-		var ok bool
-		if settled[k], ok = c.settle(cand, pts, verdicts, base+k); !ok {
+		if _, ok := c.settle(cand, pts, verdicts, base+k); !ok {
 			return zpkRefuted, pts, verdicts
 		}
 	}
-	hiT := math.Inf(1)
-	if c.discrete {
-		hiT = math.Pi
+	hiT, bounded := math.Pi, true
+	if !c.discrete {
+		hiT, bounded = 10*top, top > 0 && !math.IsInf(top, 0)
+		if !bounded {
+			hiT = math.Inf(1)
+		}
 	}
 	for _, e := range edges {
 		k := slices.Index(probes, e.s)
-		if k < 0 || settled[k] {
+		if k < 0 || verdicts[base+k] == zpkPointVerified {
 			continue
 		}
-		for p := 10.0; ; p *= 10 {
+		for p := math.Sqrt(10); ; p *= math.Sqrt(10) {
 			t := e.t0 + (e.tb-e.t0)*p
 			if !(t >= 0 && t <= hiT) {
 				break
@@ -503,16 +510,22 @@ func (c *zpkRowCheck) probe(cand *zpkCandidate, structured, pts []complex128, ve
 			if c.discrete {
 				s = cmplx.Rect(1, t)
 			}
+			if j := slices.Index(pts, s); j >= 0 {
+				if verdicts[j] == zpkPointVerified {
+					break
+				}
+				continue
+			}
 			if !usable(s) {
 				continue
 			}
 			v, _ := c.judge(cand, []complex128{s}, false, true)
 			pts, verdicts = append(pts, s), append(verdicts, v[0])
-			done, ok := c.settle(cand, pts, verdicts, len(pts)-1)
+			judged, ok := c.settle(cand, pts, verdicts, len(pts)-1)
 			if !ok {
 				return zpkRefuted, pts, verdicts
 			}
-			if done {
+			if verdicts[len(pts)-1] == zpkPointVerified || !bounded && judged {
 				break
 			}
 		}
@@ -523,7 +536,7 @@ func (c *zpkRowCheck) probe(cand *zpkCandidate, structured, pts []complex128, ve
 // settle finishes the probe at pts[k], judged in double as verdicts[k]:
 // a point double leaves open or undetermined is judged in double-double
 // too. ok is false when a tier refutes cand; judged reports that a tier
-// formed its bounds there, so that an edge probe need not move outward.
+// formed its bounds there.
 func (c *zpkRowCheck) settle(cand *zpkCandidate, pts []complex128, verdicts []zpkPointVerdict, k int) (judged, ok bool) {
 	v := verdicts[k]
 	switch v {
@@ -1089,7 +1102,7 @@ func (c *zpkRowCheck) ddPoint(cand *zpkCandidate, s complex128, structured, prob
 // 1/(1 − η_d), and the factorization's η of double-double is too small to
 // cover it. None is set where η ≥ 1.
 func (c *zpkRowCheck) ddData(e []zpkEntryBounds) {
-	w, br, t := &c.ddw, &c.br, c.dinv
+	w, br := &c.ddw, &c.br
 	n, m := br.n, br.m
 	nInv, nLU := 0.0, 0.0
 	for i := range n {
@@ -1100,24 +1113,11 @@ func (c *zpkRowCheck) ddData(e []zpkEntryBounds) {
 		}
 		nInv, nLU = math.Max(nInv, ri), math.Max(nLU, rl)
 	}
-	v := zeroed(w.v, n)
-	for l := range n {
-		for q := range n {
-			v[l] += math.Abs(br.a[l*n+q]) * t[q]
-		}
-	}
-	etaD := 0.0
-	for i := range n {
-		x := 0.0
-		for l := range n {
-			x += w.inv[i*n+l].abs() * v[l]
-		}
-		etaD = math.Max(etaD, x/t[i])
-	}
-	eta := math.Max(zpkGEPPConstant(n, ddOpErr)*nInv*nLU, eps()*etaD)
+	eta := math.Max(zpkGEPPConstant(n, ddOpErr)*nInv*nLU, c.ddEtaD())
 	if !(eta < 1) {
 		return
 	}
+	v := zeroed(w.v, n)
 	f := eps() / (1 - eta)
 	for l := range n {
 		var acc ddComplex
@@ -1139,6 +1139,29 @@ func (c *zpkRowCheck) ddData(e []zpkEntryBounds) {
 			e[j].data, e[j].hasData = d, true
 		}
 	}
+}
+
+// ddEtaD returns η_d = ε·‖|M⁻¹||A|‖_∞ of the stored A, M = sI − A, from
+// the double-double inverse of M̂ = D⁻¹MD at the point c.ddw was last solved
+// at: with t = D⁻¹, row i of |M⁻¹||A| sums to (|M̂⁻¹||Â|t)_i/t_i.
+func (c *zpkRowCheck) ddEtaD() float64 {
+	w, br, t := &c.ddw, &c.br, c.dinv
+	n := br.n
+	v := zeroed(w.v, n)
+	for l := range n {
+		for q := range n {
+			v[l] += math.Abs(br.a[l*n+q]) * t[q]
+		}
+	}
+	etaD := 0.0
+	for i := range n {
+		x := 0.0
+		for l := range n {
+			x += w.inv[i*n+l].abs() * v[l]
+		}
+		etaD = math.Max(etaD, x/t[i])
+	}
+	return eps() * etaD
 }
 
 // addD adds the feedthrough D of ref to the entry bounds e.
