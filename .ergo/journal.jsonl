@@ -220,7 +220,6 @@
 {"version":1,"task_id":"JKGO7L","kind":"created","at":"2026-11-19T20:53:25.510593Z"}
 {"version":1,"task_id":"OL66TX","kind":"created","at":"2026-11-20T03:44:01.649845Z"}
 {"version":1,"task_id":"OS2KLR","kind":"created","at":"2026-11-20T07:40:40.284574Z"}
-{"version":1,"task_id":"PWLO63","kind":"created","at":"2026-11-20T13:52:06.060502Z"}
 {"version":1,"task_id":"XYJEAB","kind":"created","at":"2026-11-20T13:52:06.099343Z"}
 {"version":1,"task_id":"GW7IRR","kind":"created","at":"2026-11-20T15:03:17.977134Z"}
 {"version":1,"task_id":"B3LQDM","kind":"created","at":"2026-11-20T18:51:14.842431Z"}
@@ -308,7 +307,6 @@
 {"version":1,"task_id":"FB3BXA","kind":"created","at":"2026-12-03T15:08:23.201678Z"}
 {"version":1,"task_id":"LBYZHI","kind":"created","at":"2026-12-03T15:08:23.221678Z"}
 {"version":1,"task_id":"6I64LC","kind":"created","at":"2026-12-03T15:08:23.241737Z"}
-{"version":1,"task_id":"YNERCR","kind":"claim","at":"2026-12-03T15:08:33.647287Z","agent":"coordinator@2wukgc-pr1"}
 {"version":1,"task_id":"VYL6H5","kind":"claim","at":"2026-12-03T15:08:33.674918Z","agent":"coordinator@2wukgc-pr2"}
 {"version":1,"task_id":"M3TW6A","kind":"created","at":"2026-12-03T21:59:15.879809Z"}
 {"version":1,"task_id":"627EOD","kind":"created","at":"2026-12-03T21:59:15.904219Z"}
@@ -319,4 +317,3 @@
 {"version":1,"task_id":"ESTTH6","kind":"created","at":"2026-12-04T16:16:26.202942Z"}
 {"version":1,"task_id":"4DA4FO","kind":"created","at":"2026-12-04T18:06:24.8738Z"}
 {"version":1,"task_id":"DQUFG5","kind":"created","at":"2026-12-04T18:06:24.894574Z"}
-{"version":1,"task_id":"YNERCR","kind":"done","at":"2026-12-04T19:05:20.280956Z","agent":"coordinator@2wukgc-pr1","text":"PR #597 merged (DCGain exact limit on singular descriptor pencil; FR(0)=DCGain; waiver advisor 2026-12-04)."}
