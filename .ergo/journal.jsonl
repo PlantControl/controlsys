@@ -220,7 +220,6 @@
 {"version":1,"task_id":"JKGO7L","kind":"created","at":"2026-11-19T20:53:25.510593Z"}
 {"version":1,"task_id":"OL66TX","kind":"created","at":"2026-11-20T03:44:01.649845Z"}
 {"version":1,"task_id":"OS2KLR","kind":"created","at":"2026-11-20T07:40:40.284574Z"}
-{"version":1,"task_id":"EQ4BCD","kind":"created","at":"2026-11-20T13:52:06.020111Z"}
 {"version":1,"task_id":"PWLO63","kind":"created","at":"2026-11-20T13:52:06.060502Z"}
 {"version":1,"task_id":"XYJEAB","kind":"created","at":"2026-11-20T13:52:06.099343Z"}
 {"version":1,"task_id":"GW7IRR","kind":"created","at":"2026-11-20T15:03:17.977134Z"}
@@ -313,7 +312,5 @@
 {"version":1,"task_id":"VYL6H5","kind":"claim","at":"2026-12-03T15:08:33.674918Z","agent":"coordinator@2wukgc-pr2"}
 {"version":1,"task_id":"M3TW6A","kind":"created","at":"2026-12-03T21:59:15.879809Z"}
 {"version":1,"task_id":"627EOD","kind":"created","at":"2026-12-03T21:59:15.904219Z"}
-{"version":1,"task_id":"EQ4BCD","kind":"claim","at":"2026-12-03T21:59:16.222485Z","agent":"coordinator@eq4bcd"}
 {"version":1,"task_id":"OPAOT3","kind":"created","at":"2026-12-04T01:56:27.979922Z"}
 {"version":1,"task_id":"PIE2G5","kind":"created","at":"2026-12-04T05:37:50.459808Z"}
-{"version":1,"task_id":"EQ4BCD","kind":"done","at":"2026-12-04T09:08:20.422949Z","agent":"coordinator@eq4bcd","text":"PR #596 merged (X3 probes, R3.5 walk, R3.7, R3.0c scorer). 48-unc ovf -\u003e VYL6H5 baseline."}
