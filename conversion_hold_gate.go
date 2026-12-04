@@ -62,7 +62,8 @@ func explicitHoldCheck(sys, out *System) error {
 //
 // With internal delays, g0 is the DC gain of the closed DC pencil
 // (lftClosedAtDC), certified by its own solve or else DCGain of the
-// pencil, T0 its terms, and the bar is that pencil's with each delay
+// pencil, unverified where that pencil is exactly singular (its stand-in
+// limit is not the model's), T0 its terms, and the bar is that pencil's with each delay
 // channel kept as its own block (channelBar); where C2, D21 and D22 are
 // zero they are the delay-free core's. The result is read with its delays
 // closed (delaysClosedAtDC) and its delay states balanced by powers of two
@@ -98,6 +99,9 @@ func newHoldGate(sys *System) *holdGate {
 		}
 	}
 	if g0 == nil {
+		if channels > 0 && descriptorDCPencilSingular(ref) {
+			return &holdGate{err: holdUnverified("closed DC pencil exactly singular")}
+		}
 		var err error
 		if g0, err = ref.DCGain(); err != nil {
 			return &holdGate{err: holdUnverified("DCGain of the model: %v", err)}

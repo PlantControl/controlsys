@@ -549,7 +549,7 @@ func fzFRCheckDescriptor(t *testing.T, s *fzSpec, ws []float64, pts []fzFRPointD
 	}
 	fr, err := ds.FreqResponse(ws)
 	fzContract(t, s, "descriptor FreqResponse", fr != nil, err)
-	fzErr(t, s, "descriptor FreqResponse", err)
+	fzErrModel(t, s, "descriptor FreqResponse", err)
 	for k, d := range pts {
 		beta := make([]float64, len(d.beta))
 		for e, b := range d.beta {
