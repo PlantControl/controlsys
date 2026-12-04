@@ -1133,9 +1133,10 @@ func (c *zpkRowCheck) ddData(e []zpkEntryBounds) {
 			for q := range n {
 				ax += math.Abs(br.a[l*n+q]) * w.x[q*m+j].abs()
 			}
-			d += v[l]*ax + math.Abs(br.c[l])*w.x[l*m+j].abs()
+			// f inside the sum: v and |c| can exceed MaxFloat64/ε while δ does not.
+			d += (f*v[l])*ax + (f*math.Abs(br.c[l]))*w.x[l*m+j].abs()
 		}
-		if d *= f; isFinite(d) {
+		if isFinite(d) {
 			e[j].data, e[j].hasData = d, true
 		}
 	}

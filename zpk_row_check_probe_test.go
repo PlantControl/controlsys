@@ -368,3 +368,27 @@ func TestZPKRowCheckStoredEtaBalanced(t *testing.T) {
 		}
 	}
 }
+
+// fz/235 ovf row 1 (EQ4BCD R3.7): at the edge probe the stored response
+// is near 1e301, so ε/(1−η) applied after the sum left the double-double
+// data bound +Inf, unset, and the probe open. Scaled inside the sum the
+// bound is finite and double-double refutes.
+func TestZPKRowCheckDoubleDoubleDataNoOverflow(t *testing.T) {
+	sys, z := fz235OvfRow(), fz235OvfCand()
+	r := zpkProbeCheck(t, sys, z, 1)
+	if r.v != zpkRefuted {
+		t.Errorf("verdict %v, want refuted", r.v)
+	}
+	s := complex(0, 0x1.2008a9770df56p-12)
+	c, _ := newZPKRowCheck(r.c.ref)
+	cand := zpkRowCandidate(z, 1, nil, nil, nil)
+	v, ok := c.ddPoint(cand, s, false, true)
+	if !ok || v != zpkPointRefuted {
+		t.Errorf("double-double at %v: %v ok=%v, want refuted", s, v, ok)
+	}
+	for j, e := range c.ddMemo[zpkPointKey(s)].e {
+		if !e.hasData || !isFinite(e.data) {
+			t.Errorf("entry %d: data %g set %v, want finite", j, e.data, e.hasData)
+		}
+	}
+}
