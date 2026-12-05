@@ -236,12 +236,15 @@ func ioDelayFactorErr(s complex128, tau dd) float64 {
 // ioDelayFactorErr of the exact delay sum (continuous), 8ε plus
 // sampleDelayFactorDDErr (discrete); abs covers the product's underflow,
 // below 2⁻¹⁰⁷² per entry, over |f| ≥ |f̂|/2. Both are 0 where the factor
-// is exactly 1 (s = 0, z = 1) and at z = 0, where the delayed entry is the
-// exact pole Inf. rel is Inf, refusing the point, where the factor is not
+// is exactly 1 (no delay, s = 0, z = 1) and at z = 0, where the delayed
+// entry is the exact pole Inf. rel is Inf, refusing the point, where the factor is not
 // formed to ε (a delay of 2⁵² samples or more) or |f̂| is below the normal
 // range, where its relative error is unbounded.
 func ioDelayCharge(sys *System, pt frequencyPoint, i, j int) (rel, abs float64) {
 	t := ioDelaySum(sys, i, j)
+	if t.hi == 0 {
+		return 0, 0
+	}
 	s := pt.value()
 	mag := 1.0
 	if sys.IsContinuous() {
@@ -280,20 +283,19 @@ type ioCharges struct {
 	rel, abs []float64
 }
 
-// newIOCharges returns the charges of sys's I/O delays at pt, nil where
-// sys has none.
-func newIOCharges(sys *System, pt frequencyPoint, p, m int) *ioCharges {
+// load sets c to the charges of sys's I/O delays at pt, reusing its
+// storage, and returns it; nil where sys has none.
+func (c *ioCharges) load(sys *System, pt frequencyPoint, p, m int) *ioCharges {
 	if !hasExternalDelay(sys, true) || p == 0 || m == 0 {
 		return nil
 	}
-	tau := effectiveIODelayData(sys, p, m, true)
-	buf := make([]float64, 2*p*m)
-	c := &ioCharges{m: m, rel: buf[:p*m], abs: buf[p*m:]}
+	if cap(c.rel) < p*m {
+		c.rel, c.abs = make([]float64, p*m), make([]float64, p*m)
+	}
+	c.m, c.rel, c.abs = m, c.rel[:p*m], c.abs[:p*m]
 	for i := range p {
 		for j := range m {
-			if tau[i*m+j] != 0 {
-				c.rel[i*m+j], c.abs[i*m+j] = ioDelayCharge(sys, pt, i, j)
-			}
+			c.rel[i*m+j], c.abs[i*m+j] = ioDelayCharge(sys, pt, i, j)
 		}
 	}
 	return c

@@ -301,6 +301,7 @@ func newRealizationCopy(sys *System, n, m, p int) balancedRealization {
 // already accurate, refines with them.
 type balancedDense struct {
 	balancedRealization
+	io     ioCharges
 	lastA  []int // last structural nonzero column in each row of sÊ-Â
 	last   []int
 	pencil []complex128
@@ -1041,6 +1042,7 @@ func outputConverged(cd, cx []float64, d, x []complex128, n, m, p, ks, js int, t
 // stability; one step normally suffices.
 type hessenbergSweep struct {
 	balancedRealization
+	io ioCharges
 	q  []float64
 	h  []float64
 	bt []float64 // QᵀB̂

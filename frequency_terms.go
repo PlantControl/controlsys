@@ -718,7 +718,11 @@ func compensatedOutput(br *balancedRealization, x []complex128, ks, js int, dst 
 type termsSolver interface {
 	frequencyPointSolver
 	certifyTerms(pt frequencyPoint, dst []complex128, io *ioCharges) bool
+	ioScratch() *ioCharges
 }
+
+func (bd *balancedDense) ioScratch() *ioCharges   { return &bd.io }
+func (hs *hessenbergSweep) ioScratch() *ioCharges { return &hs.io }
 
 // errTermsUnverified is FreqResponse's failure where neither the double
 // solve, the verified double-double solve nor the exact solve (n ≤
@@ -748,7 +752,7 @@ func evalWithinTerms(solver termsSolver, sys *System, pt frequencyPoint, dst []c
 		return evalWithPoleLimit(solver.evalInto, sys, pt, dst)
 	}
 	n, m, p := sys.Dims()
-	io := newIOCharges(sys, pt, p, m)
+	io := solver.ioScratch().load(sys, pt, p, m)
 	err := solver.evalInto(pt, dst)
 	if err == nil && solver.certifyTerms(pt, dst, io) {
 		termsPassCount.Add(1)

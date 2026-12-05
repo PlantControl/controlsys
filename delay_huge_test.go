@@ -168,7 +168,9 @@ func TestFreqResponseHugeDiscreteDelayUnitModulus(t *testing.T) {
 			t.Fatal(err)
 		}
 		fr, err := gain.FreqResponse(omega)
-		if err != nil {
+		// Likewise an I/O delay of 2⁵² samples or more is unverified
+		// (ZTL3UH); it keeps unit modulus.
+		if err != nil && !(d >= 0x1p52 && errors.Is(err, controlsys.ErrAccuracyUnverified)) {
 			t.Fatalf("%s io: %v", label, err)
 		}
 		for k := range omega {
