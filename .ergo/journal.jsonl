@@ -319,3 +319,4 @@
 {"version":1,"task_id":"DQUFG5","kind":"created","at":"2026-12-04T18:06:24.894574Z"}
 {"version":1,"task_id":"A3FH3W","kind":"claim","at":"2026-12-04T19:05:37.207242Z","agent":"coordinator@2wukgc-pr3"}
 {"version":1,"task_id":"CHQZ4R","kind":"created","at":"2026-12-05T14:41:13.333758Z"}
+{"version":1,"task_id":"A3FH3W","kind":"done","at":"2026-12-05T16:38:32.421576Z","agent":"coordinator@2wukgc-pr3","text":"PR #598 merged: dd second tier for descriptor TF points float GEPP skips (R3.1-R3.7, R3.3a/b ratified); fzd/1254 IsProper exception -\u003e CHQZ4R"}
