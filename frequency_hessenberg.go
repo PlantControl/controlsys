@@ -581,10 +581,15 @@ func (bd *balancedDense) stallInaccurate(dst []complex128) bool {
 // with termsCert, and where only the row test fails refines bd.x with the
 // same factors and forms the output again, each entry rounded once. A value
 // from the verified unbalanced solve passes; one from the unverified
-// double-double response fails.
-func (bd *balancedDense) certifyTerms(pt frequencyPoint, dst []complex128) bool {
-	if bd.e != nil || bd.n == 0 || bd.via == viaUnderflow {
+// double-double response fails. io charges the I/O delay factors; the
+// model without states and the unbalanced solve's value are taken as
+// within a rounding of the response (ioCharges.rounded).
+func (bd *balancedDense) certifyTerms(pt frequencyPoint, dst []complex128, io *ioCharges) bool {
+	if bd.e != nil {
 		return true
+	}
+	if bd.n == 0 || bd.via == viaUnderflow {
+		return io.rounded(dst, bd.n)
 	}
 	if bd.via == viaDD {
 		return false
@@ -592,6 +597,7 @@ func (bd *balancedDense) certifyTerms(pt frequencyPoint, dst []complex128) bool 
 	if bd.cert == nil {
 		bd.cert = newTermsCert(&bd.balancedRealization)
 	}
+	bd.cert.io = io
 	br := &bd.balancedRealization
 	rowsOK, ok := bd.cert.certify(br, pt, bd.x, bd.m, 1, dst, bd, nil)
 	refined := false
@@ -1514,12 +1520,12 @@ func (hs *hessenbergSweep) evalInto(pt frequencyPoint, dst []complex128) error {
 // balanced realization: x̂ = x + Qy, N applied as |Q|·N_H·|Qᵀ| with N_H
 // the comparison inverse of the factors of sI − H. Where that fails, or
 // evalInto took denseRetry, the balanced dense solve decides, as
-// balancedDense.certifyTerms does.
-func (hs *hessenbergSweep) certifyTerms(pt frequencyPoint, dst []complex128) bool {
+// balancedDense.certifyTerms does, with io likewise.
+func (hs *hessenbergSweep) certifyTerms(pt frequencyPoint, dst []complex128, io *ioCharges) bool {
 	n, m := hs.n, hs.m
 	switch {
 	case n == 0 || hs.via == viaSweepUnderflow:
-		return true
+		return io.rounded(dst, n)
 	case hs.via == viaSweepSolve:
 		if hs.cert == nil {
 			hs.cert = newTermsCert(&hs.balancedRealization)
@@ -1535,6 +1541,7 @@ func (hs *hessenbergSweep) certifyTerms(pt frequencyPoint, dst []complex128) boo
 			}
 			hs.normF = f.norm()
 		}
+		hs.cert.io = io
 		qMulCols(hs.xf, hs.y, hs.q, n, m)
 		for i, v := range hs.x {
 			hs.xf[i] += v
@@ -1549,7 +1556,7 @@ func (hs *hessenbergSweep) certifyTerms(pt frequencyPoint, dst []complex128) boo
 	if hs.dense == nil || !hs.denseSolved {
 		return false
 	}
-	return hs.dense.certifyTerms(pt, dst)
+	return hs.dense.certifyTerms(pt, dst, io)
 }
 
 // factorError sets dst to an upper bound on |ΔF|y for F = Q·L̂Û·Qᵀ, the

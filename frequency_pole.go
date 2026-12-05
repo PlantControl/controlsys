@@ -1474,19 +1474,21 @@ func ddResponseResolved(sys *System, pt frequencyPoint, dst []complex128) error 
 // block-triangular solve verifies componentwise. A model without states is
 // its D.
 func ddResponseVerified(sys *System, pt frequencyPoint, dst []complex128) bool {
-	return ddVerifiedInto(sys, pt, dst, false)
+	return ddVerifiedInto(sys, pt, dst, false, nil)
 }
 
 // ddResponseCertified is ddResponseVerified whose value also passes the
-// within-terms certificate (certifyStates) before it is accepted.
-func ddResponseCertified(sys *System, pt frequencyPoint, dst []complex128) bool {
-	return ddVerifiedInto(sys, pt, dst, true)
+// within-terms certificate (certifyStates) with the I/O delay charges io
+// before it is accepted; a model without states is its D, charged as a
+// rounding (ioCharges.rounded).
+func ddResponseCertified(sys *System, pt frequencyPoint, dst []complex128, io *ioCharges) bool {
+	return ddVerifiedInto(sys, pt, dst, true, io)
 }
 
-func ddVerifiedInto(sys *System, pt frequencyPoint, dst []complex128, certify bool) bool {
+func ddVerifiedInto(sys *System, pt frequencyPoint, dst []complex128, certify bool, io *ioCharges) bool {
 	n, m, p := sys.Dims()
 	if n == 0 {
-		return ddResponse(sys, pt, dst) == nil
+		return ddResponse(sys, pt, dst) == nil && io.rounded(dst, 0)
 	}
 	if sys.internalDelayCount() > 0 || certify && sys.IsDescriptor() {
 		return false
@@ -1507,7 +1509,7 @@ func ddVerifiedInto(sys *System, pt frequencyPoint, dst []complex128, certify bo
 				return false
 			}
 		}
-		if certify && !certifyStates(br, pt, x, g) {
+		if certify && !certifyStates(br, pt, x, g, io) {
 			return false
 		}
 		copy(dst, g)
@@ -1521,7 +1523,7 @@ func ddVerifiedInto(sys *System, pt frequencyPoint, dst []complex128, certify bo
 // passes termsCert with br's own double GEPP factors there: through their
 // comparison matrices, else the approximate-inverse tier, whose residual
 // against the stored pencil is compensated as x's rows are.
-func certifyStates(br balancedRealization, pt frequencyPoint, x, g []complex128) bool {
+func certifyStates(br balancedRealization, pt frequencyPoint, x, g []complex128, io *ioCharges) bool {
 	if br.e != nil {
 		return false
 	}
@@ -1530,6 +1532,7 @@ func certifyStates(br balancedRealization, pt frequencyPoint, x, g []complex128)
 		return false
 	}
 	bd.cert = newTermsCert(&bd.balancedRealization)
+	bd.cert.io = io
 	if _, ok := bd.cert.certify(&bd.balancedRealization, pt, x, br.m, 1, g, bd, nil); ok {
 		return true
 	}
