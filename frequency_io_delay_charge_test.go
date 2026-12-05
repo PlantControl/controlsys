@@ -185,11 +185,23 @@ func TestFreqResponseIODelayStaticGain(t *testing.T) {
 	}
 	resp, err = static(0x1p-1030).FreqResponse([]float64{1.7})
 	wantUnverifiedFR(t, "D = 2^-1030", resp, err)
+	zero, err := New(nil, nil, nil, mat.NewDense(1, 2, []float64{0, 1.5}), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := zero.SetInputDelay([]float64{0.3, 0.3}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := zero.FreqResponse([]float64{1}); err != nil {
+		t.Errorf("D = [0, 1.5]: %v", err)
+	}
 }
 
 // TestEvalFrIODelaySubnormalFactor: off the axis e^{−Re(s)τ} below the
-// normal range has no relative accuracy, so the point is unverified; at
-// Re(s)τ = 600 it is normal and charged.
+// normal range has no relative accuracy, so the point is unverified, also
+// just below it (Re(s)τ = 709.5, |f| = 2^-1023.6) where the product's
+// underflow alone would fit δ of a large gain; at Re(s)τ = 600 it is
+// normal and charged.
 func TestEvalFrIODelaySubnormalFactor(t *testing.T) {
 	sys := ioChargeModel(t, 0, 0.1, 0.2, 0.3)
 	if _, err := sys.EvalFr(complex(1000, 1)); err != nil {
@@ -197,6 +209,15 @@ func TestEvalFrIODelaySubnormalFactor(t *testing.T) {
 	}
 	g, err := sys.EvalFr(complex(745/0.6, 1))
 	wantUnverifiedEval(t, "Re(s)τ = 745", g, err)
+	gain, err := New(nil, nil, nil, mat.NewDense(1, 1, []float64{1000}), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := gain.SetInputDelay([]float64{0.6}); err != nil {
+		t.Fatal(err)
+	}
+	g, err = gain.EvalFr(complex(709.5/0.6, 1))
+	wantUnverifiedEval(t, "gain, Re(s)τ = 709.5", g, err)
 }
 
 // TestFreqResponseIODelayDiscreteCharge: z^{−k} is formed to ε below 2⁵²
@@ -232,6 +253,7 @@ func TestIODelayChargeExactFactor(t *testing.T) {
 		rel  float64
 	}{
 		{"s = 0", c, pointAt(0), 0},
+		{"no delay", ioChargeModel(t, 0, 0, 0, 0), pointAt(2i), 0},
 		{"z = 1", d, pointAt(1), 0},
 		{"z = 0", d, pointAt(0), 0},
 		{"s = 2j", c, pointAt(2i), ioDelayFactorErr(2i, ioDelaySum(c, 0, 0))},
