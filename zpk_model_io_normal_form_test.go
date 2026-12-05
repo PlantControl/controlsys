@@ -155,3 +155,22 @@ func TestZPKModelSubnormalMappedGainUnverified(t *testing.T) {
 		t.Fatalf("result %v, err %v; want a value with ErrAccuracyUnverified", got != nil, err)
 	}
 }
+
+// TestZPKModelExactSubnormalMappedGainUnverified: 1/(s+1/2) with B·2^−515,
+// C·2^−515 maps its gain 1 exactly to 2^−1030, a subnormal; exactness does
+// not make it a valid value (PWLO63 R2.6): the form is returned unverified
+// with the gain 2^−1030.
+func TestZPKModelExactSubnormalMappedGainUnverified(t *testing.T) {
+	sys := &System{A: mat.NewDense(1, 1, []float64{-0.5}), B: mat.NewDense(1, 1, []float64{1}), C: mat.NewDense(1, 1, []float64{1}), D: mat.NewDense(1, 1, []float64{0})}
+	base, err := sys.ZPKModel(nil)
+	if err != nil || base.ZPK.Gain[0][0] != 1 {
+		t.Fatalf("unscaled: result %v, err %v; want gain 1, nil", base, err)
+	}
+	got, err := ioScaledRow(t, sys, -515, -515).ZPKModel(nil)
+	if got == nil || !errors.Is(err, ErrAccuracyUnverified) {
+		t.Fatalf("result %v, err %v; want a value with ErrAccuracyUnverified", got != nil, err)
+	}
+	if g := got.ZPK.Gain[0][0]; g != 0x1p-1030 {
+		t.Errorf("gain %v, want 2^-1030", g)
+	}
+}
