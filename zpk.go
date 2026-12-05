@@ -3,6 +3,7 @@ package controlsys
 import (
 	"errors"
 	"fmt"
+	"math"
 	"math/cmplx"
 	"slices"
 	"sort"
@@ -320,9 +321,107 @@ func (tf *TransferFunc) ZPK() (*ZPK, error) {
 // Where TransferFunction's own route is unverified (a descriptor reduction
 // or split it does not certify), the form built from its value is returned
 // with an error wrapping ErrAccuracyUnverified, whatever the checks above
-// find. An error with no value is returned only where no form exists.
+// find. So is a form with a nonzero subnormal gain: a gain that underflowed
+// is not a valid value. An error with no value is returned only where no
+// form exists.
+//
+// An explicit, delay-free model with finite data is converted in its I/O
+// normal form: all of B scaled by one power of two, each row of C by one,
+// D to match, so the largest |entry| of B and of each row of C is in
+// [1, 2). Everything above runs on that form, and each gain is mapped back
+// by its row's powers of two; a mapped gain that is not exact is returned
+// with an error wrapping ErrAccuracyUnverified. Two models that differ by
+// such exact scalings thus return the same zeros and poles, the gains
+// scaled exactly, and the same verdict, where that verdict is nil. Where
+// the scaling is not exact, the normal form gives no value, or a mapped
+// gain overflows, the stored model is converted as given. opts apply to
+// the model converted: the normal form, or the stored model.
+//
+// Where the normal form's own form is unverified, TransferFunction's
+// order can depend on the I/O scaling, so the stored model is converted
+// too: when its row degrees are at least the normal form's in every row
+// and greater in one, its form is returned instead, with an error wrapping
+// ErrAccuracyUnverified (R2.7; states controllable in some exact scaling
+// are kept). An unverified form may therefore differ between scalings.
 func (sys *System) ZPKModel(opts *TransferFuncOpts) (*ZPKResult, error) {
+	if n, _, _ := sys.Dims(); n > 0 && !sys.IsDescriptor() && !sys.HasDelay() && sys.LFT == nil && requireFiniteSystem("ZPKModel", sys) == nil {
+		if nf, eb, ec, ok := ioNormalized(sys); ok && nf != sys {
+			if res, own, err := zpkModelMapped(nf, opts, eb, ec); res != nil {
+				if own {
+					if st, serr := sys.zpkModelMoreStates(opts, res.RowDegrees); st != nil {
+						return st, serr
+					}
+				}
+				res.ZPK.InputName = copyStringSlice(sys.InputName)
+				res.ZPK.OutputName = copyStringSlice(sys.OutputName)
+				return res, err
+			}
+		}
+	}
+	return sys.zpkModel(opts)
+}
+
+// zpkModelMapped runs ZPKModel on nf, the I/O normal form of a model
+// (ioNormalized), and maps the gains back by 2^(eb+ec[i]). It returns no
+// value where nf gives none or a mapped gain is not finite; the stored
+// model decides then. own reports that nf's own form is unverified, not
+// only a mapped gain.
+func zpkModelMapped(nf *System, opts *TransferFuncOpts, eb int, ec []int) (res *ZPKResult, own bool, err error) {
+	res, err = nf.zpkModel(opts)
+	if res == nil {
+		return nil, false, nil
+	}
+	own = err != nil
+	for i, row := range res.ZPK.Gain {
+		for j, k := range row {
+			x := math.Ldexp(k, eb+ec[i])
+			if math.IsInf(x, 0) {
+				return nil, false, nil
+			}
+			if err == nil && (!exactLdexp(k, eb+ec[i]) || (x != 0 && math.Abs(x) < 0x1p-1022)) {
+				err = fmt.Errorf("ZPKModel: output %d, input %d: gain %g underflows to %g: %w", i, j, k, x, ErrAccuracyUnverified)
+			}
+			row[j] = x
+		}
+	}
+	return res, own, err
+}
+
+// zpkModelMoreStates is the stored model's form where its transfer
+// function's row degrees are at least deg in every row and greater in
+// one, returned with an error wrapping ErrAccuracyUnverified (R2.7); nil
+// otherwise.
+func (sys *System) zpkModelMoreStates(opts *TransferFuncOpts, deg []int) (*ZPKResult, error) {
 	tfResult, tfErr := sys.transferFunction(opts, false)
+	if tfResult == nil || len(tfResult.RowDegrees) != len(deg) {
+		return nil, nil
+	}
+	more := false
+	for i, d := range tfResult.RowDegrees {
+		if d < deg[i] {
+			return nil, nil
+		}
+		more = more || d > deg[i]
+	}
+	if !more {
+		return nil, nil
+	}
+	res, err := sys.zpkModelFrom(tfResult, tfErr)
+	if res == nil {
+		return nil, nil
+	}
+	if err == nil {
+		err = fmt.Errorf("ZPKModel: I/O normal form not verified; the stored model's conversion keeps more states: %w", ErrAccuracyUnverified)
+	}
+	return res, err
+}
+
+func (sys *System) zpkModel(opts *TransferFuncOpts) (*ZPKResult, error) {
+	tfResult, tfErr := sys.transferFunction(opts, false)
+	return sys.zpkModelFrom(tfResult, tfErr)
+}
+
+func (sys *System) zpkModelFrom(tfResult *TransferFuncResult, tfErr error) (*ZPKResult, error) {
 	if tfErr != nil && (tfResult == nil || !errors.Is(tfErr, ErrAccuracyUnverified)) {
 		return nil, fmt.Errorf("ZPKModel: %w", tfErr)
 	}
@@ -344,6 +443,13 @@ func (sys *System) ZPKModel(opts *TransferFuncOpts) (*ZPKResult, error) {
 	}
 	if descBad {
 		return res, fmt.Errorf("ZPKModel: zero-pole-gain form not verified against the descriptor pencil's response: %w", ErrAccuracyUnverified)
+	}
+	for i, row := range zpk.Gain {
+		for j, k := range row {
+			if k != 0 && math.Abs(k) < 0x1p-1022 {
+				return res, fmt.Errorf("ZPKModel: output %d, input %d: gain %g is subnormal: %w", i, j, k, ErrAccuracyUnverified)
+			}
+		}
 	}
 	if tfErr != nil {
 		return res, fmt.Errorf("ZPKModel: %w", tfErr)

@@ -34,7 +34,12 @@ const (
 // zpkRowCheck verifies candidate zero-pole-gain forms of one output row
 // against ref, the row's structurally minimal part (Sminreal), an explicit
 // single-output model of order n_r: the stored model's response restricted
-// exactly. evals are the eigenvalues of ref's A (no eigenvectors); ρ₀ =
+// exactly. ref is held I/O-normalised (ioNormalized): all of B and the C
+// row scaled exactly by powers of two and D to match, every candidate gain
+// compared rescaled by 2^−gainExp as rounded, so exact power-of-two
+// scalings of B and of the C row give the same verdict to the same
+// candidate; where a scaling is inexact the stored row is used. evals are
+// the eigenvalues of ref's A (no eigenvectors); ρ₀ =
 // n_r·ε·‖Â‖_F, Â the power-of-two balanced A of boundedResponse; the
 // rounding bounds β (eigenRoundingBounds) and the per-pole resolutions
 // ρ_k = min(ρ₀, 2n_r·β_k) of the poles resolved from zero (modelPoles) are
@@ -64,6 +69,7 @@ type zpkRowCheck struct {
 	zv       []complex128
 	zb       []float64
 	ddw      zpkDDWork
+	gainExp  int
 }
 
 // zpkResponseMemo is the candidate-independent outcome of a response
@@ -82,6 +88,10 @@ func newZPKRowCheck(ref *System) (*zpkRowCheck, bool) {
 	c := &zpkRowCheck{ref: ref, n: n, m: m, discrete: ref.Dt != 0, tol: math.Sqrt(eps())}
 	if n == 0 {
 		return c, false
+	}
+	if nr, eb, ec, ok := ioNormalized(ref); ok && nr != ref {
+		c.ref, ref = nr, nr
+		c.gainExp = eb + ec[0]
 	}
 	var eig mat.Eigen
 	if !eig.Factorize(ref.A, mat.EigenNone) {
@@ -244,11 +254,27 @@ func (c *zpkRowCheck) gap() (float64, bool) {
 // contract leaves out the windows and the check the drop disks, so the
 // first point outside each is where the nil first claims agreement.
 func (c *zpkRowCheck) check(cand *zpkCandidate) zpkVerdict {
-	v, structured, pts, verdicts := c.checkPoints(cand)
+	nc := c.normalised(cand)
+	v, structured, pts, verdicts := c.checkPoints(nc)
 	if v == zpkVerified {
-		v, pts, verdicts = c.probe(cand, structured, pts, verdicts)
+		v, pts, verdicts = c.probe(nc, structured, pts, verdicts)
 	}
-	return c.done(cand, v, pts, verdicts)
+	v = c.done(nc, v, pts, verdicts)
+	cand.win = nc.win
+	return v
+}
+
+// normalised is cand as compared with the I/O-normalised ref: every gain
+// rescaled by 2^−gainExp, as rounded; cand itself when gainExp is 0.
+func (c *zpkRowCheck) normalised(cand *zpkCandidate) *zpkCandidate {
+	if c.gainExp == 0 {
+		return cand
+	}
+	g := make([]float64, len(cand.gains))
+	for j, x := range cand.gains {
+		g[j] = math.Ldexp(x, -c.gainExp)
+	}
+	return &zpkCandidate{zeros: cand.zeros, poles: cand.poles, gains: g, win: cand.win}
 }
 
 // checkPoints is check up to the probes: its verdict, the structured
@@ -682,6 +708,7 @@ type zpkEntryBounds struct {
 	data       float64
 	determined bool
 	hasData    bool
+	terms      float64
 }
 
 // zpkJudgeEntries classifies a point from its entry bounds e and the
@@ -689,7 +716,10 @@ type zpkEntryBounds struct {
 // non-finite quantity is undetermined, neither verifying nor refuting, and
 // a point whose tol·scale is not finite is undetermined. At a probe the
 // refutation bound adds the entry's data, and an entry without data that
-// does not verify is undetermined.
+// does not verify is undetermined. So is a point whose scale and entry
+// terms all lie below the normal float64 range (R2.8): every bound here is
+// a rounding bound relative to them, and bounds nothing once they
+// underflow; at a response that underflowed to 0 they are 0.
 func (c *zpkRowCheck) zpkJudgeEntries(cand *zpkCandidate, s complex128, e []zpkEntryBounds, zv []complex128, zb []float64, probe bool) zpkPointVerdict {
 	scale := 0.0
 	for j := range e {
@@ -697,6 +727,13 @@ func (c *zpkRowCheck) zpkJudgeEntries(cand *zpkCandidate, s complex128, e []zpkE
 	}
 	ts := c.tol * scale
 	if !isFinite(ts) {
+		return zpkPointUndetermined
+	}
+	tm := scale
+	for j := range e {
+		tm = math.Max(tm, e[j].terms)
+	}
+	if tm < 0x1p-1022 {
 		return zpkPointUndetermined
 	}
 	v := zpkPointVerified
@@ -795,9 +832,10 @@ func (c *zpkRowCheck) judge(cand *zpkCandidate, pts []complex128, structured, pr
 			for j := range m {
 				dj := dRaw.Data[j]
 				e[j] = zpkEntryBounds{
-					g:    full.g[o+j] + complex(dj, 0),
-					ver:  f * (full.comp[o+j] + scaleAP*(full.ver[o+j]-full.comp[o+j])),
-					comp: f * full.comp[o+j],
+					g:     full.g[o+j] + complex(dj, 0),
+					ver:   f * (full.comp[o+j] + scaleAP*(full.ver[o+j]-full.comp[o+j])),
+					comp:  f * full.comp[o+j],
+					terms: full.terms[o+j] + math.Abs(dj),
 				}
 				if lo != nil {
 					e[j].lo, e[j].hi, e[j].determined = lo[j]+math.Abs(dj), hi[j]+math.Abs(dj), true
@@ -1142,16 +1180,19 @@ func (c *zpkRowCheck) ddData(e []zpkEntryBounds) {
 	}
 }
 
-// ddEtaD returns η_d = ε·‖|M⁻¹||A|‖_∞ of the stored A, M = sI − A, from
-// the double-double inverse of M̂ = D⁻¹MD at the point c.ddw was last solved
-// at: with t = D⁻¹, row i of |M⁻¹||A| sums to (|M̂⁻¹||Â|t)_i/t_i.
+// ddEtaD returns η_d = ε·‖|M̂⁻¹||Â|‖_∞ in the frame of the solve, M̂ =
+// D⁻¹(sI − A)D the balanced matrix whose double-double inverse c.ddw holds
+// at the point it was last solved at. The roundings of a row are the same
+// set in every frame an exact power-of-two diagonal similarity reaches, and
+// in each such frame ε·max_i (|R||A|x)_i/x_i bounds the Perron root of
+// ε|R||A|; the balanced frame is the one the tier solves in (R3.9).
 func (c *zpkRowCheck) ddEtaD() float64 {
-	w, br, t := &c.ddw, &c.br, c.dinv
+	w, br := &c.ddw, &c.br
 	n := br.n
 	v := zeroed(w.v, n)
 	for l := range n {
 		for q := range n {
-			v[l] += math.Abs(br.a[l*n+q]) * t[q]
+			v[l] += math.Abs(br.a[l*n+q])
 		}
 	}
 	etaD := 0.0
@@ -1160,7 +1201,7 @@ func (c *zpkRowCheck) ddEtaD() float64 {
 		for l := range n {
 			x += w.inv[i*n+l].abs() * v[l]
 		}
-		etaD = math.Max(etaD, x/t[i])
+		etaD = math.Max(etaD, x)
 	}
 	return eps() * etaD
 }
@@ -1173,6 +1214,7 @@ func (c *zpkRowCheck) addD(e []zpkEntryBounds) {
 		e[j].g += complex(dj, 0)
 		e[j].lo += math.Abs(dj)
 		e[j].hi += math.Abs(dj)
+		e[j].terms += math.Abs(dj)
 	}
 }
 
@@ -1247,7 +1289,7 @@ func zpkExactResponse(ref *System, s complex128) (e []zpkEntryBounds, zero, ok b
 		}
 		vb := 2*eps()*cmplx.Abs(gv) + 2*math.SmallestNonzeroFloat64
 		dT := gammaN(n+5)*t + float64(n)*math.SmallestNonzeroFloat64
-		e[j] = zpkEntryBounds{g: gv, ver: vb, comp: vb, lo: t - dT, hi: t + dT, determined: true}
+		e[j] = zpkEntryBounds{g: gv, ver: vb, comp: vb, lo: t - dT, hi: t + dT, determined: true, terms: t}
 	}
 	return e, false, true
 }
@@ -1607,7 +1649,7 @@ func zpkDDEntryBounds(c []float64, w *zpkDDWork, n, m, j int) (zpkEntryBounds, b
 	}
 	vb := du + gammaDD(n+3)*cu + 2*eps()*cmplx.Abs(gv)
 	dT := du + gammaN(n+5)*t
-	return zpkEntryBounds{g: gv, ver: vb, comp: vb, lo: t - dT, hi: t + dT, determined: true}, true
+	return zpkEntryBounds{g: gv, ver: vb, comp: vb, lo: t - dT, hi: t + dT, determined: true, terms: t}, true
 }
 
 // zpkDDWork holds the buffers zpkDDResponse reuses across points.
@@ -1711,39 +1753,43 @@ func zpkSharedPoleWindows(mp modelPoles, poles [][]complex128, tol float64) pole
 // with relative error at most u; a pole's reciprocal is w̄/|w|², w first
 // scaled by a power of two, with relative error at most γ₃; each complex
 // product errs by at most √5·u ≤ γ₃ relative (Brent, Percival and
-// Zimmermann; 2u with a fused multiply-add), and the running product is
-// rescaled by powers of two, exactly. A zero factor costs γ₄ and a pole
-// factor γ₇, so the computed v satisfies |v − Z| ≤ γ_K·|Z|, K = 4·n_z +
-// 7·n_p, hence |v − Z| ≤ γ_K·|v|/(1 − γ_K); two units of the smallest
-// subnormal cover the final unscaling.
+// Zimmermann; 2u with a fused multiply-add). The gain, every zero factor
+// and every pole factor are scaled by an exact power of two into [1/2, 1)
+// before they enter a product, and the running product after it, the
+// exponents carried, so no operand or product is subnormal and the
+// relative bounds hold. A zero factor costs γ₄ and a pole factor γ₇, so
+// the computed v satisfies |v − Z| ≤ γ_K·|Z|, K = 4·n_z + 7·n_p, hence
+// |v − Z| ≤ γ_K·|v|/(1 − γ_K); two units of the smallest subnormal cover
+// the final unscaling.
 func zpkEvalBounded(zs, ps []complex128, k float64, s complex128) (complex128, float64, bool) {
 	if k == 0 {
 		return 0, 0, true
 	}
 	acc, ex := complex(k, 0), 0
 	norm := func() {
-		mx := math.Max(math.Abs(real(acc)), math.Abs(imag(acc)))
-		if mx == 0 || math.IsInf(mx, 0) || math.IsNaN(mx) {
-			return
+		if e, ok := complexExp(acc); ok {
+			acc = complex(ldexpNeg(real(acc), e), ldexpNeg(imag(acc), e))
+			ex += e
 		}
-		e := frexpExp(mx)
-		acc = complex(ldexpNeg(real(acc), e), ldexpNeg(imag(acc), e))
-		ex += e
 	}
+	norm()
 	for i := 0; i < len(zs) || i < len(ps); i++ {
 		if i < len(zs) {
-			acc *= s - zs[i]
+			w := s - zs[i]
+			if e, ok := complexExp(w); ok {
+				w = complex(ldexpNeg(real(w), e), ldexpNeg(imag(w), e))
+				ex += e
+			}
+			acc *= w
 			norm()
 		}
 		if i < len(ps) {
 			w := s - ps[i]
-			a, b := real(w), imag(w)
-			mx := math.Max(math.Abs(a), math.Abs(b))
-			if mx == 0 || math.IsInf(mx, 0) || math.IsNaN(mx) {
+			e, ok := complexExp(w)
+			if !ok {
 				return 0, 0, false
 			}
-			e := frexpExp(mx)
-			a, b = ldexpNeg(a, e), ldexpNeg(b, e)
+			a, b := ldexpNeg(real(w), e), ldexpNeg(imag(w), e)
 			q := a*a + b*b
 			acc *= complex(a/q, -b/q)
 			ex -= e
@@ -1756,6 +1802,24 @@ func zpkEvalBounded(zs, ps []complex128, k float64, s complex128) (complex128, f
 	}
 	g := gammaN(4*len(zs) + 7*len(ps))
 	return v, g*cmplx.Abs(v)/(1-g) + 2*math.SmallestNonzeroFloat64, true
+}
+
+// complexExp returns frexpExp(max(|re w|, |im w|)), and false where w is 0
+// or has an infinite or NaN part.
+func complexExp(w complex128) (int, bool) {
+	ea := int(math.Float64bits(real(w)) >> 52 & 0x7ff)
+	eb := int(math.Float64bits(imag(w)) >> 52 & 0x7ff)
+	if ea == 0x7ff || eb == 0x7ff {
+		return 0, false
+	}
+	if be := max(ea, eb); be != 0 {
+		return be - 1022, true
+	}
+	mx := math.Max(math.Abs(real(w)), math.Abs(imag(w)))
+	if mx == 0 {
+		return 0, false
+	}
+	return frexpExp(mx), true
 }
 
 // frexpExp is the exponent math.Frexp returns for the finite x > 0.
