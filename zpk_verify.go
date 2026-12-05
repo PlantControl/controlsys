@@ -1168,16 +1168,19 @@ func (c *zpkRowCheck) ddData(e []zpkEntryBounds) {
 	}
 }
 
-// ddEtaD returns η_d = ε·‖|M⁻¹||A|‖_∞ of the stored A, M = sI − A, from
-// the double-double inverse of M̂ = D⁻¹MD at the point c.ddw was last solved
-// at: with t = D⁻¹, row i of |M⁻¹||A| sums to (|M̂⁻¹||Â|t)_i/t_i.
+// ddEtaD returns η_d = ε·‖|M̂⁻¹||Â|‖_∞ in the frame of the solve, M̂ =
+// D⁻¹(sI − A)D the balanced matrix whose double-double inverse c.ddw holds
+// at the point it was last solved at. The roundings of a row are the same
+// set in every frame an exact power-of-two diagonal similarity reaches, and
+// in each such frame ε·max_i (|R||A|x)_i/x_i bounds the Perron root of
+// ε|R||A|; the balanced frame is the one the tier solves in (R3.9).
 func (c *zpkRowCheck) ddEtaD() float64 {
-	w, br, t := &c.ddw, &c.br, c.dinv
+	w, br := &c.ddw, &c.br
 	n := br.n
 	v := zeroed(w.v, n)
 	for l := range n {
 		for q := range n {
-			v[l] += math.Abs(br.a[l*n+q]) * t[q]
+			v[l] += math.Abs(br.a[l*n+q])
 		}
 	}
 	etaD := 0.0
@@ -1186,7 +1189,7 @@ func (c *zpkRowCheck) ddEtaD() float64 {
 		for l := range n {
 			x += w.inv[i*n+l].abs() * v[l]
 		}
-		etaD = math.Max(etaD, x/t[i])
+		etaD = math.Max(etaD, x)
 	}
 	return eps() * etaD
 }
