@@ -278,7 +278,6 @@
 {"version":1,"task_id":"C5FXQC","kind":"created","at":"2026-11-28T22:43:37.540195Z"}
 {"version":1,"task_id":"XJLGUT","kind":"created","at":"2026-11-28T22:57:45.367311Z"}
 {"version":1,"task_id":"OO2ZLM","kind":"created","at":"2026-11-28T22:57:45.406571Z"}
-{"version":1,"task_id":"7MLOE7","kind":"created","at":"2026-11-28T23:41:02.334653Z"}
 {"version":1,"task_id":"UWKLHU","kind":"created","at":"2026-11-29T00:28:07.898185Z"}
 {"version":1,"task_id":"DWHSOE","kind":"created","at":"2026-11-29T00:28:07.932941Z"}
 {"version":1,"task_id":"BFLCVN","kind":"created","at":"2026-11-29T00:28:07.969094Z"}
@@ -306,12 +305,10 @@
 {"version":1,"task_id":"FB3BXA","kind":"created","at":"2026-12-03T15:08:23.201678Z"}
 {"version":1,"task_id":"LBYZHI","kind":"created","at":"2026-12-03T15:08:23.221678Z"}
 {"version":1,"task_id":"6I64LC","kind":"created","at":"2026-12-03T15:08:23.241737Z"}
-{"version":1,"task_id":"VYL6H5","kind":"claim","at":"2026-12-03T15:08:33.674918Z","agent":"coordinator@2wukgc-pr2"}
 {"version":1,"task_id":"M3TW6A","kind":"created","at":"2026-12-03T21:59:15.879809Z"}
 {"version":1,"task_id":"627EOD","kind":"created","at":"2026-12-03T21:59:15.904219Z"}
 {"version":1,"task_id":"OPAOT3","kind":"created","at":"2026-12-04T01:56:27.979922Z"}
 {"version":1,"task_id":"PIE2G5","kind":"created","at":"2026-12-04T05:37:50.459808Z"}
-{"version":1,"task_id":"PWLO63","kind":"claim","at":"2026-12-04T09:08:36.272815Z","agent":"coordinator@2wukgc-pr2"}
 {"version":1,"task_id":"POD3K6","kind":"created","at":"2026-12-04T15:17:28.851391Z"}
 {"version":1,"task_id":"ESTTH6","kind":"created","at":"2026-12-04T16:16:26.202942Z"}
 {"version":1,"task_id":"4DA4FO","kind":"created","at":"2026-12-04T18:06:24.8738Z"}
@@ -319,5 +316,3 @@
 {"version":1,"task_id":"CHQZ4R","kind":"created","at":"2026-12-05T14:41:13.333758Z"}
 {"version":1,"task_id":"7MLOE7","kind":"claim","at":"2026-12-05T16:38:47.848803Z","agent":"coordinator@2wukgc-pr4"}
 {"version":1,"task_id":"AAXTP6","kind":"created","at":"2026-12-05T20:00:13.227271Z"}
-{"version":1,"task_id":"VYL6H5","kind":"done","at":"2026-12-05T20:26:58.52913Z","agent":"coordinator@2wukgc-pr2","text":"PR-B merged #599"}
-{"version":1,"task_id":"PWLO63","kind":"done","at":"2026-12-05T20:26:58.561711Z","agent":"coordinator@2wukgc-pr2","text":"PR-B merged #599"}
