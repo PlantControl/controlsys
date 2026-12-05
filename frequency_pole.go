@@ -1832,6 +1832,12 @@ func (sc *ddScaled) columnFails(i, j int) bool {
 // with row interchanges perm. The interchanges moved whole rows, earlier
 // multipliers included, so they all apply before the forward solve.
 func ddLUSolve(lu []ddComplex, perm []int, x []ddComplex, n, m int) {
+	ddLUForward(lu, perm, x, n, m)
+	ddLUBack(lu, x, n, m)
+}
+
+// ddLUForward is the interchanges and forward solve of ddLUSolve.
+func ddLUForward(lu []ddComplex, perm []int, x []ddComplex, n, m int) {
 	for k, p := range perm {
 		if p != k {
 			for j := range m {
@@ -1850,6 +1856,10 @@ func ddLUSolve(lu []ddComplex, perm []int, x []ddComplex, n, m int) {
 			}
 		}
 	}
+}
+
+// ddLUBack is the back solve of ddLUSolve.
+func ddLUBack(lu []ddComplex, x []ddComplex, n, m int) {
 	for i := n - 1; i >= 0; i-- {
 		for c := range m {
 			v := x[i*m+c]
