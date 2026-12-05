@@ -708,6 +708,7 @@ type zpkEntryBounds struct {
 	data       float64
 	determined bool
 	hasData    bool
+	terms      float64
 }
 
 // zpkJudgeEntries classifies a point from its entry bounds e and the
@@ -715,7 +716,10 @@ type zpkEntryBounds struct {
 // non-finite quantity is undetermined, neither verifying nor refuting, and
 // a point whose tol·scale is not finite is undetermined. At a probe the
 // refutation bound adds the entry's data, and an entry without data that
-// does not verify is undetermined.
+// does not verify is undetermined. So is a point whose scale and entry
+// terms all lie below the normal float64 range (R2.8): every bound here is
+// a rounding bound relative to them, and bounds nothing once they
+// underflow; at a response that underflowed to 0 they are 0.
 func (c *zpkRowCheck) zpkJudgeEntries(cand *zpkCandidate, s complex128, e []zpkEntryBounds, zv []complex128, zb []float64, probe bool) zpkPointVerdict {
 	scale := 0.0
 	for j := range e {
@@ -723,6 +727,13 @@ func (c *zpkRowCheck) zpkJudgeEntries(cand *zpkCandidate, s complex128, e []zpkE
 	}
 	ts := c.tol * scale
 	if !isFinite(ts) {
+		return zpkPointUndetermined
+	}
+	tm := scale
+	for j := range e {
+		tm = math.Max(tm, e[j].terms)
+	}
+	if tm < 0x1p-1022 {
 		return zpkPointUndetermined
 	}
 	v := zpkPointVerified
@@ -821,9 +832,10 @@ func (c *zpkRowCheck) judge(cand *zpkCandidate, pts []complex128, structured, pr
 			for j := range m {
 				dj := dRaw.Data[j]
 				e[j] = zpkEntryBounds{
-					g:    full.g[o+j] + complex(dj, 0),
-					ver:  f * (full.comp[o+j] + scaleAP*(full.ver[o+j]-full.comp[o+j])),
-					comp: f * full.comp[o+j],
+					g:     full.g[o+j] + complex(dj, 0),
+					ver:   f * (full.comp[o+j] + scaleAP*(full.ver[o+j]-full.comp[o+j])),
+					comp:  f * full.comp[o+j],
+					terms: full.terms[o+j] + math.Abs(dj),
 				}
 				if lo != nil {
 					e[j].lo, e[j].hi, e[j].determined = lo[j]+math.Abs(dj), hi[j]+math.Abs(dj), true
@@ -1202,6 +1214,7 @@ func (c *zpkRowCheck) addD(e []zpkEntryBounds) {
 		e[j].g += complex(dj, 0)
 		e[j].lo += math.Abs(dj)
 		e[j].hi += math.Abs(dj)
+		e[j].terms += math.Abs(dj)
 	}
 }
 
@@ -1276,7 +1289,7 @@ func zpkExactResponse(ref *System, s complex128) (e []zpkEntryBounds, zero, ok b
 		}
 		vb := 2*eps()*cmplx.Abs(gv) + 2*math.SmallestNonzeroFloat64
 		dT := gammaN(n+5)*t + float64(n)*math.SmallestNonzeroFloat64
-		e[j] = zpkEntryBounds{g: gv, ver: vb, comp: vb, lo: t - dT, hi: t + dT, determined: true}
+		e[j] = zpkEntryBounds{g: gv, ver: vb, comp: vb, lo: t - dT, hi: t + dT, determined: true, terms: t}
 	}
 	return e, false, true
 }
@@ -1636,7 +1649,7 @@ func zpkDDEntryBounds(c []float64, w *zpkDDWork, n, m, j int) (zpkEntryBounds, b
 	}
 	vb := du + gammaDD(n+3)*cu + 2*eps()*cmplx.Abs(gv)
 	dT := du + gammaN(n+5)*t
-	return zpkEntryBounds{g: gv, ver: vb, comp: vb, lo: t - dT, hi: t + dT, determined: true}, true
+	return zpkEntryBounds{g: gv, ver: vb, comp: vb, lo: t - dT, hi: t + dT, determined: true, terms: t}, true
 }
 
 // zpkDDWork holds the buffers zpkDDResponse reuses across points.

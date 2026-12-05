@@ -46,6 +46,18 @@ func nseTwin1540GradRow() *System {
 	return &System{A: a, B: b, C: c, D: d, Dt: 0x0p+00}
 }
 
+// matched164GradRow is census row matched/164 with its grad variant's state
+// grading (VYL6H5): the largest entries of B and of C sit on different
+// states, so its I/O normal form scales the response, about 1e-11, by
+// 2^−1259, below the float64 range.
+func matched164GradRow() *System {
+	a := mat.NewDense(5, 5, []float64{0x1.fb492a9fa21c3p-01, 0x1p-928, -0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x1.fa3782008715ep-01, -0x1.9b6e572b934p+275, 0x1.33d69eb2d0e01p-405, 0x1.fdfdbca8100b1p-398, 0x0p+00, 0x0p+00, 0x1.f57c3dcbbe17cp-01, 0x1.33d69eb2d0e01p-690, 0x1.fdfdbca8100b1p-683, 0x0p+00, 0x0p+00, 0x0p+00, 0x1.fbfb795020162p-01, 0x1.a66dfc992927p+07, 0x0p+00, 0x0p+00, 0x0p+00, -0x1.a66dfc992927p-21, 0x1.fbfb795020162p-01})
+	b := mat.NewDense(5, 1, []float64{0x0p+00, 0x1.154aa3cbf211ap+268, 0x1.154aa3cbf211ap-17, 0x0p+00, 0x1.154aa3cbf211ap+667})
+	c := mat.NewDense(1, 5, []float64{0x1.dd45f105004p+592, 0x1p-325, -0x0p+00, 0x0p+00, 0x0p+00})
+	d := mat.NewDense(1, 1, []float64{0x0p+00})
+	return &System{A: a, B: b, C: c, D: d, Dt: 0x1.47ae147ae147bp-07}
+}
+
 // TestZPKModelStoredRouteKeepsMoreStates: planted/27's normal form is
 // unverified and its transfer function drops states the stored model's
 // keeps; the stored model's form, nil on its own route, is returned with
@@ -101,6 +113,64 @@ func TestZPKModelGradedNormalFormCollapseKeepsStoredOrder(t *testing.T) {
 	}
 	if !slices.Equal(got.RowDegrees, []int{6}) {
 		t.Errorf("row degrees %v, want [6]", got.RowDegrees)
+	}
+}
+
+// TestZPKModelUnderflowedResponseUnverified: matched/164 grad's normal form
+// has a response that underflows to 0 at every point the row check
+// judges, where its bounds are 0 too: the points are undetermined (R2.8),
+// not verified against the zero model, and the stored form [5] is returned
+// unverified. Its normal form given as the stored model (nil with gain 0
+// before R2.8, PWLO63) is unverified too.
+func TestZPKModelUnderflowedResponseUnverified(t *testing.T) {
+	sys := matched164GradRow()
+	got, err := sys.ZPKModel(nil)
+	if got == nil || !errors.Is(err, ErrAccuracyUnverified) {
+		t.Fatalf("result %v, err %v; want a value with ErrAccuracyUnverified", got != nil, err)
+	}
+	if !slices.Equal(got.RowDegrees, []int{5}) {
+		t.Errorf("row degrees %v, want [5]", got.RowDegrees)
+	}
+	nf, _, _, ok := ioNormalized(sys)
+	if !ok {
+		t.Fatal("scaling not exact")
+	}
+	if r, err := nf.ZPKModel(nil); r == nil || !errors.Is(err, ErrAccuracyUnverified) {
+		t.Errorf("normal form: result %v, err %v; want a value with ErrAccuracyUnverified", r != nil, err)
+	}
+}
+
+// TestZPKModelGradedSmallResponseKeepsNil: nse-twin/1540 grad has a small
+// but normal normal-form response; R2.8 leaves its points judged, and the
+// form is returned with nil.
+func TestZPKModelGradedSmallResponseKeepsNil(t *testing.T) {
+	if _, err := nseTwin1540GradRow().ZPKModel(nil); err != nil {
+		t.Errorf("err %v, want nil", err)
+	}
+}
+
+// TestZPKModelZeroRowsStayNil: a zero by exact cancellation and a zero
+// channel beside a live one keep their nil: their terms, or the point's
+// scale, are normal (R2.8).
+func TestZPKModelZeroRowsStayNil(t *testing.T) {
+	cases := []struct {
+		name       string
+		n, m       int
+		a, b, c, d []float64
+		dt         float64
+	}{
+		{"cancel", 4, 1, []float64{-1, 2, 0, 0, -3, -4, 0, 0, 0, 0, -1, 2, 0, 0, -3, -4}, []float64{1, 2, 1, 2}, []float64{1, 3, -1, -3}, []float64{0}, 0},
+		{"cancel-discrete", 4, 1, []float64{0.5, 0.2, 0, 0, -0.3, 0.4, 0, 0, 0, 0, 0.5, 0.2, 0, 0, -0.3, 0.4}, []float64{1, 2, 1, 2}, []float64{1, 3, -1, -3}, []float64{0}, 0.1},
+		{"zero-channel", 2, 2, []float64{-1, 2, -3, -4}, []float64{1, 0, 2, 0}, []float64{1, 3}, []float64{0, 0}, 0},
+	}
+	for _, c := range cases {
+		sys, err := New(mat.NewDense(c.n, c.n, c.a), mat.NewDense(c.n, c.m, c.b), mat.NewDense(1, c.n, c.c), mat.NewDense(1, c.m, c.d), c.dt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res, err := sys.ZPKModel(nil); res == nil || err != nil {
+			t.Errorf("%s: result %v, err %v; want nil", c.name, res != nil, err)
+		}
 	}
 }
 
