@@ -746,7 +746,8 @@ var errTermsUnverified = fmt.Errorf("response not certified within the rounding 
 // at infinity keeps evalWithPoleLimit. Where sys has I/O delays, which the
 // caller applies to dst afterwards, each tier also charges their factors
 // (ioCharges); the exact response, rounded, passes where its rounding and
-// the charge fit in u|h| ≤ δ, and is the unverified estimate where not.
+// the charge fit in u|h| ≤ δ, and is the unverified estimate where not;
+// the pole limit's finite entries likewise.
 func evalWithinTerms(solver termsSolver, sys *System, pt frequencyPoint, dst []complex128) error {
 	if cmplx.IsInf(pt.value()) {
 		return evalWithPoleLimit(solver.evalInto, sys, pt, dst)
@@ -797,7 +798,10 @@ func evalWithinTerms(solver termsSolver, sys *System, pt frequencyPoint, dst []c
 	}
 	if decided && singular {
 		termsPoleCount.Add(1)
-		return poleLimit()
+		if err := poleLimit(); err != nil || io.rounded(dst, n) {
+			return err
+		}
+		return errTermsUnverified
 	}
 	termsUnverifiedCount.Add(1)
 	switch {

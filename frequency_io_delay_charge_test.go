@@ -268,3 +268,39 @@ func TestIODelayChargeExactFactor(t *testing.T) {
 		t.Errorf("single stored delay on the axis: %g, want 8ε", got)
 	}
 }
+
+// TestFreqResponseIODelayPoleLimit: at an exact pole (ω = 1 of an
+// undamped pair) the pole limit's finite entry is charged as a rounding
+// too: nil at ωτ ≈ 3, unverified at ωτ ≈ 2⁶⁹ with a summed delay; the
+// pole entry stays Inf.
+func TestFreqResponseIODelayPoleLimit(t *testing.T) {
+	model := func(delay float64) *System {
+		sys, err := New(
+			mat.NewDense(3, 3, []float64{0, 1, 0, -1, 0, 0, 0, 0, -2}),
+			mat.NewDense(3, 1, []float64{0, 1, 1}),
+			mat.NewDense(2, 3, []float64{1, 0, 0, 0, 0, 3}),
+			mat.NewDense(2, 1, []float64{0, 0.5}), 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := sys.SetDelay(mat.NewDense(2, 1, []float64{delay, delay})); err != nil {
+			t.Fatal(err)
+		}
+		if err := sys.SetInputDelay([]float64{0.1}); err != nil {
+			t.Fatal(err)
+		}
+		if err := sys.SetOutputDelay([]float64{0.3, 0.3}); err != nil {
+			t.Fatal(err)
+		}
+		return sys
+	}
+	resp, err := model(2.5).FreqResponse([]float64{1})
+	if err != nil {
+		t.Fatalf("ωτ ≈ 3: %v", err)
+	}
+	if !cmplx.IsInf(resp.Data[0]) {
+		t.Errorf("ωτ ≈ 3: pole entry %v, want Inf", resp.Data[0])
+	}
+	resp, err = model(0x1p69).FreqResponse([]float64{1})
+	wantUnverifiedFR(t, "ωτ ≈ 2^69", resp, err)
+}

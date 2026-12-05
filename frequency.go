@@ -217,7 +217,12 @@ func unwrapBodePhase(phase []float64, p, m, nw int) {
 // value for the stored ω and the unrounded sum τ of its stored delays, at
 // any ωτ (z^{−k} for k < 2⁴⁵), so the phase does not drift by ε·ωτ. Where a
 // factor is not finite, as where ω·τ overflows or at ω = ±Inf, where
-// e^{−jωτ} has no limit, the call returns ErrOverflow and no value.
+// e^{−jωτ} has no limit, the call returns ErrOverflow and no value. For an
+// explicit model the nil also covers each factor's error: the delayed entry
+// is within |f|δ of the exact delayed response. A point is unverified where
+// that charge does not fit δ, as for a summed delay at ωτ beyond about
+// 1e15, a factor of 2⁵² samples or more, or (EvalFr) a factor modulus
+// e^{−Re(s)τ} below the normal range.
 //
 // An empty omega returns ErrInvalidArgument. The result owns a copy of omega.
 func (sys *System) FreqResponse(omega []float64) (*FreqResponseMatrix, error) {
