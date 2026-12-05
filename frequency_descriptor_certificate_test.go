@@ -560,6 +560,39 @@ func TestFreqResponseDescriptorStructuralZero(t *testing.T) {
 	check("double-double only")
 }
 
+// The float tier writes D on a structural zero (7MLOE7 post-fix ruling):
+// rows 2 and 3 force x₁ = x₂ = 0 through a 2×2 block within 2⁻⁴⁹ of
+// singular, so the row test accepts the float solve's roundoff in x̂ and
+// the float tier certifies the point with a computed value that is not D.
+// The result is exactly D and no double-double retry runs. Not parallel:
+// closedDDCount is process-wide.
+func TestFreqResponseDescriptorStructuralZeroFloatTier(t *testing.T) {
+	const w = 7.1458863661301555
+	for _, d := range []float64{0.5, 0} {
+		sys, err := NewDescriptor(
+			mat.NewDense(3, 3, []float64{4.7410689231017304, 2.2939833234449445, -2.8188508117462865, 1, 1, 0, 1, 1.0000000000000018, 0}),
+			mat.NewDense(3, 1, []float64{0.9690458055400732, 0, 0}), mat.NewDense(1, 3, []float64{1, 0, 0}), mat.NewDense(1, 1, []float64{d}),
+			mat.NewDense(3, 3, []float64{0.5414442689223027, -0.46514413843295643, 0.28377824009815633, 0, 0, 0, 0, 0, 0}), 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cl := newClosedLFT(sys)
+		cl.setPoint(pointAt(complex(0, w)))
+		cl.solveInto(true)
+		if cl.h[0] == complex(d, 0) {
+			t.Fatalf("D = %g: float solve exact; literal no longer exercises the float-tier write", d)
+		}
+		before := closedDDCount.Load()
+		resp, err := sys.FreqResponse([]float64{w})
+		if err != nil || resp.Data[0] != complex(d, 0) {
+			t.Errorf("D = %g: %v, %v; want exactly D, nil", d, resp, err)
+		}
+		if n := closedDDCount.Load() - before; n != 0 {
+			t.Errorf("D = %g: %d double-double retries, want the float tier", d, n)
+		}
+	}
+}
+
 // The improper MIMO realization mimo2 (smallLeadImproperTFs' StateSpace,
 // frozen) at s = 1e5j (7MLOE7): exact in
 // double, certified by the double-double retry's componentwise lower bound
