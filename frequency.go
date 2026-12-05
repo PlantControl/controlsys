@@ -166,14 +166,26 @@ func unwrapBodePhase(phase []float64, p, m, nw int) {
 // singular to working precision the delay-free response is solved in
 // double-double arithmetic, and the frequency is a pole where that is
 // singular too or puts a pole within about 2e-15 times the largest pole
-// magnitude of the frequency. At DC (s = 0, z = 1) a delay-free
-// descriptor model returns DCGain's gain where DCGain returns nil;
-// otherwise the pole-limit evaluation, with ErrAccuracyUnverified unless
-// the DC pencil is exactly singular (n ≤ 16), and a sweep holding such a
-// point is returned in full with the error. A
+// magnitude of the frequency. A
 // frequency merely near a pole, as beside a lightly damped pair, gives large
 // finite values. ErrSingularTransform remains for models singular at every
 // frequency near omega, such as det(sE-A) ≡ 0.
+//
+// For a delay-free descriptor model the response is within terms as for a
+// model with internal delays (below) with N = 0: a nil error certifies
+// each entry ĥ within δ = u(|C||M||P_d||M||B| + |C||M||B| + |D|),
+// M = (λE − A)⁻¹ at the exact point λ, |P_d| = |λ||E| + |A|, u = 4(n+5)ε.
+// A point the double solve does not certify is solved again in
+// double-double, its error bounded through the computed inverse, and
+// certified there where that bound is within δ. An entry is infinite only
+// where λE − A is exactly singular (shown on a diagonal block of order up
+// to 16 of its block-triangular form), where it takes the pole limit. A
+// point none of these settles keeps its best estimate with
+// ErrAccuracyUnverified, and a sweep holding one is returned in full with
+// the error, naming the first such ω. At DC (s = 0, z = 1) it returns
+// DCGain's gain where DCGain returns nil; otherwise the pole-limit
+// evaluation, with ErrAccuracyUnverified unless the DC pencil is exactly
+// singular (n ≤ 16).
 //
 // For a model with internal delays the response is the stored model's at
 // the exact point λ (jω, or the exact on-circle z) with each internal delay
@@ -460,7 +472,6 @@ func (e frequencyEvaluator) eval(s complex128) ([][]complex128, error) {
 // solver's ErrSingularTransform.
 func (e frequencyEvaluator) evalPoint(pt frequencyPoint, poleLimit bool) ([][]complex128, error) {
 	data := make([]complex128, e.p*e.m)
-	eval := e.pointEval()
 	if poleLimit && !e.sys.HasInternalDelay() && !e.sys.IsDescriptor() {
 		if done, err := dcResponseInto(e.sys, pt, data); done {
 			if err != nil && !errors.Is(err, ErrAccuracyUnverified) {
@@ -480,22 +491,24 @@ func (e frequencyEvaluator) evalPoint(pt frequencyPoint, poleLimit bool) ([][]co
 		}
 		return complexFlatToGrid(data, e.p, e.m), err
 	}
-	var dcErr error
+	var unverified error
 	switch {
 	case !poleLimit:
-		if err := eval(pt, data); err != nil {
+		if err := e.pointEval()(pt, data); err != nil {
 			return nil, err
 		}
 	default:
-		done := false
+		var err error
 		if e.sys.IsDescriptor() && !e.sys.HasInternalDelay() {
-			done, dcErr = e.descriptorDCInto(eval, pt, data)
+			var dp descriptorPoint
+			err = dp.into(e, pt, data)
+		} else {
+			err = evalWithPoleLimit(e.pointEval(), e.sys, pt, data)
 		}
-		err := dcErr
-		if !done {
-			err = evalWithPoleLimit(eval, e.sys, pt, data)
+		if errors.Is(err, ErrAccuracyUnverified) {
+			unverified, err = err, nil
 		}
-		if err != nil && !(done && errors.Is(err, ErrAccuracyUnverified)) {
+		if err != nil {
 			if errors.Is(err, errStateUnderflow) || errors.Is(err, errPoleUnresolved) {
 				err = fmt.Errorf("at s = %v: %w", pt.value(), err)
 			}
@@ -505,7 +518,7 @@ func (e frequencyEvaluator) evalPoint(pt frequencyPoint, poleLimit bool) ([][]co
 	if err := applyIODelayAtS(e.sys, pt, data, e.p, e.m, true); err != nil {
 		return nil, err
 	}
-	return complexFlatToGrid(data, e.p, e.m), dcErr
+	return complexFlatToGrid(data, e.p, e.m), unverified
 }
 
 // pointEval returns a single-point evaluator of the response without I/O
@@ -591,29 +604,50 @@ func isUpperHessenberg(a *mat.Dense) bool {
 }
 
 // descriptorSweepInto evaluates each frequency of a delay-free descriptor
-// model with the pole limit, and its DC point by descriptorDCInto. A DC
-// point left unverified keeps its value and the sweep goes on; it returns
-// as unverified once every point is filled. Any other error is err, at once.
+// model by descriptorPoint. A point left unverified keeps its value and
+// the sweep goes on; it returns as unverified, naming the first such ω, once
+// every point is filled. Any other error is err, at once.
 func (e frequencyEvaluator) descriptorSweepInto(omega []float64, dst []complex128) (unverified, err error) {
 	pm := e.p * e.m
-	eval := e.pointSolver(len(omega)).evalInto
+	var dp descriptorPoint
 	for k, w := range omega {
-		pt, d := e.pointAt(w), dst[k*pm:(k+1)*pm]
-		if done, derr := e.descriptorDCInto(eval, pt, d); done {
-			switch {
-			case derr == nil:
-			case !errors.Is(derr, ErrAccuracyUnverified):
-				return nil, atFrequency(w, derr)
-			case unverified == nil:
-				unverified = sweepPointErr(w, derr)
-			}
-			continue
-		}
-		if err := evalWithPoleLimit(eval, e.sys, pt, d); err != nil {
-			return nil, atFrequency(w, err)
+		derr := dp.into(e, e.pointAt(w), dst[k*pm:(k+1)*pm])
+		switch {
+		case derr == nil:
+		case !errors.Is(derr, ErrAccuracyUnverified):
+			return nil, atFrequency(w, derr)
+		case unverified == nil:
+			unverified = sweepPointErr(w, derr)
 		}
 	}
 	return unverified, nil
+}
+
+// descriptorPoint evaluates a delay-free descriptor model at one point: at
+// DC by descriptorDCInto, elsewhere by the closed-pencil certificate at
+// N = 0 (closedLFT.pointInto). Its solvers are built on first use and kept
+// across the points of a sweep.
+type descriptorPoint struct {
+	eval func(frequencyPoint, []complex128) error
+	cl   *closedLFT
+}
+
+func (dp *descriptorPoint) into(e frequencyEvaluator, pt frequencyPoint, dst []complex128) error {
+	if e.m == 0 || e.p == 0 {
+		return nil
+	}
+	if pt.value() == dcPoint(e.sys) {
+		if dp.eval == nil {
+			dp.eval = e.pointSolver(1).evalInto
+		}
+		_, err := e.descriptorDCInto(dp.eval, pt, dst)
+		return err
+	}
+	if dp.cl == nil {
+		dp.cl = newClosedLFT(e.sys)
+	}
+	_, err := dp.cl.pointInto(pt, dst)
+	return err
 }
 
 // descriptorDCInto sets dst to the response of a delay-free descriptor

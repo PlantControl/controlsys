@@ -166,7 +166,23 @@ func TestFreqResponseAtPoleExplicitAndDescriptor(t *testing.T) {
 			}
 		}
 	}
-	checkPoleResponse(t, "descriptor discrete", poleDescriptorTwin(t, disc), []float64{1, wq, 25}, discOracle)
+	twin := poleDescriptorTwin(t, disc)
+	checkPoleResponse(t, "descriptor discrete", twin, []float64{1, 25}, discOracle)
+	// One ulp off the pole the descriptor twin is within terms too
+	// (7MLOE7): finite, as the explicit model.
+	for _, f := range []func(*System, []float64) (*FreqResponseMatrix, error){(*System).FreqResponse, (*System).FreqResponsePointwise} {
+		r, err := f(twin, []float64{wq})
+		if err != nil {
+			t.Fatal(err)
+		}
+		checkDescriptorGridWithinTerms(t, "descriptor discrete FreqResponse(π/2Dt)", twin, frExactPoint(wq, dt), [][]complex128{{r.At(0, 0, 0), r.At(0, 0, 1)}, {r.At(0, 1, 0), r.At(0, 1, 1)}})
+	}
+	zq := newTimeDomain(dt).frequencyVariable(wq)
+	gq, err := twin.EvalFr(zq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkDescriptorGridWithinTerms(t, "descriptor discrete EvalFr(e^{jπ/2})", twin, frBigC(zq), gq)
 }
 
 // TestFreqResponseAtPoleHessenbergSweep drives the pole through the

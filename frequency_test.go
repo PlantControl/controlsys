@@ -1973,6 +1973,13 @@ func TestFreqResponseDiscreteLightlyDampedPeaks(t *testing.T) {
 			for k, w := range omega {
 				want := frob(frExactResponse(sys, frExactPoint(w, dt)))
 				for name, resp := range resps {
+					if descriptor {
+						// A descriptor model's response is within terms
+						// (7MLOE7), not to tol relative.
+						g := resp.Data[k*6 : (k+1)*6]
+						checkDescriptorGridWithinTerms(t, fmt.Sprintf("n=%d %s ω=%v", n, name, w), sys, frExactPoint(w, dt), [][]complex128{g[0:2], g[2:4], g[4:6]})
+						continue
+					}
 					got := frob(resp.Data[k*6 : (k+1)*6])
 					if e := math.Abs(got-want) / want; !(e <= tc.tol) {
 						t.Errorf("descriptor=%v n=%d %s ω=%v (ωT=%.4g): |G| = %.17g, exact %.17g, rel err %.3g",

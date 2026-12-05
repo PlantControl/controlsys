@@ -38,8 +38,9 @@ import (
 // certificate's bounds on |M| tighten.
 //
 // For a w-free model (C2 = D21 = D22 = 0) the response is the delay-free
-// core's: an explicit core takes the core's FreqResponse, a descriptor core
-// this certificate at N = 0.
+// core's FreqResponse (lftCore). A delay-free descriptor model takes this
+// certificate at N = 0, its points left open retried in double-double
+// (ddCertified).
 type closedLFT struct {
 	sys        *System
 	n, N, q    int
@@ -90,9 +91,17 @@ type closedLFT struct {
 // unverified; for the census.
 var closedPassCount, closedRefinedCount, closedInverseCount, closedDCCount, closedPoleCount, closedBaseCount, closedUnverifiedCount atomic.Int64
 
+// closedFloatCertOff is a test-only seam, false outside tests: it treats
+// every point the double certificate settles as left open.
+var closedFloatCertOff bool
+
 // errClosedUnverified is FreqResponse's failure where the closed pencil's
-// solution is not certified within the rounding of the model's terms.
-var errClosedUnverified = fmt.Errorf("internal-delay response not certified within the rounding of the model's terms: %w", ErrAccuracyUnverified)
+// solution is not certified within the rounding of the model's terms;
+// errDescriptorUnverified the same at N = 0, a delay-free descriptor model.
+var (
+	errClosedUnverified     = fmt.Errorf("internal-delay response not certified within the rounding of the model's terms: %w", ErrAccuracyUnverified)
+	errDescriptorUnverified = fmt.Errorf("descriptor response not certified within the rounding of the model's terms: %w", ErrAccuracyUnverified)
+)
 
 // lftWFree reports whether no delay channel of sys reaches the response:
 // C2, D21 and D22 are zero.
@@ -101,10 +110,10 @@ func lftWFree(sys *System) bool {
 	return L == nil || (allZeroDense(L.C2) && allZeroDense(L.D21) && allZeroDense(L.D22))
 }
 
-// lftExplicitCore returns the delay-free core of a w-free sys with an
-// explicit core (its I/O delays kept), whose FreqResponse is sys's.
-func lftExplicitCore(sys *System) (*System, bool) {
-	if !lftWFree(sys) || sys.IsDescriptor() {
+// lftCore returns the delay-free core of a w-free sys (its I/O delays
+// kept), whose FreqResponse is sys's.
+func lftCore(sys *System) (*System, bool) {
+	if !lftWFree(sys) {
 		return nil, false
 	}
 	core := *sys
@@ -156,17 +165,26 @@ func newClosedLFT(sys *System) *closedLFT {
 		}
 	}
 	cl.setStructure()
-	cl.delta, cl.coefB2 = make([]complex128, N), make([]complex128, N)
-	cl.deltaLo, cl.coefB2Lo = make([]complex128, N), make([]complex128, N)
-	cl.dUp, cl.dLow = make([]float64, N), make([]float64, N)
-	cl.lu, cl.x, cl.r = make([]complex128, q*q), make([]complex128, q*m), make([]complex128, q*m)
+	ca := make([]complex128, 4*N+q*q+2*q*m+p*m)
+	takeC := func(k int) []complex128 {
+		v := ca[:k:k]
+		ca = ca[k:]
+		return v
+	}
+	cl.delta, cl.coefB2, cl.deltaLo, cl.coefB2Lo = takeC(N), takeC(N), takeC(N), takeC(N)
+	cl.lu, cl.x, cl.r, cl.h = takeC(q*q), takeC(q*m), takeC(q*m), takeC(p*m)
+	fa := make([]float64, 2*N+10*q+3*q*q+2*q*m+p*m)
+	takeF := func(k int) []float64 {
+		v := fa[:k:k]
+		fa = fa[k:]
+		return v
+	}
+	cl.dUp, cl.dLow = takeF(N), takeF(N)
+	cl.rowScale, cl.rowW, cl.kW, cl.yb, cl.t2Shared = takeF(q), takeF(q), takeF(q), takeF(q), takeF(q)
+	cl.absT, cl.absPd, cl.absLU, cl.absDiag = takeF(q*q), takeF(q*q), takeF(q*q), takeF(q)
+	cl.s, cl.sAll, cl.t, cl.t2, cl.w = takeF(q*m), takeF(q), takeF(q), takeF(q), takeF(q)
+	cl.xm, cl.hErr = takeF(q*m), takeF(p*m)
 	cl.piv = make([]int, q)
-	cl.rowScale, cl.rowW = make([]float64, q), make([]float64, q)
-	cl.kW, cl.yb, cl.t2Shared = make([]float64, q), make([]float64, q), make([]float64, q)
-	cl.absT, cl.absPd = make([]float64, q*q), make([]float64, q*q)
-	cl.absLU, cl.absDiag = make([]float64, q*q), make([]float64, q)
-	cl.s, cl.sAll, cl.t, cl.t2, cl.w = make([]float64, q*m), make([]float64, q), make([]float64, q), make([]float64, q), make([]float64, q)
-	cl.h, cl.xm, cl.hErr = make([]complex128, p*m), make([]float64, q*m), make([]float64, p*m)
 	return cl
 }
 
@@ -178,7 +196,10 @@ func newClosedLFT(sys *System) *closedLFT {
 // unknowns is exactly D, its δ 0.
 func (cl *closedLFT) setStructure() {
 	n, N, q, m, p := cl.n, cl.N, cl.q, cl.m, cl.p
-	pat := make([]bool, q*q)
+	bools := make([]bool, q*q+q*m+p*m+q)
+	pat, rest := bools[:q*q:q*q], bools[q*q:]
+	cl.undriven, cl.exactD, rest = rest[:q*m:q*m], rest[q*m:q*m+p*m:q*m+p*m], rest[q*m+p*m:]
+	reached := rest[:q:q]
 	for i := range n {
 		for j := range n {
 			pat[i*q+j] = cl.a[i*n+j] != 0 || (cl.e != nil && cl.e[i*n+j] != 0) || (cl.e == nil && i == j)
@@ -196,8 +217,6 @@ func (cl *closedLFT) setStructure() {
 		}
 	}
 	cl.pattern = pat
-	cl.undriven, cl.exactD = make([]bool, q*m), make([]bool, p*m)
-	reached := make([]bool, q)
 	stack := make([]int, 0, q)
 	for j := range m {
 		clear(reached)
@@ -230,6 +249,81 @@ func (cl *closedLFT) setStructure() {
 				exact = exact && (cl.d12[i*N+k] == 0 || !reached[n+k])
 			}
 			cl.exactD[i*m+j] = exact
+		}
+	}
+	if N == 0 {
+		cl.borderedZeros(pat)
+	}
+}
+
+// borderedZeros marks exactD the entries (i, j) of a model without internal
+// delay whose bordered pattern [[P, b_j], [c_i, 0]] has no perfect
+// matching: its determinant is 0 for every value on the pattern, so
+// c_i·P⁻¹·b_j = −det/det P = 0 wherever P is nonsingular and the entry is
+// D exactly. From one maximum matching of P, the bordered pattern matches
+// iff an alternating path runs from a column c_i reads to a row b_j
+// drives; per j one backward search over the rows. Nothing is marked where
+// P's pattern has no perfect matching, P singular at every point.
+func (cl *closedLFT) borderedZeros(pat []bool) {
+	n, m, p := cl.n, cl.m, cl.p
+	ints := make([]int, 3*n)
+	rowOf, colOf, stack := ints[:n:n], ints[n:2*n:2*n], ints[2*n:2*n:3*n]
+	for k := range n {
+		rowOf[k], colOf[k] = -1, -1
+	}
+	bools := make([]bool, 2*n)
+	seen, back := bools[:n:n], bools[n:]
+	var augment func(r int) bool
+	augment = func(r int) bool {
+		for k := range n {
+			if !pat[r*n+k] || seen[k] {
+				continue
+			}
+			seen[k] = true
+			if rowOf[k] < 0 || augment(rowOf[k]) {
+				rowOf[k], colOf[r] = r, k
+				return true
+			}
+		}
+		return false
+	}
+	for r := range n {
+		clear(seen)
+		if !augment(r) {
+			return
+		}
+	}
+	for j := range m {
+		clear(back)
+		stack = stack[:0]
+		for r := range n {
+			if cl.b[r*m+j] != 0 {
+				back[r] = true
+				stack = append(stack, r)
+			}
+		}
+		for len(stack) > 0 {
+			k := colOf[stack[len(stack)-1]]
+			stack = stack[:len(stack)-1]
+			for a := range n {
+				if !back[a] && pat[a*n+k] {
+					back[a] = true
+					stack = append(stack, a)
+				}
+			}
+		}
+		for i := range p {
+			if cl.exactD[i*m+j] {
+				continue
+			}
+			matched := false
+			for k, c := range cl.c[i*n : (i+1)*n] {
+				if c != 0 && back[rowOf[k]] {
+					matched = true
+					break
+				}
+			}
+			cl.exactD[i*m+j] = !matched
 		}
 	}
 }
@@ -468,15 +562,16 @@ func (cl *closedLFT) solve(r []complex128) {
 }
 
 // solveInto sets cl.x to the solution of the closed pencil at cl's point,
-// refined with up to maxRefineSteps corrections where refine is set, and
-// cl.h to its output, each entry rounded once. The corrections take the
-// working-precision residual first; where that correction exceeds
-// refineCondition·ε of the solution, as the explicit solvers decide, the
-// pencil is ill-conditioned, as next to a pole of the delay loop, where a
-// working-precision residual leaves ε/d, and the rest take the
-// compensated residual against the exact Δ̃. Otherwise the first
-// correction stands; the certificate's row test refines further where it
-// fails.
+// refined where refine is set, and cl.h to its output, each entry
+// rounded once. The corrections take the working-precision residual
+// first; where that correction exceeds refineCondition·ε of the solution,
+// as the explicit solvers decide, the pencil is ill-conditioned, as next
+// to a pole of the delay loop, where a working-precision residual leaves
+// ε/d, and the rest take the compensated residual against the exact Δ̃,
+// up to maxRefineSteps and past it while each correction halves the last
+// (refineEstimate's rule, up to closedEstimateSteps): a step cap does not
+// decide a certified value. Otherwise the first correction stands; the
+// certificate's row test refines further where it fails.
 func (cl *closedLFT) solveInto(refine bool) {
 	q, m := cl.q, cl.m
 	for i := range q {
@@ -487,7 +582,8 @@ func (cl *closedLFT) solveInto(refine bool) {
 	cl.solve(cl.x)
 	cl.zeroUndriven()
 	compensated := false
-	for step := 0; refine && step < maxRefineSteps; step++ {
+	prev := math.Inf(1)
+	for step := 0; refine && step < closedEstimateSteps; step++ {
 		d, x := cl.refineWith(compensated)
 		if d <= termsEps*x {
 			break
@@ -497,7 +593,10 @@ func (cl *closedLFT) solveInto(refine bool) {
 				break
 			}
 			compensated = true
+		} else if step >= maxRefineSteps && !(d < prev/2) {
+			break
 		}
+		prev = d
 	}
 	cl.output()
 }
@@ -537,9 +636,12 @@ func (cl *closedLFT) refineWith(compensated bool) (dMax, xMax float64) {
 	q, m := cl.q, cl.m
 	for j := range m {
 		for i := range q {
-			if compensated {
+			switch {
+			case compensated:
 				cl.r[i*m+j], _ = cl.residualRow(i, j)
-			} else {
+			case cl.N == 0:
+				cl.r[i*m+j] = cl.residualStateRow(i, j)
+			default:
 				cl.r[i*m+j], _, _ = cl.residualRowPlain(i, cl.x, m, j, cl.rhs(i, j))
 			}
 		}
@@ -554,6 +656,33 @@ func (cl *closedLFT) refineWith(compensated bool) (dMax, xMax float64) {
 		xMax = max(xMax, cabs1(cl.x[i]))
 	}
 	return dMax, xMax
+}
+
+// residualStateRow is residualRowPlain's residual at N = 0, without its
+// magnitude sums.
+func (cl *closedLFT) residualStateRow(i, j int) complex128 {
+	n, m, x := cl.n, cl.m, cl.x
+	var ex, ax complex128
+	if cl.e == nil {
+		ex = x[i*m+j]
+	} else {
+		for l, v := range cl.e[i*n : (i+1)*n] {
+			if v != 0 {
+				xv := x[l*m+j]
+				ex += complex(v*real(xv), v*imag(xv))
+			}
+		}
+	}
+	for l, v := range cl.a[i*n : (i+1)*n] {
+		if v != 0 {
+			xv := x[l*m+j]
+			ax += complex(v*real(xv), v*imag(xv))
+		}
+	}
+	r := cl.rhs(i, j)
+	r -= cl.pt.p * ex
+	r -= cl.pt.q * ax
+	return r
 }
 
 // residualRow returns row i, column j, of rhs − P̂x against the exact
@@ -1273,14 +1402,12 @@ func (cl *closedLFT) certify() (rowsOK, ok bool) {
 }
 
 // columnOK reports whether every entry of column j passes outputOK with
-// the tail formed, an entry reading no reached unknown (exactD) passing
-// where it is D exactly.
+// the tail formed. The row test having proved the pencil regular, an
+// exactD entry is written as D and passes.
 func (cl *closedLFT) columnOK(j int, theta float64) bool {
 	for i := range cl.p {
 		if cl.exactD[i*cl.m+j] {
-			if cl.h[i*cl.m+j] != complex(cl.d[i*cl.m+j], 0) {
-				return false
-			}
+			cl.h[i*cl.m+j] = complex(cl.d[i*cl.m+j], 0)
 			continue
 		}
 		if !cl.outputOK(i, j, theta) {
@@ -1308,7 +1435,6 @@ func (cl *closedLFT) certified(pt frequencyPoint, dst []complex128) (value, ok b
 	for step := 0; !rowsOK && step < maxRefineSteps; step++ {
 		cl.refineStep()
 		cl.output()
-		copy(dst, cl.h)
 		rowsOK, ok = cl.certify()
 		refined = true
 	}
@@ -1320,6 +1446,7 @@ func (cl *closedLFT) certified(pt frequencyPoint, dst []complex128) (value, ok b
 			}
 		}
 	}
+	copy(dst, cl.h)
 	if ok && refined {
 		closedRefinedCount.Add(1)
 	}
@@ -1363,8 +1490,9 @@ func (cl *closedLFT) baseInto(pt frequencyPoint, dst []complex128) error {
 // returns a value; where DCGain returns ErrSingularTransform and no value
 // (I − D22 singular), base's estimate with errClosedUnverified (user
 // decision, PPXVDS); any other DCGain error is returned. Elsewhere it is
-// the certified closed-pencil response; at an exactly singular closed
-// pencil (exactPoleAt) the pole limit; otherwise, with errClosedUnverified,
+// the certified closed-pencil response, at N = 0 also where its
+// double-double retry certifies it (ddCertified); at an exactly singular
+// closed pencil (exactPoleAt) the pole limit; otherwise, with errClosedUnverified,
 // the closed pencil's value where its refinement converges
 // (refineEstimate), else base's, else the closed pencil's. A point where Δ̂ or the pencil
 // is not finite, or s is infinite, keeps base's value and error.
@@ -1381,13 +1509,17 @@ func (cl *closedLFT) pointInto(pt frequencyPoint, dst []complex128) (dc bool, er
 		return true, cl.dcInto(pt, dst)
 	}
 	value, ok := cl.certified(pt, dst)
-	if ok {
+	if ok && !closedFloatCertOff {
 		closedPassCount.Add(1)
 		return false, nil
 	}
 	if cl.nonFinite {
 		closedBaseCount.Add(1)
 		return false, cl.baseInto(pt, dst)
+	}
+	if cl.ddCertified(pt, dst) {
+		closedDDCount.Add(1)
+		return false, nil
 	}
 	if cl.exactPoleAt(pt) {
 		closedPoleCount.Add(1)
@@ -1401,10 +1533,10 @@ func (cl *closedLFT) pointInto(pt frequencyPoint, dst []complex128) (dc bool, er
 	closedUnverifiedCount.Add(1)
 	if value && cl.refineEstimate() && finiteComplexSlice(cl.h) {
 		copy(dst, cl.h)
-		return false, errClosedUnverified
+		return false, cl.unverified()
 	}
 	if cl.baseInto(pt, dst) == nil {
-		return false, errClosedUnverified
+		return false, cl.unverified()
 	}
 	for i := range dst {
 		dst[i] = complex(math.NaN(), math.NaN())
@@ -1412,7 +1544,15 @@ func (cl *closedLFT) pointInto(pt frequencyPoint, dst []complex128) (dc bool, er
 			dst[i] = cl.h[i]
 		}
 	}
-	return false, errClosedUnverified
+	return false, cl.unverified()
+}
+
+// unverified is pointInto's error at a point it does not certify.
+func (cl *closedLFT) unverified() error {
+	if cl.N == 0 {
+		return errDescriptorUnverified
+	}
+	return errClosedUnverified
 }
 
 // dcInto is pointInto at DC.
@@ -1557,12 +1697,12 @@ func exactPencilBlockSingular(e, a []float64, n int, block []int, pt frequencyPo
 }
 
 // lftResponse is FreqResponse of a model with internal delays: the
-// explicit core's where no delay channel reaches the response, else each
+// core's where no delay channel reaches the response, else each
 // ω by closedLFT.pointInto with the I/O delay factors, every point filled
 // and the first unverified ω named, as sweepInto; any other error fails
 // the sweep.
 func (e frequencyEvaluator) lftResponse(omega []float64, pointwise bool) (*FreqResponseMatrix, error) {
-	if core, ok := lftExplicitCore(e.sys); ok {
+	if core, ok := lftCore(e.sys); ok {
 		ce := newFrequencyEvaluator(core)
 		if pointwise {
 			return ce.responsePointwise(omega)
@@ -1596,10 +1736,10 @@ func (e frequencyEvaluator) lftResponse(omega []float64, pointwise bool) (*FreqR
 }
 
 // lftEval is EvalFr of a model with internal delays: lftResponse's point
-// evaluation at s, the explicit core's where no delay channel reaches the
+// evaluation at s, the core's where no delay channel reaches the
 // response; ErrAccuracyUnverified keeps the value.
 func (e frequencyEvaluator) lftEval(s complex128) ([][]complex128, error) {
-	if core, ok := lftExplicitCore(e.sys); ok {
+	if core, ok := lftCore(e.sys); ok {
 		return newFrequencyEvaluator(core).eval(s)
 	}
 	return e.lftEvalAt(pointAt(s))
