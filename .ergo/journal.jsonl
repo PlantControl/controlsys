@@ -207,7 +207,6 @@
 {"version":1,"task_id":"Y5WWOC","kind":"created","at":"2026-11-19T03:26:38.837916Z"}
 {"version":1,"task_id":"D7UKZH","kind":"created","at":"2026-11-19T03:26:38.881849Z"}
 {"version":1,"task_id":"7YM5XD","kind":"created","at":"2026-11-19T03:37:55.170317Z"}
-{"version":1,"task_id":"A3FH3W","kind":"created","at":"2026-11-19T05:27:18.627505Z"}
 {"version":1,"task_id":"2JQJGK","kind":"created","at":"2026-11-19T12:45:37.707547Z"}
 {"version":1,"task_id":"6WHMIB","kind":"created","at":"2026-11-19T13:06:41.088306Z"}
 {"version":1,"task_id":"6UHLZO","kind":"created","at":"2026-11-19T13:15:18.606748Z"}
@@ -317,6 +316,4 @@
 {"version":1,"task_id":"ESTTH6","kind":"created","at":"2026-12-04T16:16:26.202942Z"}
 {"version":1,"task_id":"4DA4FO","kind":"created","at":"2026-12-04T18:06:24.8738Z"}
 {"version":1,"task_id":"DQUFG5","kind":"created","at":"2026-12-04T18:06:24.894574Z"}
-{"version":1,"task_id":"A3FH3W","kind":"claim","at":"2026-12-04T19:05:37.207242Z","agent":"coordinator@2wukgc-pr3"}
 {"version":1,"task_id":"CHQZ4R","kind":"created","at":"2026-12-05T14:41:13.333758Z"}
-{"version":1,"task_id":"A3FH3W","kind":"done","at":"2026-12-05T16:38:32.421576Z","agent":"coordinator@2wukgc-pr3","text":"PR #598 merged: dd second tier for descriptor TF points float GEPP skips (R3.1-R3.7, R3.3a/b ratified); fzd/1254 IsProper exception -\u003e CHQZ4R"}
