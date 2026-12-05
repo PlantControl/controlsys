@@ -714,10 +714,14 @@ func (w tfWindows) guards(s complex128, i, j int) bool {
 // exceeds tol·max(scale, T̂ + δ_T) can neither refute nor verify; worst
 // is the largest (|Ĝ − tf| − δ)/(tol·max(scale, T̂ + δ_T) + δ_data) over its
 // entries that can refute, above 1 exactly when the point refutes tf.
+// A point the float bounds skip (a zero pivot or η ≥ 1) goes to the second
+// tier (pencilTier2At) when exact evaluation is allowed: it may refute, or
+// set blocked where an order above tier2ExactMaxOrder leaves it undecided,
+// and is never determined nor verified.
 type descriptorTFPoint struct {
-	determined, verified, refuted, open bool
-	worst                               float64
-	refutedEntries                      []int
+	determined, verified, refuted, open, blocked bool
+	worst                                        float64
+	refutedEntries                               []int
 }
 
 // judgeDescriptorTF judges tf against full, the bounded pencil response of
@@ -994,7 +998,8 @@ func judgeDescriptorCached(sys *System, rows descriptorRows, pts []complex128, f
 }
 
 // judgeDescriptorPoints is judgeDescriptorCached, evaluating open entries
-// exactly only when exact is set; otherwise they are conceded.
+// exactly, and the points the float bounds skip by the second tier, only
+// when exact is set; otherwise they are conceded.
 func judgeDescriptorPoints(sys *System, rows descriptorRows, pts []complex128, full pencilBoundedResp, win tfWindows, c *pencilCache, exact bool) []descriptorTFPoint {
 	_, m, p := sys.Dims()
 	tol := math.Sqrt(eps())
@@ -1004,6 +1009,9 @@ func judgeDescriptorPoints(sys *System, rows descriptorRows, pts []complex128, f
 	mag := make([]float64, m)
 	for k, s := range pts {
 		if !full.ok[k] || !(full.eta[k] < 1) {
+			if exact {
+				out[k] = judgeTier2(rows, s, c.tier2(sys, s), win, p, m, r, mag)
+			}
 			continue
 		}
 		jp := descriptorTFPoint{determined: true, verified: true}
@@ -1296,6 +1304,7 @@ func descriptorScheduleWhy(sys *System, tf *TransferFunc, mk func(poles []comple
 	var refuted []int
 	why := ""
 	verified := 0
+	var blocked []complex128
 	judgeNew := func(cand []complex128, exact bool) bool {
 		var pts []complex128
 		for _, s := range cand {
@@ -1312,6 +1321,9 @@ func descriptorScheduleWhy(sys *System, tf *TransferFunc, mk func(poles []comple
 				refuted = jp.refutedEntries
 				why = fmt.Sprintf("refuted at %.4g (%.3g× the threshold), entries %v", pts[k], jp.worst, jp.refutedEntries)
 				return false
+			}
+			if jp.blocked {
+				blocked = append(blocked, pts[k])
 			}
 			if jp.verified {
 				verified += probeWeight(pts[k])
@@ -1383,6 +1395,9 @@ func descriptorScheduleWhy(sys *System, tf *TransferFunc, mk func(poles []comple
 				open[s] = true
 			}
 		}
+	}
+	if len(blocked) > 0 {
+		return false, nil, fmt.Sprintf("blocked at %.4g: undecided above order %d", blocked, tier2ExactMaxOrder)
 	}
 	return true, nil, ""
 }
@@ -1471,6 +1486,8 @@ type pencilCache struct {
 	pts   map[complex128]pencilPoint
 	exact map[complex128][2][][]*big.Rat
 	inf   *pencilBoundedResp
+	t2    map[complex128]tier2Point
+	t2d   *tier2Data
 }
 
 type pencilPoint struct {
@@ -1534,6 +1551,25 @@ func (c *pencilCache) exactAt(sys *System, s complex128) (ur, ui [][]*big.Rat) {
 	ur, ui = exactPencilAt(sys, s)
 	c.exact[s] = [2][][]*big.Rat{ur, ui}
 	return ur, ui
+}
+
+// tier2 is pencilTier2At(sys, s), cached.
+func (c *pencilCache) tier2(sys *System, s complex128) tier2Point {
+	if c == nil {
+		return pencilTier2At(sys, newTier2Data(sys), s)
+	}
+	if pt, ok := c.t2[s]; ok {
+		return pt
+	}
+	if c.t2d == nil {
+		c.t2d = newTier2Data(sys)
+	}
+	if c.t2 == nil {
+		c.t2 = make(map[complex128]tier2Point)
+	}
+	pt := pencilTier2At(sys, c.t2d, s)
+	c.t2[s] = pt
+	return pt
 }
 
 // infinity is the response of the swapped pencil tA − E of sys (D = 0) at
