@@ -85,11 +85,8 @@ func stiffLFTSampledWithin(sys *System, x0 *mat.VecDense, dt float64) (*System, 
 	if !sp.band() && sp.foldAccurate(dt) {
 		return nil, nil, false, sp.foldVerdict(true), nil
 	}
-	out, xt, ok := sp.explicit()
-	if !ok {
-		return nil, nil, false, sp.foldVerdict(false), nil
-	}
-	return out, xt, true, foldVerdict{}, nil
+	out, xt, ok, v := sp.sampledParts()
+	return out, xt, ok, v, nil
 }
 
 // stiffLFTSampledAuto is stiffLFTSampled for a response sampled at the
@@ -105,14 +102,24 @@ func stiffLFTSampledAuto(sys *System, x0 *mat.VecDense, dtOf func(out *System) f
 	if !ok || err != nil {
 		return nil, nil, false, sp.foldVerdict(false), err
 	}
-	out, xt, ok := sp.explicit()
+	out, xt, ok, v := sp.sampledParts()
 	if !ok {
-		return nil, nil, false, sp.foldVerdict(false), nil
+		return nil, nil, false, v, nil
 	}
 	if !sp.band() && sp.foldAccurate(dtOf(out)) && chainFits() {
 		return nil, nil, false, sp.foldVerdict(true), nil
 	}
 	return out, xt, true, foldVerdict{}, nil
+}
+
+// sampledParts is explicit for a sampled response: where the parts cannot
+// be assembled, ok is false with the verdict on the LU fold's response.
+func (sp *stiffLFTSplit) sampledParts() (*System, *mat.VecDense, bool, foldVerdict) {
+	out, xt, ok := sp.explicit()
+	if !ok {
+		return nil, nil, false, sp.foldVerdict(false)
+	}
+	return out, xt, true, foldVerdict{}
 }
 
 // foldVerdict is the verdict on the response of the LU fold that sp leaves

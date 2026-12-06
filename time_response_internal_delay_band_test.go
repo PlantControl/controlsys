@@ -286,6 +286,30 @@ func TestStiffLFTSplitBandFoldVerdict(t *testing.T) {
 	}
 }
 
+// Parts of a band split that cannot be put in real Schur form leave the
+// response to the LU fold, unverified (FW6QOL C6): strad1m-lft/212's split with its
+// last part replaced by a full 3-state part holding a NaN.
+func TestStiffLFTSplitBandSampledPartsSchurFailure(t *testing.T) {
+	sys := stiffLFTRowNamed(t, "strad1m-lft/212").system(t)
+	sp, ok, err := newStiffLFTSplitWithin(sys, nil, 1)
+	if !ok || err != nil || !sp.band() || len(sp.parts) < 2 {
+		t.Fatalf("split: ok %t err %v", ok, err)
+	}
+	if _, _, ok, v := sp.sampledParts(); !ok || v.uncertified {
+		t.Fatalf("parts: ok %t verdict %+v", ok, v)
+	}
+	sp, _, _ = newStiffLFTSplitWithin(sys, nil, 1)
+	bad, err := New(mat.NewDense(3, 3, []float64{1, 2, 3, 4, 5, 6, 7, 8, 9}), mat.NewDense(3, 1, []float64{1, 0, 0}), mat.NewDense(1, 3, []float64{1, 0, 0}), mat.NewDense(1, 1, nil), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bad.A.Set(1, 1, math.NaN())
+	sp.parts[len(sp.parts)-1] = bad
+	if out, _, ok, v := sp.sampledParts(); ok || out != nil || !v.uncertified {
+		t.Errorf("NaN part: ok %t verdict %+v, want the fold unverified", ok, v)
+	}
+}
+
 // R8 holds in the band (FW6QOL C4): Step and Initial of strad1m-lft/408
 // simulate the certified parts by the hold, whose ZOH model fails C2D's DC
 // gate at Step's dt by a margin of 1.39 on arm64 and Rosetta, so they
