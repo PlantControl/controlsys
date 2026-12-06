@@ -3105,6 +3105,12 @@ func Damp(sys *System) ([]DampInfo, error) {
 // The ZOH model of the parts is checked by the DC gate of C2D, and a model
 // that gate does not pass returns the same response with an error wrapping
 // ErrAccuracyUnverified.
+// A continuous descriptor with internal delays and a full-rank E whose LU
+// condition estimate is from 1e4 to below 1e6 is simulated from the
+// certified parts by the exact chain where it fits, else by their
+// discretization; there only the certified parts return a nil error, a
+// refused split and every other fold return the fold's response with an
+// error wrapping ErrAccuracyUnverified.
 //
 // tFinal = 0 selects the horizon automatically from the poles and delays, as
 // MATLAB step(sys): seven time constants of the slowest pole plus the
@@ -3167,6 +3173,13 @@ func step(sys *System, tFinal float64) (*TimeResponse, error) {
 	}
 	if parts {
 		sys, zs = ex, zeroStateForm{sys: ex}
+		if stiffLFTBand(caller) {
+			if resp, ok, err := delayChainAuto(sys, tFinal, stepResponse); err != nil {
+				return nil, fmt.Errorf("Step: %w", err)
+			} else if ok {
+				return zs.result("Step", resp)
+			}
+		}
 	} else {
 		if !formed {
 			zs, zsErr = sys.zeroStateResponseForm()
@@ -3451,9 +3464,9 @@ func (v foldVerdict) result(op string, resp *TimeResponse) (*TimeResponse, error
 	case !finite:
 		return nil, fmt.Errorf("%s: response exceeds float64 range: %w", op, ErrOverflow)
 	case v.why != "":
-		return resp, fmt.Errorf("%s: E with condition estimate of foldAccurateECond or more: %s: %w", op, v.why, ErrAccuracyUnverified)
+		return resp, fmt.Errorf("%s: stiff E: %s: %w", op, v.why, ErrAccuracyUnverified)
 	}
-	return resp, fmt.Errorf("%s: pencil parts do not apply, LU fold of an E with condition estimate of foldAccurateECond or more simulated: %w", op, ErrAccuracyUnverified)
+	return resp, fmt.Errorf("%s: pencil parts do not apply, LU fold of a stiff E simulated: %w", op, ErrAccuracyUnverified)
 }
 
 // zeroStateForm is the model the zero-state Step and Lsim simulate
@@ -3748,7 +3761,9 @@ func delayChainAuto(sys *System, tFinal float64, kind standardInputResponse) (*T
 // gate of C2D passes the ZOH model they simulate; the fold's exact chain,
 // the fold wherever the parts do not apply (a diagonal E included), and
 // parts that gate does not pass return the response with an error
-// wrapping ErrAccuracyUnverified (as in Step).
+// wrapping ErrAccuracyUnverified (as in Step). From 1e4 to below 1e6 the
+// certified parts take the exact chain where it fits, and only they return
+// a nil error (as in Step).
 //
 // tFinal (including the default horizon of unstable descriptor and
 // internal-delay models and what a nil promises on an ill-conditioned E)
@@ -3866,7 +3881,7 @@ func foldInitial(sys *System, x0 *mat.VecDense, tFinal float64) (*TimeResponse, 
 		resp, err := free.continuousFreeResponse(x0, tFinal)
 		return resp, fold, err
 	}
-	if _, _, ok := delayChainModel(free); ok && !stiffLFT {
+	if _, _, ok := delayChainModel(free); ok && (!stiffLFT || stiffLFTBand(caller)) {
 		t, dt, err := newTimeResponsePlanner(free).grid(tFinal, 0)
 		if err != nil {
 			return nil, fold, fmt.Errorf("Initial: %w", err)
@@ -4144,7 +4159,9 @@ func (sys *System) continuousFreeSamples(x0 *mat.VecDense, steps int, dt float64
 // diagonal E included), return the response with an error wrapping
 // ErrAccuracyUnverified. The ZOH model of the parts is checked by the DC
 // gate of C2D, and a model that gate does not pass returns the same
-// response with an error wrapping ErrAccuracyUnverified.
+// response with an error wrapping ErrAccuracyUnverified. From 1e4 to below
+// 1e6 the certified parts take the exact chain where it fits, and only they
+// return a nil error (as in Step).
 //
 // t must be a finite, uniform, increasing grid of at least 2 samples (with
 // spacing Dt for discrete models) and u is len(t)×m; a model without outputs
@@ -4227,7 +4244,7 @@ func lsim(sys *System, u *mat.Dense, t []float64, x0 *mat.VecDense) (*TimeRespon
 	if err != nil {
 		return nil, err
 	}
-	if plan.wasContinuous && !stiffLFT {
+	if plan.wasContinuous && (!stiffLFT || stiffLFTBand(caller)) {
 		Y, ok, err := delayChainForcedResponse(sys, x0, uSim, plan.dt, plan.steps)
 		if err != nil {
 			return nil, fmt.Errorf("Lsim: %w", err)

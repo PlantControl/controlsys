@@ -1,6 +1,7 @@
 package controlsys
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"math/cmplx"
@@ -31,7 +32,9 @@ import (
 // condition estimate is below 1e6 return the model of E⁻¹A with an error
 // wrapping ErrAccuracyUnverified. With internal delays, all
 // methods that accept them (ZOH, FOH, Tustin) treat the descriptor part G of H = lft(G, delay) the
-// same way and keep the delay feedback. ZOH, FOH and impulse of a stiff A (ρ(A)·dt ≥ 1000) in real Schur
+// same way from an LU condition estimate of 1e4 and keep the delay feedback;
+// below 1e6 a refused split of G returns the model of E⁻¹A with an error
+// wrapping ErrAccuracyUnverified. ZOH, FOH and impulse of a stiff A (ρ(A)·dt ≥ 1000) in real Schur
 // shape, such as those parts, exponentiate its modes of different scale
 // separately; with all modes stiff, any A takes Γ = A⁻¹(e^{A·dt} − I)·B. An already discrete model returns ErrWrongDomain;
 // invalid options return ErrInvalidConversionOptions; a result with an Inf or
@@ -267,6 +270,9 @@ func (sys *System) c2dUnchecked(dt float64, opts C2DOptions, public bool, rec *c
 			return discretizeStiffDescriptor(sys, sp.parts, dt, normalized)
 		}
 		px, ok, err := stiffDescriptorExplicit(sys, opts.Method, limit, rec)
+		if errors.As(err, new(bandSplitRefused)) {
+			err = nil
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -337,6 +343,9 @@ func (sys *System) c2dDescriptorGated(dt float64, opts C2DOptions, rec *c2dCoord
 		}
 	} else {
 		px, ok, err := stiffDescriptorExplicit(sys, opts.Method, limit, rec)
+		if refused, ok := errors.AsType[bandSplitRefused](err); ok {
+			gate.refused, err = refused.err, nil
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -755,10 +764,10 @@ func stiffDescriptorPartsRiders(sys *System, riders *mat.Dense) (stiffSplit, boo
 // foldAccurateECond is the 1-norm condition estimate of E below which C2D
 // impulse, C2D with I/O delays, and Step, Lsim, Impulse and Initial with
 // I/O delays take the LU fold E⁻¹A (ToExplicit) of a full-rank E even when
-// stiffDescriptorParts applies: its cond(E)·ε error then stays under 1e-9
-// relative in the discrete response and 1e-7 in the step response, where
-// the pencil parts cost a generalized Schur split and several matrix
-// exponentials. Delay-free ZOH, FOH and Tustin C2D (c2dDescriptorGated)
+// stiffDescriptorParts applies. The fold's error follows ε·‖E⁻¹A‖, not
+// cond(E)·ε, so it is not bounded below this estimate (FW6QOL). Internal-
+// delay descriptors take the split of G from illConditionedECond instead
+// (stiffLFTSplit.band). Delay-free ZOH, FOH and Tustin C2D (c2dDescriptorGated)
 // and the delay-free Step, Lsim, Impulse and Initial (newPencilRoute) take
 // the parts from the stiffPencilSplit gate (cond(E) 1e4) instead; a split
 // those refuse below foldAccurateECond returns the fold unverified, above

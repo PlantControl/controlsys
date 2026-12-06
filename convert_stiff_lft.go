@@ -27,6 +27,9 @@ func stiffLFTExplicit(sys *System) (*System, bool) {
 // the result (c2dCoords.setSchurParts).
 func stiffLFTExplicitWithin(sys *System, limit float64, rec *c2dCoords) (*System, bool, error) {
 	sp, ok, err := newStiffLFTSplitRiders(sys, nil, limit, rec.riders(sys))
+	if !ok && sp != nil && sp.refused != nil {
+		return nil, false, bandSplitRefused{sp.refused}
+	}
 	if !ok || err != nil {
 		return nil, ok, err
 	}
@@ -35,6 +38,22 @@ func stiffLFTExplicitWithin(sys *System, limit float64, rec *c2dCoords) (*System
 		rec.setSchurParts(stiffSplit{parts: sp.pre, riders: sp.riders}, sp.zs)
 	}
 	return out, ok, nil
+}
+
+// bandSplitRefused is the error of a split of G refused in the band
+// (stiffLFTSplit.band): C2D takes the LU fold, always unverified.
+type bandSplitRefused struct{ err error }
+
+func (e bandSplitRefused) Error() string { return e.err.Error() }
+
+func (e bandSplitRefused) Unwrap() error { return e.err }
+
+// stiffLFTBand reports a continuous descriptor sys with internal delays and
+// a full-rank E whose LU condition estimate is in the band
+// [illConditionedECond, foldAccurateECond) (stiffLFTSplit.band).
+func stiffLFTBand(sys *System) bool {
+	stiff, cond := stiffLFTFold(sys)
+	return stiff && cond < foldAccurateECond
 }
 
 // stiffLFTSampled is stiffLFTExplicitState for a response sampled at the
@@ -58,14 +77,11 @@ func stiffLFTSampledWithin(sys *System, x0 *mat.VecDense, dt float64) (*System, 
 	if !ok || err != nil {
 		return nil, nil, false, sp.foldVerdict(false), err
 	}
-	if sp.foldAccurate(dt) {
+	if !sp.band() && sp.foldAccurate(dt) {
 		return nil, nil, false, sp.foldVerdict(true), nil
 	}
-	out, xt, ok := sp.explicit()
-	if !ok {
-		return nil, nil, false, sp.foldVerdict(false), nil
-	}
-	return out, xt, true, foldVerdict{}, nil
+	out, xt, ok, v := sp.sampledParts()
+	return out, xt, ok, v, nil
 }
 
 // stiffLFTSampledAuto is stiffLFTSampled for a response sampled at the
@@ -81,24 +97,37 @@ func stiffLFTSampledAuto(sys *System, x0 *mat.VecDense, dtOf func(out *System) f
 	if !ok || err != nil {
 		return nil, nil, false, sp.foldVerdict(false), err
 	}
-	out, xt, ok := sp.explicit()
+	out, xt, ok, v := sp.sampledParts()
 	if !ok {
-		return nil, nil, false, sp.foldVerdict(false), nil
+		return nil, nil, false, v, nil
 	}
-	if sp.foldAccurate(dtOf(out)) && chainFits() {
+	if !sp.band() && sp.foldAccurate(dtOf(out)) && chainFits() {
 		return nil, nil, false, sp.foldVerdict(true), nil
 	}
 	return out, xt, true, foldVerdict{}, nil
 }
 
+// sampledParts is explicit for a sampled response: where the parts cannot
+// be assembled, ok is false with the verdict on the LU fold's response.
+func (sp *stiffLFTSplit) sampledParts() (*System, *mat.VecDense, bool, foldVerdict) {
+	out, xt, ok := sp.explicit()
+	if !ok {
+		return nil, nil, false, sp.foldVerdict(false)
+	}
+	return out, xt, true, foldVerdict{}
+}
+
 // foldVerdict is the verdict on the response of the LU fold that sp leaves
 // sys to, chosen over the parts' hold by the gate (chosen) or because the
-// parts do not apply: from foldAccurateECond only the certified parts
+// parts do not apply: from illConditionedECond only the certified parts
 // return a nil error, so the fold's response is unverified. A nil sp (no
 // split of a full-rank E at that condition) gives no verdict.
 func (sp *stiffLFTSplit) foldVerdict(chosen bool) foldVerdict {
 	if sp == nil {
 		return foldVerdict{}
+	}
+	if sp.refused != nil {
+		return foldVerdict{refused: sp.refused}
 	}
 	if chosen {
 		return foldVerdict{uncertified: true, why: "LU fold's exact delay chain taken over the hold of the pencil parts"}
@@ -124,6 +153,8 @@ func delayChainWithinBudget(sys *System, dt float64, steps, k, shifts int) bool 
 // foldAccurate reports whether the exact delay chain of the LU fold E⁻¹A,
 // with error cond(E)·ε, is at least as accurate on the spacing dt as the
 // ZOH discretization of the parts, with error dt·ρ (see stiffLFTSampled).
+// Not consulted in the band (stiffLFTSplit.band): the fold's error follows
+// ε·‖E⁻¹A‖ there, which cond(E) does not bound.
 func (sp *stiffLFTSplit) foldAccurate(dt float64) bool {
 	_, _, chain := delayChainModel(sp.sys)
 	return chain && sp.cond*0x1p-52 <= dt*schurSpectralRadius(sp.parts[0].A)
@@ -155,14 +186,26 @@ type stiffLFTSplit struct {
 	pre    []*System
 	riders []*mat.Dense
 	zs     []*mat.Dense
+	// refused is the error of a split of G refused in the band.
+	refused error
 }
 
-// newStiffLFTSplitWithin splits G; ok is false when the split does not apply,
-// and err reports a split not certified within limit (stiffSplit.within),
+// band reports an LU condition estimate of E under foldAccurateECond: the
+// band [illConditionedECond, foldAccurateECond), where only the certified
+// parts return nil and they take the exact delay chain where it fits.
+func (sp *stiffLFTSplit) band() bool {
+	return sp.cond < foldAccurateECond
+}
+
+// newStiffLFTSplitWithin splits G from an LU condition estimate of E of
+// illConditionedECond; ok is false when the split does not apply, and err
+// reports a split not certified within limit (stiffSplit.within),
 // certified with G's own B and C. With ok false, sp is non-nil where E is
-// of full rank with an LU condition estimate of foldAccurateECond or more
-// and the parts do not apply (stiffSplit.foldUncertified, or a part
-// without a real Schur form): the LU fold is then outside its certificate.
+// of full rank, in the band (stiffLFTSplit.band) or at foldAccurateECond
+// or more, and the parts do not apply (stiffSplit.foldUncertified, a part
+// without a real Schur form, or in the band any exit): the LU fold is then
+// outside its certificate. In the band a refused split returns sp with
+// refused set, ok false and a nil err.
 func newStiffLFTSplitWithin(sys *System, x0 *mat.VecDense, limit float64) (*stiffLFTSplit, bool, error) {
 	return newStiffLFTSplitRiders(sys, x0, limit, nil)
 }
@@ -176,7 +219,8 @@ func newStiffLFTSplitRiders(sys *System, x0 *mat.VecDense, limit float64, riders
 	var lu mat.LU
 	lu.Factorize(sys.E)
 	cond := lu.Cond()
-	if cond < foldAccurateECond {
+	band := cond < foldAccurateECond
+	if cond < illConditionedECond {
 		return nil, false, nil
 	}
 	n, m, _ := sys.Dims()
@@ -197,12 +241,15 @@ func newStiffLFTSplitRiders(sys *System, x0 *mat.VecDense, limit float64, riders
 	}
 	split, ok := stiffDescriptorPartsRiders(g, riders)
 	if !ok {
-		if split.foldUncertified {
+		if band || split.foldUncertified {
 			return &stiffLFTSplit{sys: sys, x0: x0, cond: cond}, false, nil
 		}
 		return nil, false, nil
 	}
 	if err := split.within(limit); err != nil {
+		if band {
+			return &stiffLFTSplit{sys: sys, x0: x0, cond: cond, refused: err}, false, nil
+		}
 		return nil, true, err
 	}
 	out := &stiffLFTSplit{sys: sys, x0: x0, parts: split.parts, cols: cols, cond: cond}
