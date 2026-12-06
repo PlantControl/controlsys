@@ -11,7 +11,10 @@ import (
 // exactPointResponse is the memoized exact response of a model at one
 // frequency point (exactResponseAt).
 type exactPointResponse struct {
-	g        []complex128
+	g []complex128
+	// zero marks the entries whose exact value is 0, apart from those g
+	// rounds to 0 from below the subnormal range.
+	zero     []bool
 	overflow bool
 	ok       bool
 }
@@ -28,23 +31,34 @@ type exactPointResponse struct {
 // where pI + qA is exactly singular. ps memoizes it per point (the model
 // is ps's).
 func exactResponseAt(ps *poleSchurData, pt frequencyPoint) (g []complex128, overflow, ok bool) {
+	r := exactPointAt(ps, pt)
+	return r.g, r.overflow, r.ok
+}
+
+// exactPointAt is exactResponseAt's memoized solve, with its exact zeros.
+func exactPointAt(ps *poleSchurData, pt frequencyPoint) exactPointResponse {
 	ps.mu.Lock()
 	if r, hit := ps.exactAt[pt]; hit {
 		ps.mu.Unlock()
-		return r.g, r.overflow, r.ok
+		return r
 	}
 	ps.mu.Unlock()
-	g, overflow, ok = solveExactAt(ps, pt)
+	r := solveExactPoint(ps, pt)
 	ps.mu.Lock()
 	if ps.exactAt == nil {
 		ps.exactAt = make(map[frequencyPoint]exactPointResponse)
 	}
-	ps.exactAt[pt] = exactPointResponse{g: g, overflow: overflow, ok: ok}
+	ps.exactAt[pt] = r
 	ps.mu.Unlock()
-	return g, overflow, ok
+	return r
 }
 
 func solveExactAt(ps *poleSchurData, pt frequencyPoint) (g []complex128, overflow, ok bool) {
+	r := solveExactPoint(ps, pt)
+	return r.g, r.overflow, r.ok
+}
+
+func solveExactPoint(ps *poleSchurData, pt frequencyPoint) exactPointResponse {
 	n, m, p := ps.n, ps.m, ps.p
 	a, cHat, qr, qi, exp := exactPencilSystem(ps, pt)
 	n2 := 2 * n
@@ -55,9 +69,11 @@ func solveExactAt(ps *poleSchurData, pt frequencyPoint) (g []complex128, overflo
 	t := new(big.Int)
 	det, ok := bareissSolve(a, y, n2, m, t)
 	if !ok {
-		return nil, false, false
+		return exactPointResponse{}
 	}
-	g = make([]complex128, p*m)
+	g := make([]complex128, p*m)
+	zero := make([]bool, p*m)
+	overflow := false
 	cyr, cyi, vr, vi := new(big.Int), new(big.Int), new(big.Int), new(big.Int)
 	for i := range p {
 		for j := range m {
@@ -75,12 +91,14 @@ func solveExactAt(ps *poleSchurData, pt frequencyPoint) (g []complex128, overflo
 			vi.Mul(qr, cyi)
 			vi.Add(vi, t.Mul(qi, cyr))
 			vi.Neg(vi)
-			h := complex(dyadicQuoFloat64(vr, det, exp, ps.d[i*m+j]), dyadicQuoFloat64(vi, det, exp, 0))
+			re, zr := dyadicQuo(vr, det, exp, ps.d[i*m+j])
+			im, zi := dyadicQuo(vi, det, exp, 0)
+			h := complex(re, im)
 			overflow = overflow || cmplx.IsInf(h)
-			g[i*m+j] = h
+			g[i*m+j], zero[i*m+j] = h, zr && zi
 		}
 	}
-	return g, overflow, true
+	return exactPointResponse{g: g, zero: zero, overflow: overflow, ok: true}
 }
 
 // exactPencilSystem is solveExactAt's integer system at pt: the real 2n×2n

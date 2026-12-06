@@ -1547,6 +1547,17 @@ func (cl *closedLFT) pointInto(pt frequencyPoint, dst []complex128) (dc bool, er
 	return false, cl.unverified()
 }
 
+// belowRange is belowRange for a delay-free descriptor's certified
+// response dst: 0 is its exact value only on an exactD entry whose D is 0.
+func (cl *closedLFT) belowRange(dst []complex128) bool {
+	for k, v := range dst {
+		if subnormalModulus(v) && (v != 0 || !cl.exactD[k] || cl.d[k] != 0) {
+			return true
+		}
+	}
+	return false
+}
+
 // unverified is pointInto's error at a point it does not certify.
 func (cl *closedLFT) unverified() error {
 	if cl.N == 0 {

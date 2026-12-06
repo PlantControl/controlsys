@@ -747,7 +747,9 @@ var errTermsUnverified = fmt.Errorf("response not certified within the rounding 
 // caller applies to dst afterwards, each tier also charges their factors
 // (ioCharges); the exact response, rounded, passes where its rounding and
 // the charge fit in u|h| ≤ δ, and is the unverified estimate where not;
-// the pole limit's finite entries likewise.
+// the pole limit's finite entries likewise. A value a tier settles with
+// an entry below the normal range other than an exact 0 (belowRange) is
+// kept with errBelowNormalRange in place of nil.
 func evalWithinTerms(solver termsSolver, sys *System, pt frequencyPoint, dst []complex128) error {
 	if cmplx.IsInf(pt.value()) {
 		return evalWithPoleLimit(solver.evalInto, sys, pt, dst)
@@ -757,7 +759,7 @@ func evalWithinTerms(solver termsSolver, sys *System, pt frequencyPoint, dst []c
 	err := solver.evalInto(pt, dst)
 	if err == nil && solver.certifyTerms(pt, dst, io) {
 		termsPassCount.Add(1)
-		return nil
+		return belowRangeErr(sys, pt, dst, nil)
 	}
 	if errors.Is(err, errNonFinitePencil) || errors.Is(err, errStateUnderflow) {
 		return err
@@ -768,21 +770,20 @@ func evalWithinTerms(solver termsSolver, sys *System, pt frequencyPoint, dst []c
 	}
 	if ddResponseCertified(sys, pt, dst, io) {
 		termsDDCount.Add(1)
-		return nil
+		return belowRangeErr(sys, pt, dst, nil)
 	}
 	singular, decided := false, false
 	switch {
 	case n == 0:
 	case n <= exactDetMaxOrder:
-		g, _, ok := exactResponseOf(sys, pt)
-		if ok {
-			copy(dst, g)
-			if !io.rounded(g, n) {
+		if r := exactPointOf(sys, pt); r.ok {
+			copy(dst, r.g)
+			if !io.rounded(r.g, n) {
 				termsUnverifiedCount.Add(1)
 				return errTermsUnverified
 			}
 			termsExactCount.Add(1)
-			return nil
+			return belowRangeErr(sys, pt, dst, r.zero)
 		}
 		singular, decided = true, true
 	default:
@@ -798,8 +799,11 @@ func evalWithinTerms(solver termsSolver, sys *System, pt frequencyPoint, dst []c
 	}
 	if decided && singular {
 		termsPoleCount.Add(1)
-		if err := poleLimit(); err != nil || io.rounded(dst, n) {
+		if err := poleLimit(); err != nil {
 			return err
+		}
+		if io.rounded(dst, n) {
+			return belowRangeErr(sys, pt, dst, nil)
 		}
 		return errTermsUnverified
 	}
@@ -820,8 +824,14 @@ func evalWithinTerms(solver termsSolver, sys *System, pt frequencyPoint, dst []c
 // exactResponseOf is exactResponseAt of the explicit sys, memoized where
 // its poleSchurData builds and solved unmemoized where that fails.
 func exactResponseOf(sys *System, pt frequencyPoint) (g []complex128, overflow, ok bool) {
+	r := exactPointOf(sys, pt)
+	return r.g, r.overflow, r.ok
+}
+
+// exactPointOf is exactResponseOf with the exact zeros (exactPointAt).
+func exactPointOf(sys *System, pt frequencyPoint) exactPointResponse {
 	if ps, ok := cachedPoleSchur(sys); ok {
-		return exactResponseAt(ps, pt)
+		return exactPointAt(ps, pt)
 	}
 	n, m, p := sys.Dims()
 	ps := &poleSchurData{n: n, m: m, p: p, a: make([]float64, n*n), b: make([]float64, n*m), c: make([]float64, p*n), d: make([]float64, p*m)}
@@ -829,7 +839,101 @@ func exactResponseOf(sys *System, pt frequencyPoint) (g []complex128, overflow, 
 	copyStrided(ps.b, m, sys.B.RawMatrix().Data, sys.B.RawMatrix().Stride, n, m)
 	copyStrided(ps.c, n, sys.C.RawMatrix().Data, sys.C.RawMatrix().Stride, p, n)
 	copyStrided(ps.d, m, sys.D.RawMatrix().Data, sys.D.RawMatrix().Stride, p, m)
-	return solveExactAt(ps, pt)
+	return solveExactPoint(ps, pt)
+}
+
+// errBelowNormalRange is FreqResponse's failure where an entry of a
+// response it would otherwise certify lies below float64's normal range
+// (belowRange).
+var errBelowNormalRange = fmt.Errorf("response entry below float64's normal range: %w", ErrAccuracyUnverified)
+
+// belowRangeErr is errBelowNormalRange where belowRange holds, counted
+// unverified, else nil.
+func belowRangeErr(sys *System, pt frequencyPoint, dst []complex128, zero []bool) error {
+	if belowRange(sys, pt, dst, zero) {
+		termsUnverifiedCount.Add(1)
+		return errBelowNormalRange
+	}
+	return nil
+}
+
+// belowRange reports whether an entry of dst, a certified delay-free
+// response of the explicit sys at pt, lies below float64's normal range
+// other than as its exact value 0 (PPXVDS rule 16, 5RB6J2). A value there
+// errs by up to 2⁻¹⁰⁷⁴ absolutely, beyond the relative terms of the
+// certificate, which underflow with it, so it is never nil; 0 is nil only
+// where the exact response is 0: structurally (structuralZero), or, n ≤
+// exactDetMaxOrder off a pole, by the exact solve, whose zeros the exact
+// tier passes as zero.
+func belowRange(sys *System, pt frequencyPoint, dst []complex128, zero []bool) bool {
+	n, m, _ := sys.Dims()
+	for k, v := range dst {
+		if !subnormalModulus(v) {
+			continue
+		}
+		switch {
+		case v != 0:
+			return true
+		case zero != nil:
+			if !zero[k] {
+				return true
+			}
+		case structuralZero(sys, k/m, k%m):
+		case n <= exactDetMaxOrder:
+			if r := exactPointOf(sys, pt); !r.ok || !r.zero[k] {
+				return true
+			}
+		default:
+			return true
+		}
+	}
+	return false
+}
+
+// subnormalModulus reports whether |v| < 2⁻¹⁰²², 0 included; false for NaN.
+func subnormalModulus(v complex128) bool {
+	if math.Abs(real(v)) >= 0x1p-1022 || math.Abs(imag(v)) >= 0x1p-1022 {
+		return false
+	}
+	return termsAbs(v) < 0x1p-1022
+}
+
+// structuralZero reports whether entry (i, j) of the explicit sys is 0
+// wherever pI + qA is nonsingular: D's entry is 0 and output i reads no
+// state that input j reaches through A's pattern.
+func structuralZero(sys *System, i, j int) bool {
+	n, _, _ := sys.Dims()
+	if sys.D.At(i, j) != 0 {
+		return false
+	}
+	if n == 0 {
+		return true
+	}
+	a, b, c := sys.A.RawMatrix(), sys.B.RawMatrix(), sys.C.RawMatrix()
+	reached := make([]bool, n)
+	stack := make([]int, 0, n)
+	for k := range n {
+		if b.Data[k*b.Stride+j] != 0 {
+			reached[k] = true
+			stack = append(stack, k)
+		}
+	}
+	for len(stack) > 0 {
+		k := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		for l := range n {
+			if !reached[l] && a.Data[l*a.Stride+k] != 0 {
+				reached[l] = true
+				stack = append(stack, l)
+			}
+		}
+	}
+	for k := range n {
+		if reached[k] && c.Data[i*c.Stride+k] != 0 {
+			return false
+		}
+	}
+	return true
 }
 
 // blockSingularAt reports whether pI + qA of the explicit sys is exactly
