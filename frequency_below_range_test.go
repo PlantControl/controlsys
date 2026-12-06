@@ -213,34 +213,50 @@ func TestFreqResponseBelowRangePoleLimit(t *testing.T) {
 }
 
 // A nonzero entry on an I/O-delayed channel is judged on the returned
-// value, after its factor: D = 2⁻¹⁰⁶⁰ stays subnormal on the axis and is
-// normal times e^{50}; 0.9·e^{−708.3} falls below the range. An exact-tier
-// 0 that is no exact 0 stays 0 under any factor.
+// value, after its factor: D = 2⁻¹⁰²² times e^{−jω} falls below the range
+// wherever the rounded |f̂| < 1 (which ω depends on the arch's FMA), and
+// D = 2⁻¹⁰⁶⁰ is normal times e^{50}; 0.9·e^{−708.3} falls below the
+// range. An exact-tier 0 that is no exact 0 stays 0 under any factor.
 func TestFreqResponseBelowRangeDelayedProduct(t *testing.T) {
-	sd, _ := New(nil, nil, nil, mat.NewDense(1, 2, []float64{0x1p-1060, 0}), 0)
+	sd, _ := New(nil, nil, nil, mat.NewDense(1, 2, []float64{0x1p-1022, 0}), 0)
 	if err := sd.SetInputDelay([]float64{1, 1}); err != nil {
 		t.Fatal(err)
 	}
-	onAxis := delayedEntry(0x1p-1060, delayFactorSum(2.5i, ioDelaySum(sd, 0, 0)))
-	got, err, _ := frSingle(t, sd, 2.5)
-	wantBelowRange(t, "on axis", err)
-	wantBits(t, "on axis", got[:1], []complex128{onAxis})
-	if got[1] != 0 {
-		t.Errorf("on axis: zero entry %v", got[1])
+	var below []float64
+	for k := range 40 {
+		w := 0.3 + 0.37*float64(k)
+		got, err, _ := frSingle(t, sd, w)
+		want := delayedEntry(0x1p-1022, delayFactorSum(complex(0, w), ioDelaySum(sd, 0, 0)))
+		wantBits(t, "on axis", got[:1], []complex128{want})
+		if got[1] != 0 {
+			t.Errorf("ω = %g: zero entry %v", w, got[1])
+		}
+		g, gerr := sd.EvalFr(complex(0, w))
+		wantBits(t, "EvalFr on axis", g[0][:1], []complex128{want})
+		if subnormalModulus(want) {
+			below = append(below, w)
+			wantBelowRange(t, "on axis", err)
+			wantBelowRange(t, "EvalFr on axis", gerr)
+		} else if err != nil || gerr != nil {
+			t.Errorf("ω = %g: %v, %v, want nil", w, err, gerr)
+		}
 	}
-	resp, err := sd.FreqResponsePointwise([]float64{0.3, 2.5})
-	wantBelowRange(t, "pointwise", err)
-	if resp == nil {
-		t.Fatal("pointwise: no value")
+	if len(below) == 0 {
+		t.Fatal("no ω takes 2⁻¹⁰²² below the range")
 	}
-	g, err := sd.EvalFr(2.5i)
-	wantBelowRange(t, "EvalFr on axis", err)
-	wantBits(t, "EvalFr on axis", g[0][:1], []complex128{onAxis})
-	g, err = sd.EvalFr(-50)
+	resp, err := sd.FreqResponsePointwise([]float64{0.3, below[0]})
+	if resp == nil || !errors.Is(err, errBelowNormalRange) {
+		t.Errorf("pointwise: %v", err)
+	}
+	sa, _ := New(nil, nil, nil, mat.NewDense(1, 2, []float64{0x1p-1060, 0}), 0)
+	if err := sa.SetInputDelay([]float64{1, 1}); err != nil {
+		t.Fatal(err)
+	}
+	g, err := sa.EvalFr(-50)
 	if err != nil {
 		t.Errorf("amplified: %v, want nil", err)
 	}
-	wantBits(t, "amplified", g[0][:1], []complex128{delayedEntry(0x1p-1060, delayFactorSum(-50, ioDelaySum(sd, 0, 0)))})
+	wantBits(t, "amplified", g[0][:1], []complex128{delayedEntry(0x1p-1060, delayFactorSum(-50, ioDelaySum(sa, 0, 0)))})
 
 	s9, _ := New(nil, nil, nil, mat.NewDense(1, 1, []float64{0.9}), 0)
 	if err := s9.SetInputDelay([]float64{1}); err != nil {
@@ -248,7 +264,7 @@ func TestFreqResponseBelowRangeDelayedProduct(t *testing.T) {
 	}
 	g, err = s9.EvalFr(708.3)
 	wantBelowRange(t, "off axis", err)
-	wantBits(t, "off axis", g[0], []complex128{2.2052659778693894e-308})
+	wantBits(t, "off axis", g[0], []complex128{delayedEntry(0.9, delayFactorSum(708.3, ioDelaySum(s9, 0, 0)))})
 	if _, err := s9.EvalFr(708); err != nil {
 		t.Errorf("σ = 708: %v, want nil", err)
 	}
