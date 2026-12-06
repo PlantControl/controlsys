@@ -27,7 +27,7 @@ import (
 // W the map of x0 into the parts' states, and the parts' own Tustin or FOH
 // map composed with diag(W, I) otherwise. So does a full-rank continuous
 // descriptor with internal delays, by ZOH, FOH or Tustin, whose E has an
-// LU condition estimate of 1e6 or more (C2D's stiff LFT split): there G
+// LU condition estimate of 1e4 or more (C2D's stiff LFT split): there G
 // maps the descriptor state into the real Schur forms of the parts, and
 // its w0 columns are those of the split model. Off the parts, for a
 // descriptor without internal delays, the Tustin G is the source's map or
@@ -110,7 +110,7 @@ func (sys *System) C2DMap(dt float64, opts C2DOptions) (*System, *mat.Dense, err
 // continuous descriptor whose E is not rank deficient by the MATLAB rule,
 // without internal delays by ZOH, FOH, Tustin or impulse, or with them by
 // ZOH, FOH or Tustin where C2D tries the stiff LFT split (LU condition
-// estimate of E foldAccurateECond or more).
+// estimate of E illConditionedECond or more).
 func c2dMapRouted(sys *System, method C2DMethod) bool {
 	switch method {
 	case C2DMethodZOH, C2DMethodFOH, C2DMethodTustin, C2DMethodImpulse:

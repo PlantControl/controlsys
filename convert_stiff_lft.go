@@ -151,6 +151,8 @@ func delayChainWithinBudget(sys *System, dt float64, steps, k, shifts int) bool 
 // foldAccurate reports whether the exact delay chain of the LU fold E⁻¹A,
 // with error cond(E)·ε, is at least as accurate on the spacing dt as the
 // ZOH discretization of the parts, with error dt·ρ (see stiffLFTSampled).
+// Not consulted in the band (stiffLFTSplit.band): the fold's error follows
+// ε·‖E⁻¹A‖ there, which cond(E) does not bound.
 func (sp *stiffLFTSplit) foldAccurate(dt float64) bool {
 	_, _, chain := delayChainModel(sp.sys)
 	return chain && sp.cond*0x1p-52 <= dt*schurSpectralRadius(sp.parts[0].A)
@@ -193,12 +195,15 @@ func (sp *stiffLFTSplit) band() bool {
 	return sp.cond < foldAccurateECond
 }
 
-// newStiffLFTSplitWithin splits G; ok is false when the split does not apply,
-// and err reports a split not certified within limit (stiffSplit.within),
+// newStiffLFTSplitWithin splits G from an LU condition estimate of E of
+// illConditionedECond; ok is false when the split does not apply, and err
+// reports a split not certified within limit (stiffSplit.within),
 // certified with G's own B and C. With ok false, sp is non-nil where E is
-// of full rank with an LU condition estimate of foldAccurateECond or more
-// and the parts do not apply (stiffSplit.foldUncertified, or a part
-// without a real Schur form): the LU fold is then outside its certificate.
+// of full rank, in the band (stiffLFTSplit.band) or at foldAccurateECond
+// or more, and the parts do not apply (stiffSplit.foldUncertified, a part
+// without a real Schur form, or in the band any exit): the LU fold is then
+// outside its certificate. In the band a refused split returns sp with
+// refused set, ok false and a nil err.
 func newStiffLFTSplitWithin(sys *System, x0 *mat.VecDense, limit float64) (*stiffLFTSplit, bool, error) {
 	return newStiffLFTSplitRiders(sys, x0, limit, nil)
 }
