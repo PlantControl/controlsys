@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 
 	"plantcontrol.org/v1/gonum/blas/blas64"
+	"plantcontrol.org/v1/gonum/mat"
 )
 
 // FreqResponse's within-terms contract (FKYKOG) for an explicit model
@@ -751,6 +752,16 @@ var errTermsUnverified = fmt.Errorf("response not certified within the rounding 
 // an entry below the normal range other than an exact 0 (belowRange) is
 // kept with errBelowNormalRange in place of nil.
 func evalWithinTerms(solver termsSolver, sys *System, pt frequencyPoint, dst []complex128) error {
+	err := settleWithinTerms(solver, sys, pt, dst)
+	if err == nil && belowRange(sys, pt, dst) {
+		termsUnverifiedCount.Add(1)
+		return errBelowNormalRange
+	}
+	return err
+}
+
+// settleWithinTerms is evalWithinTerms's chain of tiers, before belowRange.
+func settleWithinTerms(solver termsSolver, sys *System, pt frequencyPoint, dst []complex128) error {
 	if cmplx.IsInf(pt.value()) {
 		return evalWithPoleLimit(solver.evalInto, sys, pt, dst)
 	}
@@ -759,7 +770,7 @@ func evalWithinTerms(solver termsSolver, sys *System, pt frequencyPoint, dst []c
 	err := solver.evalInto(pt, dst)
 	if err == nil && solver.certifyTerms(pt, dst, io) {
 		termsPassCount.Add(1)
-		return belowRangeErr(sys, pt, dst, nil)
+		return nil
 	}
 	if errors.Is(err, errNonFinitePencil) || errors.Is(err, errStateUnderflow) {
 		return err
@@ -770,20 +781,20 @@ func evalWithinTerms(solver termsSolver, sys *System, pt frequencyPoint, dst []c
 	}
 	if ddResponseCertified(sys, pt, dst, io) {
 		termsDDCount.Add(1)
-		return belowRangeErr(sys, pt, dst, nil)
+		return nil
 	}
 	singular, decided := false, false
 	switch {
 	case n == 0:
 	case n <= exactDetMaxOrder:
-		if r := exactPointOf(sys, pt); r.ok {
-			copy(dst, r.g)
-			if !io.rounded(r.g, n) {
+		if g, _, ok := exactResponseOf(sys, pt); ok {
+			copy(dst, g)
+			if !io.rounded(g, n) {
 				termsUnverifiedCount.Add(1)
 				return errTermsUnverified
 			}
 			termsExactCount.Add(1)
-			return belowRangeErr(sys, pt, dst, r.zero)
+			return nil
 		}
 		singular, decided = true, true
 	default:
@@ -803,7 +814,7 @@ func evalWithinTerms(solver termsSolver, sys *System, pt frequencyPoint, dst []c
 			return err
 		}
 		if io.rounded(dst, n) {
-			return belowRangeErr(sys, pt, dst, nil)
+			return nil
 		}
 		return errTermsUnverified
 	}
@@ -847,37 +858,32 @@ func exactPointOf(sys *System, pt frequencyPoint) exactPointResponse {
 // (belowRange).
 var errBelowNormalRange = fmt.Errorf("response entry below float64's normal range: %w", ErrAccuracyUnverified)
 
-// belowRangeErr is errBelowNormalRange where belowRange holds, counted
-// unverified, else nil.
-func belowRangeErr(sys *System, pt frequencyPoint, dst []complex128, zero []bool) error {
-	if belowRange(sys, pt, dst, zero) {
-		termsUnverifiedCount.Add(1)
-		return errBelowNormalRange
-	}
-	return nil
-}
-
 // belowRange reports whether an entry of dst, a certified delay-free
 // response of the explicit sys at pt, lies below float64's normal range
 // other than as its exact value 0 (PPXVDS rule 16, 5RB6J2). A value there
 // errs by up to 2⁻¹⁰⁷⁴ absolutely, beyond the relative terms of the
-// certificate, which underflow with it, so it is never nil; 0 is nil only
+// certificate, which underflow with it, so it is never nil; a nonzero one
+// on an I/O-delayed channel is judged after its factor instead
+// (applyIODelayMatrixBelow), where the returned value lies. 0 is nil only
 // where the exact response is 0: structurally (structuralZero), or, n ≤
-// exactDetMaxOrder off a pole, by the exact solve, whose zeros the exact
-// tier passes as zero.
-func belowRange(sys *System, pt frequencyPoint, dst []complex128, zero []bool) bool {
-	n, m, _ := sys.Dims()
+// exactDetMaxOrder off a pole, by the exact solve.
+func belowRange(sys *System, pt frequencyPoint, dst []complex128) bool {
+	n, m, p := sys.Dims()
+	var delay *mat.Dense
 	for k, v := range dst {
 		if !subnormalModulus(v) {
 			continue
 		}
-		switch {
-		case v != 0:
-			return true
-		case zero != nil:
-			if !zero[k] {
+		if v != 0 {
+			if delay == nil {
+				delay = effectiveIODelayMatrix(sys, p, m, true)
+			}
+			if delay == nil || delay.At(k/m, k%m) == 0 {
 				return true
 			}
+			continue
+		}
+		switch {
 		case structuralZero(sys, k/m, k%m):
 		case n <= exactDetMaxOrder:
 			if r := exactPointOf(sys, pt); !r.ok || !r.zero[k] {

@@ -1548,12 +1548,24 @@ func (cl *closedLFT) pointInto(pt frequencyPoint, dst []complex128) (dc bool, er
 }
 
 // belowRange is belowRange for a delay-free descriptor's certified
-// response dst: 0 is its exact value only on an exactD entry whose D is 0.
+// response dst: its only exact 0 is an exactD entry, written as D, whose D
+// is 0, and a nonzero entry on an I/O-delayed channel is judged after its
+// factor.
 func (cl *closedLFT) belowRange(dst []complex128) bool {
+	var delay *mat.Dense
 	for k, v := range dst {
-		if subnormalModulus(v) && (v != 0 || !cl.exactD[k] || cl.d[k] != 0) {
-			return true
+		if !subnormalModulus(v) || cl.exactD[k] && cl.d[k] == 0 {
+			continue
 		}
+		if v != 0 {
+			if delay == nil {
+				delay = effectiveIODelayMatrix(cl.sys, cl.p, cl.m, true)
+			}
+			if delay != nil && delay.At(k/cl.m, k%cl.m) != 0 {
+				continue
+			}
+		}
+		return true
 	}
 	return false
 }

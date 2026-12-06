@@ -1,0 +1,380 @@
+package controlsys
+
+import (
+	"errors"
+	"fmt"
+	"math"
+	"math/big"
+	"testing"
+
+	"plantcontrol.org/v1/gonum/mat"
+)
+
+// An FR entry below float64's normal range is never nil, apart from an
+// exact 0 (5RB6J2, PPXVDS rule 16): there a rounding errs by up to 2⁻¹⁰⁷⁴
+// absolutely, beyond the relative terms of the certificate.
+
+func companionPowerSystem(t *testing.T, k int, r float64) *System {
+	t.Helper()
+	cf := make([]float64, k+1)
+	cf[0] = 1
+	for i := 1; i <= k; i++ {
+		for j := i; j >= 1; j-- {
+			cf[j] += r * cf[j-1]
+		}
+	}
+	a := make([]float64, k*k)
+	for j := range k {
+		a[j] = -cf[j+1]
+	}
+	for i := 1; i < k; i++ {
+		a[i*k+i-1] = 1
+	}
+	b := make([]float64, k)
+	b[0] = 1
+	c := make([]float64, k)
+	c[k-1] = 1
+	sys, err := New(mat.NewDense(k, k, a), mat.NewDense(k, 1, b), mat.NewDense(1, k, c), mat.NewDense(1, 1, []float64{0}), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sys
+}
+
+type termsTierCounts [7]int64
+
+func readTermsTiers() termsTierCounts {
+	return termsTierCounts{termsPassCount.Load(), termsRefinedCount.Load(), termsInverseCount.Load(), termsDDCount.Load(),
+		termsExactCount.Load(), termsPoleCount.Load(), termsUnverifiedCount.Load()}
+}
+
+const (
+	tierPass = iota
+	tierRefined
+	tierInverse
+	tierDD
+	tierExact
+	tierPole
+	tierUnverified
+)
+
+// frSingle is FreqResponse at w with the tiers evalWithinTerms counted.
+func frSingle(t *testing.T, sys *System, w float64) ([]complex128, error, termsTierCounts) {
+	t.Helper()
+	before := readTermsTiers()
+	resp, err := sys.FreqResponse([]float64{w})
+	after := readTermsTiers()
+	if resp == nil {
+		t.Fatalf("ω = %g: no value, err %v", w, err)
+	}
+	var d termsTierCounts
+	for k := range d {
+		d[k] = after[k] - before[k]
+	}
+	return resp.Data, err, d
+}
+
+func wantBelowRange(t *testing.T, name string, err error) {
+	t.Helper()
+	if !errors.Is(err, ErrAccuracyUnverified) || !errors.Is(err, errBelowNormalRange) {
+		t.Errorf("%s: err %v, want errBelowNormalRange (ErrAccuracyUnverified)", name, err)
+	}
+}
+
+func wantBits(t *testing.T, name string, got, want []complex128) {
+	t.Helper()
+	for k := range want {
+		if math.Float64bits(real(got[k])) != math.Float64bits(real(want[k])) || math.Float64bits(imag(got[k])) != math.Float64bits(imag(want[k])) {
+			t.Errorf("%s: entry %d = %v, want %v bitwise", name, k, got[k], want[k])
+		}
+	}
+}
+
+// The task's repros (5RB6J2): companion form of (s+10)¹⁶, B = e₁,
+// C = e₁₆, at ω = 2⁷⁰ (value 0, |h| ≈ 2⁻¹¹²⁰) and 2⁶⁶ (subnormal). The
+// value is kept bitwise; only the verdict changes.
+func TestFreqResponseBelowRangeCompanionRepros(t *testing.T) {
+	sys := companionPowerSystem(t, 16, 10)
+	cases := []struct {
+		e    float64
+		tier int
+		want complex128
+	}{
+		{70, tierPass, 0},
+		{66, tierExact, 1.295163e-318},
+		{64, tierExact, 5.562684646268003e-309},
+		{80, tierExact, 0},
+	}
+	for _, c := range cases {
+		got, err, d := frSingle(t, sys, math.Exp2(c.e))
+		name := "ω = 2^" + ftoaG(c.e)
+		wantBelowRange(t, name, err)
+		wantBits(t, name, got, []complex128{c.want})
+		if d[c.tier] != 1 || d[tierUnverified] != 1 {
+			t.Errorf("%s: tiers %v, want tier %d and the unverified count", name, d, c.tier)
+		}
+		g, gerr := sys.EvalFr(complex(0, math.Exp2(c.e)))
+		wantBelowRange(t, name+" EvalFr", gerr)
+		wantBits(t, name+" EvalFr", g[0], []complex128{c.want})
+	}
+}
+
+// In range the verdict and bits are unchanged: 2⁶³ has a subnormal
+// imaginary part but a normal modulus.
+func TestFreqResponseBelowRangeInRangeNil(t *testing.T) {
+	sys := companionPowerSystem(t, 16, 10)
+	for _, c := range []struct {
+		e    float64
+		want complex128
+	}{
+		{50, 1.499696813895631e-241 + 2.131197353912215e-254i},
+		{63, 3.645561009778199e-304 + 6.324e-321i},
+	} {
+		got, err, d := frSingle(t, sys, math.Exp2(c.e))
+		if err != nil || d[tierPass] != 1 {
+			t.Errorf("ω = 2^%g: err %v tiers %v, want nil on the pass tier", c.e, err, d)
+		}
+		wantBits(t, "in range", got, []complex128{c.want})
+	}
+	resp, err := sys.FreqResponse([]float64{math.Exp2(50), math.Exp2(63)})
+	if err != nil {
+		t.Errorf("in-range sweep: %v", err)
+	} else {
+		wantBits(t, "in-range sweep", resp.Data, []complex128{1.499696813895631e-241 + 2.131197353912215e-254i, 3.645561009778199e-304 + 6.324e-321i})
+	}
+}
+
+// The exact tier: an exact response that rounds to 0 is unverified, an
+// exact 0 is nil, decided on the exact solve's numerators.
+func TestFreqResponseBelowRangeExactTier(t *testing.T) {
+	tiny, _ := New(mat.NewDense(1, 1, []float64{-1}), mat.NewDense(1, 1, []float64{1e-300}), mat.NewDense(1, 1, []float64{1e-300}), mat.NewDense(1, 1, []float64{0}), 0)
+	got, err, d := frSingle(t, tiny, 1)
+	wantBelowRange(t, "rounded to 0", err)
+	if got[0] != 0 || d[tierExact] != 1 {
+		t.Errorf("rounded to 0: %v tiers %v, want 0 on the exact tier", got, d)
+	}
+	dec, _ := New(mat.NewDense(2, 2, []float64{-1, 0, 0, -2}), mat.NewDense(2, 2, []float64{1, 0, 0, 1}), mat.NewDense(2, 2, []float64{1, 0, 0, 1}), mat.NewDense(2, 2, nil), 0)
+	got, err, d = frSingle(t, dec, 3)
+	if err != nil || d[tierExact] != 1 {
+		t.Errorf("exact zeros: err %v tiers %v, want nil on the exact tier", err, d)
+	}
+	wantBits(t, "exact zeros", got, []complex128{0.1 - 0.3i, 0, 0, 0.15384615384615385 - 0.23076923076923078i})
+	g, err := tiny.EvalFr(1)
+	wantBelowRange(t, "real part only", err)
+	if g[0][0] != 0 {
+		t.Errorf("real part only: %v, want 0", g[0][0])
+	}
+	osc, _ := New(mat.NewDense(2, 2, []float64{0, 1, -1, 0}), mat.NewDense(2, 1, []float64{0, 1e-300}), mat.NewDense(1, 2, []float64{0, 1e-300}), mat.NewDense(1, 1, []float64{0}), 0)
+	got, err, d = frSingle(t, osc, 2)
+	wantBelowRange(t, "imaginary part only", err)
+	if got[0] != 0 || d[tierExact] != 1 {
+		t.Errorf("imaginary part only: %v tiers %v, want 0 on the exact tier", got, d)
+	}
+}
+
+// A 0 the double solve certifies by cancellation, not structure, is nil
+// where the exact solve shows the response 0: h = x₁ − x₂ ≡ 0.
+func TestFreqResponseBelowRangeCancelledZero(t *testing.T) {
+	sys, _ := New(mat.NewDense(2, 2, []float64{-1, 0, 0, -1}), mat.NewDense(2, 1, []float64{1, 1}), mat.NewDense(1, 2, []float64{1, -1}), mat.NewDense(1, 1, nil), 0)
+	got, err, d := frSingle(t, sys, 3)
+	if err != nil || got[0] != 0 || d[tierPass] != 1 {
+		t.Errorf("cancelled zero: %v err %v tiers %v, want 0 nil on the pass tier", got, err, d)
+	}
+}
+
+// n = 0: D is the exact response; a subnormal D is unverified, a 0 nil.
+func TestFreqResponseBelowRangeStaticGain(t *testing.T) {
+	st, _ := New(nil, nil, nil, mat.NewDense(1, 2, []float64{0x1p-1060, 0}), 0)
+	got, err, _ := frSingle(t, st, 1)
+	wantBelowRange(t, "subnormal D", err)
+	wantBits(t, "subnormal D", got, []complex128{0x1p-1060, 0})
+	st0, _ := New(nil, nil, nil, mat.NewDense(1, 2, []float64{1, 0}), 0)
+	if _, err, _ := frSingle(t, st0, 1); err != nil {
+		t.Errorf("D = [1 0]: %v, want nil", err)
+	}
+}
+
+// The pole limit's finite entries: an underflowed one is unverified, a
+// structural 0 (output reads no state its input reaches) nil.
+func TestFreqResponseBelowRangePoleLimit(t *testing.T) {
+	a4 := mat.NewDense(4, 4, []float64{0, 1, 0, 0, -1, 0, 0, 0, 0, 0, -1, 0, 0, 0, 1, -1})
+	tiny, _ := New(a4, mat.NewDense(4, 2, []float64{0, 0, 1, 0, 0, 1e-300, 0, 0}), mat.NewDense(2, 4, []float64{1, 0, 0, 0, 0, 0, 0, 1e-300}), mat.NewDense(2, 2, nil), 0)
+	got, err, d := frSingle(t, tiny, 1)
+	wantBelowRange(t, "underflowed", err)
+	if !math.IsInf(real(got[0]), 1) || got[3] != 0 || d[tierPole] != 1 {
+		t.Errorf("underflowed: %v tiers %v, want Inf and 0 on the pole tier", got, d)
+	}
+	a := mat.NewDense(3, 3, []float64{0, 1, 0, -1, 0, 0, 0, 0, -1})
+	sz, _ := New(a, mat.NewDense(3, 2, []float64{0, 0, 1, 0, 0, 1}), mat.NewDense(2, 3, []float64{1, 0, 0, 0, 0, 1}), mat.NewDense(2, 2, nil), 0)
+	got, err, d = frSingle(t, sz, 1)
+	if err != nil || got[1] != 0 || got[2] != 0 || d[tierPole] != 1 {
+		t.Errorf("structural zero: %v err %v tiers %v, want nil zeros on the pole tier", got, err, d)
+	}
+}
+
+// A nonzero entry on an I/O-delayed channel is judged on the returned
+// value, after its factor: D = 2⁻¹⁰⁶⁰ stays subnormal on the axis and is
+// normal times e^{50}; 0.9·e^{−708.3} falls below the range. An exact-tier
+// 0 that is no exact 0 stays 0 under any factor.
+func TestFreqResponseBelowRangeDelayedProduct(t *testing.T) {
+	sd, _ := New(nil, nil, nil, mat.NewDense(1, 2, []float64{0x1p-1060, 0}), 0)
+	if err := sd.SetInputDelay([]float64{1, 1}); err != nil {
+		t.Fatal(err)
+	}
+	onAxis := delayedEntry(0x1p-1060, delayFactorSum(2.5i, ioDelaySum(sd, 0, 0)))
+	got, err, _ := frSingle(t, sd, 2.5)
+	wantBelowRange(t, "on axis", err)
+	wantBits(t, "on axis", got[:1], []complex128{onAxis})
+	if got[1] != 0 {
+		t.Errorf("on axis: zero entry %v", got[1])
+	}
+	resp, err := sd.FreqResponsePointwise([]float64{0.3, 2.5})
+	wantBelowRange(t, "pointwise", err)
+	if resp == nil {
+		t.Fatal("pointwise: no value")
+	}
+	g, err := sd.EvalFr(2.5i)
+	wantBelowRange(t, "EvalFr on axis", err)
+	wantBits(t, "EvalFr on axis", g[0][:1], []complex128{onAxis})
+	g, err = sd.EvalFr(-50)
+	if err != nil {
+		t.Errorf("amplified: %v, want nil", err)
+	}
+	wantBits(t, "amplified", g[0][:1], []complex128{delayedEntry(0x1p-1060, delayFactorSum(-50, ioDelaySum(sd, 0, 0)))})
+
+	s9, _ := New(nil, nil, nil, mat.NewDense(1, 1, []float64{0.9}), 0)
+	if err := s9.SetInputDelay([]float64{1}); err != nil {
+		t.Fatal(err)
+	}
+	g, err = s9.EvalFr(708.3)
+	wantBelowRange(t, "off axis", err)
+	wantBits(t, "off axis", g[0], []complex128{2.2052659778693894e-308})
+	if _, err := s9.EvalFr(708); err != nil {
+		t.Errorf("σ = 708: %v, want nil", err)
+	}
+
+	tiny, _ := New(mat.NewDense(1, 1, []float64{-1}), mat.NewDense(1, 1, []float64{1e-300}), mat.NewDense(1, 1, []float64{1e-300}), mat.NewDense(1, 1, []float64{0}), 0)
+	if err := tiny.SetInputDelay([]float64{1}); err != nil {
+		t.Fatal(err)
+	}
+	g, err = tiny.EvalFr(-50 + 1i)
+	wantBelowRange(t, "amplified 0", err)
+	if g[0][0] != 0 {
+		t.Errorf("amplified 0: %v, want 0", g[0][0])
+	}
+}
+
+// Delay-free descriptor: a certified subnormal entry is unverified, a
+// structural 0 nil; its delayed products as for an explicit model.
+func TestFreqResponseBelowRangeDescriptor(t *testing.T) {
+	e := mat.NewDense(2, 2, []float64{2, 0, 0, 2})
+	a := mat.NewDense(2, 2, []float64{-2, 0, 0, -4})
+	sub, _ := NewDescriptor(a, mat.NewDense(2, 2, []float64{1, 0, 0, 0}), mat.NewDense(2, 2, []float64{1, 0, 0, 1}), mat.NewDense(2, 2, []float64{0, 0, 0, 0x1p-1060}), e, 0)
+	resp, err := sub.FreqResponse([]float64{3})
+	wantBelowRange(t, "subnormal D", err)
+	if resp == nil || resp.Data[3] != 0x1p-1060 {
+		t.Fatalf("subnormal D: %v", resp)
+	}
+	g, err := sub.EvalFr(complex(0, 3))
+	wantBelowRange(t, "subnormal D EvalFr", err)
+	wantBits(t, "subnormal D EvalFr", g[1], []complex128{0, 0x1p-1060})
+	dz, _ := NewDescriptor(a, mat.NewDense(2, 2, []float64{1, 0, 0, 1}), mat.NewDense(2, 2, []float64{1, 0, 0, 1}), mat.NewDense(2, 2, nil), e, 0)
+	if _, err := dz.FreqResponse([]float64{3}); err != nil {
+		t.Errorf("structural zeros: %v, want nil", err)
+	}
+	cz, _ := NewDescriptor(mat.NewDense(2, 2, []float64{-2, 0, 0, -2}), mat.NewDense(2, 1, []float64{1, 1}), mat.NewDense(1, 2, []float64{1, -1}), mat.NewDense(1, 1, nil), e, 0)
+	resp, err = cz.FreqResponse([]float64{3})
+	wantBelowRange(t, "cancelled zero", err)
+	if resp == nil || resp.Data[0] != 0 {
+		t.Errorf("cancelled zero: %v, want 0", resp)
+	}
+
+	dd, _ := NewDescriptor(mat.NewDense(1, 1, []float64{-2}), mat.NewDense(1, 1, []float64{0}), mat.NewDense(1, 1, []float64{1}), mat.NewDense(1, 1, []float64{0x1p-1060}), mat.NewDense(1, 1, []float64{2}), 0)
+	if err := dd.SetInputDelay([]float64{1}); err != nil {
+		t.Fatal(err)
+	}
+	resp, err = dd.FreqResponse([]float64{0.3, 2.5, 7})
+	wantBelowRange(t, "delayed sweep", err)
+	if resp == nil {
+		t.Fatal("delayed sweep: no value")
+	}
+	onAxis := delayedEntry(0x1p-1060, delayFactorSum(2.5i, ioDelaySum(dd, 0, 0)))
+	wantBits(t, "delayed sweep", resp.Data[1:2], []complex128{onAxis})
+	g, err = dd.EvalFr(2.5i)
+	wantBelowRange(t, "delayed EvalFr", err)
+	wantBits(t, "delayed EvalFr", g[0], []complex128{onAxis})
+	if _, err := dd.EvalFr(-50); err != nil {
+		t.Errorf("amplified: %v, want nil", err)
+	}
+
+	comp := companionPowerSystem(t, 16, 10)
+	e16, a16 := mat.NewDense(16, 16, nil), mat.NewDense(16, 16, nil)
+	for i := range 16 {
+		e16.Set(i, i, 2)
+		for j := range 16 {
+			a16.Set(i, j, 2*comp.A.At(i, j))
+		}
+	}
+	c2 := mat.NewDense(2, 16, nil)
+	c2.Set(0, 15, 1)
+	two, _ := NewDescriptor(a16, comp.B, c2, mat.NewDense(2, 1, []float64{0, 0x1p-1060}), e16, 0)
+	if err := two.SetOutputDelay([]float64{0, 1}); err != nil {
+		t.Fatal(err)
+	}
+	w66 := math.Exp2(66)
+	_, err = two.FreqResponse([]float64{w66, 2.5})
+	if !errors.Is(err, errDescriptorUnverified) || errors.Is(err, errBelowNormalRange) {
+		t.Errorf("first unverified ω: %v, want the descriptor's own error at ω = 2^66", err)
+	}
+	_, err = two.FreqResponse([]float64{2.5, w66})
+	wantBelowRange(t, "below first", err)
+}
+
+// dyadicQuo tells an exact 0 from a value rounding to 0.
+func TestDyadicQuoExactZero(t *testing.T) {
+	cases := []struct {
+		num, den int64
+		shift    int
+		d        float64
+		f        float64
+		zero     bool
+	}{
+		{0, 3, 0, 0, 0, true},
+		{-3, 2, 1, 3, 0, true},
+		{1, 3, -1100, 0, 0, false},
+		{1, 1, -1074, 0, 0x1p-1074, false},
+		{1, 2, 0, 0.25, 0.75, false},
+	}
+	for _, c := range cases {
+		f, zero := dyadicQuo(big.NewInt(c.num), big.NewInt(c.den), c.shift, c.d)
+		if f != c.f || zero != c.zero {
+			t.Errorf("dyadicQuo(%d/%d·2^%d + %g) = %g, %v; want %g, %v", c.num, c.den, c.shift, c.d, f, zero, c.f, c.zero)
+		}
+	}
+}
+
+func ftoaG(v float64) string { return big.NewFloat(v).Text('g', 6) }
+
+// The underflow solve (viaUnderflow) passes on its rounding alone; its
+// below-range value, a 0 above order 16 included, is unverified.
+func TestFreqResponseBelowRangeUnderflowSolve(t *testing.T) {
+	for _, c := range []struct {
+		n     int
+		scale float64
+	}{{3, 0x1p-40}, {3, 0x1p-200}, {20, 0x1p-200}} {
+		sys := hugeDiagonalModel(t, c.n, 1e300, 1, false)
+		for k := range c.n {
+			sys.C.Set(0, k, sys.C.At(0, k)*c.scale)
+		}
+		bd := newBalancedDense(sys, c.n, 1, 1)
+		dst := make([]complex128, 1)
+		if err := bd.evalInto(pointAt(1i), dst); err != nil || bd.via != viaUnderflow {
+			t.Fatalf("n=%d scale %g: err %v via %v, want the underflow solve", c.n, c.scale, err, bd.via)
+		}
+		got, err, d := frSingle(t, sys, 1)
+		wantBelowRange(t, fmt.Sprintf("n=%d scale %g", c.n, c.scale), err)
+		if d[tierPass] != 1 || got[0] != dst[0] {
+			t.Errorf("n=%d scale %g: %v tiers %v, want %v on the pass tier", c.n, c.scale, got, d, dst[0])
+		}
+	}
+}
