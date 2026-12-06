@@ -44,10 +44,15 @@ func TestZPKRowCheckAnchorsGradedEigenvalues(t *testing.T) {
 		complex(0.6337827133302691, 0.7735111326178328), complex(0.6337827133302691, -0.7735111326178328),
 		-0.11266943983542803, -0.009739579551324045,
 	}
-	for _, e := range exact {
+	// β of the pair on the balanced A; the stored-A solve gave 3.28·10⁻¹⁶.
+	beta := []float64{3.98774e-16, 3.98774e-16, 7.1752e-16, 4.23482e-16}
+	for i, e := range exact {
 		k := zpkNearest(c.evals, e)
 		if d := cmplx.Abs(c.evals[k] - e); d > c.mp.beta[k]+c.mp.rho[k] {
 			t.Errorf("eigenvalue %v: nearest anchor %v is %.3g away, β+ρ %.3g", e, c.evals[k], d, c.mp.beta[k]+c.mp.rho[k])
+		}
+		if math.Abs(c.mp.beta[k]-beta[i]) > 1e-3*beta[i] {
+			t.Errorf("eigenvalue %v: β %.6g, want %.6g", e, c.mp.beta[k], beta[i])
 		}
 	}
 }
@@ -103,6 +108,26 @@ func TestZPKRowCheckWindowSharesExactEigenvalue(t *testing.T) {
 		-0x1.c947ebc9180bp-02, -0x1.ced7b15f474e4p-05, 0x1.0d269c44bfdbcp-03, 0x1.e67856b378763p-03,
 	}
 	d416 := 1.00000000000000020060 - (1 - 0x1p-46)
+	ref416 := &System{A: mat.NewDense(4, 4, a416), Dt: 0.1,
+		B: mat.NewDense(4, 1, []float64{0x1.fc387c8cfa841p-148, -0x1.3c7e0b8938e6p+448, -0x1.3b7ec605cf32ap-177, -0x1.ca32884505bafp+269}),
+		C: mat.NewDense(1, 4, []float64{-0x1.d0b3647512c1ep+213, -0x1.7ec6fb93e281p-386, 0x1.e579a17d008b9p+239, 0x1.3cc0b4bb83cp-206}),
+		D: mat.NewDense(1, 1, nil)}
+	c416, ok := newZPKRowCheck(ref416)
+	if !ok || !c416.ensureBeta() {
+		t.Fatal("no row check")
+	}
+	if k := zpkNearest(c416.evals, 1); math.Abs(c416.mp.beta[k]+c416.mp.rho[k]-1.266e-14) > 1e-17 {
+		t.Fatalf("β+ρ %.4g, want 1.266e-14", c416.mp.beta[k]+c416.mp.rho[k])
+	}
+	for _, tc := range []struct {
+		pole complex128
+		want bool
+	}{{0.999999999999986, false}, {0.9999999999999988, true}} {
+		cand := &zpkCandidate{poles: [][]complex128{{tc.pole}}, zeros: [][]complex128{nil}, gains: []float64{1}}
+		if got := c416.inWindow(cand, tc.pole); got != tc.want {
+			t.Errorf("416 pole %v: in its own window %v, want %v", tc.pole, got, tc.want)
+		}
+	}
 	for _, tc := range []struct {
 		name   string
 		a      []float64
@@ -121,6 +146,41 @@ func TestZPKRowCheckWindowSharesExactEigenvalue(t *testing.T) {
 		k := zpkNearest(c.evals, 1)
 		if got := c.exact.shares(c.ab, c.evals, k, tc.pole, tc.radius); got != tc.want {
 			t.Errorf("%s: shares(%v, %.4g) = %v, want %v", tc.name, tc.pole, tc.radius, got, tc.want)
+		}
+	}
+}
+
+func TestZPKRowCheckWindowSharesZeroEigenvalue(t *testing.T) {
+	c := zpkRowCheckOf(t, []float64{0}, 0)
+	if !c.exact.shares(c.ab, c.evals, 0, 0, 0x1p-1000) {
+		t.Fatal("exact zero eigenvalue not shared")
+	}
+}
+
+func TestZPKModelWindowAtExactEigenvalue(t *testing.T) {
+	// axis-kept/83-unobs, amd64 draw (4DA4FO): exact eigenvalue
+	// 0.9999999999999998, β+ρ = 2.046·10⁻¹⁵; the release returned the
+	// pole 0.9999999999999973, 2.4·10⁻¹⁵ from it, inside a window anchored
+	// on the computed eigenvalue, and 7× over the bar outside it.
+	A := mat.NewDense(4, 4, []float64{
+		-0x1.32835edf962ep-08, -0x1.1ac2137d1d2afp-03, 0x1.1e71a0e646724p-04, -0x1.53f91301d751ap-01,
+		-0x1.fd27b9d851f43p-01, 0x1.d69e51906cc5ap-01, -0x1.d7f077e7fe5cp-07, -0x1.0b03b229a880bp-01,
+		-0x1.3f258093087ecp-01, 0x1.1c644fc93f085p-01, 0x1.5f2492ebcf5bdp-02, -0x1.3a44dc04a1acp-07,
+		-0x1.c947ebc9180bp-02, -0x1.ced7b15f474e4p-05, 0x1.0d269c44bfdbcp-03, 0x1.e67856b378763p-03,
+	})
+	B := mat.NewDense(4, 1, []float64{-0x1.7ed1b7f5df4aep-03, 0x1.604d3118cce84p-01, 0x1.d4d0d0172ddep-01, 0x1.4f9820780f1ebp+00})
+	C := mat.NewDense(1, 4, []float64{0x1.f85af7c6520cbp-01, -0x1.7b2494b460e04p+00, 0x1.a389c4f6e57fp-01, 0x1.6c7c98148fe85p+01})
+	sys, err := New(A, B, C, mat.NewDense(1, 1, nil), 0.1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := sys.ZPKModel(nil)
+	if err != nil {
+		return
+	}
+	for _, p := range res.ZPK.Poles[0][0] {
+		if d := cmplx.Abs(p - 1); d < 1e-8 && cmplx.Abs(p-0.9999999999999998) > 2.046e-15 {
+			t.Fatalf("nil with pole %.17g, %.3g from the exact eigenvalue", real(p), cmplx.Abs(p-0.9999999999999998))
 		}
 	}
 }

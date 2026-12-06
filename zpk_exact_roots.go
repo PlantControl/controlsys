@@ -127,10 +127,7 @@ func (x *zpkExactRoots) shares(A *mat.Dense, evals []complex128, k int, s comple
 	dist := ws.sub(d.w)
 	dr, _ := zpkBigF().SetMantExp(dist.re, x.e).Float64()
 	di, _ := zpkBigF().SetMantExp(dist.im, x.e).Float64()
-	if (math.Hypot(dr, di)+d.r)*slack <= radius {
-		return true
-	}
-	return !(d.r <= radius/2) && x.bound(ws)*slack <= radius
+	return (math.Hypot(dr, di)+d.r)*slack <= radius
 }
 
 // scaled is s·2^−e, exact.
@@ -149,26 +146,20 @@ func (x *zpkExactRoots) refine(z0 complex128) zpkBigC {
 		cf[k] = zpkBigC{zpkBigF().SetInt(c), zpkBigF()}
 	}
 	w := x.scaled(z0)
-	prev := math.Inf(1)
 	for range 100 {
 		p, dp := cf[0], zpkBigCOf(0)
 		for k := 1; k <= n; k++ {
 			dp = dp.mul(w).add(p)
 			p = p.mul(w).add(cf[k])
 		}
-		if p.isZero() || dp.isZero() {
+		if dp.isZero() {
 			break
 		}
 		st := p.quo(dp)
 		w = w.sub(st)
-		if w.isZero() {
+		if w.isZero() || st.quo(w).abs() <= 0x1p-200 {
 			break
 		}
-		m := st.quo(w).abs()
-		if m <= 0x1p-200 || !(m < prev) {
-			break
-		}
-		prev = m
 	}
 	return w
 }
@@ -228,9 +219,6 @@ func (x *zpkExactRoots) bound(w zpkBigC) float64 {
 		pr.Sub(&a, &b)
 		tp.Mul(tp, tk)
 		pr.Add(pr, c.Mul(x.cp[k], tp))
-		if pr.BitLen() > zpkExactCapBits || dr.BitLen() > zpkExactCapBits {
-			return math.Inf(1)
-		}
 	}
 	if pr.Sign() == 0 && pi.Sign() == 0 {
 		return 0
