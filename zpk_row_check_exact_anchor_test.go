@@ -372,3 +372,34 @@ func TestZPKRowCheckWindowPointsOnAxis(t *testing.T) {
 		sys.ZPKModel(nil)
 	}
 }
+
+// TestZPKExactRootsBoundAndSlack: the radius of a certified root is
+// n·|p/p′| at it, exact, and a share needs the distance plus that radius,
+// with the rounding slack, within the radius asked.
+func TestZPKExactRootsBoundAndSlack(t *testing.T) {
+	var x zpkExactRoots
+	if !x.poly(mat.NewDense(2, 2, []float64{0, 0, 0, 1}), nil) {
+		t.Fatal("no polynomial")
+	}
+	// p = w(w − 1) at 0.125: p/p′ = 0.109375/0.75, times n = 2.
+	if got, want := x.bound(x.scaled(0.125)), 2*0.109375/0.75; math.Abs(got-want) > 8*eps()*want {
+		t.Fatalf("bound %.17g, want %.17g", got, want)
+	}
+	evals := []complex128{0.5}
+	x.disk = []zpkRootDisk{{w: x.scaled(0.5), r: 0.25, z: 0.5}}
+	for _, tc := range []struct {
+		s      complex128
+		radius float64
+		want   bool
+	}{
+		{0.5, 0.25 * (1 + 16*eps()), true},
+		{0.5, 0.25, false},
+		{0.5, 0.2, false},
+		{0.625, 0.375 * (1 + 16*eps()), true},
+		{0.625, 0.375, false},
+	} {
+		if got := x.shares(nil, nil, evals, 0, tc.s, tc.radius); got != tc.want {
+			t.Errorf("shares(%v, %.17g) = %v, want %v", tc.s, tc.radius, got, tc.want)
+		}
+	}
+}
