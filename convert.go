@@ -343,8 +343,7 @@ func (sys *System) c2dDescriptorGated(dt float64, opts C2DOptions, rec *c2dCoord
 		}
 	} else {
 		px, ok, err := stiffDescriptorExplicit(sys, opts.Method, limit, rec)
-		var refused bandSplitRefused
-		if errors.As(err, &refused) {
+		if refused, ok := errors.AsType[bandSplitRefused](err); ok {
 			gate.refused, err = refused.err, nil
 		}
 		if err != nil {
