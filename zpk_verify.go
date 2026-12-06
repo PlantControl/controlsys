@@ -53,7 +53,9 @@ type zpkRowCheck struct {
 	n, m     int
 	discrete bool
 	tol      float64
+	ab       *mat.Dense
 	evals    []complex128
+	exact    zpkExactRoots
 	rho0     float64
 	mp       modelPoles
 	betaDone bool
@@ -93,8 +95,15 @@ func newZPKRowCheck(ref *System) (*zpkRowCheck, bool) {
 		c.ref, ref = nr, nr
 		c.gainExp = eb + ec[0]
 	}
+	raw := ref.A.RawMatrix()
+	a := make([]float64, n*n)
+	for i := range n {
+		copy(a[i*n:i*n+n], raw.Data[i*raw.Stride:i*raw.Stride+n])
+	}
+	ab, _ := balance(a, n)
+	c.ab = mat.NewDense(n, n, ab)
 	var eig mat.Eigen
-	if !eig.Factorize(ref.A, mat.EigenNone) {
+	if !eig.Factorize(c.ab, mat.EigenNone) {
 		return c, false
 	}
 	c.evals = eig.Values(nil)
@@ -118,7 +127,7 @@ func (c *zpkRowCheck) ensureBeta() bool {
 		return c.betaOK
 	}
 	c.betaDone = true
-	ev, beta, ok := eigenRoundingBounds(c.ref.A)
+	ev, beta, ok := eigenRoundingBounds(c.ab)
 	if !ok {
 		return false
 	}
@@ -173,7 +182,9 @@ func (c *zpkRowCheck) inWindow(cand *zpkCandidate, s complex128) bool {
 			cand.win = &poleWindows{}
 			return false
 		}
-		w := zpkSharedPoleWindows(c.mp, cand.poles, c.tol)
+		w := zpkSharedPoleWindows(c.mp, cand.poles, c.tol, func(lr complex128, k int, r float64) bool {
+			return c.exact.shares(c.ab, c.evals, k, lr, r)
+		})
 		cand.win = &w
 	}
 	return cand.win.contain(s)
@@ -1710,7 +1721,7 @@ func zpkFillProbes(evals, zeros []complex128, discrete bool, k int) []complex128
 // radius β_G/tol capped at the distance to the nearest other model pole,
 // exists when every pole it shares is determined to tol or is a
 // rounding-level zero.
-func zpkSharedPoleWindows(mp modelPoles, poles [][]complex128, tol float64) poleWindows {
+func zpkSharedPoleWindows(mp modelPoles, poles [][]complex128, tol float64, shares func(lr complex128, k int, r float64) bool) poleWindows {
 	var w poleWindows
 	var seen []complex128
 	for _, ps := range poles {
@@ -1722,7 +1733,7 @@ func zpkSharedPoleWindows(mp modelPoles, poles [][]complex128, tol float64) pole
 			shared, ok, rad, lim := false, true, 0.0, math.Inf(1)
 			for jj, lg := range mp.evals {
 				rj, bG := mp.rho[jj], mp.beta[jj]
-				if cmplx.Abs(lr-lg) > bG+rj {
+				if !shares(lr, jj, bG+rj) {
 					continue
 				}
 				unresolved := cmplx.Abs(lg) <= bG && bG <= rj && cmplx.Abs(lr) <= bG
