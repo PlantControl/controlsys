@@ -483,3 +483,25 @@ func TestFreqResponseIODelayRoundingSlack(t *testing.T) {
 	resp, err := sys.FreqResponse([]float64{w})
 	wantUnverifiedFR(t, "ω = 0x1.99a9fbe76c8b4p+54", resp, err)
 }
+
+// TestIOChargesNonFiniteEntry: an infinite entry, whose delayed entry
+// stays Inf, is not charged; a NaN entry is, so no bound passes it
+// (2WUKGC PR-5 survivor M23).
+func TestIOChargesNonFiniteEntry(t *testing.T) {
+	sys := ioChargeModel(t, 0, 0.1, 0.2, 0.3)
+	pt := pointAt(2i)
+	c := (&ioCharges{}).load(sys, pt, 1, 1)
+	if ch := c.of(0, 0, cmplx.Inf()); ch != 0 {
+		t.Errorf("Inf entry charged %g", ch)
+	}
+	if !c.rounded([]complex128{cmplx.Inf()}, 2) {
+		t.Error("Inf entry refused")
+	}
+	nan := complex(math.NaN(), 1)
+	if ch := c.of(0, 0, nan); !math.IsNaN(ch) {
+		t.Errorf("NaN entry charged %g, want NaN", ch)
+	}
+	if c.rounded([]complex128{nan}, 2) {
+		t.Error("NaN entry passed")
+	}
+}
