@@ -214,12 +214,22 @@ func delayFactorErr(s complex128, tau float64) float64 {
 // delays' low parts (u|lo|), u = ε/2. That moves sτ by up to
 // (u²|hi| + 3u|lo|)(1+u)·(|Re s| + |Im s|): 0.75ε²|sτ| for two stored
 // delays, whose low part is exact and below u|hi|, and 1.75ε²|sτ| for
-// three, whose low part reaches 2u|hi|.
+// three, whose low part reaches 2u|hi|. Where f̂ is finite and nonzero,
+// |Re s|τ ≤ 745.2, so the |Re s| part adds at most 6.4·10⁻²⁹. The product's
+// low part x·τ.lo + e is then below ½ only where
+// (u|x·hi| + |x·lo|)(1+ε) ≤ ½, x = Im s; off the axis a larger one takes
+// the general-argument count, as from delayFactorSplit.
 func ioDelayFactorErr(s complex128, tau dd) float64 {
 	on := 2*sincosPairErrLarge + complexProductErr
 	offBelow := sincosPairErrLarge + sincosPairErrSmall + complexProductErr + expRelErr + 1.5*termsEps
 	b := max(on, offBelow) + complexProductErr
-	if real(s) != 0 && math.Abs(imag(s)*tau.hi) >= delayFactorSplit {
+	x := math.Abs(imag(s))
+	split := x*math.Abs(tau.hi) >= delayFactorSplit
+	if tau.lo != 0 && !split {
+		const u = termsEps / 2
+		split = !((u*x*math.Abs(tau.hi)+x*math.Abs(tau.lo))*(1+termsEps) <= 0.5)
+	}
+	if real(s) != 0 && split {
 		b = 2*sincosPairErrLarge + complexProductErr + expRelErr + 1.5*termsEps + complexProductErr
 	}
 	c := ceilEps(b)
@@ -234,8 +244,9 @@ func ioDelayFactorErr(s complex128, tau dd) float64 {
 // as applyIODelayMatrixAtS forms it, on an entry ĥ of the delay-free
 // response: fl(ĥ·f̂) is within (rel·|ĥ| + abs)·|f| of ĥ·f. rel is
 // ioDelayFactorErr of the exact delay sum (continuous), 8ε plus
-// sampleDelayFactorDDErr (discrete); abs covers the product's underflow,
-// below 2⁻¹⁰⁷² per entry, over |f| ≥ |f̂|/2. Both are 0 where the factor
+// sampleDelayFactorDDErr (discrete); abs covers the product's underflow:
+// a full subnormal spacing 2⁻¹⁰⁷⁴ for each of the four real products,
+// 2⁻¹⁰⁷², over |f| ≥ |f̂|/2: 2⁻¹⁰⁷¹/|f̂|. Both are 0 where the factor
 // is exactly 1 (no delay, s = 0, z = 1) and at z = 0, where the delayed
 // entry is the exact pole Inf. rel is Inf, refusing the point, where the factor is not
 // formed to ε (a delay of 2⁵² samples or more) or |f̂| is below the normal
@@ -302,9 +313,10 @@ func (c *ioCharges) load(sys *System, pt frequencyPoint, p, m int) *ioCharges {
 }
 
 // of is the charge on entry (i, j) of value h: none where h is 0, whose
-// delayed entry is exactly 0, or not finite.
+// delayed entry is exactly 0, or infinite, whose delayed entry stays Inf.
+// A NaN entry gets a NaN charge, which no bound passes.
 func (c *ioCharges) of(i, j int, h complex128) float64 {
-	if c == nil || h == 0 || cmplx.IsInf(h) || cmplx.IsNaN(h) {
+	if c == nil || h == 0 || cmplx.IsInf(h) {
 		return 0
 	}
 	k := i*c.m + j

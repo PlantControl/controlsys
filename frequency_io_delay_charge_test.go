@@ -2,6 +2,7 @@ package controlsys
 
 import (
 	"errors"
+	"fmt"
 	"math"
 	"math/cmplx"
 	"math/rand/v2"
@@ -303,4 +304,182 @@ func TestFreqResponseIODelayPoleLimit(t *testing.T) {
 	}
 	resp, err = model(0x1p69).FreqResponse([]float64{1})
 	wantUnverifiedFR(t, "ωτ ≈ 2^69", resp, err)
+}
+
+// TestIODelayFactorErrOffAxisSummedDelay: below delayFactorSplit the
+// product's low part of a summed delay is x·τ.lo + e, past ½ where
+// |x·τ.lo| nears 1, so off the axis its Sincos is a general one and the
+// charge takes the 10ε count; where (u|x·hi| + |x·lo|)(1+ε) ≤ ½, and on
+// the axis, it stays 8ε (2WUKGC PR-5 stop ruling 4).
+func TestIODelayFactorErrOffAxisSummedDelay(t *testing.T) {
+	const u = termsEps / 2
+	tau := dd{math.Float64frombits(0x3ff0000000000002), 0}.addExact(0x1p-53).addExact(math.Float64frombits(0x3c9fffc75e94ce65))
+	if tau.lo == 0 {
+		t.Fatal("τ has no low part")
+	}
+	sum := func(s complex128) float64 {
+		return (u*u*math.Abs(tau.hi) + 3*u*math.Abs(tau.lo)) * (1 + termsEps) * (math.Abs(real(s)) + math.Abs(imag(s)))
+	}
+	for _, tc := range []struct {
+		name string
+		s    complex128
+		base float64
+	}{
+		{"off the axis, Im(s)τ = 2^52", complex(1e-3, 0x1p52/tau.hi), 10},
+		{"off the axis, Im(s)τ = 1.5·2^51", complex(-1e-3, 0x1.8p51/tau.hi), 10},
+		{"off the axis, Im(s)τ = 2^49", complex(1e-3, 0x1p49/tau.hi), 8},
+		{"on the axis, Im(s)τ = 2^52", complex(0, 0x1p52/tau.hi), 8},
+	} {
+		if tc.base == 10 {
+			if _, lo := exactProduct(imag(tc.s), tau); !(math.Abs(lo) > 0.5) {
+				t.Errorf("%s: low part %g, want above ½", tc.name, lo)
+			}
+		}
+		if got, want := ioDelayFactorErr(tc.s, tau), tc.base*termsEps+sum(tc.s); got != want {
+			t.Errorf("%s: %.6gε, want %.6gε", tc.name, got/termsEps, want/termsEps)
+		}
+	}
+}
+
+// TestEvalFrIODelayPoleUnderflowedFactor: at an exact pole of 1/(s − 1)
+// the delay-free entry is Inf; with e^{−1000} underflowed to 0 the delayed
+// entry stays Inf rather than Inf·0 = NaN (2WUKGC PR-5 stop ruling 6). A
+// normal factor keeps Inf·f̂ as it was, and an overflowing one ErrOverflow;
+// a finite entry beside the pole has that factor below the normal range
+// and is refused.
+func TestEvalFrIODelayPoleUnderflowedFactor(t *testing.T) {
+	pole := func(a, tau float64) *System {
+		sys, err := New(mat.NewDense(1, 1, []float64{a}), mat.NewDense(1, 1, []float64{1}), mat.NewDense(1, 1, []float64{1}), mat.NewDense(1, 1, []float64{0}), 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := sys.SetInputDelay([]float64{tau}); err != nil {
+			t.Fatal(err)
+		}
+		return sys
+	}
+	g, err := pole(1, 1000).EvalFr(1)
+	if err != nil || !cmplx.IsInf(g[0][0]) {
+		t.Errorf("τ = 1000: got %v, %v; want Inf, nil", g, err)
+	}
+	g, err = pole(1, 10).EvalFr(1)
+	if err != nil || !math.IsInf(real(g[0][0]), 1) || !math.IsNaN(imag(g[0][0])) {
+		t.Errorf("τ = 10: got %v, %v; want (+Inf+NaNi), nil", g, err)
+	}
+	if _, err := pole(-1, 1000).EvalFr(-1); !errors.Is(err, ErrOverflow) {
+		t.Errorf("s = −1, τ = 1000: %v, want ErrOverflow", err)
+	}
+	two, err := New(mat.NewDense(2, 2, []float64{1, 0, 0, -2}), mat.NewDense(2, 1, []float64{1, 1}), mat.NewDense(2, 2, []float64{1, 0, 0, 3}), mat.NewDense(2, 1, []float64{0, 0.5}), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := two.SetInputDelay([]float64{1000}); err != nil {
+		t.Fatal(err)
+	}
+	g, err = two.EvalFr(1)
+	if !errors.Is(err, ErrAccuracyUnverified) || g == nil || !cmplx.IsInf(g[0][0]) {
+		t.Errorf("two outputs: got %v, %v; want Inf beside a refused factor below the normal range", g, err)
+	}
+}
+
+// hugeDelaySum sets I/O delays summing to ωτ ≈ 2⁷⁰ at ω = 1, whose phase
+// charge no δ fits.
+func hugeDelaySum(t *testing.T, sys *System) {
+	t.Helper()
+	setIOChargeDelays(t, sys, 0x1p70*(1+0x1p-51), 0x1p17, 0x1.fffffp17)
+}
+
+// TestFreqResponseIODelayDenseUnderflowRoute: hugeDiagonalModel's states
+// underflow, so the dense solver's value is the underflow solve's,
+// certified as a rounding; with a summed delay at ωτ ≈ 2⁷⁰ its I/O charge
+// does not fit and the point is unverified (2WUKGC PR-5 survivor M2b).
+func TestFreqResponseIODelayDenseUnderflowRoute(t *testing.T) {
+	for _, n := range []int{2, 3} {
+		sys := hugeDiagonalModel(t, n, 1e300, 1, false)
+		hugeDelaySum(t, sys)
+		pt := pointAt(1i)
+		bd := newBalancedDense(sys, n, 1, 1)
+		dst := make([]complex128, 1)
+		if err := bd.evalInto(pt, dst); err != nil {
+			t.Fatalf("n = %d: %v", n, err)
+		}
+		if bd.via != viaUnderflow {
+			t.Fatalf("n = %d: route %v, want viaUnderflow", n, bd.via)
+		}
+		if !bd.certifyTerms(pt, dst, nil) {
+			t.Errorf("n = %d: delay-free underflow value refused", n)
+		}
+		if bd.certifyTerms(pt, dst, (&ioCharges{}).load(sys, pt, 1, 1)) {
+			t.Errorf("n = %d: underflow value certified with the I/O charge", n)
+		}
+		resp, err := sys.FreqResponse([]float64{1})
+		wantUnverifiedFR(t, fmt.Sprintf("n = %d, ω = 1", n), resp, err)
+		g, err := sys.EvalFr(1i)
+		wantUnverifiedEval(t, fmt.Sprintf("n = %d, EvalFr(1i)", n), g, err)
+	}
+}
+
+// TestFreqResponseIODelayHessenbergUnderflowRoute: hugeDiagonalModel with
+// its states permuted, so A is not upper Hessenberg, takes the Hessenberg
+// sweep's underflow solve, certified as a rounding; the I/O charge of a
+// summed delay at ωτ ≈ 2⁷⁰ does not fit (2WUKGC PR-5 survivor M3).
+func TestFreqResponseIODelayHessenbergUnderflowRoute(t *testing.T) {
+	const n = 16
+	base := hugeDiagonalModel(t, n, 1e300, 1, false)
+	a, b, c := make([]float64, n*n), make([]float64, n), make([]float64, n)
+	perm := func(i int) int { return (i + n/2) % n }
+	for i := range n {
+		b[perm(i)], c[perm(i)] = base.B.At(i, 0), base.C.At(0, i)
+		for j := range n {
+			a[perm(i)*n+perm(j)] = base.A.At(i, j)
+		}
+	}
+	sys, err := New(mat.NewDense(n, n, a), mat.NewDense(n, 1, b), mat.NewDense(1, n, c), mat.NewDense(1, 1, []float64{0}), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hugeDelaySum(t, sys)
+	pt := pointAt(1i)
+	hs := newHessenbergSweep(sys, n, 1, 1)
+	dst := make([]complex128, 1)
+	if err := hs.evalInto(pt, dst); err != nil {
+		t.Fatal(err)
+	}
+	if hs.via != viaSweepUnderflow {
+		t.Fatalf("route %v, want viaSweepUnderflow", hs.via)
+	}
+	if !hs.certifyTerms(pt, dst, nil) {
+		t.Error("delay-free underflow value refused")
+	}
+	if hs.certifyTerms(pt, dst, (&ioCharges{}).load(sys, pt, 1, 1)) {
+		t.Error("underflow value certified with the I/O charge")
+	}
+}
+
+// TestFreqResponseIODelayRoundingSlack: a static gain is D, certified as a
+// rounding (ε|D| + charge)(1+ε) ≤ u|D|(1−ε); a charge of 19.2ε fits
+// u = 20ε alone but not with the rounding, so the point is unverified
+// (2WUKGC PR-5 survivor M15).
+func TestFreqResponseIODelayRoundingSlack(t *testing.T) {
+	sys, err := New(nil, nil, nil, mat.NewDense(1, 1, []float64{1.5}), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	setIOChargeDelays(t, sys, math.Float64frombits(0x3ff0000000000002), 0x1p-53, math.Float64frombits(0x3c9fffc75e94ce65))
+	w := 0x1.99a9fbe76c8b4p+54
+	pt := pointAt(complex(0, w))
+	rel, _ := ioDelayCharge(sys, pt, 0, 0)
+	if u := termsU(0); !(rel > u-termsEps && rel <= u) {
+		t.Fatalf("charge %.4gε, want in (u − ε, u], u = %.4gε", rel/termsEps, u/termsEps)
+	}
+	bd := newBalancedDense(sys, 0, 1, 1)
+	dst := make([]complex128, 1)
+	if err := bd.evalInto(pt, dst); err != nil {
+		t.Fatal(err)
+	}
+	if bd.certifyTerms(pt, dst, (&ioCharges{}).load(sys, pt, 1, 1)) {
+		t.Error("D certified with a charge past u − ε")
+	}
+	resp, err := sys.FreqResponse([]float64{w})
+	wantUnverifiedFR(t, "ω = 0x1.99a9fbe76c8b4p+54", resp, err)
 }

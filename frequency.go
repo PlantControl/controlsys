@@ -890,7 +890,8 @@ func applyIODelayAtS(sys *System, pt frequencyPoint, data []complex128, p, m int
 // delay is effectiveIODelayMatrix(sys, p, m, true); its zero entries are
 // skipped. At z = 0, an exact pole of z^{−k}, a delayed entry is Inf. Any
 // other non-finite factor, where sτ or e^{−Re(s)τ} overflows or ω is
-// infinite, returns ErrOverflow.
+// infinite, returns ErrOverflow. An infinite entry, a pole of the
+// delay-free response, stays infinite where the factor underflowed to 0.
 func applyIODelayMatrixAtS(sys *System, pt frequencyPoint, data []complex128, p, m int, delay *mat.Dense) error {
 	s := pt.value()
 	dRaw := delay.RawMatrix()
@@ -918,7 +919,12 @@ func applyIODelayMatrixAtS(sys *System, pt frequencyPoint, data []complex128, p,
 			if cmplx.IsInf(f) || cmplx.IsNaN(f) {
 				return fmt.Errorf("I/O delay factor at s = %v for delay %g is %v: %w", s, tau, f, ErrOverflow)
 			}
-			data[i*m+j] = delayedEntry(data[i*m+j], f)
+			x := data[i*m+j]
+			v := delayedEntry(x, f)
+			if cmplx.IsInf(x) && !cmplx.IsInf(v) {
+				v = cmplx.Inf()
+			}
+			data[i*m+j] = v
 		}
 	}
 	return nil
