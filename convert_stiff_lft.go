@@ -53,12 +53,7 @@ func (e bandSplitRefused) Unwrap() error { return e.err }
 // [illConditionedECond, foldAccurateECond) (stiffLFTSplit.band).
 func stiffLFTBand(sys *System) bool {
 	stiff, cond := stiffLFTFold(sys)
-	if !stiff || cond >= foldAccurateECond {
-		return false
-	}
-	var lu mat.LU
-	lu.Factorize(sys.E)
-	return !eRankDeficient(sys.E, &lu)
+	return stiff && cond < foldAccurateECond
 }
 
 // stiffLFTSampled is stiffLFTExplicitState for a response sampled at the
@@ -124,7 +119,7 @@ func (sp *stiffLFTSplit) sampledParts() (*System, *mat.VecDense, bool, foldVerdi
 
 // foldVerdict is the verdict on the response of the LU fold that sp leaves
 // sys to, chosen over the parts' hold by the gate (chosen) or because the
-// parts do not apply: from foldAccurateECond only the certified parts
+// parts do not apply: from illConditionedECond only the certified parts
 // return a nil error, so the fold's response is unverified. A nil sp (no
 // split of a full-rank E at that condition) gives no verdict.
 func (sp *stiffLFTSplit) foldVerdict(chosen bool) foldVerdict {
@@ -225,7 +220,7 @@ func newStiffLFTSplitRiders(sys *System, x0 *mat.VecDense, limit float64, riders
 	lu.Factorize(sys.E)
 	cond := lu.Cond()
 	band := cond < foldAccurateECond
-	if cond < illConditionedECond || band && eRankDeficient(sys.E, &lu) {
+	if cond < illConditionedECond {
 		return nil, false, nil
 	}
 	n, m, _ := sys.Dims()

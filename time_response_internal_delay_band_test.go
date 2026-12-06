@@ -405,3 +405,17 @@ func TestC2DMapInternalDelayBandDescriptorParts(t *testing.T) {
 		}
 	}
 }
+
+// Unguarded discretization of a band model whose split of G is refused
+// takes the LU fold, with no error, as below the band (FW6QOL C2): ZOH of
+// strad1m-lft/336, refused on arm64, at dt 1e-2.
+func TestC2DUnguardedInternalDelayBandRefusedSplit(t *testing.T) {
+	sys := bandLFTRowNamed(t, "strad1m-lft/336").system(t)
+	if sp, _, _ := newStiffLFTSplitWithin(sys, nil, stiffSplitLimit(C2DMethodZOH, false)); runtime.GOARCH == "arm64" && (sp == nil || sp.refused == nil) {
+		t.Fatal("split not refused on arm64")
+	}
+	d, err := sys.c2dUnguarded(1e-2, C2DOptions{})
+	if err != nil || d == nil {
+		t.Fatalf("c2dUnguarded: %v", err)
+	}
+}
