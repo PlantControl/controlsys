@@ -312,8 +312,9 @@ func TestStiffLFTSplitBandSampledPartsSchurFailure(t *testing.T) {
 
 // R8 holds in the band (FW6QOL C4): Step and Initial of strad1m-lft/408
 // simulate the certified parts by the hold, whose ZOH model fails C2D's DC
-// gate at Step's dt by a margin of 1.39 on arm64 and Rosetta, so they
-// return the response, within the line, with ErrAccuracyUnverified. The
+// gate at Step's dt by a margin of 1.39 on arm64 and Rosetta, so they, and
+// Lsim of a unit step on Step's grid (over the chain budget, so the same
+// hold), return the response, within the line, with ErrAccuracyUnverified. The
 // margin is a rounding event and Rosetta's grid differs, so class and
 // values are asserted on arm64 only (the delay-0.05 oracle is too slow).
 func TestTimeResponseInternalDelayBandDescriptorPartsHoldGate(t *testing.T) {
@@ -329,6 +330,21 @@ func TestTimeResponseInternalDelayBandDescriptorPartsHoldGate(t *testing.T) {
 	requireStiffLFTResponse(t, r.name+" Initial", in, err, must)
 	if rel := stiffLFTRowRel(t, r.name+" Initial", in, r.initialIdx, r.initialRef); must && rel > r.line {
 		t.Errorf("%s: Initial off the core by %.3g, line %.3g", r.name, rel, r.line)
+	}
+	nt := len(st.T)
+	u := mat.NewDense(nt, 1, nil)
+	for k := range nt {
+		u.Set(k, 0, 1)
+	}
+	ls, err := Lsim(sys, u, st.T, nil)
+	requireStiffLFTResponse(t, r.name+" Lsim", ls, err, must)
+	worst, peak := 0.0, 0.0
+	for k := range nt {
+		worst = math.Max(worst, math.Abs(ls.Y.At(0, k)-st.Y.At(0, k)))
+		peak = math.Max(peak, math.Abs(st.Y.At(0, k)))
+	}
+	if worst > r.line*peak {
+		t.Errorf("%s: Lsim of a unit step off Step by %.3g", r.name, worst/peak)
 	}
 }
 
