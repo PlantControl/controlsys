@@ -3,6 +3,7 @@ package controlsys
 import (
 	"errors"
 	"math"
+	"math/big"
 	"math/cmplx"
 	"testing"
 
@@ -144,7 +145,7 @@ func TestZPKRowCheckWindowSharesExactEigenvalue(t *testing.T) {
 	} {
 		c := zpkRowCheckOf(t, tc.a, 0.1)
 		k := zpkNearest(c.evals, 1)
-		if got := c.exact.shares(c.ab, c.evals, k, tc.pole, tc.radius); got != tc.want {
+		if got := c.exact.shares(c.ref.A, c.scale, c.evals, k, tc.pole, tc.radius); got != tc.want {
 			t.Errorf("%s: shares(%v, %.4g) = %v, want %v", tc.name, tc.pole, tc.radius, got, tc.want)
 		}
 	}
@@ -152,16 +153,20 @@ func TestZPKRowCheckWindowSharesExactEigenvalue(t *testing.T) {
 
 func TestZPKRowCheckWindowSharesZeroEigenvalue(t *testing.T) {
 	c := zpkRowCheckOf(t, []float64{0}, 0)
-	if !c.exact.shares(c.ab, c.evals, 0, 0, 0x1p-1000) {
+	if !c.exact.shares(c.ref.A, c.scale, c.evals, 0, 0, 0x1p-1000) {
 		t.Fatal("exact zero eigenvalue not shared")
 	}
 }
 
 func TestZPKModelWindowAtExactEigenvalue(t *testing.T) {
 	// axis-kept/83-unobs, amd64 draw (4DA4FO): exact eigenvalue
-	// 0.9999999999999998, β+ρ = 2.046·10⁻¹⁵; the release returned the
-	// pole 0.9999999999999973, 2.4·10⁻¹⁵ from it, inside a window anchored
-	// on the computed eigenvalue, and 7× over the bar outside it.
+	// 0.9999999999999998, β+ρ = 2.046·10⁻¹⁵; a934647c returned the pole
+	// 0.9999999999999973, 2.4·10⁻¹⁵ from it, inside a window anchored on
+	// the computed eigenvalue 0.9999999999999992, and 7× over the bar
+	// outside it. It bites on amd64 builds (that solve); on arm64 the
+	// computed eigenvalue is 0.9999999999999999 and the release's nil was
+	// right. TestZPKRowCheckWindowSharesExactEigenvalue holds the mechanism
+	// on every arch.
 	A := mat.NewDense(4, 4, []float64{
 		-0x1.32835edf962ep-08, -0x1.1ac2137d1d2afp-03, 0x1.1e71a0e646724p-04, -0x1.53f91301d751ap-01,
 		-0x1.fd27b9d851f43p-01, 0x1.d69e51906cc5ap-01, -0x1.d7f077e7fe5cp-07, -0x1.0b03b229a880bp-01,
@@ -176,6 +181,9 @@ func TestZPKModelWindowAtExactEigenvalue(t *testing.T) {
 	}
 	res, err := sys.ZPKModel(nil)
 	if err != nil {
+		if !errors.Is(err, ErrAccuracyUnverified) {
+			t.Fatalf("err %v, want nil or ErrAccuracyUnverified", err)
+		}
 		return
 	}
 	for _, p := range res.ZPK.Poles[0][0] {
@@ -199,7 +207,7 @@ func TestZPKRowCheckWindowSharesRepeatedEigenvalue(t *testing.T) {
 	} {
 		for k := range c.evals {
 			c.exact.disk = nil
-			if got := c.exact.shares(c.ab, c.evals, k, tc.pole, tc.radius); got != tc.want {
+			if got := c.exact.shares(c.ref.A, c.scale, c.evals, k, tc.pole, tc.radius); got != tc.want {
 				t.Errorf("anchor %d: shares(%v, %.17g) = %v, want %v", k, tc.pole, tc.radius, got, tc.want)
 			}
 		}
@@ -207,23 +215,160 @@ func TestZPKRowCheckWindowSharesRepeatedEigenvalue(t *testing.T) {
 }
 
 // TestZPKRowCheckWindowSharesRefusedPastCap: a characteristic polynomial
-// beyond zpkExactCapBits certifies nothing, so no pole is shared.
+// whose entries can exceed zpkExactCapBits, or whose work exceeds
+// zerosWorkCap, is refused before any exact work and certifies nothing.
 func TestZPKRowCheckWindowSharesRefusedPastCap(t *testing.T) {
-	const n = 20
-	a := make([]float64, n*n)
-	for i := range n {
-		a[i*n+i] = float64(i + 1)
-		if i+1 < n {
-			a[i*n+i+1] = 0x1p+1000
-			a[(i+1)*n+i] = 0x1p-1070
+	graded := func(n int) []float64 {
+		a := make([]float64, n*n)
+		for i := range n {
+			a[i*n+i] = float64(i + 1)
+			if i+1 < n {
+				a[i*n+i+1] = 0x1p+1000
+				a[(i+1)*n+i] = 0x1p-1070
+			}
+		}
+		return a
+	}
+	dense := func(n int) []float64 {
+		a := make([]float64, n*n)
+		for k := range a {
+			a[k] = 1 + float64(k%7)/8 + 0x1p-52*float64(k%3)
+		}
+		return a
+	}
+	for _, tc := range []struct {
+		name string
+		n    int
+		a    []float64
+		want zpkExactDenial
+	}{
+		{"bit cap", 20, graded(20), zpkExactBitCap},
+		{"work cap", 48, dense(48), zpkExactWorkCap},
+		{"admitted", 8, dense(8), zpkExactAdmitted},
+	} {
+		var x zpkExactRoots
+		var seen []zpkExactDenial
+		zpkExactPolyHook = func(_ int, d zpkExactDenial) { seen = append(seen, d) }
+		got := x.shares(mat.NewDense(tc.n, tc.n, tc.a), nil, []complex128{1}, 0, 1, math.Inf(1))
+		zpkExactPolyHook = nil
+		if x.denied != tc.want || len(seen) != 1 || seen[0] != tc.want {
+			t.Errorf("%s: denied %v (hook %v), want %v", tc.name, x.denied, seen, tc.want)
+		}
+		if (tc.want != zpkExactAdmitted) == (got || x.ok) {
+			t.Errorf("%s: shared %v, formed %v", tc.name, got, x.ok)
 		}
 	}
-	var x zpkExactRoots
-	A := mat.NewDense(n, n, a)
-	if x.shares(A, []complex128{1}, 0, 1, 1) {
-		t.Fatal("shared past the cap")
+}
+
+// zpkExactCoeffs is cp as exact rationals of A's characteristic polynomial.
+func zpkExactCoeffs(x *zpkExactRoots) []*big.Rat {
+	out := make([]*big.Rat, len(x.cp))
+	for k, c := range x.cp {
+		r := new(big.Rat).SetInt(c)
+		sh := new(big.Int).Lsh(big.NewInt(1), uint(abs(k*x.e)))
+		if k*x.e >= 0 {
+			r.Mul(r, new(big.Rat).SetInt(sh))
+		} else {
+			r.Quo(r, new(big.Rat).SetInt(sh))
+		}
+		out[k] = r
 	}
-	if x.ok {
-		t.Fatal("polynomial formed past the cap")
+	return out
+}
+
+func abs(v int) int {
+	if v < 0 {
+		return -v
+	}
+	return v
+}
+
+// TestZPKRowCheckExactPolynomialOfStoredA: balance flushes a02 to zero
+// here; the polynomial is still the stored A's, shifted exactly.
+func TestZPKRowCheckExactPolynomialOfStoredA(t *testing.T) {
+	a := []float64{
+		1, 0x1p200, 0x1.0000000000001p-990,
+		0x1.0000000000001p-1000, 2, 1,
+		0x1p-3, 1, 3,
+	}
+	c := zpkRowCheckOf(t, a, 0)
+	if ab := c.ab.RawMatrix().Data; ab[2] != 0 {
+		t.Fatalf("balance kept a02 (%x): the test needs a lossy balance", ab[2])
+	}
+	c.exact.shares(c.ref.A, c.scale, c.evals, 0, 0, 1)
+	var stored zpkExactRoots
+	stored.poly(mat.NewDense(3, 3, a), nil)
+	got, want := zpkExactCoeffs(&c.exact), zpkExactCoeffs(&stored)
+	for k := range want {
+		if got[k].Cmp(want[k]) != 0 {
+			t.Fatalf("coefficient %d: %v, want the stored A's %v", k, got[k].FloatString(5), want[k].FloatString(5))
+		}
+	}
+}
+
+// TestZPKRowCheckWindowSharesNearestAnchor: a certified root is shared
+// through the computed eigenvalue nearest it, with that eigenvalue's β and
+// ρ, not through the one its Newton run started from.
+func TestZPKRowCheckWindowSharesNearestAnchor(t *testing.T) {
+	A := mat.NewDense(2, 2, []float64{0, 0, 0, 1})
+	evals := []complex128{0.6, 1}
+	var x zpkExactRoots
+	if x.shares(A, nil, evals, 0, 1, 1) {
+		t.Error("root 1, reached from 0.6, shared through anchor 0.6")
+	}
+	if !x.shares(A, nil, evals, 1, 1, 0x1p-1000) {
+		t.Error("root 1 not shared through anchor 1")
+	}
+}
+
+// TestZPKSharedPoleWindowsAxisReach: a pole within max β/tol of the axis
+// keeps its window; one beyond is skipped before shares, owning no window
+// that holds an axis point.
+func TestZPKSharedPoleWindowsAxisReach(t *testing.T) {
+	tol := math.Sqrt(eps())
+	reach := 1e-10 / tol
+	for _, tc := range []struct {
+		name     string
+		discrete bool
+		lr, s    complex128
+		inside   bool
+	}{
+		{"continuous within", false, complex(-0.9*reach, 0.5), complex(0, 0.5), true},
+		{"continuous beyond", false, complex(-1.1*reach, 0.5), complex(0, 0.5), false},
+		{"discrete within", true, cmplx.Rect(1-0.9*reach, 0.5), cmplx.Rect(1, 0.5), true},
+		{"discrete beyond", true, cmplx.Rect(1-1.1*reach, 0.5), cmplx.Rect(1, 0.5), false},
+	} {
+		mp := modelPoles{evals: []complex128{tc.lr}, beta: []float64{1e-10}, rho: []float64{1e-10}}
+		calls := 0
+		w := zpkSharedPoleWindows(mp, [][]complex128{{tc.lr}}, tol, tc.discrete, func(complex128, int, float64) bool {
+			calls++
+			return true
+		})
+		if got := w.contain(tc.s); got != tc.inside {
+			t.Errorf("%s: axis point in window %v, want %v", tc.name, got, tc.inside)
+		}
+		if !tc.inside && calls != 0 {
+			t.Errorf("%s: shares asked %d times beyond the reach", tc.name, calls)
+		}
+	}
+}
+
+// TestZPKRowCheckWindowPointsOnAxis: every point a row check asks the
+// windows about is an axis point, which makes the reach skip of
+// zpkSharedPoleWindows verdict-neutral.
+func TestZPKRowCheckWindowPointsOnAxis(t *testing.T) {
+	defer func() { zpkWindowPointHook = nil }()
+	zpkWindowPointHook = func(discrete bool, s complex128) {
+		if discrete && math.Abs(cmplx.Abs(s)-1) > 4*eps() || !discrete && real(s) != 0 {
+			t.Errorf("window asked about %v (discrete %v)", s, discrete)
+		}
+	}
+	cont := benchSys(t, 6, 2, 2)
+	disc, err := cont.C2D(0.1, C2DOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, sys := range []*System{cont, disc, zpkGradedHiddenPairSystem(t)} {
+		sys.ZPKModel(nil)
 	}
 }

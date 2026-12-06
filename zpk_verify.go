@@ -54,6 +54,7 @@ type zpkRowCheck struct {
 	discrete bool
 	tol      float64
 	ab       *mat.Dense
+	scale    []float64
 	evals    []complex128
 	exact    zpkExactRoots
 	rho0     float64
@@ -100,8 +101,8 @@ func newZPKRowCheck(ref *System) (*zpkRowCheck, bool) {
 	for i := range n {
 		copy(a[i*n:i*n+n], raw.Data[i*raw.Stride:i*raw.Stride+n])
 	}
-	ab, _ := balance(a, n)
-	c.ab = mat.NewDense(n, n, ab)
+	ab, scale := balance(a, n)
+	c.ab, c.scale = mat.NewDense(n, n, ab), scale
 	var eig mat.Eigen
 	if !eig.Factorize(c.ab, mat.EigenNone) {
 		return c, false
@@ -173,22 +174,36 @@ func (c *zpkRowCheck) dropped(s complex128) (drop, ok bool) {
 	return false, true
 }
 
-// inWindow reports whether s lies in a shared-pole window of the
-// candidate's poles (zpkSharedPoleWindows), false when the bounds do not
-// converge.
-func (c *zpkRowCheck) inWindow(cand *zpkCandidate, s complex128) bool {
+// windows forms the shared-pole windows of the candidate's poles
+// (zpkSharedPoleWindows), none when the bounds do not converge. A
+// candidate pole is shared only with a certified exact eigenvalue of ref's
+// A (zpkExactRoots) that has the model pole as its nearest computed one.
+func (c *zpkRowCheck) windows(cand *zpkCandidate) *poleWindows {
 	if cand.win == nil {
 		if !c.ensureBeta() {
 			cand.win = &poleWindows{}
-			return false
+			return cand.win
 		}
-		w := zpkSharedPoleWindows(c.mp, cand.poles, c.tol, func(lr complex128, k int, r float64) bool {
-			return c.exact.shares(c.ab, c.evals, k, lr, r)
+		w := zpkSharedPoleWindows(c.mp, cand.poles, c.tol, c.discrete, func(lr complex128, k int, r float64) bool {
+			return c.exact.shares(c.ref.A, c.scale, c.evals, k, lr, r)
 		})
 		cand.win = &w
 	}
-	return cand.win.contain(s)
+	return cand.win
 }
+
+// inWindow reports whether the axis point s lies in a shared-pole window
+// of the candidate's poles.
+func (c *zpkRowCheck) inWindow(cand *zpkCandidate, s complex128) bool {
+	if zpkWindowPointHook != nil {
+		zpkWindowPointHook(c.discrete, s)
+	}
+	return c.windows(cand).contain(s)
+}
+
+// zpkWindowPointHook is a test-only seam, nil outside tests: it sees every
+// point inWindow is asked about.
+var zpkWindowPointHook func(discrete bool, s complex128)
 
 // gap returns the cutoff of a resolved spectral gap of ref (resolvedGap),
 // 0 when there is none or the model is discrete; ok is false when the
@@ -597,7 +612,7 @@ func (c *zpkRowCheck) settle(cand *zpkCandidate, pts []complex128, verdicts []zp
 // that is neither, found by doubling the step from the point and then
 // bisecting the last step.
 func (c *zpkRowCheck) zpkZoneEdges(cand *zpkCandidate, structured []complex128) []zpkEdgeProbe {
-	c.inWindow(cand, 0)
+	c.windows(cand)
 	n := float64(c.n)
 	hiT := math.Inf(1)
 	if c.discrete {
@@ -1720,16 +1735,26 @@ func zpkFillProbes(evals, zeros []complex128, discrete bool, k int) []complex128
 // model pole λ_G within β_G + ρ_G of it, and its window, the disk of
 // radius β_G/tol capped at the distance to the nearest other model pole,
 // exists when every pole it shares is determined to tol or is a
-// rounding-level zero.
-func zpkSharedPoleWindows(mp modelPoles, poles [][]complex128, tol float64, shares func(lr complex128, k int, r float64) bool) poleWindows {
+// rounding-level zero. A window's radius is at most R = max β_G/tol, so a
+// pole farther than R from the axis (|Re|, or ||z| − 1| discrete, with 4ε
+// for the rounding of an axis point of the unit circle) owns none that
+// holds an axis point, and is skipped before shares.
+func zpkSharedPoleWindows(mp modelPoles, poles [][]complex128, tol float64, discrete bool, shares func(lr complex128, k int, r float64) bool) poleWindows {
 	var w poleWindows
 	var seen []complex128
+	reach := 0.0
+	for _, b := range mp.beta {
+		reach = math.Max(reach, b/tol)
+	}
 	for _, ps := range poles {
 		for _, lr := range ps {
 			if slices.Contains(seen, lr) {
 				continue
 			}
 			seen = append(seen, lr)
+			if discrete && math.Abs(cmplx.Abs(lr)-1) > reach+4*eps() || !discrete && math.Abs(real(lr)) > reach {
+				continue
+			}
 			shared, ok, rad, lim := false, true, 0.0, math.Inf(1)
 			for jj, lg := range mp.evals {
 				rj, bG := mp.rho[jj], mp.beta[jj]

@@ -3,6 +3,7 @@ package controlsys
 import (
 	"math"
 	"math/big"
+	"math/cmplx"
 
 	"plantcontrol.org/v1/gonum/mat"
 )
@@ -10,41 +11,90 @@ import (
 // zpkRootPrec is the precision of the Newton refinement of zpkExactRoots.
 const zpkRootPrec = 256
 
-// zpkExactRoots locates the exact eigenvalues of a row check's A for its
-// shared-pole windows. A = 2^e·N with N integer; cp are the integer
-// coefficients of det(wI − N), highest first, formed once (Faddeev–
-// LeVerrier, exact) and refused past zpkExactCapBits bits. Per computed
+// zpkExactRoots locates the exact eigenvalues of a row check's stored A
+// for its shared-pole windows. The polynomial is formed in the balanced
+// frame, exactly: N = 2^−e·D⁻¹AD, D the power-of-two scale of balance,
+// every entry of A shifted by its exponents, so cp, the integer
+// coefficients of det(wI − N), highest first (Faddeev–LeVerrier), are those
+// of A's polynomial up to the scaling w = 2^−e·λ. It is formed once, and
+// refused (denied) before any exact work when its entries can exceed
+// zpkExactCapBits bits or its cost exceeds zerosWorkCap. Per computed
 // eigenvalue k, disk[k] is a point z_k = 2^e·w_k, w_k refined from it by
 // Newton's method on cp, and a radius r_k with an exact eigenvalue of A
-// within r_k of z_k:
-// for p of degree n, p′/p = Σ 1/(z − λ_i), so some root lies within
-// n·|p(z)/p′(z)| of z, which is evaluated exactly at the dyadic z_k.
+// within r_k of z_k: for p of degree n, p′/p = Σ 1/(z − λ_i), so some root
+// lies within n·|p(z)/p′(z)| of z, which is evaluated exactly at the
+// dyadic z_k; it is shared through the computed eigenvalues nearest z_k.
 type zpkExactRoots struct {
 	done, ok bool
+	denied   zpkExactDenial
 	cp       []*big.Int
 	e        int
 	disk     []zpkRootDisk
 }
 
+// zpkExactDenial is why the exact polynomial was not formed.
+type zpkExactDenial int
+
+const (
+	zpkExactAdmitted zpkExactDenial = iota
+	zpkExactBitCap
+	zpkExactWorkCap
+)
+
+// zpkExactPolyHook is a test-only seam, nil outside tests: it sees the order
+// and the outcome of every exact polynomial a row check asks for.
+var zpkExactPolyHook func(n int, denied zpkExactDenial)
+
 type zpkRootDisk struct {
-	done bool
 	w    zpkBigC
 	r    float64
+	z    complex128
+	near float64
 }
 
-func (x *zpkExactRoots) poly(A *mat.Dense) bool {
+// zpkExactWork is the charge of the polynomial of an n×n integer matrix
+// with entries of at most b0 bits, in zerosBudget's units (ratSubCost: the
+// word product of each multiplication plus 40 per exact operation), and the
+// bound n·(b0 + log₂ n) on the bits of its entries: step k multiplies n³
+// entries of w₀ = ⌈b0/64⌉ words by entries of W_k = ⌈k·(b0 + log₂ n)/64⌉.
+func zpkExactWork(n, b0 int) (work, bits float64) {
+	lg := math.Log2(float64(n))
+	w0 := math.Ceil(float64(b0) / 64)
+	nf := float64(n)
+	for k := 1; k <= n; k++ {
+		wk := math.Ceil(float64(k) * (float64(b0) + lg) / 64)
+		work += wk*w0 + 40
+	}
+	return nf * nf * nf * work, nf * (float64(b0) + lg)
+}
+
+// poly forms cp from A and the scale vector of balance (nil for none).
+func (x *zpkExactRoots) poly(A *mat.Dense, scale []float64) bool {
 	if x.done {
 		return x.ok
 	}
 	x.done = true
 	n, _ := A.Dims()
+	sh := make([]int, n)
+	for i, d := range scale {
+		f, ev := math.Frexp(d)
+		if f != 0.5 {
+			clear(sh)
+			break
+		}
+		sh[i] = ev - 1
+	}
 	raw := A.RawMatrix()
+	mant := make([]int64, n*n)
+	xp := make([]int, n*n)
 	e := math.MaxInt
 	for i := range n {
-		for _, v := range raw.Data[i*raw.Stride : i*raw.Stride+n] {
-			if v != 0 {
-				_, ev := math.Frexp(v)
-				e = min(e, ev-53)
+		for j := range n {
+			if v := raw.Data[i*raw.Stride+j]; v != 0 {
+				f, ev := math.Frexp(v)
+				mant[i*n+j] = int64(f * (1 << 53))
+				xp[i*n+j] = ev - 53 + sh[j] - sh[i]
+				e = min(e, xp[i*n+j])
 			}
 		}
 	}
@@ -52,10 +102,26 @@ func (x *zpkExactRoots) poly(A *mat.Dense) bool {
 		e = 0
 	}
 	N := make([]*big.Int, n*n)
-	for i := range n {
-		for j := range n {
-			N[i*n+j] = zpkDyadicInt(raw.Data[i*raw.Stride+j], e)
+	b0 := 0
+	for k := range N {
+		N[k] = big.NewInt(mant[k])
+		if mant[k] != 0 {
+			N[k].Lsh(N[k], uint(xp[k]-e))
 		}
+		b0 = max(b0, N[k].BitLen())
+	}
+	work, bits := zpkExactWork(n, b0)
+	switch {
+	case bits > zpkExactCapBits:
+		x.denied = zpkExactBitCap
+	case work > zerosWorkCap:
+		x.denied = zpkExactWorkCap
+	}
+	if zpkExactPolyHook != nil {
+		zpkExactPolyHook(n, x.denied)
+	}
+	if x.denied != zpkExactAdmitted {
+		return false
 	}
 	cp := make([]*big.Int, n+1)
 	cp[0] = big.NewInt(1)
@@ -77,9 +143,6 @@ func (x *zpkExactRoots) poly(A *mat.Dense) bool {
 						s.Add(s, t.Mul(N[i*n+l], M[l*n+j]))
 					}
 				}
-				if s.BitLen() > zpkExactCapBits {
-					return false
-				}
 				NM[i*n+j] = s
 			}
 		}
@@ -97,37 +160,37 @@ func (x *zpkExactRoots) poly(A *mat.Dense) bool {
 	return true
 }
 
-// zpkDyadicInt is v·2^−e, an integer for e at most v's last bit.
-func zpkDyadicInt(v float64, e int) *big.Int {
-	if v == 0 {
-		return new(big.Int)
-	}
-	f, ev := math.Frexp(v)
-	m := big.NewInt(int64(f * (1 << 53)))
-	return m.Lsh(m, uint(ev-53-e))
-}
-
-// shares reports whether an exact eigenvalue of A lies within radius of s,
-// anchored on computed eigenvalue k; false when that is not certified.
-func (x *zpkExactRoots) shares(A *mat.Dense, evals []complex128, k int, s complex128, radius float64) bool {
-	if !x.poly(A) {
+// shares reports whether a certified exact eigenvalue of A lies within
+// radius of s and has computed eigenvalue k as its nearest; false when
+// none is certified.
+func (x *zpkExactRoots) shares(A *mat.Dense, scale []float64, evals []complex128, k int, s complex128, radius float64) bool {
+	if !x.poly(A, scale) {
 		return false
 	}
 	if x.disk == nil {
 		x.disk = make([]zpkRootDisk, len(evals))
-	}
-	d := &x.disk[k]
-	if !d.done {
-		d.done = true
-		d.w = x.refine(evals[k])
-		d.r = x.bound(d.w)
+		for j, ev := range evals {
+			w := x.refine(ev)
+			zr, _ := zpkBigF().SetMantExp(w.re, x.e).Float64()
+			zi, _ := zpkBigF().SetMantExp(w.im, x.e).Float64()
+			z := complex(zr, zi)
+			x.disk[j] = zpkRootDisk{w: w, r: x.bound(w), z: z, near: cmplx.Abs(z - evals[zpkNearest(evals, z)])}
+		}
 	}
 	slack := 1 + 8*eps()
 	ws := x.scaled(s)
-	dist := ws.sub(d.w)
-	dr, _ := zpkBigF().SetMantExp(dist.re, x.e).Float64()
-	di, _ := zpkBigF().SetMantExp(dist.im, x.e).Float64()
-	return (math.Hypot(dr, di)+d.r)*slack <= radius
+	for _, d := range x.disk {
+		if cmplx.Abs(d.z-evals[k]) > d.near {
+			continue
+		}
+		dist := ws.sub(d.w)
+		dr, _ := zpkBigF().SetMantExp(dist.re, x.e).Float64()
+		di, _ := zpkBigF().SetMantExp(dist.im, x.e).Float64()
+		if (math.Hypot(dr, di)+d.r)*slack+4*math.SmallestNonzeroFloat64 <= radius {
+			return true
+		}
+	}
+	return false
 }
 
 // scaled is s·2^−e, exact.
