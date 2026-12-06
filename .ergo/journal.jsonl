@@ -269,7 +269,6 @@
 {"version":1,"task_id":"LJKKDY","kind":"created","at":"2026-11-27T17:41:51.862675Z"}
 {"version":1,"task_id":"HRPG4E","kind":"created","at":"2026-11-27T22:50:54.053113Z"}
 {"version":1,"task_id":"Y3ISLH","kind":"created","at":"2026-11-28T03:21:51.311873Z"}
-{"version":1,"task_id":"FW6QOL","kind":"created","at":"2026-11-28T03:41:57.424512Z"}
 {"version":1,"task_id":"FCC7BC","kind":"created","at":"2026-11-28T04:36:35.357583Z"}
 {"version":1,"task_id":"ZYIPZL","kind":"created","at":"2026-11-28T05:46:53.797742Z"}
 {"version":1,"task_id":"R3M5GX","kind":"created","at":"2026-11-28T06:05:51.018107Z"}
@@ -313,7 +312,6 @@
 {"version":1,"task_id":"DQUFG5","kind":"created","at":"2026-12-04T18:06:24.894574Z"}
 {"version":1,"task_id":"CHQZ4R","kind":"created","at":"2026-12-05T14:41:13.333758Z"}
 {"version":1,"task_id":"AAXTP6","kind":"created","at":"2026-12-05T20:00:13.227271Z"}
-{"version":1,"task_id":"ZTL3UH","kind":"claim","at":"2026-12-05T20:27:16.564677Z","agent":"coordinator@2wukgc-pr5"}
 {"version":1,"task_id":"WTAJK3","kind":"created","at":"2026-12-05T23:16:07.31711Z"}
 {"version":1,"task_id":"EBJ4TI","kind":"created","at":"2026-12-05T23:16:07.342667Z"}
 {"version":1,"task_id":"UU32CB","kind":"created","at":"2026-12-05T23:32:04.195943Z"}
@@ -323,4 +321,3 @@
 {"version":1,"task_id":"IHNWBO","kind":"created","at":"2026-12-06T01:32:18.984457Z"}
 {"version":1,"task_id":"IH5UST","kind":"created","at":"2026-12-06T03:01:38.741342Z"}
 {"version":1,"task_id":"FW6QOL","kind":"claim","at":"2026-12-06T03:41:12.895611Z","agent":"coordinator@fw6qol"}
-{"version":1,"task_id":"ZTL3UH","kind":"done","at":"2026-12-06T05:08:13.797245Z","agent":"coordinator@2wukgc-pr5","text":"PR-5 merged #601"}
