@@ -327,3 +327,4 @@
 {"version":1,"task_id":"X5H6UO","kind":"created","at":"2026-12-06T10:50:11.168181Z"}
 {"version":1,"task_id":"WHAEL3","kind":"created","at":"2026-12-06T14:52:22.267269Z"}
 {"version":1,"task_id":"5RB6J2","kind":"claim","at":"2026-12-06T15:12:05.618536Z","agent":"coordinator@5rb6j2"}
+{"version":1,"task_id":"FW6QOL","kind":"done","at":"2026-12-06T16:41:03.694384Z","agent":"coordinator@fw6qol","text":"Merged #602: band [1e4,1e6) internal-delay descriptors take certified parts (C1–C6); sact hold nils → WHAEL3 (U4=A)"}
