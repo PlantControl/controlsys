@@ -3167,6 +3167,13 @@ func step(sys *System, tFinal float64) (*TimeResponse, error) {
 	}
 	if parts {
 		sys, zs = ex, zeroStateForm{sys: ex}
+		if stiffLFTBand(caller) {
+			if resp, ok, err := delayChainAuto(sys, tFinal, stepResponse); err != nil {
+				return nil, fmt.Errorf("Step: %w", err)
+			} else if ok {
+				return zs.result("Step", resp)
+			}
+		}
 	} else {
 		if !formed {
 			zs, zsErr = sys.zeroStateResponseForm()
@@ -3866,7 +3873,7 @@ func foldInitial(sys *System, x0 *mat.VecDense, tFinal float64) (*TimeResponse, 
 		resp, err := free.continuousFreeResponse(x0, tFinal)
 		return resp, fold, err
 	}
-	if _, _, ok := delayChainModel(free); ok && !stiffLFT {
+	if _, _, ok := delayChainModel(free); ok && (!stiffLFT || stiffLFTBand(caller)) {
 		t, dt, err := newTimeResponsePlanner(free).grid(tFinal, 0)
 		if err != nil {
 			return nil, fold, fmt.Errorf("Initial: %w", err)
@@ -4227,7 +4234,7 @@ func lsim(sys *System, u *mat.Dense, t []float64, x0 *mat.VecDense) (*TimeRespon
 	if err != nil {
 		return nil, err
 	}
-	if plan.wasContinuous && !stiffLFT {
+	if plan.wasContinuous && (!stiffLFT || stiffLFTBand(caller)) {
 		Y, ok, err := delayChainForcedResponse(sys, x0, uSim, plan.dt, plan.steps)
 		if err != nil {
 			return nil, fmt.Errorf("Lsim: %w", err)

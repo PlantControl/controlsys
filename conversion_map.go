@@ -125,7 +125,7 @@ func c2dMapRouted(sys *System, method C2DMethod) bool {
 	if eRankDeficient(sys.E, &lu) {
 		return false
 	}
-	return sys.LFT == nil || lu.Cond() >= foldAccurateECond
+	return sys.LFT == nil || lu.Cond() >= illConditionedECond
 }
 
 // c2dMapRouted is C2DMap of a c2dMapRouted sys: C2D's result and the map

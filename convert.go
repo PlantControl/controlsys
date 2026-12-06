@@ -1,6 +1,7 @@
 package controlsys
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"math/cmplx"
@@ -267,6 +268,9 @@ func (sys *System) c2dUnchecked(dt float64, opts C2DOptions, public bool, rec *c
 			return discretizeStiffDescriptor(sys, sp.parts, dt, normalized)
 		}
 		px, ok, err := stiffDescriptorExplicit(sys, opts.Method, limit, rec)
+		if errors.As(err, new(bandSplitRefused)) {
+			err = nil
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -337,6 +341,10 @@ func (sys *System) c2dDescriptorGated(dt float64, opts C2DOptions, rec *c2dCoord
 		}
 	} else {
 		px, ok, err := stiffDescriptorExplicit(sys, opts.Method, limit, rec)
+		var refused bandSplitRefused
+		if errors.As(err, &refused) {
+			gate.refused, err = refused.err, nil
+		}
 		if err != nil {
 			return nil, err
 		}

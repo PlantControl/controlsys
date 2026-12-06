@@ -27,6 +27,9 @@ func stiffLFTExplicit(sys *System) (*System, bool) {
 // the result (c2dCoords.setSchurParts).
 func stiffLFTExplicitWithin(sys *System, limit float64, rec *c2dCoords) (*System, bool, error) {
 	sp, ok, err := newStiffLFTSplitRiders(sys, nil, limit, rec.riders(sys))
+	if !ok && sp != nil && sp.refused != nil {
+		return nil, false, bandSplitRefused{sp.refused}
+	}
 	if !ok || err != nil {
 		return nil, ok, err
 	}
@@ -35,6 +38,27 @@ func stiffLFTExplicitWithin(sys *System, limit float64, rec *c2dCoords) (*System
 		rec.setSchurParts(stiffSplit{parts: sp.pre, riders: sp.riders}, sp.zs)
 	}
 	return out, ok, nil
+}
+
+// bandSplitRefused is the error of a split of G refused in the band
+// (stiffLFTSplit.band): C2D takes the LU fold, always unverified.
+type bandSplitRefused struct{ err error }
+
+func (e bandSplitRefused) Error() string { return e.err.Error() }
+
+func (e bandSplitRefused) Unwrap() error { return e.err }
+
+// stiffLFTBand reports a continuous descriptor sys with internal delays and
+// a full-rank E whose LU condition estimate is in the band
+// [illConditionedECond, foldAccurateECond) (stiffLFTSplit.band).
+func stiffLFTBand(sys *System) bool {
+	stiff, cond := stiffLFTFold(sys)
+	if !stiff || cond >= foldAccurateECond {
+		return false
+	}
+	var lu mat.LU
+	lu.Factorize(sys.E)
+	return !eRankDeficient(sys.E, &lu)
 }
 
 // stiffLFTSampled is stiffLFTExplicitState for a response sampled at the
@@ -58,7 +82,7 @@ func stiffLFTSampledWithin(sys *System, x0 *mat.VecDense, dt float64) (*System, 
 	if !ok || err != nil {
 		return nil, nil, false, sp.foldVerdict(false), err
 	}
-	if sp.foldAccurate(dt) {
+	if !sp.band() && sp.foldAccurate(dt) {
 		return nil, nil, false, sp.foldVerdict(true), nil
 	}
 	out, xt, ok := sp.explicit()
@@ -85,7 +109,7 @@ func stiffLFTSampledAuto(sys *System, x0 *mat.VecDense, dtOf func(out *System) f
 	if !ok {
 		return nil, nil, false, sp.foldVerdict(false), nil
 	}
-	if sp.foldAccurate(dtOf(out)) && chainFits() {
+	if !sp.band() && sp.foldAccurate(dtOf(out)) && chainFits() {
 		return nil, nil, false, sp.foldVerdict(true), nil
 	}
 	return out, xt, true, foldVerdict{}, nil
@@ -99,6 +123,9 @@ func stiffLFTSampledAuto(sys *System, x0 *mat.VecDense, dtOf func(out *System) f
 func (sp *stiffLFTSplit) foldVerdict(chosen bool) foldVerdict {
 	if sp == nil {
 		return foldVerdict{}
+	}
+	if sp.refused != nil {
+		return foldVerdict{refused: sp.refused}
 	}
 	if chosen {
 		return foldVerdict{uncertified: true, why: "LU fold's exact delay chain taken over the hold of the pencil parts"}
@@ -155,6 +182,15 @@ type stiffLFTSplit struct {
 	pre    []*System
 	riders []*mat.Dense
 	zs     []*mat.Dense
+	// refused is the error of a split of G refused in the band.
+	refused error
+}
+
+// band reports an LU condition estimate of E under foldAccurateECond: the
+// band [illConditionedECond, foldAccurateECond), where only the certified
+// parts return nil and they take the exact delay chain where it fits.
+func (sp *stiffLFTSplit) band() bool {
+	return sp.cond < foldAccurateECond
 }
 
 // newStiffLFTSplitWithin splits G; ok is false when the split does not apply,
@@ -176,7 +212,8 @@ func newStiffLFTSplitRiders(sys *System, x0 *mat.VecDense, limit float64, riders
 	var lu mat.LU
 	lu.Factorize(sys.E)
 	cond := lu.Cond()
-	if cond < foldAccurateECond {
+	band := cond < foldAccurateECond
+	if cond < illConditionedECond || band && eRankDeficient(sys.E, &lu) {
 		return nil, false, nil
 	}
 	n, m, _ := sys.Dims()
@@ -197,12 +234,15 @@ func newStiffLFTSplitRiders(sys *System, x0 *mat.VecDense, limit float64, riders
 	}
 	split, ok := stiffDescriptorPartsRiders(g, riders)
 	if !ok {
-		if split.foldUncertified {
+		if band || split.foldUncertified {
 			return &stiffLFTSplit{sys: sys, x0: x0, cond: cond}, false, nil
 		}
 		return nil, false, nil
 	}
 	if err := split.within(limit); err != nil {
+		if band {
+			return &stiffLFTSplit{sys: sys, x0: x0, cond: cond, refused: err}, false, nil
+		}
 		return nil, true, err
 	}
 	out := &stiffLFTSplit{sys: sys, x0: x0, parts: split.parts, cols: cols, cond: cond}
