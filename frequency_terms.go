@@ -56,6 +56,10 @@ import (
 // formed with one rounding where refinement re-forms it
 // (compensatedOutput); at n = 1 that rounding alone takes ε/2 of the ε
 // budget.
+//
+// A model with I/O delays multiplies each certified ĥ by its channel's
+// factor afterwards; the bar of the delayed entry is |f|δ, so step 5 also
+// takes the factor's charge on ĥ into o (io, ioDelayCharge).
 type termsCert struct {
 	n, m, p int
 	absA    []float64
@@ -68,6 +72,8 @@ type termsCert struct {
 	// undriven marks, at k*m+j, a state input j cannot reach (undrivenStates):
 	// exactly zero in x, where the solve leaves only roundoff fill.
 	undriven []bool
+	// io charges the I/O delay factors at the point certified; nil for none.
+	io *ioCharges
 }
 
 // termsEps is eps(), 2⁻⁵², as a constant: the certificate's inner loops
@@ -361,6 +367,7 @@ func (tc *termsCert) output(br *balancedRealization, dst []complex128, j int, th
 		re.add(-real(h))
 		im.add(-imag(h))
 		o := termsAbs(complex(re.value(), im.value()))*(1+2*termsEps) + dot2Err(n+2)*(mag+math.Abs(d)+cabs1(h))*(1+float64(n+4)*termsEps) + float64(4*n+16)*0x1p-1074
+		o += tc.io.of(i, j, h)
 		t2 := theta * theta * ct * grow
 		if !(o <= math.MaxFloat64 && t2 <= math.MaxFloat64) {
 			return false
@@ -710,8 +717,12 @@ func compensatedOutput(br *balancedRealization, x []complex128, ks, js int, dst 
 // only the row test fails.
 type termsSolver interface {
 	frequencyPointSolver
-	certifyTerms(pt frequencyPoint, dst []complex128) bool
+	certifyTerms(pt frequencyPoint, dst []complex128, io *ioCharges) bool
+	ioScratch() *ioCharges
 }
+
+func (bd *balancedDense) ioScratch() *ioCharges   { return &bd.io }
+func (hs *hessenbergSweep) ioScratch() *ioCharges { return &hs.io }
 
 // errTermsUnverified is FreqResponse's failure where neither the double
 // solve, the verified double-double solve nor the exact solve (n ≤
@@ -732,13 +743,19 @@ var errTermsUnverified = fmt.Errorf("response not certified within the rounding 
 // the double-double response, else the pole limit, else NaN) and the error
 // is errTermsUnverified. Off a pole of the stored model no entry is ever
 // infinite: a pencil singular only within rounding is not a pole. The point
-// at infinity keeps evalWithPoleLimit.
+// at infinity keeps evalWithPoleLimit. Where sys has I/O delays, which the
+// caller applies to dst afterwards, each tier also charges their factors
+// (ioCharges); the exact response, rounded, passes where its rounding and
+// the charge fit in u|h| ≤ δ, and is the unverified estimate where not;
+// the pole limit's finite entries likewise.
 func evalWithinTerms(solver termsSolver, sys *System, pt frequencyPoint, dst []complex128) error {
 	if cmplx.IsInf(pt.value()) {
 		return evalWithPoleLimit(solver.evalInto, sys, pt, dst)
 	}
+	n, m, p := sys.Dims()
+	io := solver.ioScratch().load(sys, pt, p, m)
 	err := solver.evalInto(pt, dst)
-	if err == nil && solver.certifyTerms(pt, dst) {
+	if err == nil && solver.certifyTerms(pt, dst, io) {
 		termsPassCount.Add(1)
 		return nil
 	}
@@ -749,21 +766,26 @@ func evalWithinTerms(solver termsSolver, sys *System, pt frequencyPoint, dst []c
 	if err == nil {
 		estimate = append(estimate, dst...)
 	}
-	if ddResponseCertified(sys, pt, dst) {
+	if ddResponseCertified(sys, pt, dst, io) {
 		termsDDCount.Add(1)
 		return nil
 	}
-	n, _, _ := sys.Dims()
 	singular, decided := false, false
-	if n <= exactDetMaxOrder {
+	switch {
+	case n == 0:
+	case n <= exactDetMaxOrder:
 		g, _, ok := exactResponseOf(sys, pt)
 		if ok {
-			termsExactCount.Add(1)
 			copy(dst, g)
+			if !io.rounded(g, n) {
+				termsUnverifiedCount.Add(1)
+				return errTermsUnverified
+			}
+			termsExactCount.Add(1)
 			return nil
 		}
 		singular, decided = true, true
-	} else {
+	default:
 		singular, decided = blockSingularAt(sys, pt), true
 	}
 	poleLimit := func() error {
@@ -776,7 +798,10 @@ func evalWithinTerms(solver termsSolver, sys *System, pt frequencyPoint, dst []c
 	}
 	if decided && singular {
 		termsPoleCount.Add(1)
-		return poleLimit()
+		if err := poleLimit(); err != nil || io.rounded(dst, n) {
+			return err
+		}
+		return errTermsUnverified
 	}
 	termsUnverifiedCount.Add(1)
 	switch {

@@ -217,7 +217,12 @@ func unwrapBodePhase(phase []float64, p, m, nw int) {
 // value for the stored ω and the unrounded sum τ of its stored delays, at
 // any ωτ (z^{−k} for k < 2⁴⁵), so the phase does not drift by ε·ωτ. Where a
 // factor is not finite, as where ω·τ overflows or at ω = ±Inf, where
-// e^{−jωτ} has no limit, the call returns ErrOverflow and no value.
+// e^{−jωτ} has no limit, the call returns ErrOverflow and no value. For an
+// explicit model the nil also covers each factor's error: the delayed entry
+// is within |f|δ of the exact delayed response. A point is unverified where
+// that charge does not fit δ, as for a summed delay at ωτ beyond about
+// 1e15, a factor of 2⁵² samples or more, or (EvalFr) a factor modulus
+// e^{−Re(s)τ} below the normal range.
 //
 // An empty omega returns ErrInvalidArgument. The result owns a copy of omega.
 func (sys *System) FreqResponse(omega []float64) (*FreqResponseMatrix, error) {
@@ -885,7 +890,8 @@ func applyIODelayAtS(sys *System, pt frequencyPoint, data []complex128, p, m int
 // delay is effectiveIODelayMatrix(sys, p, m, true); its zero entries are
 // skipped. At z = 0, an exact pole of z^{−k}, a delayed entry is Inf. Any
 // other non-finite factor, where sτ or e^{−Re(s)τ} overflows or ω is
-// infinite, returns ErrOverflow.
+// infinite, returns ErrOverflow. An infinite entry, a pole of the
+// delay-free response, stays infinite where the factor underflowed to 0.
 func applyIODelayMatrixAtS(sys *System, pt frequencyPoint, data []complex128, p, m int, delay *mat.Dense) error {
 	s := pt.value()
 	dRaw := delay.RawMatrix()
@@ -913,7 +919,12 @@ func applyIODelayMatrixAtS(sys *System, pt frequencyPoint, data []complex128, p,
 			if cmplx.IsInf(f) || cmplx.IsNaN(f) {
 				return fmt.Errorf("I/O delay factor at s = %v for delay %g is %v: %w", s, tau, f, ErrOverflow)
 			}
-			data[i*m+j] = delayedEntry(data[i*m+j], f)
+			x := data[i*m+j]
+			v := delayedEntry(x, f)
+			if cmplx.IsInf(x) && !cmplx.IsInf(v) {
+				v = cmplx.Inf()
+			}
+			data[i*m+j] = v
 		}
 	}
 	return nil

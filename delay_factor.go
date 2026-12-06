@@ -206,22 +206,143 @@ func delayFactorErr(s complex128, tau float64) float64 {
 }
 
 // ioDelayFactorErr bounds the relative error of an entry multiplied by the
-// continuous I/O factor delayFactorSum(s, τ): the factor's bound plus one
-// complex product, 8ε, and 10ε off the axis from delayFactorSplit; where
-// the delay is a sum with a low part, exactProduct's rounding of the cross
-// term and of the low parts' sum moves the phase by up to ε²·|Im(s)|·τ.
+// continuous I/O factor delayFactorSum(s, τ) for τ = ioDelaySum: the
+// factor's bound plus one complex product, 8ε, and 10ε off the axis from
+// delayFactorSplit. Where the delay is a sum with a low part, sτ is not
+// carried exactly: exactProduct rounds x·τ.lo (u|x||lo|) and its low sum
+// (u(u|x||hi| + |x||lo|)), and ioDelaySum rounds the sum of three stored
+// delays' low parts (u|lo|), u = ε/2. That moves sτ by up to
+// (u²|hi| + 3u|lo|)(1+u)·(|Re s| + |Im s|): 0.75ε²|sτ| for two stored
+// delays, whose low part is exact and below u|hi|, and 1.75ε²|sτ| for
+// three, whose low part reaches 2u|hi|. Where f̂ is finite and nonzero,
+// |Re s|τ ≤ 745.2, so the |Re s| part adds at most 6.4·10⁻²⁹. The product's
+// low part x·τ.lo + e is then below ½ only where
+// (u|x·hi| + |x·lo|)(1+ε) ≤ ½, x = Im s; off the axis a larger one takes
+// the general-argument count, as from delayFactorSplit.
 func ioDelayFactorErr(s complex128, tau dd) float64 {
 	on := 2*sincosPairErrLarge + complexProductErr
 	offBelow := sincosPairErrLarge + sincosPairErrSmall + complexProductErr + expRelErr + 1.5*termsEps
 	b := max(on, offBelow) + complexProductErr
-	if real(s) != 0 && math.Abs(imag(s)*tau.hi) >= delayFactorSplit {
+	x := math.Abs(imag(s))
+	split := x*math.Abs(tau.hi) >= delayFactorSplit
+	if tau.lo != 0 && !split {
+		const u = termsEps / 2
+		split = !((u*x*math.Abs(tau.hi)+x*math.Abs(tau.lo))*(1+termsEps) <= 0.5)
+	}
+	if real(s) != 0 && split {
 		b = 2*sincosPairErrLarge + complexProductErr + expRelErr + 1.5*termsEps + complexProductErr
 	}
 	c := ceilEps(b)
 	if tau.lo != 0 {
-		c += termsEps * termsEps * math.Abs(imag(s)) * (math.Abs(tau.hi) + math.Abs(tau.lo))
+		const u = termsEps / 2
+		c += (u*u*math.Abs(tau.hi) + 3*u*math.Abs(tau.lo)) * (1 + termsEps) * (math.Abs(real(s)) + math.Abs(imag(s)))
 	}
 	return c
+}
+
+// ioDelayCharge is the charge of channel (i, j)'s I/O delay factor at pt,
+// as applyIODelayMatrixAtS forms it, on an entry ĥ of the delay-free
+// response: fl(ĥ·f̂) is within (rel·|ĥ| + abs)·|f| of ĥ·f. rel is
+// ioDelayFactorErr of the exact delay sum (continuous), 8ε plus
+// sampleDelayFactorDDErr (discrete); abs covers the product's underflow:
+// a full subnormal spacing 2⁻¹⁰⁷⁴ for each of the four real products,
+// 2⁻¹⁰⁷², over |f| ≥ |f̂|/2: 2⁻¹⁰⁷¹/|f̂|. Both are 0 where the factor
+// is exactly 1 (no delay, s = 0, z = 1) and at z = 0, where the delayed
+// entry is the exact pole Inf. rel is Inf, refusing the point, where the factor is not
+// formed to ε (a delay of 2⁵² samples or more) or |f̂| is below the normal
+// range, where its relative error is unbounded.
+func ioDelayCharge(sys *System, pt frequencyPoint, i, j int) (rel, abs float64) {
+	t := ioDelaySum(sys, i, j)
+	if t.hi == 0 {
+		return 0, 0
+	}
+	s := pt.value()
+	mag := 1.0
+	if sys.IsContinuous() {
+		if s == 0 {
+			return 0, 0
+		}
+		rel = ioDelayFactorErr(s, t)
+		if real(s) != 0 {
+			mag = termsAbs(delayFactorSum(s, t))
+		}
+	} else {
+		if pt.p == 0 || pt.isPlain() && pt.p == 1 {
+			return 0, 0
+		}
+		k := math.Round(t.hi)
+		if !(k >= 0 && k < 0x1p52) {
+			return math.Inf(1), 0
+		}
+		rel = 8*termsEps + sampleDelayFactorDDErr(k)
+		if pt.isPlain() {
+			mag = termsAbs(pt.sampleDelayFactor(t.hi))
+		}
+	}
+	if !(mag >= 0x1p-1022 && mag <= math.MaxFloat64) {
+		return math.Inf(1), 0
+	}
+	return rel, 0x1p-1071 / mag
+}
+
+// ioCharges holds ioDelayCharge of each delayed entry of a p×m explicit
+// response at one point (T5): a value certified within δ of the delay-free
+// response stays within |f|δ of the delayed one where the certificate also
+// covers rel·|ĥ| + abs. A nil *ioCharges charges nothing.
+type ioCharges struct {
+	m        int
+	rel, abs []float64
+}
+
+// load sets c to the charges of sys's I/O delays at pt, reusing its
+// storage, and returns it; nil where sys has none.
+func (c *ioCharges) load(sys *System, pt frequencyPoint, p, m int) *ioCharges {
+	if !hasExternalDelay(sys, true) || p == 0 || m == 0 {
+		return nil
+	}
+	if cap(c.rel) < p*m {
+		c.rel, c.abs = make([]float64, p*m), make([]float64, p*m)
+	}
+	c.m, c.rel, c.abs = m, c.rel[:p*m], c.abs[:p*m]
+	for i := range p {
+		for j := range m {
+			c.rel[i*m+j], c.abs[i*m+j] = ioDelayCharge(sys, pt, i, j)
+		}
+	}
+	return c
+}
+
+// of is the charge on entry (i, j) of value h: none where h is 0, whose
+// delayed entry is exactly 0, or infinite, whose delayed entry stays Inf.
+// A NaN entry gets a NaN charge, which no bound passes.
+func (c *ioCharges) of(i, j int, h complex128) float64 {
+	if c == nil || h == 0 || cmplx.IsInf(h) {
+		return 0
+	}
+	k := i*c.m + j
+	if c.rel[k] == 0 {
+		return 0
+	}
+	return c.rel[k]*termsAbs(h) + c.abs[k]
+}
+
+// rounded reports whether each entry ĥ of h, a value within a rounding
+// ε|ĥ| of an n-state model's delay-free response, stays within the
+// contract's δ ≥ u|h| once charged: (ε|ĥ| + charge)(1+ε) ≤ u|ĥ|(1−ε).
+func (c *ioCharges) rounded(h []complex128, n int) bool {
+	if c == nil {
+		return true
+	}
+	u := termsU(n)
+	for k, v := range h {
+		if ch := c.of(k/c.m, k%c.m, v); ch != 0 {
+			a := termsAbs(v)
+			if !((termsEps*a+ch)*(1+termsEps) <= u*a*(1-termsEps)) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // sampleDelayFactorDDErr bounds the relative error of
