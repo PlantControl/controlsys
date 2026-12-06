@@ -295,7 +295,10 @@ func TestZPKRowCheckExactPolynomialOfStoredA(t *testing.T) {
 	if ab := c.ab.RawMatrix().Data; ab[2] != 0 {
 		t.Fatalf("balance kept a02 (%x): the test needs a lossy balance", ab[2])
 	}
-	c.exact.shares(c.ref.A, c.scale, c.evals, 0, 0, 1)
+	c.windows(&zpkCandidate{poles: [][]complex128{{complex(0, 1)}}, zeros: [][]complex128{nil}, gains: []float64{1}})
+	if !c.exact.done {
+		t.Fatal("windows formed no polynomial")
+	}
 	var stored zpkExactRoots
 	stored.poly(mat.NewDense(3, 3, a), nil)
 	got, want := zpkExactCoeffs(&c.exact), zpkExactCoeffs(&stored)
@@ -318,6 +321,10 @@ func TestZPKRowCheckWindowSharesNearestAnchor(t *testing.T) {
 	}
 	if !x.shares(A, nil, evals, 1, 1, 0x1p-1000) {
 		t.Error("root 1 not shared through anchor 1")
+	}
+	var far zpkExactRoots
+	if !far.shares(A, nil, []complex128{0.6}, 0, 1, 1e-60) {
+		t.Error("root 1, refined from 0.6, not certified to 1e-60")
 	}
 }
 
