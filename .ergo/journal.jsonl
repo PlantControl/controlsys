@@ -223,7 +223,6 @@
 {"version":1,"task_id":"GW7IRR","kind":"created","at":"2026-11-20T15:03:17.977134Z"}
 {"version":1,"task_id":"B3LQDM","kind":"created","at":"2026-11-20T18:51:14.842431Z"}
 {"version":1,"task_id":"DP5QM3","kind":"created","at":"2026-11-20T20:06:36.500634Z"}
-{"version":1,"task_id":"VZ4SBG","kind":"created","at":"2026-11-20T20:07:19.896645Z"}
 {"version":1,"task_id":"UKEMIR","kind":"created","at":"2026-11-21T02:13:24.525628Z"}
 {"version":1,"task_id":"XSZTED","kind":"created","at":"2026-11-21T13:31:09.782009Z"}
 {"version":1,"task_id":"FIZDHP","kind":"created","at":"2026-11-21T19:50:45.314798Z"}
@@ -325,8 +324,6 @@
 {"version":1,"task_id":"NI3YHL","kind":"created","at":"2026-12-07T09:13:28.229493Z"}
 {"version":1,"task_id":"UBICIL","kind":"created","at":"2026-12-07T09:13:28.250939Z"}
 {"version":1,"task_id":"7JM3EO","kind":"created","at":"2026-12-07T12:57:14.165975Z"}
-{"version":1,"task_id":"6PQQWO","kind":"claim","at":"2026-12-07T14:07:44.613225Z","agent":"coordinator@6pqqwo"}
-{"version":1,"task_id":"MC63MV","kind":"created","at":"2026-12-07T14:29:48.130364Z"}
 {"version":1,"task_id":"3WHJU6","kind":"created","at":"2026-12-07T14:29:48.153072Z"}
 {"version":1,"task_id":"OSG24R","kind":"created","at":"2026-12-07T14:29:48.176066Z"}
 {"version":1,"task_id":"O3YS2P","kind":"created","at":"2026-12-07T14:29:48.199959Z"}
@@ -336,5 +333,3 @@
 {"version":1,"task_id":"WZ7HGQ","kind":"created","at":"2026-12-07T19:32:52.324816Z"}
 {"version":1,"task_id":"DJMJ7T","kind":"created","at":"2026-12-07T19:32:52.349165Z"}
 {"version":1,"task_id":"VZ4SBG","kind":"claim","at":"2026-12-07T20:09:15.032289Z","agent":"coordinator@vz4sbg"}
-{"version":1,"task_id":"6PQQWO","kind":"done","at":"2026-12-07T21:36:22.77411Z","agent":"coordinator@6pqqwo","text":"Merged #605: band I/O-delay descriptors take core split; uncertified folds unverified. Lost list accepted (advisor A). Closes MC63MV."}
-{"version":1,"task_id":"MC63MV","kind":"done","at":"2026-12-07T21:36:22.800879Z","text":"Closed by #605 (6PQQWO): gio diagonal-E exit now value+unverified, 0 lost correct nils."}
