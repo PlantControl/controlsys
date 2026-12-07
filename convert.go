@@ -907,8 +907,10 @@ func discretizeStiffDescriptor(sys *System, parts []*System, dt float64, opts C2
 
 // stiffDescriptorExplicit returns, for a continuous descriptor with I/O
 // delays and no internal ones (with internal ones, stiffLFTExplicit), the
-// parallel connection of the
-// foldInaccurateParts of its delay-free core, each in real Schur form, with
+// parallel connection of the stiffDescriptorParts of its delay-free core
+// (from an LU condition estimate of E of illConditionedECond; for impulse,
+// as for a delay-free descriptor, its foldInaccurateParts), each in real
+// Schur form, with
 // the delays and names of sys and no state names: an explicit model with
 // the transfer function and poles of the pencil for the delay paths of
 // C2D (and so of Step and Lsim, which discretize through it), which would
@@ -916,8 +918,10 @@ func discretizeStiffDescriptor(sys *System, parts []*System, dt float64, opts C2
 // the hold discretize its stiff and slow modes separately
 // (stiffModalHold). Matched is left to newC2DPlan, which keeps the
 // transfer function of the pencil. A split not certified within limit
-// (stiffSplit.within) returns its error. A non-nil rec records the map
-// of the descriptor state into the state of the result.
+// (stiffSplit.within) returns its error, as bandSplitRefused below
+// foldAccurateECond: the caller then takes the LU fold, unverified. A
+// non-nil rec records the map of the descriptor state into the state of
+// the result.
 func stiffDescriptorExplicit(sys *System, method C2DMethod, limit float64, rec *c2dCoords) (*System, bool, error) {
 	if method == C2DMethodMatched || !sys.IsDescriptor() || !sys.HasDelay() {
 		return nil, false, nil
@@ -928,11 +932,18 @@ func stiffDescriptorExplicit(sys *System, method C2DMethod, limit float64, rec *
 		}
 		return stiffLFTExplicitWithin(sys, limit, rec)
 	}
-	sp, ok := foldInaccuratePartsRiders(ioDelayFreeCore(sys), rec.riders(sys))
+	route := stiffDescriptorPartsRiders
+	if method == C2DMethodImpulse {
+		route = foldInaccuratePartsRiders
+	}
+	sp, ok := route(ioDelayFreeCore(sys), rec.riders(sys))
 	if !ok {
 		return nil, false, nil
 	}
 	if err := sp.within(limit); err != nil {
+		if sp.eCond < foldAccurateECond {
+			return nil, false, bandSplitRefused{err}
+		}
 		return nil, false, err
 	}
 	parts := slices.Clone(sp.parts)

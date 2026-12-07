@@ -3506,16 +3506,53 @@ func (sys *System) zeroStateResponseForm() (zeroStateForm, error) {
 // data. A route kept with err (parts nil) returns it on discretization. With I/O
 // delays the split is that of foldInaccurateParts of the delay-free core,
 // simulated through stiffDescriptorExplicit (MATLAB simulates a dss with
-// I/O delays as the shifted delay-free response), and keep alone is set.
+// I/O delays as the shifted delay-free response), and keep alone is set;
+// in the band (ioDelayBand) the route is ioDelayBandRoute.
 func (sys *System) zeroStateRoute() pencilRoute {
 	if !sys.IsContinuous() {
 		return pencilRoute{}
+	}
+	if ioDelayBand(sys) {
+		return ioDelayBandRoute(sys)
 	}
 	if sys.HasDelay() {
 		_, ok := foldInaccurateParts(ioDelayFreeCore(sys))
 		return pencilRoute{keep: ok}
 	}
 	return newPencilRoute(stiffDescriptorParts(sys))
+}
+
+// ioDelayBand reports a continuous descriptor sys with I/O delays and no
+// internal ones whose E has an LU condition estimate in the band
+// [illConditionedECond, foldAccurateECond). The LU fold's error follows
+// ε·‖E⁻¹A‖, which cond(E) does not bound, so there its time responses and
+// C2D take the stiffDescriptorParts of the delay-free core, as without
+// delays, and Step, Lsim and Initial return a nil error only from the
+// certified parts.
+func ioDelayBand(sys *System) bool {
+	if !sys.IsContinuous() || !sys.IsDescriptor() || sys.LFT != nil || !sys.HasDelay() {
+		return false
+	}
+	var lu mat.LU
+	lu.Factorize(sys.E)
+	cond := lu.Cond()
+	return cond >= illConditionedECond && cond < foldAccurateECond
+}
+
+// ioDelayBandRoute is the zero-state route of an ioDelayBand sys: kept
+// where stiffDescriptorExplicit assembles certified parts (ζ″ ≤ 1, the
+// limit of the discretization Step and Lsim take), else the LU fold with
+// the refused split's error or, where the parts do not apply or cannot be
+// put in real Schur form, unverified.
+func ioDelayBandRoute(sys *System) pencilRoute {
+	_, ok, err := stiffDescriptorExplicit(sys, C2DMethodZOH, 1, nil)
+	if refused, isRefused := errors.AsType[bandSplitRefused](err); isRefused {
+		return pencilRoute{fold: foldVerdict{refused: refused.err}}
+	}
+	if ok {
+		return pencilRoute{keep: true}
+	}
+	return pencilRoute{fold: foldVerdict{uncertified: true}}
 }
 
 // result is resp of the zero-state form f for op (foldVerdict.result).
@@ -3925,7 +3962,9 @@ func foldInitial(sys *System, x0 *mat.VecDense, tFinal float64) (*TimeResponse, 
 
 // stiffFreeParts returns the split of (A, E, [E·x0, A·x0], C, 0) for a
 // continuous descriptor: stiffDescriptorParts without delays, the
-// foldInaccurateParts of its delay-free core with I/O delays. Column 0 of a
+// foldInaccurateParts of its delay-free core with I/O delays, and in the
+// band (ioDelayBand) its stiffDescriptorParts, where parts that do not
+// apply leave the fold unverified (foldUncertified). Column 0 of a
 // part's B is its share s of x0 and column 1 is A_part·s. Sampled from the
 // shares, the free response is an impulse response with no constant C·x0
 // to cancel in a decaying tail, unlike the step response of the input A·x0.
@@ -3948,6 +3987,12 @@ func stiffFreeParts(sys *System, x0 *mat.VecDense) (stiffSplit, bool) {
 	fm.B.SetCol(1, ax.RawVector().Data)
 	if !sys.HasDelay() {
 		return stiffDescriptorParts(fm)
+	}
+	if ioDelayBand(sys) {
+		if sp, ok := stiffDescriptorParts(fm); ok {
+			return sp, true
+		}
+		return stiffSplit{foldUncertified: true}, false
 	}
 	if sp, ok := foldInaccurateParts(fm); ok {
 		return sp, true
@@ -4222,6 +4267,13 @@ func lsim(sys *System, u *mat.Dense, t []float64, x0 *mat.VecDense) (*TimeRespon
 		r = sys.zeroStateRoute()
 	case sys.IsContinuous() && !sys.HasDelay() && x0.Len() == n:
 		fr := newPencilRoute(stiffFreeParts(sys, x0))
+		r, free = lsimRoute(sys.zeroStateRoute(), fr), &fr
+	case ioDelayBand(sys) && x0.Len() == n:
+		split, err := sys.splitIODelayForInitialState(x0)
+		if err != nil {
+			return nil, fmt.Errorf("Lsim: %w", err)
+		}
+		fr := newPencilRoute(stiffFreeParts(split, x0))
 		r, free = lsimRoute(sys.zeroStateRoute(), fr), &fr
 	case sys.IsContinuous():
 		_, r.keep = foldInaccurateParts(ioDelayFreeCore(sys))
