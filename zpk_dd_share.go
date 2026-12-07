@@ -16,14 +16,16 @@ type zpkDDDisk struct {
 
 // zpkDDShare holds the double-double points of one candidate pole.
 type zpkDDShare struct {
-	lr    complex128
-	disks []zpkDDDisk
+	lr     complex128
+	disks  []zpkDDDisk
+	s, tr  complex128
+	newton bool
 }
 
 // shares reports whether an exact eigenvalue of ref's A lies within radius
 // of lr and has computed eigenvalue k as its nearest. It is decided, in
 // order, by the anchors alone (zpkGeometricMiss), by at most two
-// double-double points of the candidate pole (ddDisks), and only where
+// double-double points of the candidate pole (ddCentre, ddNewton), and only where
 // those leave it open by the exact polynomial (zpkExactRoots.shares), with
 // its caps and denial.
 func (c *zpkRowCheck) shares(k int, lr complex128, radius float64) bool {
@@ -33,7 +35,13 @@ func (c *zpkRowCheck) shares(k int, lr complex128, radius float64) bool {
 	if zpkDDShareOff {
 		return c.exact.shares(c.ref.A, c.scale, c.evals, k, lr, radius)
 	}
-	switch zpkDDDecide(c.evals, c.ddDisks(lr), k, lr, radius) {
+	x := c.ddCentre(lr)
+	v := zpkDDDecide(c.evals, x.disks, k, lr, radius)
+	if v == 0 && !x.newton {
+		c.ddNewton(x)
+		v = zpkDDDecide(c.evals, x.disks, k, lr, radius)
+	}
+	switch v {
 	case 1:
 		if zpkDDGrantHook != nil {
 			zpkDDGrantHook(c, k, lr, radius)
@@ -92,20 +100,19 @@ func zpkDDDecide(evals []complex128, disks []zpkDDDisk, k int, lr complex128, ra
 	return 0
 }
 
-// ddDisks returns the double-double points of candidate pole lr, formed
+// ddCentre returns the double-double points of candidate pole lr, formed
 // once per row check: at lr, or, where the factorization meets an exactly
-// zero pivot there, at shifted(lr) (any centre is valid, the bounds
-// being a posteriori); then at the Newton
-// iterate s − 1/t̂ of the first, shifted the same way where it meets a
-// zero pivot. None where c.br is not an exact similarity
-// of ref's A.
-func (c *zpkRowCheck) ddDisks(lr complex128) []zpkDDDisk {
-	for _, x := range c.ddShare {
-		if x.lr == lr {
-			return x.disks
+// zero pivot there, at shifted(lr) (any centre is valid, the bounds being
+// a posteriori). ddNewton adds, only when those leave a share open, the
+// Newton iterate s − 1/t̂, shifted the same way where it meets a zero
+// pivot. None where c.br is not an exact similarity of ref's A.
+func (c *zpkRowCheck) ddCentre(lr complex128) *zpkDDShare {
+	for i := range c.ddShare {
+		if c.ddShare[i].lr == lr {
+			return &c.ddShare[i]
 		}
 	}
-	var disks []zpkDDDisk
+	x := zpkDDShare{lr: lr, newton: true}
 	if c.brExact() {
 		s := lr
 		d, tr, zero := c.ddDisk(s)
@@ -116,24 +123,30 @@ func (c *zpkRowCheck) ddDisks(lr complex128) []zpkDDDisk {
 			}
 		}
 		if !zero {
-			disks = append(disks, d)
-			if d.ok && tr != 0 {
-				if s1 := s - 1/tr; s1 != s && !cmplx.IsNaN(s1) && !cmplx.IsInf(s1) {
-					d1, _, z1 := c.ddDisk(s1)
-					if z1 {
-						if s2 := c.shifted(s1); s2 != s1 && s2 != s {
-							d1, _, z1 = c.ddDisk(s2)
-						}
-					}
-					if !z1 {
-						disks = append(disks, d1)
-					}
-				}
-			}
+			x.disks = append(x.disks, d)
+			x.s, x.tr, x.newton = s, tr, !d.ok || tr == 0
 		}
 	}
-	c.ddShare = append(c.ddShare, zpkDDShare{lr: lr, disks: disks})
-	return disks
+	c.ddShare = append(c.ddShare, x)
+	return &c.ddShare[len(c.ddShare)-1]
+}
+
+func (c *zpkRowCheck) ddNewton(x *zpkDDShare) {
+	x.newton = true
+	s := x.s
+	s1 := s - 1/x.tr
+	if s1 == s || cmplx.IsNaN(s1) || cmplx.IsInf(s1) {
+		return
+	}
+	d1, _, z1 := c.ddDisk(s1)
+	if z1 {
+		if s2 := c.shifted(s1); s2 != s1 && s2 != s {
+			d1, _, z1 = c.ddDisk(s2)
+		}
+	}
+	if !z1 {
+		x.disks = append(x.disks, d1)
+	}
 }
 
 // shift is δ = 2^−20·min_k(β_k + ρ_k)/(n + 1) over the positive radii: a

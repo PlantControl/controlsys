@@ -73,7 +73,11 @@ func TestZPKRowCheckDDShareExactPole(t *testing.T) {
 	if !ok || !c.ensureBeta() {
 		t.Fatal("no row check")
 	}
-	disks := c.ddDisks(0)
+	x := c.ddCentre(0)
+	if !x.newton {
+		c.ddNewton(x)
+	}
+	disks := x.disks
 	if len(disks) == 0 {
 		t.Fatal("no disk at the exact pole")
 	}
