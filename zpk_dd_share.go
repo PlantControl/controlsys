@@ -35,12 +35,19 @@ func (c *zpkRowCheck) shares(k int, lr complex128, radius float64) bool {
 	}
 	switch zpkDDDecide(c.evals, c.ddDisks(lr), k, lr, radius) {
 	case 1:
+		if zpkDDGrantHook != nil {
+			zpkDDGrantHook(c, k, lr, radius)
+		}
 		return true
 	case -1:
 		return false
 	}
 	return c.exact.shares(c.ref.A, c.scale, c.evals, k, lr, radius)
 }
+
+// zpkDDGrantHook is a test-only seam, nil outside tests: it sees every
+// share the double-double tier grants.
+var zpkDDGrantHook func(c *zpkRowCheck, k int, lr complex128, radius float64)
 
 // zpkGeometricMiss reports that every point within radius of lr is nearer
 // another anchor than evals[k], so no eigenvalue there has k as its
