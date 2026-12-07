@@ -19,7 +19,8 @@ import (
 // delays stay internal, and a singular-E descriptor model is first reduced as
 // MATLAB dss2ss does. A model without internal delays whose full-rank E
 // is too ill-conditioned for E⁻¹A (as in TransferFunction; for impulse and
-// for a model with I/O delays, also LU condition estimate 1e6 or more) is
+// for a model with I/O delays by impulse, also LU condition estimate 1e6
+// or more) is
 // discretized from its generalized Schur parts, which keep the poles of the
 // pencil (A, E), by every method but least squares (matched from the
 // transfer function of the pencil), its I/O delays as for an explicit
@@ -30,7 +31,8 @@ import (
 // returns an error wrapping ErrSchurFailed and a nil model, every method
 // alike, except that ZOH, FOH and Tustin of a delay-free model whose LU
 // condition estimate is below 1e6 return the model of E⁻¹A with an error
-// wrapping ErrAccuracyUnverified. With internal delays, all
+// wrapping ErrAccuracyUnverified, as do ZOH, FOH and Tustin of a model
+// with I/O delays there. With internal delays, all
 // methods that accept them (ZOH, FOH, Tustin) treat the descriptor part G of H = lft(G, delay) the
 // same way from an LU condition estimate of 1e4 and keep the delay feedback;
 // below 1e6 a refused split of G returns the model of E⁻¹A with an error
@@ -762,12 +764,15 @@ func stiffDescriptorPartsRiders(sys *System, riders *mat.Dense) (stiffSplit, boo
 }
 
 // foldAccurateECond is the 1-norm condition estimate of E below which C2D
-// impulse, C2D with I/O delays, and Step, Lsim, Impulse and Initial with
-// I/O delays take the LU fold E⁻¹A (ToExplicit) of a full-rank E even when
-// stiffDescriptorParts applies. The fold's error follows ε·‖E⁻¹A‖, not
-// cond(E)·ε, so it is not bounded below this estimate (FW6QOL). Internal-
-// delay descriptors take the split of G from illConditionedECond instead
-// (stiffLFTSplit.band). Delay-free ZOH, FOH and Tustin C2D (c2dDescriptorGated)
+// impulse (with or without I/O delays) takes the LU fold E⁻¹A
+// (ToExplicit) of a full-rank E even when stiffDescriptorParts applies.
+// The fold's error follows ε·‖E⁻¹A‖, not cond(E)·ε, so it is not bounded
+// below this estimate (FW6QOL). Internal-delay descriptors take the split
+// of G from illConditionedECond instead (stiffLFTSplit.band), and so do
+// descriptors with only I/O delays take the split of their delay-free core
+// in C2D, Step, Lsim, Impulse and Initial (ioDelayBand, 6PQQWO); there
+// only certified parts return a nil error from the time responses.
+// Delay-free ZOH, FOH and Tustin C2D (c2dDescriptorGated)
 // and the delay-free Step, Lsim, Impulse and Initial (newPencilRoute) take
 // the parts from the stiffPencilSplit gate (cond(E) 1e4) instead; a split
 // those refuse below foldAccurateECond returns the fold unverified, above

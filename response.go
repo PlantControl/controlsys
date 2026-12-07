@@ -3070,8 +3070,8 @@ func Damp(sys *System) ([]DampInfo, error) {
 // model, the one TransferFunction and IsProper return, whose algebraic
 // part acts at once, at t = 0 and at every input jump. A continuous
 // delay-free model whose full-rank E is too ill-conditioned for E⁻¹A (as
-// in TransferFunction and Impulse, LU condition estimate 1e4 or more; with
-// I/O delays 1e6 or more) is simulated from its generalized Schur parts,
+// in TransferFunction, LU condition estimate 1e4 or more, with I/O delays
+// too) is simulated from its generalized Schur parts,
 // so the response follows the poles of the pencil (A, E) and a nil error
 // means the response of a model within the rounding of the stored data;
 // as in MATLAB, its I/O delays shift the delay-free response. The split is
@@ -3084,8 +3084,12 @@ func Damp(sys *System) ([]DampInfo, error) {
 // estimate of 1e6; below it they return the response of the LU fold with
 // an error wrapping ErrAccuracyUnverified, or the ErrSchurFailed error and
 // no response when a sample of it is not finite (Lsim from a nonzero x0
-// does so when either split is refused); with I/O delays the split is
-// taken from 1e6 and a refused one returns ErrSchurFailed. A full-rank E
+// does so when either split is refused); with I/O delays the same holds
+// for Step, Lsim and Initial, while Impulse returns ErrSchurFailed at any
+// condition estimate. With I/O delays and a condition estimate below 1e6
+// the fold's response is unverified wherever the parts do not apply or
+// cannot be put in real Schur form (a diagonal E included): there only
+// certified parts return a nil error. A full-rank E
 // with a condition estimate of 1e6 or more whose parts do not apply, such
 // as a badly scaled diagonal E (E = diag(I, εI) of a singular perturbation
 // model) that equilibration makes well conditioned, or one whose
