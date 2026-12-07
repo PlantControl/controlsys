@@ -12,7 +12,7 @@ import (
 // points reach nearer anchor 1 certifies nothing about anchor 0.
 func TestZPKDDDecideNearestAnchorMargin(t *testing.T) {
 	evals := []complex128{0, 1}
-	wide := []zpkDDDisk{{s: 0.45, r: 0.1, ok: true}}
+	wide := []zpkDDDisk{{s: 0.45, r: 0.06, ok: true}}
 	if v := zpkDDDecide(evals, wide, 0, 0.45, 1); v != 0 {
 		t.Errorf("disk straddling the bisector: decide %d, want 0", v)
 	}
@@ -39,6 +39,12 @@ func TestZPKGeometricMiss(t *testing.T) {
 	}
 	if zpkGeometricMiss(evals, 0, 0.6, 0.2) {
 		t.Error("disk reaching anchor 0's half ruled out")
+	}
+}
+
+func TestZPKExclusionEta(t *testing.T) {
+	if e := zpkExclusion(2, 0.5); !(e < 0.25 && e > 0.2499) {
+		t.Errorf("exclusion %v, want just under (1 − η)/‖M̂⁻¹‖ = 0.25", e)
 	}
 }
 

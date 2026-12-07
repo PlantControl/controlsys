@@ -197,7 +197,7 @@ func (c *zpkRowCheck) ddDisk(s complex128) (d zpkDDDisk, tr complex128, zero boo
 	if !(eta < 1) || math.IsInf(nInv, 0) || nInv == 0 {
 		return d, 0, false
 	}
-	d.excl = (1 - eta) / nInv * (1 - 8*eps())
+	d.excl = zpkExclusion(nInv, eta)
 	var ts ddComplex
 	sumAbs := 0.0
 	for j := range n {
@@ -220,4 +220,10 @@ func zpkTraceRadius(n int, nInv, eta, sumAbs float64, tr complex128) (float64, b
 		return 0, false
 	}
 	return nf / lo * (1 + 4*eps()), true
+}
+
+// zpkExclusion is (1 − η)/‖M̂⁻¹‖_∞, rounded down: ‖M⁻¹‖_∞ ≤ ‖M̂⁻¹‖_∞/(1 − η)
+// bounds every 1/|s − λ_i|.
+func zpkExclusion(nInv, eta float64) float64 {
+	return (1 - eta) / nInv * (1 - 8*eps())
 }
