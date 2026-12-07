@@ -334,3 +334,4 @@
 {"version":1,"task_id":"3WHJU6","kind":"created","at":"2026-12-07T14:29:48.153072Z"}
 {"version":1,"task_id":"OSG24R","kind":"created","at":"2026-12-07T14:29:48.176066Z"}
 {"version":1,"task_id":"O3YS2P","kind":"created","at":"2026-12-07T14:29:48.199959Z"}
+{"version":1,"task_id":"5RB6J2","kind":"done","at":"2026-12-07T15:37:00.469083Z","agent":"coordinator@5rb6j2","text":"Merged #603: below-range FR entries need an exact proof or a normal bar. Lost-nil list accepted; follow-up 7JM3EO."}
