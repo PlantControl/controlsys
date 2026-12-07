@@ -189,12 +189,15 @@ func unwrapBodePhase(phase []float64, p, m, nw int) {
 //
 // For a model without internal delays, explicit or descriptor, off DC, an
 // entry whose modulus lies below float64's normal range (2⁻¹⁰²²), its I/O
-// delay applied, is returned with ErrAccuracyUnverified: a rounding there
-// errs by up to 2⁻¹⁰⁷⁴ absolutely, beyond the relative rounding the terms
-// bound. An entry 0 keeps a nil error only where the exact response is 0:
-// D is 0 there and its output reads no state its input reaches (for a
-// descriptor model, no perfect matching joins them), or, for an explicit
-// model of order up to 16, the exact solve gives 0.
+// delay applied, keeps a nil error only where its rounding bound
+// u·(terms) is itself normal, or where it is the exact response: D_ij
+// where output i reads no state input j reaches (for a descriptor model,
+// no perfect matching joins them), or, for an explicit model of order up
+// to 16, an exact 0 of the exact solve. Otherwise it is returned with
+// ErrAccuracyUnverified: a rounding there errs by up to 2⁻¹⁰⁷⁴
+// absolutely, beyond a relative bound that underflows too. On an
+// I/O-delayed channel an entry is judged after its factor, and a 0 there
+// needs the exact proof.
 //
 // For a model with internal delays the response is the stored model's at
 // the exact point λ (jω, or the exact on-circle z) with each internal delay
