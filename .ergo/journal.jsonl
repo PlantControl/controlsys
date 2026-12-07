@@ -316,14 +316,12 @@
 {"version":1,"task_id":"EBJ4TI","kind":"created","at":"2026-12-05T23:16:07.342667Z"}
 {"version":1,"task_id":"UU32CB","kind":"created","at":"2026-12-05T23:32:04.195943Z"}
 {"version":1,"task_id":"LK4FLP","kind":"created","at":"2026-12-06T00:13:10.746193Z"}
-{"version":1,"task_id":"4DA4FO","kind":"claim","at":"2026-12-06T00:59:33.302176Z","agent":"coordinator@2wukgc-4da4fo"}
 {"version":1,"task_id":"IHNWBO","kind":"created","at":"2026-12-06T01:32:18.984457Z"}
 {"version":1,"task_id":"IH5UST","kind":"created","at":"2026-12-06T03:01:38.741342Z"}
 {"version":1,"task_id":"T35VTE","kind":"created","at":"2026-12-06T05:25:49.025338Z"}
 {"version":1,"task_id":"ITUVJW","kind":"created","at":"2026-12-06T05:25:49.048815Z"}
 {"version":1,"task_id":"X5H6UO","kind":"created","at":"2026-12-06T10:50:11.168181Z"}
 {"version":1,"task_id":"WHAEL3","kind":"created","at":"2026-12-06T14:52:22.267269Z"}
-{"version":1,"task_id":"MJZHZT","kind":"created","at":"2026-12-07T06:44:24.919466Z"}
 {"version":1,"task_id":"NI3YHL","kind":"created","at":"2026-12-07T09:13:28.229493Z"}
 {"version":1,"task_id":"UBICIL","kind":"created","at":"2026-12-07T09:13:28.250939Z"}
 {"version":1,"task_id":"7JM3EO","kind":"created","at":"2026-12-07T12:57:14.165975Z"}
@@ -335,4 +333,3 @@
 {"version":1,"task_id":"2S2632","kind":"created","at":"2026-12-07T15:40:30.999455Z"}
 {"version":1,"task_id":"K3MMC2","kind":"created","at":"2026-12-07T15:40:31.025326Z"}
 {"version":1,"task_id":"MJZHZT","kind":"claim","at":"2026-12-07T17:13:05.582565Z","agent":"coordinator@mjzhzt"}
-{"version":1,"task_id":"4DA4FO","kind":"done","at":"2026-12-07T18:22:13.59933Z","agent":"coordinator@2wukgc-4da4fo","text":"Merged #604: row-check windows anchored on certified exact eigenvalues (dd-first hybrid, exact polynomial fallback), s=∞ judged. Cluster waiver ≤2.5× (2S2632). Follow-ups NI3YHL, UBICIL, K3MMC2."}
