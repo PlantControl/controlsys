@@ -335,3 +335,4 @@
 {"version":1,"task_id":"2S2632","kind":"created","at":"2026-12-07T15:40:30.999455Z"}
 {"version":1,"task_id":"K3MMC2","kind":"created","at":"2026-12-07T15:40:31.025326Z"}
 {"version":1,"task_id":"MJZHZT","kind":"claim","at":"2026-12-07T17:13:05.582565Z","agent":"coordinator@mjzhzt"}
+{"version":1,"task_id":"4DA4FO","kind":"done","at":"2026-12-07T18:22:13.59933Z","agent":"coordinator@2wukgc-4da4fo","text":"Merged #604: row-check windows anchored on certified exact eigenvalues (dd-first hybrid, exact polynomial fallback), s=∞ judged. Cluster waiver ≤2.5× (2S2632). Follow-ups NI3YHL, UBICIL, K3MMC2."}
