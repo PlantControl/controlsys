@@ -98,15 +98,16 @@ type comparisonBounds interface {
 
 func newTermsCert(br *balancedRealization) *termsCert {
 	n, m := br.n, br.m
-	f := make([]float64, n*n+2*n*m+5*n)
+	f := make([]float64, n*n+2*n*m+5*n+br.p*m)
 	take := func(k int) []float64 {
 		out := f[:k:k]
 		f = f[k:]
 		return out
 	}
-	tc := &termsCert{n: n, m: m, p: br.p, nnz: make([]int, n), xc: make([]complex128, n*m), bar: make([]float64, br.p*m)}
+	tc := &termsCert{n: n, m: m, p: br.p, nnz: make([]int, n), xc: make([]complex128, n*m)}
 	tc.absA, tc.xm, tc.s = take(n*n), take(n*m), take(n*m)
 	tc.sAll, tc.t, tc.t2, tc.w = take(n), take(n), take(n), take(n)
+	tc.bar = take(br.p * m)
 	for i, v := range br.a {
 		tc.absA[i] = math.Abs(v)
 		if v != 0 {

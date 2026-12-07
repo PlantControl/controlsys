@@ -265,6 +265,31 @@ func TestFreqResponseBelowRangeNormalBar(t *testing.T) {
 	if r := exactPointOf(pid, pointAt(-1)); !r.ok || r.zero[0] {
 		t.Errorf("cancelled 0: exact solve ok %v zero %v, want a nonzero exact response", r.ok, r.zero)
 	}
+	if resp, err := pid.FreqResponse([]float64{math.Pi / 0.1, 1}); err != nil {
+		t.Errorf("cancelled 0 sweep: %v %v, want nil", resp, err)
+	}
+	if err := pid.SetInputDelay([]float64{1}); err != nil {
+		t.Fatal(err)
+	}
+	g, err = pid.EvalFr(-1)
+	wantBelowRange(t, "delayed cancelled 0", err)
+	if g[0][0] != 0 {
+		t.Errorf("delayed cancelled 0: %v, want 0", g[0][0])
+	}
+
+	const k = 0x1p-1000
+	sub, _ := New(mat.NewDense(2, 2, []float64{-1, 0, 0, -1}), mat.NewDense(2, 1, []float64{1, 1}), mat.NewDense(1, 2, []float64{k, -k * (1 + 0x1p-52)}), mat.NewDense(1, 1, nil), 0)
+	got, err, d := frSingle(t, sub, 3)
+	wantBelowRange(t, "subnormal bar", err)
+	if got[0] == 0 || !subnormalModulus(got[0]) || d[tierPass] != 1 {
+		t.Errorf("subnormal bar: %v tiers %v, want a nonzero subnormal on the pass tier", got[0], d)
+	}
+	if _, err := sub.EvalFr(complex(-0.5, 3)); !errors.Is(err, errBelowNormalRange) {
+		t.Errorf("subnormal bar EvalFr: %v, want errBelowNormalRange", err)
+	}
+	if _, err := sub.FreqResponse([]float64{1, 3}); !errors.Is(err, errBelowNormalRange) {
+		t.Errorf("subnormal bar sweep: %v, want errBelowNormalRange", err)
+	}
 }
 
 // The pole limit's finite entries: an underflowed one is unverified, a
@@ -375,6 +400,9 @@ func TestFreqResponseBelowRangeDescriptor(t *testing.T) {
 	}
 	g, err := tiny.EvalFr(complex(0, 3))
 	wantBelowRange(t, "underflowed EvalFr", err)
+	if _, err := tiny.FreqResponse([]float64{1, 3}); !errors.Is(err, errBelowNormalRange) {
+		t.Errorf("underflowed sweep: %v, want errBelowNormalRange", err)
+	}
 	wantBits(t, "underflowed EvalFr", g[0], []complex128{0})
 	dz, _ := NewDescriptor(a, mat.NewDense(2, 2, []float64{1, 0, 0, 1}), mat.NewDense(2, 2, []float64{1, 0, 0, 1}), mat.NewDense(2, 2, nil), e, 0)
 	if _, err := dz.FreqResponse([]float64{3}); err != nil {
@@ -385,6 +413,22 @@ func TestFreqResponseBelowRangeDescriptor(t *testing.T) {
 	if err != nil || resp.Data[0] != 0 {
 		t.Errorf("cancelled zero under a normal bar: %v err %v, want 0 nil", resp, err)
 	}
+	if g, err := cz.EvalFr(complex(-0.5, 3)); err != nil || g[0][0] != 0 {
+		t.Errorf("cancelled zero EvalFr: %v err %v, want 0 nil", g, err)
+	}
+	czd := cz.Copy()
+	if err := czd.SetInputDelay([]float64{1}); err != nil {
+		t.Fatal(err)
+	}
+	g, err = czd.EvalFr(complex(0, 3))
+	wantBelowRange(t, "delayed cancelled zero", err)
+	if g[0][0] != 0 {
+		t.Errorf("delayed cancelled zero: %v, want 0", g[0][0])
+	}
+	const k = 0x1p-1000
+	sb, _ := NewDescriptor(mat.NewDense(2, 2, []float64{-2, 0, 0, -2}), mat.NewDense(2, 1, []float64{1, 1}), mat.NewDense(1, 2, []float64{k, -k * (1 + 0x1p-52)}), mat.NewDense(1, 1, nil), e, 0)
+	_, err = sb.FreqResponse([]float64{3})
+	wantBelowRange(t, "subnormal bar", err)
 
 	dd, _ := NewDescriptor(mat.NewDense(1, 1, []float64{-2}), mat.NewDense(1, 1, []float64{0}), mat.NewDense(1, 1, []float64{1}), mat.NewDense(1, 1, []float64{0x1p-1060}), mat.NewDense(1, 1, []float64{2}), 0)
 	if err := dd.SetInputDelay([]float64{1}); err != nil {
