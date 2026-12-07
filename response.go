@@ -37,6 +37,9 @@ type timeResponsePlanner struct {
 	// parts are the certified pencil parts of a continuous descriptor sys
 	// (zeroStateRoute), discretized in place of sys.
 	parts []*System
+	// explicit is the assembled parts model of an ioDelayBand sys
+	// (ioDelayBandRoute), discretized in place of sys with sys's I/O delays.
+	explicit *System
 }
 
 type standardInputResponse uint8
@@ -226,6 +229,9 @@ func prepareAutoTimeResponse(sys *System, tFinal, dt float64) (timeResponsePlan,
 // discretize is the ZOH model of the continuous p.sys at dt that the
 // response simulates, from p.parts when set.
 func (p timeResponsePlanner) discretize(dt float64) (*System, error) {
+	if p.explicit != nil {
+		return withIODelaysOf(p.explicit, p.sys).c2dUnguarded(dt, C2DOptions{})
+	}
 	if p.parts == nil {
 		return p.sys.c2dUnguarded(dt, C2DOptions{})
 	}
@@ -3070,8 +3076,8 @@ func Damp(sys *System) ([]DampInfo, error) {
 // model, the one TransferFunction and IsProper return, whose algebraic
 // part acts at once, at t = 0 and at every input jump. A continuous
 // delay-free model whose full-rank E is too ill-conditioned for E⁻¹A (as
-// in TransferFunction and Impulse, LU condition estimate 1e4 or more; with
-// I/O delays 1e6 or more) is simulated from its generalized Schur parts,
+// in TransferFunction, LU condition estimate 1e4 or more, with I/O delays
+// too) is simulated from its generalized Schur parts,
 // so the response follows the poles of the pencil (A, E) and a nil error
 // means the response of a model within the rounding of the stored data;
 // as in MATLAB, its I/O delays shift the delay-free response. The split is
@@ -3084,8 +3090,12 @@ func Damp(sys *System) ([]DampInfo, error) {
 // estimate of 1e6; below it they return the response of the LU fold with
 // an error wrapping ErrAccuracyUnverified, or the ErrSchurFailed error and
 // no response when a sample of it is not finite (Lsim from a nonzero x0
-// does so when either split is refused); with I/O delays the split is
-// taken from 1e6 and a refused one returns ErrSchurFailed. A full-rank E
+// does so when either split is refused); with I/O delays the same holds
+// for Step, Lsim and Initial, while Impulse returns ErrSchurFailed at any
+// condition estimate. With I/O delays and a condition estimate below 1e6
+// the fold's response is unverified wherever the parts do not apply or
+// cannot be put in real Schur form (a diagonal E included): there only
+// certified parts return a nil error. A full-rank E
 // with a condition estimate of 1e6 or more whose parts do not apply, such
 // as a badly scaled diagonal E (E = diag(I, εI) of a singular perturbation
 // model) that equilibration makes well conditioned, or one whose
@@ -3202,7 +3212,7 @@ func step(sys *System, tFinal float64) (*TimeResponse, error) {
 			return zs.result("Step", resp)
 		}
 	}
-	plan, err := timeResponsePlanner{sys: sys, parts: zs.parts}.auto(tFinal, 0)
+	plan, err := timeResponsePlanner{sys: sys, parts: zs.parts, explicit: zs.explicit}.auto(tFinal, 0)
 	if err != nil {
 		return nil, fmt.Errorf("Step: %w", err)
 	}
@@ -3276,6 +3286,8 @@ func impulse(sys *System, tFinal float64) (*TimeResponse, error) {
 		r = newPencilRoute(stiffDescriptorParts(sys))
 	} else if sp, ok := stiffContinuousDescriptorParts(sys); ok {
 		r = pencilRoute{keep: true, parts: sp.parts, err: sp.within(1)}
+	} else if sys.LFT == nil && (sp.foldUncertified || ioDelayBand(sys)) {
+		r.fold = foldVerdict{uncertified: true}
 	}
 	if r.keep {
 		if r.err != nil {
@@ -3404,10 +3416,11 @@ func freeImpulse(sys *System, tFinal float64) (*TimeResponse, error) {
 // certified and else returning err; otherwise it is the LU fold's, with
 // fold saying why that is unverified, if it is.
 type pencilRoute struct {
-	keep  bool
-	parts []*System
-	err   error
-	fold  foldVerdict
+	keep     bool
+	parts    []*System
+	explicit *System
+	err      error
+	fold     foldVerdict
 }
 
 // newPencilRoute is the route of the split sp (ok as returned by
@@ -3481,9 +3494,10 @@ func (v foldVerdict) result(op string, resp *TimeResponse) (*TimeResponse, error
 // that stays a descriptor, and fold, the verdict on sys when it is the LU
 // fold.
 type zeroStateForm struct {
-	sys   *System
-	parts []*System
-	fold  foldVerdict
+	sys      *System
+	parts    []*System
+	explicit *System
+	fold     foldVerdict
 }
 
 // zeroStateResponseForm is timeResponseForm without an initial state,
@@ -3493,7 +3507,7 @@ type zeroStateForm struct {
 func (sys *System) zeroStateResponseForm() (zeroStateForm, error) {
 	r := sys.zeroStateRoute()
 	if r.keep {
-		return zeroStateForm{sys: sys, parts: r.parts}, nil
+		return zeroStateForm{sys: sys, parts: r.parts, explicit: r.explicit}, nil
 	}
 	out, _, _, err := sys.timeResponseForm(nil)
 	return zeroStateForm{sys: out, fold: r.fold}, err
@@ -3506,16 +3520,68 @@ func (sys *System) zeroStateResponseForm() (zeroStateForm, error) {
 // data. A route kept with err (parts nil) returns it on discretization. With I/O
 // delays the split is that of foldInaccurateParts of the delay-free core,
 // simulated through stiffDescriptorExplicit (MATLAB simulates a dss with
-// I/O delays as the shifted delay-free response), and keep alone is set.
+// I/O delays as the shifted delay-free response): keep is set, or, where
+// the parts do not apply (stiffSplit.foldUncertified), the fold is
+// unverified, as without delays; in the band (ioDelayBand) the route is
+// ioDelayBandRoute.
 func (sys *System) zeroStateRoute() pencilRoute {
 	if !sys.IsContinuous() {
 		return pencilRoute{}
 	}
+	if ioDelayBand(sys) {
+		return ioDelayBandRoute(sys)
+	}
 	if sys.HasDelay() {
-		_, ok := foldInaccurateParts(ioDelayFreeCore(sys))
-		return pencilRoute{keep: ok}
+		sp, ok := foldInaccurateParts(ioDelayFreeCore(sys))
+		return pencilRoute{keep: ok, fold: foldVerdict{uncertified: sp.foldUncertified}}
 	}
 	return newPencilRoute(stiffDescriptorParts(sys))
+}
+
+// ioDelayBand reports a continuous descriptor sys with I/O delays and no
+// internal ones whose E has an LU condition estimate in the band
+// [illConditionedECond, foldAccurateECond). The LU fold's error follows
+// ε·‖E⁻¹A‖, which cond(E) does not bound, so there its time responses and
+// C2D take the stiffDescriptorParts of the delay-free core, as without
+// delays, and Step, Lsim and Initial return a nil error only from the
+// certified parts.
+func ioDelayBand(sys *System) bool {
+	if !sys.IsContinuous() || !sys.IsDescriptor() || sys.LFT != nil || !sys.HasDelay() {
+		return false
+	}
+	var lu mat.LU
+	lu.Factorize(sys.E)
+	cond := lu.Cond()
+	return cond >= illConditionedECond && cond < foldAccurateECond
+}
+
+// ioDelayBandRoute is the zero-state route of an ioDelayBand sys: kept,
+// with the model as explicit, where stiffDescriptorExplicit assembles
+// certified parts (ζ″ ≤ 1, the limit of the discretization Step and Lsim
+// take), else the LU fold with
+// the refused split's error or, where the parts do not apply or cannot be
+// put in real Schur form, unverified.
+func ioDelayBandRoute(sys *System) pencilRoute {
+	px, ok, err := stiffDescriptorExplicit(sys, C2DMethodZOH, 1, nil)
+	if refused, isRefused := errors.AsType[bandSplitRefused](err); isRefused {
+		return pencilRoute{fold: foldVerdict{refused: refused.err}}
+	}
+	if ok {
+		return pencilRoute{keep: true, explicit: px}
+	}
+	return pencilRoute{fold: foldVerdict{uncertified: true}}
+}
+
+// withIODelaysOf is a shallow copy of ex with copies of the I/O delays of
+// sys: Lsim from a nonzero x0 discretizes the route's model with the delays
+// of splitIODelayForInitialState.
+func withIODelaysOf(ex, sys *System) *System {
+	out := *ex
+	out.Delay, out.InputDelay, out.OutputDelay = nil, slices.Clone(sys.InputDelay), slices.Clone(sys.OutputDelay)
+	if sys.Delay != nil {
+		out.Delay = mat.DenseCopyOf(sys.Delay)
+	}
+	return &out
 }
 
 // result is resp of the zero-state form f for op (foldVerdict.result).
@@ -3925,7 +3991,9 @@ func foldInitial(sys *System, x0 *mat.VecDense, tFinal float64) (*TimeResponse, 
 
 // stiffFreeParts returns the split of (A, E, [E·x0, A·x0], C, 0) for a
 // continuous descriptor: stiffDescriptorParts without delays, the
-// foldInaccurateParts of its delay-free core with I/O delays. Column 0 of a
+// foldInaccurateParts of its delay-free core with I/O delays, and in the
+// band (ioDelayBand) its stiffDescriptorParts, where parts that do not
+// apply leave the fold unverified (foldUncertified). Column 0 of a
 // part's B is its share s of x0 and column 1 is A_part·s. Sampled from the
 // shares, the free response is an impulse response with no constant C·x0
 // to cancel in a decaying tail, unlike the step response of the input A·x0.
@@ -3949,10 +4017,13 @@ func stiffFreeParts(sys *System, x0 *mat.VecDense) (stiffSplit, bool) {
 	if !sys.HasDelay() {
 		return stiffDescriptorParts(fm)
 	}
-	if sp, ok := foldInaccurateParts(fm); ok {
-		return sp, true
+	if ioDelayBand(sys) {
+		if sp, ok := stiffDescriptorParts(fm); ok {
+			return sp, true
+		}
+		return stiffSplit{foldUncertified: true}, false
 	}
-	return stiffSplit{}, false
+	return foldInaccurateParts(fm)
 }
 
 // freePartShare returns the share of x0 of part k of stiffFreeParts. A fast
@@ -4223,12 +4294,20 @@ func lsim(sys *System, u *mat.Dense, t []float64, x0 *mat.VecDense) (*TimeRespon
 	case sys.IsContinuous() && !sys.HasDelay() && x0.Len() == n:
 		fr := newPencilRoute(stiffFreeParts(sys, x0))
 		r, free = lsimRoute(sys.zeroStateRoute(), fr), &fr
+	case ioDelayBand(sys) && x0.Len() == n:
+		split, err := sys.splitIODelayForInitialState(x0)
+		if err != nil {
+			return nil, fmt.Errorf("Lsim: %w", err)
+		}
+		fr := newPencilRoute(stiffFreeParts(split, x0))
+		r, free = lsimRoute(sys.zeroStateRoute(), fr), &fr
 	case sys.IsContinuous():
-		_, r.keep = foldInaccurateParts(ioDelayFreeCore(sys))
+		sp, ok := foldInaccurateParts(ioDelayFreeCore(sys))
+		r = pencilRoute{keep: ok, fold: foldVerdict{uncertified: sp.foldUncertified}}
 	}
 	form := zeroStateForm{fold: r.fold.either(stiffFold)}
 	if r.keep {
-		form.parts = r.parts
+		form.parts, form.explicit = r.parts, r.explicit
 		if n, _, _ := sys.Dims(); x0 != nil && x0.Len() != n {
 			return nil, fmt.Errorf("Lsim: x0 length %d != state dimension %d: %w", x0.Len(), n, ErrDimensionMismatch)
 		}
@@ -4245,9 +4324,9 @@ func lsim(sys *System, u *mat.Dense, t []float64, x0 *mat.VecDense) (*TimeRespon
 	}
 	if _, m, _ := sys.Dims(); m == 0 && (u == nil || u.IsEmpty()) {
 		sys, u = zeroInputModel(sys), mat.NewDense(max(len(t), 1), 1, nil)
-		form.parts = nil
+		form.parts, form.explicit = nil, nil
 	}
-	plan, uSim, err := timeResponsePlanner{sys: sys, parts: form.parts}.lsim(u, t)
+	plan, uSim, err := timeResponsePlanner{sys: sys, parts: form.parts, explicit: form.explicit}.lsim(u, t)
 	if err != nil {
 		return nil, err
 	}
