@@ -1,6 +1,7 @@
 package controlsys
 
 import (
+	"errors"
 	"testing"
 
 	"plantcontrol.org/v1/gonum/mat"
@@ -10,7 +11,10 @@ import (
 // under the stiff routing gate, poles -7.66 and -3.03e5, follows the exact
 // pencil response, as does Impulse of its fold E⁻¹A, both also with an
 // off-grid input delay. The step form (A, A·B, C, C·B) left 7.5e-4 in the
-// tail from cancelling C·B ≈ 2.4e4 (task 3QI2IZ, gen 63).
+// tail from cancelling C·B ≈ 2.4e4 (task 3QI2IZ, gen 63). With the input
+// delay the descriptor is in the band [1e4, 1e6) where the split of its
+// core does not apply, so its fold's response is unverified (6PQQWO, C6);
+// the response is unchanged.
 func TestImpulseMildlyIllConditionedEFollowsPencil(t *testing.T) {
 	A := mat.NewDense(2, 2, []float64{-2.2062384691401213, -0.47652924174522016, -0.23113165364696203, -7.404262819239519})
 	B := mat.NewDense(2, 1, []float64{-0.27935629609262136, -1.6300299154881284})
@@ -40,7 +44,11 @@ func TestImpulseMildlyIllConditionedEFollowsPencil(t *testing.T) {
 				model.InputDelay = []float64{tau}
 			}
 			resp, err := Impulse(model, 5)
-			if err != nil {
+			if tau > 0 && src.IsDescriptor() {
+				if !errors.Is(err, ErrAccuracyUnverified) {
+					t.Fatalf("descriptor tau %g: err = %v, want ErrAccuracyUnverified", tau, err)
+				}
+			} else if err != nil {
 				t.Fatal(err)
 			}
 			if len(resp.T) != 100001 {
