@@ -428,8 +428,8 @@ func stiffExplicitParts(sys *System) (parts []*System, deflated, ok bool) {
 // set only on a full-rank E the split could not take (equilibrated cond(E)
 // under illConditionedECond, a failed fold of the whole pencil).
 // foldUncertified, set by stiffDescriptorPartsRiders with ok false, reports
-// such an E (or a deflated one) at foldAccurateECond or more: the parts do
-// not apply, and the LU fold is outside its certificate.
+// such an E (or a deflated one) at illConditionedECond or more: the parts
+// do not apply, and the LU fold is outside its certificate.
 type stiffSplit struct {
 	parts           []*System
 	deflated        bool

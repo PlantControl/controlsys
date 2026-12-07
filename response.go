@@ -3092,10 +3092,10 @@ func Damp(sys *System) ([]DampInfo, error) {
 // no response when a sample of it is not finite (Lsim from a nonzero x0
 // does so when either split is refused); with I/O delays the same holds
 // for Step, Lsim and Initial, while Impulse returns ErrSchurFailed at any
-// condition estimate. With I/O delays and a condition estimate below 1e6
-// the fold's response is unverified wherever the parts do not apply or
-// cannot be put in real Schur form (a diagonal E included): there only
-// certified parts return a nil error. A full-rank E
+// condition estimate. With a condition estimate from 1e4 to below 1e6,
+// with or without I/O delays, the fold's response is unverified wherever
+// the parts do not apply or cannot be put in real Schur form (a diagonal E
+// included): there only certified parts return a nil error. A full-rank E
 // with a condition estimate of 1e6 or more whose parts do not apply, such
 // as a badly scaled diagonal E (E = diag(I, εI) of a singular perturbation
 // model) that equilibration makes well conditioned, or one whose
@@ -3427,8 +3427,8 @@ type pencilRoute struct {
 // stiffDescriptorParts or foldInaccurateParts): the parts certified within
 // ζ″ ≤ 1; a split refused at an LU condition estimate of E of
 // foldAccurateECond or more keeps its error; one refused below it, or parts
-// that do not apply above it (stiffSplit.foldUncertified), leave the fold
-// unverified. The split certifies only its own columns: (A, E, B, C) for
+// that do not apply from illConditionedECond (stiffSplit.foldUncertified),
+// leave the fold unverified. The split certifies only its own columns: (A, E, B, C) for
 // the zero-state response, (A, E, [E·x0, A·x0], C) for the free one.
 func newPencilRoute(sp stiffSplit, ok bool) pencilRoute {
 	if !ok {
@@ -3446,8 +3446,9 @@ func newPencilRoute(sp stiffSplit, ok bool) pencilRoute {
 
 // foldVerdict is why the LU fold's response of a continuous descriptor is
 // not certified: refused, the error of a split refused below
-// foldAccurateECond, or uncertified, a response at or above it that is not
-// the certified parts' own, why saying what was simulated instead when the
+// foldAccurateECond, or uncertified, a response from illConditionedECond
+// (the band included where the parts do not apply) that is not the
+// certified parts' own, why saying what was simulated instead when the
 // parts do not merely fail to apply.
 type foldVerdict struct {
 	refused     error
@@ -3822,7 +3823,7 @@ func delayChainAuto(sys *System, tFinal float64, kind standardInputResponse) (*T
 // delayed by the output delays. Its split is certified for the columns
 // [E·x0, A·x0] (see Step), so Initial can certify a model whose Step
 // split is refused, and the reverse; a refused split, and parts that do
-// not apply at a condition estimate of 1e6 or more (a badly scaled
+// not apply at a condition estimate of 1e4 or more (a badly scaled
 // diagonal E), return as in Step.
 // Continuous models without internal delays, or whose internal delays share
 // one length (within the chain budget, see Step), are sampled exactly; other
