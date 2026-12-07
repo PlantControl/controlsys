@@ -75,6 +75,9 @@ type termsCert struct {
 	undriven []bool
 	// io charges the I/O delay factors at the point certified; nil for none.
 	io *ioCharges
+	// bar, p×m, is a lower bound on each entry's bar δ, set where output
+	// passes it (belowRange).
+	bar []float64
 }
 
 // termsEps is eps(), 2⁻⁵², as a constant: the certificate's inner loops
@@ -101,7 +104,7 @@ func newTermsCert(br *balancedRealization) *termsCert {
 		f = f[k:]
 		return out
 	}
-	tc := &termsCert{n: n, m: m, p: br.p, nnz: make([]int, n), xc: make([]complex128, n*m)}
+	tc := &termsCert{n: n, m: m, p: br.p, nnz: make([]int, n), xc: make([]complex128, n*m), bar: make([]float64, br.p*m)}
 	tc.absA, tc.xm, tc.s = take(n*n), take(n*m), take(n*m)
 	tc.sAll, tc.t, tc.t2, tc.w = take(n), take(n), take(n), take(n)
 	for i, v := range br.a {
@@ -377,9 +380,11 @@ func (tc *termsCert) output(br *balancedRealization, dst []complex128, j int, th
 		if ib != nil {
 			lo = max(lo, ib.xLow(br, i, j))
 		}
-		if !(o+t2 <= ((u-theta)*lo+u*math.Abs(d))*(1-4*termsEps)) {
+		bar := ((u-theta)*lo + u*math.Abs(d)) * (1 - 4*termsEps)
+		if !(o+t2 <= bar) {
 			return false
 		}
+		tc.bar[i*m+j] = bar
 	}
 	return true
 }
@@ -720,6 +725,9 @@ type termsSolver interface {
 	frequencyPointSolver
 	certifyTerms(pt frequencyPoint, dst []complex128, io *ioCharges) bool
 	ioScratch() *ioCharges
+	// termsBar is termsCert.bar of the last certifyTerms that passed, nil
+	// where it passed without termsCert.
+	termsBar() []float64
 }
 
 func (bd *balancedDense) ioScratch() *ioCharges   { return &bd.io }
@@ -749,39 +757,41 @@ var errTermsUnverified = fmt.Errorf("response not certified within the rounding 
 // (ioCharges); the exact response, rounded, passes where its rounding and
 // the charge fit in u|h| ≤ δ, and is the unverified estimate where not;
 // the pole limit's finite entries likewise. A value a tier settles with
-// an entry below the normal range other than an exact 0 (belowRange) is
-// kept with errBelowNormalRange in place of nil.
+// an entry below the normal range that neither equals the exact response
+// nor lies under a normal bar (belowRange) is kept with
+// errBelowNormalRange in place of nil.
 func evalWithinTerms(solver termsSolver, sys *System, pt frequencyPoint, dst []complex128) error {
-	err := settleWithinTerms(solver, sys, pt, dst)
-	if err == nil && belowRange(sys, pt, dst) {
+	bar, err := settleWithinTerms(solver, sys, pt, dst)
+	if err == nil && belowRange(sys, pt, dst, bar) {
 		termsUnverifiedCount.Add(1)
 		return errBelowNormalRange
 	}
 	return err
 }
 
-// settleWithinTerms is evalWithinTerms's chain of tiers, before belowRange.
-func settleWithinTerms(solver termsSolver, sys *System, pt frequencyPoint, dst []complex128) error {
+// settleWithinTerms is evalWithinTerms's chain of tiers, before belowRange,
+// with the bar of the tier that passed where it has one (termsCert.bar).
+func settleWithinTerms(solver termsSolver, sys *System, pt frequencyPoint, dst []complex128) ([]float64, error) {
 	if cmplx.IsInf(pt.value()) {
-		return evalWithPoleLimit(solver.evalInto, sys, pt, dst)
+		return nil, evalWithPoleLimit(solver.evalInto, sys, pt, dst)
 	}
 	n, m, p := sys.Dims()
 	io := solver.ioScratch().load(sys, pt, p, m)
 	err := solver.evalInto(pt, dst)
 	if err == nil && solver.certifyTerms(pt, dst, io) {
 		termsPassCount.Add(1)
-		return nil
+		return solver.termsBar(), nil
 	}
 	if errors.Is(err, errNonFinitePencil) || errors.Is(err, errStateUnderflow) {
-		return err
+		return nil, err
 	}
 	var estimate []complex128
 	if err == nil {
 		estimate = append(estimate, dst...)
 	}
-	if ddResponseCertified(sys, pt, dst, io) {
+	if bar, ok := ddResponseCertified(sys, pt, dst, io); ok {
 		termsDDCount.Add(1)
-		return nil
+		return bar, nil
 	}
 	singular, decided := false, false
 	switch {
@@ -791,10 +801,10 @@ func settleWithinTerms(solver termsSolver, sys *System, pt frequencyPoint, dst [
 			copy(dst, g)
 			if !io.rounded(g, n) {
 				termsUnverifiedCount.Add(1)
-				return errTermsUnverified
+				return nil, errTermsUnverified
 			}
 			termsExactCount.Add(1)
-			return nil
+			return nil, nil
 		}
 		singular, decided = true, true
 	default:
@@ -811,12 +821,12 @@ func settleWithinTerms(solver termsSolver, sys *System, pt frequencyPoint, dst [
 	if decided && singular {
 		termsPoleCount.Add(1)
 		if err := poleLimit(); err != nil {
-			return err
+			return nil, err
 		}
 		if io.rounded(dst, n) {
-			return nil
+			return nil, nil
 		}
-		return errTermsUnverified
+		return nil, errTermsUnverified
 	}
 	termsUnverifiedCount.Add(1)
 	switch {
@@ -829,7 +839,7 @@ func settleWithinTerms(solver termsSolver, sys *System, pt frequencyPoint, dst [
 			dst[i] = complex(math.NaN(), math.NaN())
 		}
 	}
-	return errTermsUnverified
+	return nil, errTermsUnverified
 }
 
 // exactResponseOf is exactResponseAt of the explicit sys, memoized where
@@ -860,32 +870,31 @@ var errBelowNormalRange = fmt.Errorf("response entry below float64's normal rang
 
 // belowRange reports whether an entry of dst, a certified delay-free
 // response of the explicit sys at pt, lies below float64's normal range
-// other than as its exact value 0 (PPXVDS rule 16, 5RB6J2). A value there
-// errs by up to 2⁻¹⁰⁷⁴ absolutely, beyond the relative terms of the
-// certificate, which underflow with it, so it is never nil; a nonzero one
-// on an I/O-delayed channel is judged after its factor instead
-// (applyIODelayMatrixBelow), where the returned value lies. 0 is nil only
-// where the exact response is 0: structurally (structuralZero), or, n ≤
-// exactDetMaxOrder off a pole, by the exact solve.
-func belowRange(sys *System, pt frequencyPoint, dst []complex128) bool {
+// without a proof that holds there (PPXVDS rule 16, 5RB6J2): a rounding
+// there errs by up to 2⁻¹⁰⁷⁴ absolutely, which a relative charge does not
+// cover once the bar underflows too. An entry is proved where it equals
+// the exact response, as D_ij where output i reads no state input j
+// reaches (dOnly) and, n ≤ exactDetMaxOrder off a pole, as an exact 0 of
+// the exact solve; or where its bar, bar[k] from the tier that passed (nil
+// for none), is normal. A nonzero entry on an I/O-delayed channel is
+// judged after its factor instead (applyIODelayMatrixBelow), where the
+// returned value lies; a 0 there needs the exact proof.
+func belowRange(sys *System, pt frequencyPoint, dst []complex128, bar []float64) bool {
 	n, m, p := sys.Dims()
 	var delay *mat.Dense
 	for k, v := range dst {
 		if !subnormalModulus(v) {
 			continue
 		}
-		if v != 0 {
-			if delay == nil {
-				delay = effectiveIODelayMatrix(sys, p, m, true)
-			}
-			if delay == nil || delay.At(k/m, k%m) == 0 {
-				return true
-			}
-			continue
+		if delay == nil {
+			delay = effectiveIODelayMatrix(sys, p, m, true)
 		}
+		delayed := delay != nil && delay.At(k/m, k%m) != 0
 		switch {
-		case structuralZero(sys, k/m, k%m):
-		case n <= exactDetMaxOrder:
+		case delayed && v != 0:
+		case v == complex(sys.D.At(k/m, k%m), 0) && dOnly(sys, k/m, k%m):
+		case !delayed && bar != nil && bar[k] >= 0x1p-1022:
+		case v == 0 && n <= exactDetMaxOrder:
 			if r := exactPointOf(sys, pt); !r.ok || !r.zero[k] {
 				return true
 			}
@@ -904,14 +913,11 @@ func subnormalModulus(v complex128) bool {
 	return termsAbs(v) < 0x1p-1022
 }
 
-// structuralZero reports whether entry (i, j) of the explicit sys is 0
-// wherever pI + qA is nonsingular: D's entry is 0 and output i reads no
-// state that input j reaches through A's pattern.
-func structuralZero(sys *System, i, j int) bool {
+// dOnly reports whether entry (i, j) of the explicit sys is D_ij wherever
+// pI + qA is nonsingular: output i reads no state that input j reaches
+// through A's pattern.
+func dOnly(sys *System, i, j int) bool {
 	n, _, _ := sys.Dims()
-	if sys.D.At(i, j) != 0 {
-		return false
-	}
 	if n == 0 {
 		return true
 	}

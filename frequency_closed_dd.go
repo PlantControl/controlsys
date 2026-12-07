@@ -187,7 +187,7 @@ func (cl *closedLFT) ddCertified(pt frequencyPoint, dst []complex128) bool {
 			if !finiteComplex(g) || !(o <= bar) {
 				return false
 			}
-			h[e] = g
+			h[e], cl.bar[e] = g, bar
 		}
 	}
 	copy(dst, h)

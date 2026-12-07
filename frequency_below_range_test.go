@@ -10,9 +10,10 @@ import (
 	"plantcontrol.org/v1/gonum/mat"
 )
 
-// An FR entry below float64's normal range is never nil, apart from an
-// exact 0 (5RB6J2, PPXVDS rule 16): there a rounding errs by up to 2⁻¹⁰⁷⁴
-// absolutely, beyond the relative terms of the certificate.
+// An FR entry below float64's normal range is nil only where it equals the
+// exact response or lies under a normal bar (5RB6J2, PPXVDS rule 16):
+// there a rounding errs by up to 2⁻¹⁰⁷⁴ absolutely, beyond the relative
+// terms of a bar that underflows too.
 
 func companionPowerSystem(t *testing.T, k int, r float64) *System {
 	t.Helper()
@@ -182,15 +183,87 @@ func TestFreqResponseBelowRangeCancelledZero(t *testing.T) {
 	}
 }
 
-// n = 0: D is the exact response; a subnormal D is unverified, a 0 nil.
-func TestFreqResponseBelowRangeStaticGain(t *testing.T) {
+// An entry that is D_ij wherever the pencil is regular, output i reading
+// no state input j reaches, is the exact response where it is returned as
+// D_ij: nil at any magnitude, n = 0 included, explicit and descriptor. On
+// an I/O-delayed channel off DC the product is not exact: unverified. A
+// value equal to D_ij whose output reads a reached state is no such proof.
+func TestFreqResponseBelowRangeDOnly(t *testing.T) {
 	st, _ := New(nil, nil, nil, mat.NewDense(1, 2, []float64{0x1p-1060, 0}), 0)
 	got, err, _ := frSingle(t, st, 1)
-	wantBelowRange(t, "subnormal D", err)
-	wantBits(t, "subnormal D", got, []complex128{0x1p-1060, 0})
-	st0, _ := New(nil, nil, nil, mat.NewDense(1, 2, []float64{1, 0}), 0)
-	if _, err, _ := frSingle(t, st0, 1); err != nil {
-		t.Errorf("D = [1 0]: %v, want nil", err)
+	if err != nil {
+		t.Errorf("static subnormal D: %v, want nil", err)
+	}
+	wantBits(t, "static subnormal D", got, []complex128{0x1p-1060, 0})
+	if g, err := st.EvalFr(complex(0.5, 3)); err != nil {
+		t.Errorf("static EvalFr: %v, want nil", err)
+	} else {
+		wantBits(t, "static EvalFr", g[0], []complex128{0x1p-1060, 0})
+	}
+	if sv, err := st.Sigma([]float64{1}, 0); err != nil || sv.At(0, 0) != 0x1p-1060 {
+		t.Errorf("static Sigma: %v, want 2⁻¹⁰⁶⁰ nil", err)
+	}
+
+	d := mat.NewDense(2, 2, []float64{0, 0, 0, 0x1p-1060})
+	ex, _ := New(mat.NewDense(2, 2, []float64{-2, 0, 0, -4}), mat.NewDense(2, 2, []float64{1, 0, 0, 0}), mat.NewDense(2, 2, []float64{1, 0, 0, 1}), d, 0)
+	de, _ := NewDescriptor(mat.NewDense(2, 2, []float64{-2, 0, 0, -4}), ex.B, ex.C, d, mat.NewDense(2, 2, []float64{2, 0, 0, 2}), 0)
+	for _, c := range []struct {
+		name string
+		sys  *System
+	}{{"explicit", ex}, {"descriptor", de}} {
+		resp, err := c.sys.FreqResponse([]float64{3})
+		if err != nil || resp.Data[3] != 0x1p-1060 {
+			t.Errorf("%s D-only: %v err %v, want 2⁻¹⁰⁶⁰ nil", c.name, resp, err)
+		}
+		g, err := c.sys.EvalFr(complex(0, 3))
+		if err != nil {
+			t.Errorf("%s D-only EvalFr: %v, want nil", c.name, err)
+		}
+		wantBits(t, c.name+" D-only EvalFr", g[1], []complex128{0, 0x1p-1060})
+		dl := c.sys.Copy()
+		if err := dl.SetInputDelay([]float64{0, 1}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = dl.FreqResponse([]float64{3}); !errors.Is(err, ErrAccuracyUnverified) {
+			t.Errorf("%s D-only delayed: %v, want ErrAccuracyUnverified", c.name, err)
+		}
+	}
+
+	reached, _ := New(mat.NewDense(1, 1, []float64{-1}), mat.NewDense(1, 1, []float64{0x1p-560}), mat.NewDense(1, 1, []float64{0x1p-560}), mat.NewDense(1, 1, []float64{0x1p-1060}), 0)
+	got, err, _ = frSingle(t, reached, 1)
+	wantBelowRange(t, "equal to D, state reached", err)
+	if got[0] != 0x1p-1060 {
+		t.Errorf("equal to D, state reached: %v, want 2⁻¹⁰⁶⁰", got[0])
+	}
+}
+
+// One literal under one normal bar (5RB6J2 stop, ruling 3): two identical
+// modes read by C = [1, −1], whose response is D exactly, with D at 0, at
+// a nonzero subnormal and at a small normal. The bar u·(|c||M||b| + |D|)
+// is normal throughout; all three are nil. The 0 leg is settled by the
+// exact solve; a cancelled 0 that is no exact 0 is nil under its normal
+// bar (PID at z = −1, exact response 1.42e-17).
+func TestFreqResponseBelowRangeNormalBar(t *testing.T) {
+	for _, dv := range []float64{0, 0x1p-1060, 0x1p-1000} {
+		sys, _ := New(mat.NewDense(2, 2, []float64{-1, 0, 0, -1}), mat.NewDense(2, 1, []float64{1, 1}), mat.NewDense(1, 2, []float64{1, -1}), mat.NewDense(1, 1, []float64{dv}), 0)
+		got, err, d := frSingle(t, sys, 3)
+		if err != nil || d[tierPass] != 1 {
+			t.Errorf("D = %g: err %v tiers %v, want nil on the pass tier", dv, err, d)
+		}
+		wantBits(t, fmt.Sprintf("D = %g", dv), got, []complex128{complex(dv, 0)})
+		g, err := sys.EvalFr(complex(-0.5, 3))
+		if err != nil {
+			t.Errorf("D = %g EvalFr: %v, want nil", dv, err)
+		}
+		wantBits(t, fmt.Sprintf("D = %g EvalFr", dv), g[0], []complex128{complex(dv, 0)})
+	}
+	pid, _ := New(mat.NewDense(1, 1, []float64{1}), mat.NewDense(1, 1, []float64{0.1}), mat.NewDense(1, 1, []float64{-6.880494132100548}), mat.NewDense(1, 1, []float64{-0.34402470660502743}), 0.1)
+	g, err := pid.EvalFr(-1)
+	if err != nil || g[0][0] != 0 {
+		t.Errorf("cancelled 0: %v err %v, want 0 nil", g[0][0], err)
+	}
+	if r := exactPointOf(pid, pointAt(-1)); !r.ok || r.zero[0] {
+		t.Errorf("cancelled 0: exact solve ok %v zero %v, want a nonzero exact response", r.ok, r.zero)
 	}
 }
 
@@ -288,29 +361,29 @@ func TestFreqResponseBelowRangeDelayedProduct(t *testing.T) {
 	}
 }
 
-// Delay-free descriptor: a certified subnormal entry is unverified, a
-// structural 0 nil; its delayed products as for an explicit model.
+// Delay-free descriptor: an underflowed entry under a subnormal bar is
+// unverified, a structural 0 and a 0 under a normal bar nil; its delayed
+// products as for an explicit model.
 func TestFreqResponseBelowRangeDescriptor(t *testing.T) {
 	e := mat.NewDense(2, 2, []float64{2, 0, 0, 2})
 	a := mat.NewDense(2, 2, []float64{-2, 0, 0, -4})
-	sub, _ := NewDescriptor(a, mat.NewDense(2, 2, []float64{1, 0, 0, 0}), mat.NewDense(2, 2, []float64{1, 0, 0, 1}), mat.NewDense(2, 2, []float64{0, 0, 0, 0x1p-1060}), e, 0)
-	resp, err := sub.FreqResponse([]float64{3})
-	wantBelowRange(t, "subnormal D", err)
-	if resp == nil || resp.Data[3] != 0x1p-1060 {
-		t.Fatalf("subnormal D: %v", resp)
+	tiny, _ := NewDescriptor(mat.NewDense(1, 1, []float64{-2}), mat.NewDense(1, 1, []float64{1e-300}), mat.NewDense(1, 1, []float64{1e-300}), mat.NewDense(1, 1, nil), mat.NewDense(1, 1, []float64{2}), 0)
+	resp, err := tiny.FreqResponse([]float64{3})
+	wantBelowRange(t, "underflowed", err)
+	if resp == nil || resp.Data[0] != 0 {
+		t.Fatalf("underflowed: %v", resp)
 	}
-	g, err := sub.EvalFr(complex(0, 3))
-	wantBelowRange(t, "subnormal D EvalFr", err)
-	wantBits(t, "subnormal D EvalFr", g[1], []complex128{0, 0x1p-1060})
+	g, err := tiny.EvalFr(complex(0, 3))
+	wantBelowRange(t, "underflowed EvalFr", err)
+	wantBits(t, "underflowed EvalFr", g[0], []complex128{0})
 	dz, _ := NewDescriptor(a, mat.NewDense(2, 2, []float64{1, 0, 0, 1}), mat.NewDense(2, 2, []float64{1, 0, 0, 1}), mat.NewDense(2, 2, nil), e, 0)
 	if _, err := dz.FreqResponse([]float64{3}); err != nil {
 		t.Errorf("structural zeros: %v, want nil", err)
 	}
 	cz, _ := NewDescriptor(mat.NewDense(2, 2, []float64{-2, 0, 0, -2}), mat.NewDense(2, 1, []float64{1, 1}), mat.NewDense(1, 2, []float64{1, -1}), mat.NewDense(1, 1, nil), e, 0)
 	resp, err = cz.FreqResponse([]float64{3})
-	wantBelowRange(t, "cancelled zero", err)
-	if resp == nil || resp.Data[0] != 0 {
-		t.Errorf("cancelled zero: %v, want 0", resp)
+	if err != nil || resp.Data[0] != 0 {
+		t.Errorf("cancelled zero under a normal bar: %v err %v, want 0 nil", resp, err)
 	}
 
 	dd, _ := NewDescriptor(mat.NewDense(1, 1, []float64{-2}), mat.NewDense(1, 1, []float64{0}), mat.NewDense(1, 1, []float64{1}), mat.NewDense(1, 1, []float64{0x1p-1060}), mat.NewDense(1, 1, []float64{2}), 0)
