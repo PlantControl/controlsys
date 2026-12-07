@@ -881,12 +881,7 @@ var errBelowNormalRange = fmt.Errorf("response entry below float64's normal rang
 // judged after its factor instead (applyIODelayMatrixBelow), where the
 // returned value lies; a 0 there needs the exact proof.
 func belowRange(sys *System, pt frequencyPoint, dst []complex128, bar []float64) bool {
-	for _, v := range dst {
-		if subnormalModulus(v) {
-			return belowRangeUnproved(sys, pt, dst, bar)
-		}
-	}
-	return false
+	return slices.ContainsFunc(dst, subnormalModulus) && belowRangeUnproved(sys, pt, dst, bar)
 }
 
 func belowRangeUnproved(sys *System, pt frequencyPoint, dst []complex128, bar []float64) bool {
