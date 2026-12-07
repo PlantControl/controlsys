@@ -3276,6 +3276,8 @@ func impulse(sys *System, tFinal float64) (*TimeResponse, error) {
 		r = newPencilRoute(stiffDescriptorParts(sys))
 	} else if sp, ok := stiffContinuousDescriptorParts(sys); ok {
 		r = pencilRoute{keep: true, parts: sp.parts, err: sp.within(1)}
+	} else if sys.LFT == nil && (sp.foldUncertified || ioDelayBand(sys)) {
+		r.fold = foldVerdict{uncertified: true}
 	}
 	if r.keep {
 		if r.err != nil {
@@ -3506,8 +3508,10 @@ func (sys *System) zeroStateResponseForm() (zeroStateForm, error) {
 // data. A route kept with err (parts nil) returns it on discretization. With I/O
 // delays the split is that of foldInaccurateParts of the delay-free core,
 // simulated through stiffDescriptorExplicit (MATLAB simulates a dss with
-// I/O delays as the shifted delay-free response), and keep alone is set;
-// in the band (ioDelayBand) the route is ioDelayBandRoute.
+// I/O delays as the shifted delay-free response): keep is set, or, where
+// the parts do not apply (stiffSplit.foldUncertified), the fold is
+// unverified, as without delays; in the band (ioDelayBand) the route is
+// ioDelayBandRoute.
 func (sys *System) zeroStateRoute() pencilRoute {
 	if !sys.IsContinuous() {
 		return pencilRoute{}
@@ -3516,8 +3520,8 @@ func (sys *System) zeroStateRoute() pencilRoute {
 		return ioDelayBandRoute(sys)
 	}
 	if sys.HasDelay() {
-		_, ok := foldInaccurateParts(ioDelayFreeCore(sys))
-		return pencilRoute{keep: ok}
+		sp, ok := foldInaccurateParts(ioDelayFreeCore(sys))
+		return pencilRoute{keep: ok, fold: foldVerdict{uncertified: sp.foldUncertified}}
 	}
 	return newPencilRoute(stiffDescriptorParts(sys))
 }
@@ -3994,10 +3998,7 @@ func stiffFreeParts(sys *System, x0 *mat.VecDense) (stiffSplit, bool) {
 		}
 		return stiffSplit{foldUncertified: true}, false
 	}
-	if sp, ok := foldInaccurateParts(fm); ok {
-		return sp, true
-	}
-	return stiffSplit{}, false
+	return foldInaccurateParts(fm)
 }
 
 // freePartShare returns the share of x0 of part k of stiffFreeParts. A fast
@@ -4276,7 +4277,8 @@ func lsim(sys *System, u *mat.Dense, t []float64, x0 *mat.VecDense) (*TimeRespon
 		fr := newPencilRoute(stiffFreeParts(split, x0))
 		r, free = lsimRoute(sys.zeroStateRoute(), fr), &fr
 	case sys.IsContinuous():
-		_, r.keep = foldInaccurateParts(ioDelayFreeCore(sys))
+		sp, ok := foldInaccurateParts(ioDelayFreeCore(sys))
+		r = pencilRoute{keep: ok, fold: foldVerdict{uncertified: sp.foldUncertified}}
 	}
 	form := zeroStateForm{fold: r.fold.either(stiffFold)}
 	if r.keep {
