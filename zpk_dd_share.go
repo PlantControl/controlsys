@@ -45,7 +45,6 @@ func (c *zpkRowCheck) shares(k int, lr complex128, radius float64) bool {
 	return c.exact.shares(c.ref.A, c.scale, c.evals, k, lr, radius)
 }
 
-
 // zpkDDGrantHook is a test-only seam, nil outside tests: it sees every
 // share the double-double tier grants.
 var zpkDDGrantHook func(c *zpkRowCheck, k int, lr complex128, radius float64)
