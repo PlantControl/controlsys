@@ -336,3 +336,5 @@
 {"version":1,"task_id":"WZ7HGQ","kind":"created","at":"2026-12-07T19:32:52.324816Z"}
 {"version":1,"task_id":"DJMJ7T","kind":"created","at":"2026-12-07T19:32:52.349165Z"}
 {"version":1,"task_id":"VZ4SBG","kind":"claim","at":"2026-12-07T20:09:15.032289Z","agent":"coordinator@vz4sbg"}
+{"version":1,"task_id":"6PQQWO","kind":"done","at":"2026-12-07T21:36:22.77411Z","agent":"coordinator@6pqqwo","text":"Merged #605: band I/O-delay descriptors take core split; uncertified folds unverified. Lost list accepted (advisor A). Closes MC63MV."}
+{"version":1,"task_id":"MC63MV","kind":"done","at":"2026-12-07T21:36:22.800879Z","text":"Closed by #605 (6PQQWO): gio diagonal-E exit now value+unverified, 0 lost correct nils."}
