@@ -896,9 +896,8 @@ func belowRangeUnproved(sys *System, pt frequencyPoint, dst []complex128, bar []
 		}
 		delayed := delay != nil && delay.At(k/m, k%m) != 0
 		switch {
-		case delayed && v != 0:
 		case v == complex(sys.D.At(k/m, k%m), 0) && dOnly(sys, k/m, k%m):
-		case !delayed && bar != nil && bar[k] >= 0x1p-1022:
+		case (v != 0 || !delayed) && bar != nil && bar[k] >= 0x1p-1022:
 		case v == 0 && n <= exactDetMaxOrder:
 			if r := exactPointOf(sys, pt); !r.ok || !r.zero[k] {
 				return true

@@ -293,14 +293,35 @@ func TestFreqResponseBelowRangeNormalBar(t *testing.T) {
 		t.Errorf("subnormal bar sweep: %v, want errBelowNormalRange", err)
 	}
 
-	const kn = 0x1p-970
-	nb, _ := New(mat.NewDense(2, 2, []float64{-1, 0, 0, -1}), mat.NewDense(2, 1, []float64{1, 1}), mat.NewDense(1, 2, []float64{kn, -kn * (1 + 0x1p-52)}), mat.NewDense(1, 1, nil), 0)
-	if err := nb.SetInputDelay([]float64{1}); err != nil {
-		t.Fatal(err)
-	}
-	g, err = nb.EvalFr(complex(-50, 3))
-	if v := g[0][0]; err != nil || subnormalModulus(v) {
-		t.Errorf("normal bar, lifted by the factor: %v err %v, want a normal value nil", v, err)
+	// A subnormal ĥ lifted by e^{50}: nil under the pass tier's bar where
+	// it is normal (C at 2⁻⁹⁶⁸, bar ≈ 2⁻¹⁰²⁰), unverified where it falls
+	// just below the range (2⁻⁹⁷⁰, bar ≈ 2⁻¹⁰²²·⁰⁴), the returned value
+	// normal in both (MJZHZT).
+	for _, c := range []struct {
+		kn     float64
+		normal bool
+	}{{0x1p-968, true}, {0x1p-970, false}} {
+		kn := c.kn
+		nb, _ := New(mat.NewDense(2, 2, []float64{-1, 0, 0, -1}), mat.NewDense(2, 1, []float64{1, 1}), mat.NewDense(1, 2, []float64{kn, -kn * (1 + 0x1p-52)}), mat.NewDense(1, 1, nil), 0)
+		if err := nb.SetInputDelay([]float64{1}); err != nil {
+			t.Fatal(err)
+		}
+		pt := pointAt(complex(-50, 3))
+		h := make([]complex128, 1)
+		bar, err := settleWithinTerms(newBalancedDense(nb, 2, 1, 1), nb, pt, h)
+		if err != nil || bar == nil || !subnormalModulus(h[0]) || h[0] == 0 || (bar[0] >= 0x1p-1022) != c.normal {
+			t.Fatalf("kn = %g: ĥ %v bar %v err %v, want a nonzero subnormal ĥ, bar normal %v", kn, h, bar, err, c.normal)
+		}
+		g, err = nb.EvalFr(complex(-50, 3))
+		if v := g[0][0]; subnormalModulus(v) {
+			t.Errorf("kn = %g: %v, want a normal value", kn, v)
+		}
+		if c.normal && err != nil {
+			t.Errorf("normal bar, lifted by the factor: err %v, want nil", err)
+		}
+		if !c.normal {
+			wantBelowRange(t, "subnormal bar, lifted by the factor", err)
+		}
 	}
 }
 
