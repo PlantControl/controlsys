@@ -2119,6 +2119,13 @@ func exactDCGainAtNonsingular(E, A, B, C, D *mat.Dense, x0 float64) (gain *mat.D
 // dyadicQuoFloat64 returns the float64 nearest num/den·2^shift + d, den ≠ 0,
 // rounding as big.Rat.Float64 without reducing the fraction.
 func dyadicQuoFloat64(num, den *big.Int, shift int, d float64) float64 {
+	f, _ := dyadicQuo(num, den, shift, d)
+	return f
+}
+
+// dyadicQuo is dyadicQuoFloat64, zero reporting whether the exact value is
+// 0: a nonzero one below half the smallest subnormal rounds to 0 too.
+func dyadicQuo(num, den *big.Int, shift int, d float64) (f float64, zero bool) {
 	x := new(big.Int).Set(num)
 	q := new(big.Int).Set(den)
 	if q.Sign() < 0 {
@@ -2135,7 +2142,7 @@ func dyadicQuoFloat64(num, den *big.Int, shift int, d float64) float64 {
 		x.Add(x, dm.Lsh(dm, uint(de-e0)))
 	}
 	if x.Sign() == 0 {
-		return 0
+		return 0, true
 	}
 	neg := x.Sign() < 0
 	x.Abs(x)
@@ -2146,11 +2153,11 @@ func dyadicQuoFloat64(num, den *big.Int, shift int, d float64) float64 {
 		x.Lsh(x, 1).SetBit(x, 0, 1)
 		k++
 	}
-	f, _ := new(big.Float).SetMantExp(new(big.Float).SetInt(x), e0-k).Float64()
+	f, _ = new(big.Float).SetMantExp(new(big.Float).SetInt(x), e0-k).Float64()
 	if neg {
-		return -f
+		return -f, false
 	}
-	return f
+	return f, false
 }
 
 // exactDCGainLimitRounded is exactDCGainLimitChecked with each pole

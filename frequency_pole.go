@@ -1474,24 +1474,26 @@ func ddResponseResolved(sys *System, pt frequencyPoint, dst []complex128) error 
 // block-triangular solve verifies componentwise. A model without states is
 // its D.
 func ddResponseVerified(sys *System, pt frequencyPoint, dst []complex128) bool {
-	return ddVerifiedInto(sys, pt, dst, false, nil)
+	_, ok := ddVerifiedInto(sys, pt, dst, false, nil)
+	return ok
 }
 
 // ddResponseCertified is ddResponseVerified whose value also passes the
 // within-terms certificate (certifyStates) with the I/O delay charges io
 // before it is accepted; a model without states is its D, charged as a
-// rounding (ioCharges.rounded).
-func ddResponseCertified(sys *System, pt frequencyPoint, dst []complex128, io *ioCharges) bool {
+// rounding (ioCharges.rounded). bar is the certificate's (termsCert.bar),
+// nil for the model without states.
+func ddResponseCertified(sys *System, pt frequencyPoint, dst []complex128, io *ioCharges) (bar []float64, ok bool) {
 	return ddVerifiedInto(sys, pt, dst, true, io)
 }
 
-func ddVerifiedInto(sys *System, pt frequencyPoint, dst []complex128, certify bool, io *ioCharges) bool {
+func ddVerifiedInto(sys *System, pt frequencyPoint, dst []complex128, certify bool, io *ioCharges) (bar []float64, ok bool) {
 	n, m, p := sys.Dims()
 	if n == 0 {
-		return ddResponse(sys, pt, dst) == nil && io.rounded(dst, 0)
+		return nil, ddResponse(sys, pt, dst) == nil && io.rounded(dst, 0)
 	}
 	if sys.internalDelayCount() > 0 || certify && sys.IsDescriptor() {
-		return false
+		return nil, false
 	}
 	verified := func(s *System) bool {
 		br := newBalancedRealization(s, n, m, p)
@@ -1509,13 +1511,16 @@ func ddVerifiedInto(sys *System, pt frequencyPoint, dst []complex128, certify bo
 				return false
 			}
 		}
-		if certify && !certifyStates(br, pt, x, g, io) {
-			return false
+		if certify {
+			if bar, ok = certifyStates(br, pt, x, g, io); !ok {
+				return false
+			}
 		}
 		copy(dst, g)
 		return true
 	}
-	return verified(sys) || verified(blockTriangularSystem(sys))
+	ok = verified(sys) || verified(blockTriangularSystem(sys))
+	return bar, ok
 }
 
 // certifyStates reports whether g, the response at pt of the explicit
@@ -1523,20 +1528,20 @@ func ddVerifiedInto(sys *System, pt frequencyPoint, dst []complex128, certify bo
 // passes termsCert with br's own double GEPP factors there: through their
 // comparison matrices, else the approximate-inverse tier, whose residual
 // against the stored pencil is compensated as x's rows are.
-func certifyStates(br balancedRealization, pt frequencyPoint, x, g []complex128, io *ioCharges) bool {
+func certifyStates(br balancedRealization, pt frequencyPoint, x, g []complex128, io *ioCharges) (bar []float64, ok bool) {
 	if br.e != nil {
-		return false
+		return nil, false
 	}
 	bd := newBalancedDenseOf(br)
 	if !bd.factorAt(pt) {
-		return false
+		return nil, false
 	}
 	bd.cert = newTermsCert(&bd.balancedRealization)
 	bd.cert.io = io
-	if _, ok := bd.cert.certify(&bd.balancedRealization, pt, x, br.m, 1, g, bd, nil); ok {
-		return true
+	if _, ok = bd.cert.certify(&bd.balancedRealization, pt, x, br.m, 1, g, bd, nil); !ok {
+		ok = bd.certifyInverse(pt, x, g)
 	}
-	return bd.certifyInverse(pt, x, g)
+	return bd.cert.bar, ok
 }
 
 // errDDSingular is ddRealizationInto's failure other than a lost state: a

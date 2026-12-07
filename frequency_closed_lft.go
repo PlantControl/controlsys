@@ -76,6 +76,8 @@ type closedLFT struct {
 	xm                  []float64
 	lamUp               float64
 	hErr                []float64 // p×m: output's bound on |ĥ − (c·x̂ + D)|
+	bar                 []float64 // p×m: lower bound on each entry's bar where certified
+	barSet              bool      // bar holds the bars of the value pointInto certified
 	factored, nonFinite bool
 
 	base   func(frequencyPoint, []complex128) error
@@ -173,7 +175,7 @@ func newClosedLFT(sys *System) *closedLFT {
 	}
 	cl.delta, cl.coefB2, cl.deltaLo, cl.coefB2Lo = takeC(N), takeC(N), takeC(N), takeC(N)
 	cl.lu, cl.x, cl.r, cl.h = takeC(q*q), takeC(q*m), takeC(q*m), takeC(p*m)
-	fa := make([]float64, 2*N+10*q+3*q*q+2*q*m+p*m)
+	fa := make([]float64, 2*N+10*q+3*q*q+2*q*m+2*p*m)
 	takeF := func(k int) []float64 {
 		v := fa[:k:k]
 		fa = fa[k:]
@@ -183,7 +185,7 @@ func newClosedLFT(sys *System) *closedLFT {
 	cl.rowScale, cl.rowW, cl.kW, cl.yb, cl.t2Shared = takeF(q), takeF(q), takeF(q), takeF(q), takeF(q)
 	cl.absT, cl.absPd, cl.absLU, cl.absDiag = takeF(q*q), takeF(q*q), takeF(q*q), takeF(q)
 	cl.s, cl.sAll, cl.t, cl.t2, cl.w = takeF(q*m), takeF(q), takeF(q), takeF(q), takeF(q)
-	cl.xm, cl.hErr = takeF(q*m), takeF(p*m)
+	cl.xm, cl.hErr, cl.bar = takeF(q*m), takeF(p*m), takeF(p*m)
 	cl.piv = make([]int, q)
 	return cl
 }
@@ -1345,7 +1347,9 @@ func (cl *closedLFT) outputOK(i, j int, theta float64) bool {
 	if cl.ib != nil {
 		lo = max(lo, cl.xLow(i, j))
 	}
-	return o+t2 <= ((u-theta)*lo+u*d)*(1-4*termsEps)
+	bar := ((u-theta)*lo + u*d) * (1 - 4*termsEps)
+	cl.bar[i*m+j] = bar
+	return o+t2 <= bar
 }
 
 // ioCharge bounds the relative error the I/O delay factor of channel
@@ -1497,6 +1501,7 @@ func (cl *closedLFT) baseInto(pt frequencyPoint, dst []complex128) error {
 // (refineEstimate), else base's, else the closed pencil's. A point where Δ̂ or the pencil
 // is not finite, or s is infinite, keeps base's value and error.
 func (cl *closedLFT) pointInto(pt frequencyPoint, dst []complex128) (dc bool, err error) {
+	cl.barSet = false
 	if cl.m == 0 || cl.p == 0 {
 		return false, nil
 	}
@@ -1511,6 +1516,7 @@ func (cl *closedLFT) pointInto(pt frequencyPoint, dst []complex128) (dc bool, er
 	value, ok := cl.certified(pt, dst)
 	if ok && !closedFloatCertOff {
 		closedPassCount.Add(1)
+		cl.barSet = true
 		return false, nil
 	}
 	if cl.nonFinite {
@@ -1519,6 +1525,7 @@ func (cl *closedLFT) pointInto(pt frequencyPoint, dst []complex128) (dc bool, er
 	}
 	if cl.ddCertified(pt, dst) {
 		closedDDCount.Add(1)
+		cl.barSet = true
 		return false, nil
 	}
 	if cl.exactPoleAt(pt) {
@@ -1545,6 +1552,31 @@ func (cl *closedLFT) pointInto(pt frequencyPoint, dst []complex128) (dc bool, er
 		}
 	}
 	return false, cl.unverified()
+}
+
+// belowRange is belowRange for a delay-free descriptor's response dst,
+// certified by pointInto: an exactD entry, written as D, is the exact
+// response, an entry the certificate passed is proved under a normal bar,
+// and a nonzero entry on an I/O-delayed channel is judged after its
+// factor.
+func (cl *closedLFT) belowRange(dst []complex128) bool {
+	var delay *mat.Dense
+	for k, v := range dst {
+		if !subnormalModulus(v) || cl.exactD[k] && v == complex(cl.d[k], 0) {
+			continue
+		}
+		if delay == nil {
+			delay = effectiveIODelayMatrix(cl.sys, cl.p, cl.m, true)
+		}
+		delayed := delay != nil && delay.At(k/cl.m, k%cl.m) != 0
+		switch {
+		case delayed && v != 0:
+		case !delayed && cl.barSet && cl.bar[k] >= 0x1p-1022:
+		default:
+			return true
+		}
+	}
+	return false
 }
 
 // unverified is pointInto's error at a point it does not certify.

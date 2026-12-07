@@ -302,7 +302,8 @@ func newRealizationCopy(sys *System, n, m, p int) balancedRealization {
 type balancedDense struct {
 	balancedRealization
 	io     ioCharges
-	lastA  []int // last structural nonzero column in each row of sÊ-Â
+	bar    []float64 // termsBar
+	lastA  []int     // last structural nonzero column in each row of sÊ-Â
 	last   []int
 	pencil []complex128
 	inv    []complex128
@@ -586,6 +587,7 @@ func (bd *balancedDense) stallInaccurate(dst []complex128) bool {
 // model without states and the unbalanced solve's value are taken as
 // within a rounding of the response (ioCharges.rounded).
 func (bd *balancedDense) certifyTerms(pt frequencyPoint, dst []complex128, io *ioCharges) bool {
+	bd.bar = nil
 	if bd.e != nil {
 		return true
 	}
@@ -617,8 +619,14 @@ func (bd *balancedDense) certifyTerms(pt frequencyPoint, dst []complex128, io *i
 	if ok && refined {
 		termsRefinedCount.Add(1)
 	}
+	if ok {
+		bd.bar = bd.cert.bar
+	}
 	return ok
 }
+
+func (bd *balancedDense) termsBar() []float64   { return bd.bar }
+func (hs *hessenbergSweep) termsBar() []float64 { return hs.bar }
 
 // certifyInverse runs termsCert on x and dst with |M| from the
 // approximate-inverse tier (inverseBound) of evalInto's factors at pt.
@@ -1042,11 +1050,12 @@ func outputConverged(cd, cx []float64, d, x []complex128, n, m, p, ks, js int, t
 // stability; one step normally suffices.
 type hessenbergSweep struct {
 	balancedRealization
-	io ioCharges
-	q  []float64
-	h  []float64
-	bt []float64 // QᵀB̂
-	ct []float64 // ĈQ
+	io  ioCharges
+	bar []float64 // termsBar
+	q   []float64
+	h   []float64
+	bt  []float64 // QᵀB̂
+	ct  []float64 // ĈQ
 	// ctw bounds |ĈQ| with its reduction error, nε‖ĉᵢ‖₁ per row: a
 	// normwise backward error that swamps the entries a graded Ĉ cancels in.
 	ctw     []float64
@@ -1525,6 +1534,7 @@ func (hs *hessenbergSweep) evalInto(pt frequencyPoint, dst []complex128) error {
 // balancedDense.certifyTerms does, with io likewise.
 func (hs *hessenbergSweep) certifyTerms(pt frequencyPoint, dst []complex128, io *ioCharges) bool {
 	n, m := hs.n, hs.m
+	hs.bar = nil
 	switch {
 	case n == 0 || hs.via == viaSweepUnderflow:
 		return io.rounded(dst, n)
@@ -1549,6 +1559,7 @@ func (hs *hessenbergSweep) certifyTerms(pt frequencyPoint, dst []complex128, io 
 			hs.xf[i] += v
 		}
 		if _, ok := hs.cert.certify(&hs.balancedRealization, pt, hs.xf, 1, n, dst, hs, nil); ok {
+			hs.bar = hs.cert.bar
 			return true
 		}
 		if hs.denseRetry(pt, dst) != nil {
@@ -1558,7 +1569,9 @@ func (hs *hessenbergSweep) certifyTerms(pt frequencyPoint, dst []complex128, io 
 	if hs.dense == nil || !hs.denseSolved {
 		return false
 	}
-	return hs.dense.certifyTerms(pt, dst, io)
+	ok := hs.dense.certifyTerms(pt, dst, io)
+	hs.bar = hs.dense.bar
+	return ok
 }
 
 // factorError sets dst to an upper bound on |ΔF|y for F = Q·L̂Û·Qᵀ, the
