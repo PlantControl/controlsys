@@ -49,31 +49,34 @@ const (
 // double-double and exact responses at a point depend on ref alone, so
 // they are formed once per point across the candidates (ddMemo, exMemo).
 type zpkRowCheck struct {
-	ref      *System
-	n, m     int
-	discrete bool
-	tol      float64
-	ab       *mat.Dense
-	scale    []float64
-	evals    []complex128
-	exact    zpkExactRoots
-	rho0     float64
-	mp       modelPoles
-	betaDone bool
-	betaOK   bool
-	gapDone  bool
-	cutoff   float64
-	gapOK    bool
-	pf       zpkPointFactors
-	br       balancedRealization
-	dinv     []float64
-	ddMemo   map[[2]uint64]zpkResponseMemo
-	exMemo   map[[2]uint64]zpkResponseMemo
-	zv       []complex128
-	zb       []float64
-	ddw      zpkDDWork
-	gainExp  int
-	d0       []float64
+	ref                  *System
+	n, m                 int
+	discrete             bool
+	tol                  float64
+	ab                   *mat.Dense
+	scale                []float64
+	evals                []complex128
+	exact                zpkExactRoots
+	rho0                 float64
+	mp                   modelPoles
+	betaDone             bool
+	betaOK               bool
+	gapDone              bool
+	cutoff               float64
+	gapOK                bool
+	pf                   zpkPointFactors
+	br                   balancedRealization
+	dinv                 []float64
+	ddMemo               map[[2]uint64]zpkResponseMemo
+	exMemo               map[[2]uint64]zpkResponseMemo
+	zv                   []complex128
+	zb                   []float64
+	ddw                  zpkDDWork
+	gainExp              int
+	d0                   []float64
+	shw                  zpkDDWork
+	ddShare              []zpkDDShare
+	brChecked, brIsExact bool
 }
 
 // zpkResponseMemo is the candidate-independent outcome of a response
@@ -188,7 +191,7 @@ func (c *zpkRowCheck) windows(cand *zpkCandidate) *poleWindows {
 			return cand.win
 		}
 		w := zpkSharedPoleWindows(c.mp, cand.poles, c.tol, c.discrete, func(lr complex128, k int, r float64) bool {
-			return c.exact.shares(c.ref.A, c.scale, c.evals, k, lr, r)
+			return c.shares(k, lr, r)
 		})
 		cand.win = &w
 	}
@@ -283,13 +286,13 @@ func (c *zpkRowCheck) gap() (float64, bool) {
 // contract leaves out the windows and the check the drop disks, so the
 // first point outside each is where the nil first claims agreement.
 func (c *zpkRowCheck) check(cand *zpkCandidate) zpkVerdict {
-	if c.infinityRefutes(cand) {
-		return zpkRefuted
-	}
 	nc := c.normalised(cand)
 	v, structured, pts, verdicts := c.checkPoints(nc)
 	if v == zpkVerified {
 		v, pts, verdicts = c.probe(nc, structured, pts, verdicts)
+	}
+	if v == zpkVerified && c.infinityRefutes(cand) {
+		v = zpkRefuted
 	}
 	v = c.done(nc, v, pts, verdicts)
 	cand.win = nc.win
@@ -741,6 +744,10 @@ func (c *zpkRowCheck) done(cand *zpkCandidate, v zpkVerdict, pts []complex128, v
 // of every candidate check judges, with its points and their verdicts so
 // far.
 var zpkCheckHook func(ref *System, cand *zpkCandidate, v zpkVerdict, pts []complex128, verdicts []zpkPointVerdict)
+
+// zpkDDShareOff is a test-only seam, false outside tests: true sends every
+// shares question past the anchors to the exact polynomial.
+var zpkDDShareOff bool
 
 // zpkSkipDD is a test-only seam, false outside tests: true leaves out the
 // double-double stage of check.

@@ -295,6 +295,8 @@ func TestZPKRowCheckExactPolynomialOfStoredA(t *testing.T) {
 	if ab := c.ab.RawMatrix().Data; ab[2] != 0 {
 		t.Fatalf("balance kept a02 (%x): the test needs a lossy balance", ab[2])
 	}
+	zpkDDShareOff = true
+	defer func() { zpkDDShareOff = false }()
 	c.windows(&zpkCandidate{poles: [][]complex128{{complex(0, 1)}}, zeros: [][]complex128{nil}, gains: []float64{1}})
 	if !c.exact.done {
 		t.Fatal("windows formed no polynomial")
