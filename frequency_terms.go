@@ -877,9 +877,10 @@ var errBelowNormalRange = fmt.Errorf("response entry below float64's normal rang
 // the exact response, as D_ij where output i reads no state input j
 // reaches (dOnly) and, n ≤ exactDetMaxOrder off a pole, as an exact 0 of
 // the exact solve; or where its bar, bar[k] from the tier that passed (nil
-// for none), is normal. A nonzero entry on an I/O-delayed channel is
-// judged after its factor instead (applyIODelayMatrixBelow), where the
-// returned value lies; a 0 there needs the exact proof.
+// for none), is normal. An entry on an I/O-delayed channel is judged here
+// before its factor and again after it (applyIODelayMatrixBelow): a factor
+// that lifts it into the range lifts its rounding error with it (MJZHZT).
+// A 0 there needs the exact proof.
 func belowRange(sys *System, pt frequencyPoint, dst []complex128, bar []float64) bool {
 	return slices.ContainsFunc(dst, subnormalModulus) && belowRangeUnproved(sys, pt, dst, bar)
 }
