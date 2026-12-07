@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"math"
 	"math/big"
+	"math/cmplx"
+	"math/rand/v2"
 	"testing"
 
 	"plantcontrol.org/v1/gonum/mat"
@@ -290,6 +292,16 @@ func TestFreqResponseBelowRangeNormalBar(t *testing.T) {
 	if _, err := sub.FreqResponse([]float64{1, 3}); !errors.Is(err, errBelowNormalRange) {
 		t.Errorf("subnormal bar sweep: %v, want errBelowNormalRange", err)
 	}
+
+	const kn = 0x1p-970
+	nb, _ := New(mat.NewDense(2, 2, []float64{-1, 0, 0, -1}), mat.NewDense(2, 1, []float64{1, 1}), mat.NewDense(1, 2, []float64{kn, -kn * (1 + 0x1p-52)}), mat.NewDense(1, 1, nil), 0)
+	if err := nb.SetInputDelay([]float64{1}); err != nil {
+		t.Fatal(err)
+	}
+	g, err = nb.EvalFr(complex(-50, 3))
+	if v := g[0][0]; err != nil || subnormalModulus(v) {
+		t.Errorf("normal bar, lifted by the factor: %v err %v, want a normal value nil", v, err)
+	}
 }
 
 // The pole limit's finite entries: an underflowed one is unverified, a
@@ -517,5 +529,188 @@ func TestFreqResponseBelowRangeUnderflowSolve(t *testing.T) {
 		if d[tierPass] != 1 || got[0] != dst[0] {
 			t.Errorf("n=%d scale %g: %v tiers %v, want %v on the pass tier", c.n, c.scale, got, d, dst[0])
 		}
+	}
+}
+
+// The Hessenberg sweep's certificate carries its bar too: two copies of a
+// 9-state block read by C = [k·c, −k(1 + 2⁻⁵²)·c], k = 2⁻⁹⁷⁵, give a
+// subnormal response under a normal bar at every point, nil.
+func TestFreqResponseBelowRangeHessenbergSweep(t *testing.T) {
+	const h, k = 9, 0x1p-975
+	r := rand.New(rand.NewPCG(3, 4))
+	n := 2 * h
+	a, b, c := make([]float64, n*n), make([]float64, n), make([]float64, n)
+	blk := make([]float64, h*h)
+	for i := range blk {
+		blk[i] = r.NormFloat64()
+	}
+	for i := range h {
+		blk[i*h+i] -= 4
+	}
+	for i := range h {
+		for j := range h {
+			a[i*n+j], a[(i+h)*n+j+h] = blk[i*h+j], blk[i*h+j]
+		}
+		b[i], c[i] = r.NormFloat64(), r.NormFloat64()
+	}
+	for i := range h {
+		b[i+h], c[i+h], c[i] = b[i], -c[i]*k*(1+0x1p-52), c[i]*k
+	}
+	sys, _ := New(mat.NewDense(n, n, a), mat.NewDense(n, 1, b), mat.NewDense(1, n, c), mat.NewDense(1, 1, nil), 0)
+	w := make([]float64, 60)
+	for i := range w {
+		w[i] = 0.05 * float64(i+1)
+	}
+	if newFrequencyEvaluator(sys).useDenseSweep(len(w)) {
+		t.Fatal("dense sweep, want the Hessenberg sweep")
+	}
+	before := readTermsTiers()
+	resp, err := sys.FreqResponse(w)
+	after := readTermsTiers()
+	if err != nil || after[tierPass]-before[tierPass] != int64(len(w)) {
+		t.Fatalf("err %v, pass tier %d of %d", err, after[tierPass]-before[tierPass], len(w))
+	}
+	for i, v := range resp.Data {
+		if !subnormalModulus(v) {
+			t.Errorf("ω = %g: %v, want a subnormal value", w[i], v)
+		}
+	}
+}
+
+// Where the Hessenberg sweep's refinement stalls and its dense retry
+// certifies the point, the bar is the dense certificate's: two copies of
+// a graded companion block read by a cancelling pair. The first seeded
+// model and ω where that retry certifies a subnormal under a normal bar
+// (which depends on the arch's FMA) is nil.
+func TestFreqResponseBelowRangeHessenbergDenseRetry(t *testing.T) {
+	dst := make([]complex128, 1)
+	for seed := range 400 {
+		r := rand.New(rand.NewPCG(uint64(seed), 9))
+		h := 8 + r.IntN(4)
+		n := 2 * h
+		a, b, c := make([]float64, n*n), make([]float64, n), make([]float64, n)
+		blk := companionPowerSystem(t, h, 1+9*r.Float64()).A.RawMatrix().Data
+		for i := range h {
+			for j := range h {
+				a[i*n+j], a[(i+h)*n+j+h] = blk[i*h+j], blk[i*h+j]
+			}
+			b[i], c[i] = r.NormFloat64(), r.NormFloat64()
+		}
+		k := math.Ldexp(1, -940-r.IntN(80))
+		for i := range h {
+			b[i+h], c[i+h], c[i] = b[i], -c[i]*k*(1+0x1p-52), c[i]*k
+		}
+		sys, _ := New(mat.NewDense(n, n, a), mat.NewDense(n, 1, b), mat.NewDense(1, n, c), mat.NewDense(1, 1, nil), 0)
+		hs := newHessenbergSweep(sys, n, 1, 1)
+		for kk := range 80 {
+			pt := pointAt(complex(0, math.Pow(10, -2+7*float64(kk)/79)))
+			if hs.evalInto(pt, dst) != nil {
+				continue
+			}
+			hs.denseSolved = false
+			if !hs.certifyTerms(pt, dst, nil) || !hs.denseSolved || !subnormalModulus(dst[0]) {
+				continue
+			}
+			if bar := hs.termsBar(); bar == nil || bar[0] < 0x1p-1022 {
+				continue
+			}
+			if belowRange(sys, pt, dst, hs.termsBar()) {
+				t.Errorf("seed %d %v: %v unverified under a normal bar", seed, pt.value(), dst[0])
+			}
+			return
+		}
+	}
+	t.Fatal("no dense retry certified a subnormal under a normal bar")
+}
+
+// uncertifiedSolver is a balancedDense whose own certificate always fails,
+// so evalWithinTerms falls to the double-double tier.
+type uncertifiedSolver struct{ *balancedDense }
+
+func (uncertifiedSolver) certifyTerms(frequencyPoint, []complex128, *ioCharges) bool { return false }
+
+// The double-double tier's certificate carries its bar: a cancelling pair
+// of identical modes at k = 2⁻⁹⁷⁰ gives a subnormal under a normal bar,
+// nil; at k = 2⁻¹⁰⁰⁰ the bar is subnormal too, unverified.
+func TestFreqResponseBelowRangeDDTier(t *testing.T) {
+	for _, c := range []struct {
+		k    float64
+		want bool
+	}{{0x1p-970, false}, {0x1p-1000, true}} {
+		sys, _ := New(mat.NewDense(2, 2, []float64{-1, 0, 0, -1}), mat.NewDense(2, 1, []float64{1, 1}), mat.NewDense(1, 2, []float64{c.k, -c.k * (1 + 0x1p-52)}), mat.NewDense(1, 1, nil), 0)
+		pt := pointAt(3i)
+		dst := make([]complex128, 1)
+		bar, ok := ddResponseCertified(sys, pt, dst, nil)
+		if !ok || !subnormalModulus(dst[0]) || dst[0] == 0 || bar == nil || (bar[0] >= 0x1p-1022) == c.want {
+			t.Errorf("k = %g: %v ok %v bar %v", c.k, dst[0], ok, bar)
+		}
+		before := readTermsTiers()
+		err := evalWithinTerms(uncertifiedSolver{newBalancedDense(sys, 2, 1, 1)}, sys, pt, dst)
+		after := readTermsTiers()
+		if after[tierDD]-before[tierDD] != 1 || errors.Is(err, errBelowNormalRange) != c.want {
+			t.Errorf("k = %g: err %v dd tier %d, want below %v", c.k, err, after[tierDD]-before[tierDD], c.want)
+		}
+	}
+}
+
+// A 0 under a subnormal bar is nil only where the exact solve shows the
+// response 0: C = [k, −k] on identical modes, k = 2⁻¹⁰⁰⁰.
+func TestFreqResponseBelowRangeExactZeroSubnormalBar(t *testing.T) {
+	const k = 0x1p-1000
+	sys, _ := New(mat.NewDense(2, 2, []float64{-1, 0, 0, -1}), mat.NewDense(2, 1, []float64{1, 1}), mat.NewDense(1, 2, []float64{k, -k}), mat.NewDense(1, 1, nil), 0)
+	got, err, _ := frSingle(t, sys, 3)
+	if err != nil || got[0] != 0 {
+		t.Errorf("exact 0: %v err %v, want 0 nil", got[0], err)
+	}
+}
+
+// Descriptor bars: the double-double retry's (closedFloatCertOff routes
+// every point there) and the float certificate's are each the bar of the
+// point certified; a pole-limit point after a certified one has none; a
+// subnormal under a normal bar lifted into the range by its I/O factor is
+// judged after the factor.
+func TestFreqResponseBelowRangeDescriptorBar(t *testing.T) {
+	e2 := mat.NewDense(2, 2, []float64{2, 0, 0, 2})
+	const kn = 0x1p-970
+	nb, _ := NewDescriptor(mat.NewDense(2, 2, []float64{-2, 0, 0, -2}), mat.NewDense(2, 1, []float64{1, 1}), mat.NewDense(1, 2, []float64{kn, -kn * (1 + 0x1p-52)}), mat.NewDense(1, 1, nil), e2, 0)
+	g, err := nb.EvalFr(3i)
+	if v := g[0][0]; err != nil || !subnormalModulus(v) || v == 0 {
+		t.Errorf("normal bar: %v err %v, want a nonzero subnormal nil", v, err)
+	}
+	nbd := nb.Copy()
+	if err := nbd.SetInputDelay([]float64{1}); err != nil {
+		t.Fatal(err)
+	}
+	g, err = nbd.EvalFr(complex(-50, 3))
+	if v := g[0][0]; err != nil || subnormalModulus(v) {
+		t.Errorf("normal bar, lifted by the factor: %v err %v, want a normal value nil", v, err)
+	}
+
+	half, _ := NewDescriptor(mat.NewDense(1, 1, []float64{-2}), mat.NewDense(1, 1, []float64{2}), mat.NewDense(1, 1, []float64{1}), mat.NewDense(1, 1, []float64{-0.5}), mat.NewDense(1, 1, []float64{2}), 0)
+	cl := newClosedLFT(half)
+	dst := make([]complex128, 1)
+	cl.bar[0] = 0
+	if !cl.ddCertified(pointAt(1), dst) || dst[0] != 0 || cl.bar[0] < 0x1p-1022 {
+		t.Errorf("double-double retry: %v bar %v, want 0 under its normal bar", dst[0], cl.bar)
+	}
+	closedFloatCertOff = true
+	before := closedDDCount.Load()
+	g, err = half.EvalFr(1)
+	dd := closedDDCount.Load() - before
+	closedFloatCertOff = false
+	if err != nil || dd != 1 || g[0][0] != 0 {
+		t.Errorf("double-double 0: %v err %v dd points %d, want 0 nil", g, err, dd)
+	}
+
+	e4 := mat.NewDense(4, 4, []float64{2, 0, 0, 0, 0, 2, 0, 0, 0, 0, 2, 0, 0, 0, 0, 2})
+	a4 := mat.NewDense(4, 4, []float64{0, 2, 0, 0, -2, 0, 0, 0, 0, 0, -2, 0, 0, 0, 0, -2})
+	pole, _ := NewDescriptor(a4, mat.NewDense(4, 1, []float64{0, 2, 1, 1}), mat.NewDense(2, 4, []float64{1, 0, 0, 0, 0, 0, 1, -1}), mat.NewDense(2, 1, nil), e4, 0)
+	resp, err := pole.FreqResponse([]float64{3})
+	if err != nil || resp.Data[1] != 0 {
+		t.Errorf("certified 0: %v err %v, want nil", resp, err)
+	}
+	resp, err = pole.FreqResponse([]float64{3, 1})
+	if !errors.Is(err, errBelowNormalRange) || !cmplx.IsInf(resp.Data[2]) || resp.Data[3] != 0 {
+		t.Errorf("pole after a certified point: %v err %v, want 0 unverified", resp, err)
 	}
 }
