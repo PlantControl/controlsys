@@ -319,12 +319,10 @@
 {"version":1,"task_id":"4DA4FO","kind":"claim","at":"2026-12-06T00:59:33.302176Z","agent":"coordinator@2wukgc-4da4fo"}
 {"version":1,"task_id":"IHNWBO","kind":"created","at":"2026-12-06T01:32:18.984457Z"}
 {"version":1,"task_id":"IH5UST","kind":"created","at":"2026-12-06T03:01:38.741342Z"}
-{"version":1,"task_id":"6PQQWO","kind":"created","at":"2026-12-06T05:25:49.000251Z"}
 {"version":1,"task_id":"T35VTE","kind":"created","at":"2026-12-06T05:25:49.025338Z"}
 {"version":1,"task_id":"ITUVJW","kind":"created","at":"2026-12-06T05:25:49.048815Z"}
 {"version":1,"task_id":"X5H6UO","kind":"created","at":"2026-12-06T10:50:11.168181Z"}
 {"version":1,"task_id":"WHAEL3","kind":"created","at":"2026-12-06T14:52:22.267269Z"}
-{"version":1,"task_id":"5RB6J2","kind":"claim","at":"2026-12-06T15:12:05.618536Z","agent":"coordinator@5rb6j2"}
 {"version":1,"task_id":"MJZHZT","kind":"created","at":"2026-12-07T06:44:24.919466Z"}
 {"version":1,"task_id":"NI3YHL","kind":"created","at":"2026-12-07T09:13:28.229493Z"}
 {"version":1,"task_id":"UBICIL","kind":"created","at":"2026-12-07T09:13:28.250939Z"}
@@ -334,4 +332,3 @@
 {"version":1,"task_id":"3WHJU6","kind":"created","at":"2026-12-07T14:29:48.153072Z"}
 {"version":1,"task_id":"OSG24R","kind":"created","at":"2026-12-07T14:29:48.176066Z"}
 {"version":1,"task_id":"O3YS2P","kind":"created","at":"2026-12-07T14:29:48.199959Z"}
-{"version":1,"task_id":"5RB6J2","kind":"done","at":"2026-12-07T15:37:00.469083Z","agent":"coordinator@5rb6j2","text":"Merged #603: below-range FR entries need an exact proof or a normal bar. Lost-nil list accepted; follow-up 7JM3EO."}
