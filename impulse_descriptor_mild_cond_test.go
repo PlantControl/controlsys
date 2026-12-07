@@ -11,10 +11,10 @@ import (
 // under the stiff routing gate, poles -7.66 and -3.03e5, follows the exact
 // pencil response, as does Impulse of its fold E⁻¹A, both also with an
 // off-grid input delay. The step form (A, A·B, C, C·B) left 7.5e-4 in the
-// tail from cancelling C·B ≈ 2.4e4 (task 3QI2IZ, gen 63). With the input
-// delay the descriptor is in the band [1e4, 1e6) where the split of its
-// core does not apply, so its fold's response is unverified (6PQQWO, C6);
-// the response is unchanged.
+// tail from cancelling C·B ≈ 2.4e4 (task 3QI2IZ, gen 63). The descriptor
+// is in the band [1e4, 1e6) where its split does not apply, so its fold's
+// response is unverified, with the input delay (6PQQWO, C6) and without
+// (T35VTE); the response is unchanged.
 func TestImpulseMildlyIllConditionedEFollowsPencil(t *testing.T) {
 	A := mat.NewDense(2, 2, []float64{-2.2062384691401213, -0.47652924174522016, -0.23113165364696203, -7.404262819239519})
 	B := mat.NewDense(2, 1, []float64{-0.27935629609262136, -1.6300299154881284})
@@ -25,8 +25,11 @@ func TestImpulseMildlyIllConditionedEFollowsPencil(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := stiffContinuousDescriptorParts(sys); ok {
-		t.Fatal("model is routed stiff; it must exercise the fold path")
+	if sp, ok := stiffContinuousDescriptorParts(sys); ok || !sp.foldUncertified {
+		t.Fatalf("parts ok %t, fold uncertified %t; want the uncertified fold", ok, sp.foldUncertified)
+	}
+	if sp, ok := stiffExplicitSplit(sys); ok || sp.eCond < illConditionedECond || sp.eCond >= foldAccurateECond {
+		t.Fatalf("split ok %t, eCond %.3g; want the band's equilibrated exit", ok, sp.eCond)
 	}
 	modes, ok := newStepOracleModes(sys, []complex128{-7.66474, -303096})
 	if !ok {
@@ -44,7 +47,7 @@ func TestImpulseMildlyIllConditionedEFollowsPencil(t *testing.T) {
 				model.InputDelay = []float64{tau}
 			}
 			resp, err := Impulse(model, 5)
-			if tau > 0 && src.IsDescriptor() {
+			if src.IsDescriptor() {
 				if !errors.Is(err, ErrAccuracyUnverified) {
 					t.Fatalf("descriptor tau %g: err = %v, want ErrAccuracyUnverified", tau, err)
 				}
