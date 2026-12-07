@@ -248,11 +248,19 @@ func TestFreqResponseBelowRangeDelayedProduct(t *testing.T) {
 	if resp == nil || !errors.Is(err, errBelowNormalRange) {
 		t.Errorf("pointwise: %v", err)
 	}
+	sq, _ := New(nil, nil, nil, mat.NewDense(1, 1, []float64{0x1.2p-1022}), 0)
+	if err := sq.SetInputDelay([]float64{1}); err != nil {
+		t.Fatal(err)
+	}
+	g, err := sq.EvalFr(complex(0, math.Pi/4))
+	if v := g[0][0]; err != nil || math.Abs(real(v)) >= 0x1p-1022 || math.Abs(imag(v)) >= 0x1p-1022 {
+		t.Errorf("subnormal parts, normal modulus: %v err %v, want nil", v, err)
+	}
 	sa, _ := New(nil, nil, nil, mat.NewDense(1, 2, []float64{0x1p-1060, 0}), 0)
 	if err := sa.SetInputDelay([]float64{1, 1}); err != nil {
 		t.Fatal(err)
 	}
-	g, err := sa.EvalFr(-50)
+	g, err = sa.EvalFr(-50)
 	if err != nil {
 		t.Errorf("amplified: %v, want nil", err)
 	}

@@ -982,7 +982,7 @@ func applyIODelayMatrixBelow(sys *System, pt frequencyPoint, data []complex128, 
 				v = cmplx.Inf()
 			}
 			data[i*m+j] = v
-			below = below || x != 0 && finiteComplex(x) && subnormalModulus(v)
+			below = below || x != 0 && subnormalModulus(v)
 		}
 	}
 	return below, nil
