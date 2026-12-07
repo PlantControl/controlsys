@@ -45,6 +45,7 @@ func (c *zpkRowCheck) shares(k int, lr complex128, radius float64) bool {
 	return c.exact.shares(c.ref.A, c.scale, c.evals, k, lr, radius)
 }
 
+
 // zpkDDGrantHook is a test-only seam, nil outside tests: it sees every
 // share the double-double tier grants.
 var zpkDDGrantHook func(c *zpkRowCheck, k int, lr complex128, radius float64)
@@ -94,9 +95,10 @@ func zpkDDDecide(evals []complex128, disks []zpkDDDisk, k int, lr complex128, ra
 
 // ddDisks returns the double-double points of candidate pole lr, formed
 // once per row check: at lr, or, where the factorization meets an exactly
-// zero pivot there, at lr + shift() (any centre is valid, the bounds
+// zero pivot there, at shifted(lr) (any centre is valid, the bounds
 // being a posteriori); then at the Newton
-// iterate s − 1/t̂ of the first. None where c.br is not an exact similarity
+// iterate s − 1/t̂ of the first, shifted the same way where it meets a
+// zero pivot. None where c.br is not an exact similarity
 // of ref's A.
 func (c *zpkRowCheck) ddDisks(lr complex128) []zpkDDDisk {
 	for _, x := range c.ddShare {
@@ -109,7 +111,7 @@ func (c *zpkRowCheck) ddDisks(lr complex128) []zpkDDDisk {
 		s := lr
 		d, tr, zero := c.ddDisk(s)
 		if zero {
-			s = lr + complex(c.shift(), 0)
+			s = c.shifted(lr)
 			if s != lr {
 				d, tr, zero = c.ddDisk(s)
 			}
@@ -118,7 +120,13 @@ func (c *zpkRowCheck) ddDisks(lr complex128) []zpkDDDisk {
 			disks = append(disks, d)
 			if d.ok && tr != 0 {
 				if s1 := s - 1/tr; s1 != s && !cmplx.IsNaN(s1) && !cmplx.IsInf(s1) {
-					if d1, _, z1 := c.ddDisk(s1); !z1 {
+					d1, _, z1 := c.ddDisk(s1)
+					if z1 {
+						if s2 := c.shifted(s1); s2 != s1 && s2 != s {
+							d1, _, z1 = c.ddDisk(s2)
+						}
+					}
+					if !z1 {
 						disks = append(disks, d1)
 					}
 				}
@@ -129,9 +137,9 @@ func (c *zpkRowCheck) ddDisks(lr complex128) []zpkDDDisk {
 	return disks
 }
 
-// shift is δ = min_k(β_k + ρ_k)/(4(n + 1)) over the positive radii: a
-// centre δ from an exact eigenvalue has r ≤ n·δ to first order, so the
-// shifted disk still fits the smallest window radius.
+// shift is δ = 2^−20·min_k(β_k + ρ_k)/(n + 1) over the positive radii: a
+// centre δ from an exact eigenvalue has r ≤ n·δ to first order, a share of
+// the smallest window radius that leaves the distance to decide.
 func (c *zpkRowCheck) shift() float64 {
 	m := math.Inf(1)
 	for k := range c.mp.beta {
@@ -142,7 +150,18 @@ func (c *zpkRowCheck) shift() float64 {
 	if math.IsInf(m, 0) {
 		return 0
 	}
-	return m / float64(4*(c.n+1))
+	return m * 0x1p-20 / float64(c.n+1)
+}
+
+// shifted is s moved off a zero pivot by shift() along the imaginary
+// axis, or by the next representable imaginary part where that is lost to
+// rounding.
+func (c *zpkRowCheck) shifted(s complex128) complex128 {
+	t := s + complex(0, c.shift())
+	if t == s {
+		t = complex(real(s), math.Nextafter(imag(s), math.Inf(1)))
+	}
+	return t
 }
 
 // brExact reports whether c.br's Â is D⁻¹AD for ref's A exactly, D the
