@@ -337,3 +337,4 @@
 {"type":"snapshot_dependency","from_id":"GW7IRR","to_id":"DP5QM3"}
 {"type":"snapshot_dependency","from_id":"IP4PC3","to_id":"ELT76F"}
 {"type":"snapshot_dependency","from_id":"SJHCSB","to_id":"XBDPRF"}
+{"type":"transaction","version":1,"events":[{"type":"claim","ts":"2026-12-07T22:48:01.854519Z","data":{"id":"T35VTE","agent_id":"coordinator@t35vte","ts":"2026-12-07T22:48:01.854519Z"}},{"type":"state","ts":"2026-12-07T22:48:01.854519Z","data":{"id":"T35VTE","state":"doing","ts":"2026-12-07T22:48:01.854519Z"}}]}
