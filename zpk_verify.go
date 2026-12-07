@@ -73,6 +73,7 @@ type zpkRowCheck struct {
 	zb       []float64
 	ddw      zpkDDWork
 	gainExp  int
+	d0       []float64
 }
 
 // zpkResponseMemo is the candidate-independent outcome of a response
@@ -92,6 +93,8 @@ func newZPKRowCheck(ref *System) (*zpkRowCheck, bool) {
 	if n == 0 {
 		return c, false
 	}
+	dr := ref.D.RawMatrix()
+	c.d0 = append([]float64(nil), dr.Data[:m]...)
 	if nr, eb, ec, ok := ioNormalized(ref); ok && nr != ref {
 		c.ref, ref = nr, nr
 		c.gainExp = eb + ec[0]
@@ -280,6 +283,9 @@ func (c *zpkRowCheck) gap() (float64, bool) {
 // contract leaves out the windows and the check the drop disks, so the
 // first point outside each is where the nil first claims agreement.
 func (c *zpkRowCheck) check(cand *zpkCandidate) zpkVerdict {
+	if c.infinityRefutes(cand) {
+		return zpkRefuted
+	}
 	nc := c.normalised(cand)
 	v, structured, pts, verdicts := c.checkPoints(nc)
 	if v == zpkVerified {
@@ -288,6 +294,42 @@ func (c *zpkRowCheck) check(cand *zpkCandidate) zpkVerdict {
 	v = c.done(nc, v, pts, verdicts)
 	cand.win = nc.win
 	return v
+}
+
+// infinityRefutes judges cand at s = ∞, the limit of the contract on a
+// continuous row without E, exactly: G_j(∞) = D_j, and Z_j(∞) = K_j when
+// channel j has as many zeros as poles, 0 when it has fewer, unbounded when
+// it has more; T_j(∞) = |D_j| and scale(∞) the largest |D_l|, |Z_l(∞)|.
+// cand is refuted when a channel has more zeros than poles, or when
+// |Z_j(∞) − D_j| > tol·scale(∞): both sides are stored numbers, cand's own
+// gains and the stored D, so only the subtraction and the product round.
+// The point is in no window and no drop disk and is not an interpolation
+// condition of the count.
+func (c *zpkRowCheck) infinityRefutes(cand *zpkCandidate) bool {
+	if c.discrete || c.ref.E != nil {
+		return false
+	}
+	zi := make([]float64, c.m)
+	scale := 0.0
+	for j := range c.m {
+		switch nz, np := len(cand.zeros[j]), len(cand.poles[j]); {
+		case nz > np:
+			return true
+		case nz == np:
+			zi[j] = cand.gains[j]
+		}
+		if math.IsNaN(zi[j]) || math.IsInf(zi[j], 0) {
+			return false
+		}
+		scale = math.Max(scale, math.Max(math.Abs(zi[j]), math.Abs(c.d0[j])))
+	}
+	bar := c.tol * scale * (1 + 2*eps())
+	for j := range c.m {
+		if math.Abs(zi[j]-c.d0[j])*(1-2*eps()) > bar {
+			return true
+		}
+	}
+	return false
 }
 
 // normalised is cand as compared with the I/O-normalised ref: every gain
