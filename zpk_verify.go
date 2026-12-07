@@ -49,27 +49,34 @@ const (
 // double-double and exact responses at a point depend on ref alone, so
 // they are formed once per point across the candidates (ddMemo, exMemo).
 type zpkRowCheck struct {
-	ref      *System
-	n, m     int
-	discrete bool
-	tol      float64
-	evals    []complex128
-	rho0     float64
-	mp       modelPoles
-	betaDone bool
-	betaOK   bool
-	gapDone  bool
-	cutoff   float64
-	gapOK    bool
-	pf       zpkPointFactors
-	br       balancedRealization
-	dinv     []float64
-	ddMemo   map[[2]uint64]zpkResponseMemo
-	exMemo   map[[2]uint64]zpkResponseMemo
-	zv       []complex128
-	zb       []float64
-	ddw      zpkDDWork
-	gainExp  int
+	ref                  *System
+	n, m                 int
+	discrete             bool
+	tol                  float64
+	ab                   *mat.Dense
+	scale                []float64
+	evals                []complex128
+	exact                zpkExactRoots
+	rho0                 float64
+	mp                   modelPoles
+	betaDone             bool
+	betaOK               bool
+	gapDone              bool
+	cutoff               float64
+	gapOK                bool
+	pf                   zpkPointFactors
+	br                   balancedRealization
+	dinv                 []float64
+	ddMemo               map[[2]uint64]zpkResponseMemo
+	exMemo               map[[2]uint64]zpkResponseMemo
+	zv                   []complex128
+	zb                   []float64
+	ddw                  zpkDDWork
+	gainExp              int
+	d0                   []float64
+	shw                  zpkDDWork
+	ddShare              []zpkDDShare
+	brChecked, brIsExact bool
 }
 
 // zpkResponseMemo is the candidate-independent outcome of a response
@@ -89,12 +96,21 @@ func newZPKRowCheck(ref *System) (*zpkRowCheck, bool) {
 	if n == 0 {
 		return c, false
 	}
+	dr := ref.D.RawMatrix()
+	c.d0 = append([]float64(nil), dr.Data[:m]...)
 	if nr, eb, ec, ok := ioNormalized(ref); ok && nr != ref {
 		c.ref, ref = nr, nr
 		c.gainExp = eb + ec[0]
 	}
+	raw := ref.A.RawMatrix()
+	a := make([]float64, n*n)
+	for i := range n {
+		copy(a[i*n:i*n+n], raw.Data[i*raw.Stride:i*raw.Stride+n])
+	}
+	ab, scale := balance(a, n)
+	c.ab, c.scale = mat.NewDense(n, n, ab), scale
 	var eig mat.Eigen
-	if !eig.Factorize(ref.A, mat.EigenNone) {
+	if !eig.Factorize(c.ab, mat.EigenNone) {
 		return c, false
 	}
 	c.evals = eig.Values(nil)
@@ -118,7 +134,7 @@ func (c *zpkRowCheck) ensureBeta() bool {
 		return c.betaOK
 	}
 	c.betaDone = true
-	ev, beta, ok := eigenRoundingBounds(c.ref.A)
+	ev, beta, ok := eigenRoundingBounds(c.ab)
 	if !ok {
 		return false
 	}
@@ -164,20 +180,36 @@ func (c *zpkRowCheck) dropped(s complex128) (drop, ok bool) {
 	return false, true
 }
 
-// inWindow reports whether s lies in a shared-pole window of the
-// candidate's poles (zpkSharedPoleWindows), false when the bounds do not
-// converge.
-func (c *zpkRowCheck) inWindow(cand *zpkCandidate, s complex128) bool {
+// windows forms the shared-pole windows of the candidate's poles
+// (zpkSharedPoleWindows), none when the bounds do not converge. A
+// candidate pole is shared only with a certified exact eigenvalue of ref's
+// A (zpkExactRoots) that has the model pole as its nearest computed one.
+func (c *zpkRowCheck) windows(cand *zpkCandidate) *poleWindows {
 	if cand.win == nil {
 		if !c.ensureBeta() {
 			cand.win = &poleWindows{}
-			return false
+			return cand.win
 		}
-		w := zpkSharedPoleWindows(c.mp, cand.poles, c.tol)
+		w := zpkSharedPoleWindows(c.mp, cand.poles, c.tol, c.discrete, func(lr complex128, k int, r float64) bool {
+			return c.shares(k, lr, r)
+		})
 		cand.win = &w
 	}
-	return cand.win.contain(s)
+	return cand.win
 }
+
+// inWindow reports whether the axis point s lies in a shared-pole window
+// of the candidate's poles.
+func (c *zpkRowCheck) inWindow(cand *zpkCandidate, s complex128) bool {
+	if zpkWindowPointHook != nil {
+		zpkWindowPointHook(c.discrete, s)
+	}
+	return c.windows(cand).contain(s)
+}
+
+// zpkWindowPointHook is a test-only seam, nil outside tests: it sees every
+// point inWindow is asked about.
+var zpkWindowPointHook func(discrete bool, s complex128)
 
 // gap returns the cutoff of a resolved spectral gap of ref (resolvedGap),
 // 0 when there is none or the model is discrete; ok is false when the
@@ -259,9 +291,48 @@ func (c *zpkRowCheck) check(cand *zpkCandidate) zpkVerdict {
 	if v == zpkVerified {
 		v, pts, verdicts = c.probe(nc, structured, pts, verdicts)
 	}
+	if v == zpkVerified && c.infinityRefutes(cand) {
+		v = zpkRefuted
+	}
 	v = c.done(nc, v, pts, verdicts)
 	cand.win = nc.win
 	return v
+}
+
+// infinityRefutes judges cand at s = ∞, the limit of the contract on a
+// continuous row without E, exactly: G_j(∞) = D_j, and Z_j(∞) = K_j when
+// channel j has as many zeros as poles, 0 when it has fewer, unbounded when
+// it has more; T_j(∞) = |D_j| and scale(∞) the largest |D_l|, |Z_l(∞)|.
+// cand is refuted when a channel has more zeros than poles, or when
+// |Z_j(∞) − D_j| > tol·scale(∞): both sides are stored numbers, cand's own
+// gains and the stored D, so only the subtraction and the product round.
+// The point is in no window and no drop disk and is not an interpolation
+// condition of the count.
+func (c *zpkRowCheck) infinityRefutes(cand *zpkCandidate) bool {
+	if c.discrete || c.ref.E != nil {
+		return false
+	}
+	zi := make([]float64, c.m)
+	scale := 0.0
+	for j := range c.m {
+		switch nz, np := len(cand.zeros[j]), len(cand.poles[j]); {
+		case nz > np:
+			return true
+		case nz == np:
+			zi[j] = cand.gains[j]
+		}
+		if math.IsNaN(zi[j]) || math.IsInf(zi[j], 0) {
+			return false
+		}
+		scale = math.Max(scale, math.Max(math.Abs(zi[j]), math.Abs(c.d0[j])))
+	}
+	bar := c.tol * scale * (1 + 2*eps())
+	for j := range c.m {
+		if math.Abs(zi[j]-c.d0[j])*(1-2*eps()) > bar {
+			return true
+		}
+	}
+	return false
 }
 
 // normalised is cand as compared with the I/O-normalised ref: every gain
@@ -586,7 +657,7 @@ func (c *zpkRowCheck) settle(cand *zpkCandidate, pts []complex128, verdicts []zp
 // that is neither, found by doubling the step from the point and then
 // bisecting the last step.
 func (c *zpkRowCheck) zpkZoneEdges(cand *zpkCandidate, structured []complex128) []zpkEdgeProbe {
-	c.inWindow(cand, 0)
+	c.windows(cand)
 	n := float64(c.n)
 	hiT := math.Inf(1)
 	if c.discrete {
@@ -673,6 +744,10 @@ func (c *zpkRowCheck) done(cand *zpkCandidate, v zpkVerdict, pts []complex128, v
 // of every candidate check judges, with its points and their verdicts so
 // far.
 var zpkCheckHook func(ref *System, cand *zpkCandidate, v zpkVerdict, pts []complex128, verdicts []zpkPointVerdict)
+
+// zpkDDShareOff is a test-only seam, false outside tests: true sends every
+// shares question past the anchors to the exact polynomial.
+var zpkDDShareOff bool
 
 // zpkSkipDD is a test-only seam, false outside tests: true leaves out the
 // double-double stage of check.
@@ -1709,20 +1784,30 @@ func zpkFillProbes(evals, zeros []complex128, discrete bool, k int) []complex128
 // model pole λ_G within β_G + ρ_G of it, and its window, the disk of
 // radius β_G/tol capped at the distance to the nearest other model pole,
 // exists when every pole it shares is determined to tol or is a
-// rounding-level zero.
-func zpkSharedPoleWindows(mp modelPoles, poles [][]complex128, tol float64) poleWindows {
+// rounding-level zero. A window's radius is at most R = max β_G/tol, so a
+// pole farther than R from the axis (|Re|, or ||z| − 1| discrete, with 4ε
+// for the rounding of an axis point of the unit circle) owns none that
+// holds an axis point, and is skipped before shares.
+func zpkSharedPoleWindows(mp modelPoles, poles [][]complex128, tol float64, discrete bool, shares func(lr complex128, k int, r float64) bool) poleWindows {
 	var w poleWindows
 	var seen []complex128
+	reach := 0.0
+	for _, b := range mp.beta {
+		reach = math.Max(reach, b/tol)
+	}
 	for _, ps := range poles {
 		for _, lr := range ps {
 			if slices.Contains(seen, lr) {
 				continue
 			}
 			seen = append(seen, lr)
+			if discrete && math.Abs(cmplx.Abs(lr)-1) > reach+4*eps() || !discrete && math.Abs(real(lr)) > reach {
+				continue
+			}
 			shared, ok, rad, lim := false, true, 0.0, math.Inf(1)
 			for jj, lg := range mp.evals {
 				rj, bG := mp.rho[jj], mp.beta[jj]
-				if cmplx.Abs(lr-lg) > bG+rj {
+				if !shares(lr, jj, bG+rj) {
 					continue
 				}
 				unresolved := cmplx.Abs(lg) <= bG && bG <= rj && cmplx.Abs(lr) <= bG
