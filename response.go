@@ -37,6 +37,9 @@ type timeResponsePlanner struct {
 	// parts are the certified pencil parts of a continuous descriptor sys
 	// (zeroStateRoute), discretized in place of sys.
 	parts []*System
+	// explicit is the assembled parts model of an ioDelayBand sys
+	// (ioDelayBandRoute), discretized in place of sys with sys's I/O delays.
+	explicit *System
 }
 
 type standardInputResponse uint8
@@ -226,6 +229,9 @@ func prepareAutoTimeResponse(sys *System, tFinal, dt float64) (timeResponsePlan,
 // discretize is the ZOH model of the continuous p.sys at dt that the
 // response simulates, from p.parts when set.
 func (p timeResponsePlanner) discretize(dt float64) (*System, error) {
+	if p.explicit != nil {
+		return withIODelaysOf(p.explicit, p.sys).c2dUnguarded(dt, C2DOptions{})
+	}
 	if p.parts == nil {
 		return p.sys.c2dUnguarded(dt, C2DOptions{})
 	}
@@ -3206,7 +3212,7 @@ func step(sys *System, tFinal float64) (*TimeResponse, error) {
 			return zs.result("Step", resp)
 		}
 	}
-	plan, err := timeResponsePlanner{sys: sys, parts: zs.parts}.auto(tFinal, 0)
+	plan, err := timeResponsePlanner{sys: sys, parts: zs.parts, explicit: zs.explicit}.auto(tFinal, 0)
 	if err != nil {
 		return nil, fmt.Errorf("Step: %w", err)
 	}
@@ -3410,10 +3416,11 @@ func freeImpulse(sys *System, tFinal float64) (*TimeResponse, error) {
 // certified and else returning err; otherwise it is the LU fold's, with
 // fold saying why that is unverified, if it is.
 type pencilRoute struct {
-	keep  bool
-	parts []*System
-	err   error
-	fold  foldVerdict
+	keep     bool
+	parts    []*System
+	explicit *System
+	err      error
+	fold     foldVerdict
 }
 
 // newPencilRoute is the route of the split sp (ok as returned by
@@ -3487,9 +3494,10 @@ func (v foldVerdict) result(op string, resp *TimeResponse) (*TimeResponse, error
 // that stays a descriptor, and fold, the verdict on sys when it is the LU
 // fold.
 type zeroStateForm struct {
-	sys   *System
-	parts []*System
-	fold  foldVerdict
+	sys      *System
+	parts    []*System
+	explicit *System
+	fold     foldVerdict
 }
 
 // zeroStateResponseForm is timeResponseForm without an initial state,
@@ -3499,7 +3507,7 @@ type zeroStateForm struct {
 func (sys *System) zeroStateResponseForm() (zeroStateForm, error) {
 	r := sys.zeroStateRoute()
 	if r.keep {
-		return zeroStateForm{sys: sys, parts: r.parts}, nil
+		return zeroStateForm{sys: sys, parts: r.parts, explicit: r.explicit}, nil
 	}
 	out, _, _, err := sys.timeResponseForm(nil)
 	return zeroStateForm{sys: out, fold: r.fold}, err
@@ -3547,20 +3555,33 @@ func ioDelayBand(sys *System) bool {
 	return cond >= illConditionedECond && cond < foldAccurateECond
 }
 
-// ioDelayBandRoute is the zero-state route of an ioDelayBand sys: kept
-// where stiffDescriptorExplicit assembles certified parts (ζ″ ≤ 1, the
-// limit of the discretization Step and Lsim take), else the LU fold with
+// ioDelayBandRoute is the zero-state route of an ioDelayBand sys: kept,
+// with the model as explicit, where stiffDescriptorExplicit assembles
+// certified parts (ζ″ ≤ 1, the limit of the discretization Step and Lsim
+// take), else the LU fold with
 // the refused split's error or, where the parts do not apply or cannot be
 // put in real Schur form, unverified.
 func ioDelayBandRoute(sys *System) pencilRoute {
-	_, ok, err := stiffDescriptorExplicit(sys, C2DMethodZOH, 1, nil)
+	px, ok, err := stiffDescriptorExplicit(sys, C2DMethodZOH, 1, nil)
 	if refused, isRefused := errors.AsType[bandSplitRefused](err); isRefused {
 		return pencilRoute{fold: foldVerdict{refused: refused.err}}
 	}
 	if ok {
-		return pencilRoute{keep: true}
+		return pencilRoute{keep: true, explicit: px}
 	}
 	return pencilRoute{fold: foldVerdict{uncertified: true}}
+}
+
+// withIODelaysOf is a shallow copy of ex with copies of the I/O delays of
+// sys: Lsim from a nonzero x0 discretizes the route's model with the delays
+// of splitIODelayForInitialState.
+func withIODelaysOf(ex, sys *System) *System {
+	out := *ex
+	out.Delay, out.InputDelay, out.OutputDelay = nil, slices.Clone(sys.InputDelay), slices.Clone(sys.OutputDelay)
+	if sys.Delay != nil {
+		out.Delay = mat.DenseCopyOf(sys.Delay)
+	}
+	return &out
 }
 
 // result is resp of the zero-state form f for op (foldVerdict.result).
@@ -4286,7 +4307,7 @@ func lsim(sys *System, u *mat.Dense, t []float64, x0 *mat.VecDense) (*TimeRespon
 	}
 	form := zeroStateForm{fold: r.fold.either(stiffFold)}
 	if r.keep {
-		form.parts = r.parts
+		form.parts, form.explicit = r.parts, r.explicit
 		if n, _, _ := sys.Dims(); x0 != nil && x0.Len() != n {
 			return nil, fmt.Errorf("Lsim: x0 length %d != state dimension %d: %w", x0.Len(), n, ErrDimensionMismatch)
 		}
@@ -4303,9 +4324,9 @@ func lsim(sys *System, u *mat.Dense, t []float64, x0 *mat.VecDense) (*TimeRespon
 	}
 	if _, m, _ := sys.Dims(); m == 0 && (u == nil || u.IsEmpty()) {
 		sys, u = zeroInputModel(sys), mat.NewDense(max(len(t), 1), 1, nil)
-		form.parts = nil
+		form.parts, form.explicit = nil, nil
 	}
-	plan, uSim, err := timeResponsePlanner{sys: sys, parts: form.parts}.lsim(u, t)
+	plan, uSim, err := timeResponsePlanner{sys: sys, parts: form.parts, explicit: form.explicit}.lsim(u, t)
 	if err != nil {
 		return nil, err
 	}

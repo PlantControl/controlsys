@@ -3,6 +3,7 @@ package controlsys
 import (
 	"errors"
 	"math"
+	"reflect"
 	"testing"
 
 	"plantcontrol.org/v1/gonum/mat"
@@ -230,5 +231,44 @@ func TestIODelayBandRouteVerdict(t *testing.T) {
 	}
 	if ioDelayBand(ioDelayFoldRows[1].delayed(t, false)) || ioDelayBand(ioDelayBandCertifiedRow.core(t)) {
 		t.Error("ioDelayBand true off the band or without delays")
+	}
+}
+
+// Step and Lsim discretize the model the band route assembled instead of
+// splitting the core again; it must be the model the split would give,
+// bit for bit, including with the I/O delays Lsim from a nonzero x0 moves
+// out of a delay matrix (splitIODelayForInitialState).
+func TestIODelayBandRouteModelDiscretizesAsSplit(t *testing.T) {
+	r := ioDelayBandCertifiedRow
+	sys := r.core(t)
+	if err := sys.SetDelay(mat.NewDense(1, 1, []float64{r.tau})); err != nil {
+		t.Fatal(err)
+	}
+	x0 := mat.NewVecDense(3, []float64{-0.3945200848954711, 1.0342421023126387, 0.3676484331452414})
+	split, err := sys.splitIODelayForInitialState(x0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	route := ioDelayBandRoute(sys)
+	if route.explicit == nil {
+		t.Fatal("hio/108 with a delay matrix: route kept no model")
+	}
+	for _, target := range []*System{sys, split} {
+		for _, dt := range []float64{1e-2, 1} {
+			got, err := timeResponsePlanner{sys: target, explicit: route.explicit}.discretize(dt)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want, err := timeResponsePlanner{sys: target}.discretize(dt)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bitEqualDense(got.A, want.A) || !bitEqualDense(got.B, want.B) || !bitEqualDense(got.C, want.C) || !bitEqualDense(got.D, want.D) {
+				t.Errorf("dt %g, delay matrix %v: route model discretizes off the split's", dt, target.Delay != nil)
+			}
+			if !reflect.DeepEqual(got.Delay, want.Delay) || !reflect.DeepEqual(got.InputDelay, want.InputDelay) || !reflect.DeepEqual(got.OutputDelay, want.OutputDelay) {
+				t.Errorf("dt %g, delay matrix %v: delays %v %v %v, want %v %v %v", dt, target.Delay != nil, got.Delay, got.InputDelay, got.OutputDelay, want.Delay, want.InputDelay, want.OutputDelay)
+			}
+		}
 	}
 }
