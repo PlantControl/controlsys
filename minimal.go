@@ -7,6 +7,7 @@ import (
 	"math/cmplx"
 	"slices"
 
+	"plantcontrol.org/v1/gonum/blas/blas64"
 	"plantcontrol.org/v1/gonum/lapack"
 	"plantcontrol.org/v1/gonum/mat"
 )
@@ -857,6 +858,27 @@ func reverseCols(m *mat.Dense, n int) {
 	}
 }
 
+// equalizeIOWeights is ioBalanceWeights of the stored A, B, C.
+func equalizeIOWeights(aRaw, bRaw, cRaw blas64.General, n, m, p int) (wB, wC float64) {
+	ref, bMax, cMax := 0.0, 0.0, 0.0
+	for i := range n {
+		for j := range n {
+			if i != j {
+				ref = math.Max(ref, math.Abs(aRaw.Data[i*aRaw.Stride+j]))
+			}
+		}
+		for j := range m {
+			bMax = math.Max(bMax, math.Abs(bRaw.Data[i*bRaw.Stride+j]))
+		}
+	}
+	for i := range p {
+		for j := range n {
+			cMax = math.Max(cMax, math.Abs(cRaw.Data[i*cRaw.Stride+j]))
+		}
+	}
+	return ioBalanceWeights(ref, bMax, cMax)
+}
+
 // equalize balances A by a diagonal similarity D such that A → D^{-1} A D,
 // B → D^{-1} B, C → C D, following LAPACK DGEBAL with the SLICOT TB01ID
 // extension that includes B rows and C columns in the row/column 1-norms.
@@ -865,8 +887,10 @@ func reverseCols(m *mat.Dense, n int) {
 // pass, and a model whose response is ill-conditioned in its entries
 // (poles clustered near z = 1, as from matched C2D) then changes its
 // response far beyond √ε with no state removed. Powers of two are exact,
-// like the integer powers of two of MATLAB balance. It returns D's
-// diagonal and whether any state was rescaled.
+// like the integer powers of two of MATLAB balance. B and C enter the
+// norms weighted by equalizeIOWeights, so that D, and the cut, are
+// invariant to an exact power-of-two scaling of B, C or A alone. It
+// returns D's diagonal and whether any state was rescaled.
 func equalize(A, B, C *mat.Dense, n, m, p int) ([]float64, bool) {
 	const sclfac = 2.0
 	const factor = 0.95
@@ -884,6 +908,7 @@ func equalize(A, B, C *mat.Dense, n, m, p int) ([]float64, bool) {
 	bRaw := B.RawMatrix()
 	cRaw := C.RawMatrix()
 	scaled := false
+	wB, wC := equalizeIOWeights(aRaw, bRaw, cRaw, n, m, p)
 
 	for {
 		noconv := false
@@ -912,14 +937,14 @@ func equalize(A, B, C *mat.Dense, n, m, p int) ([]float64, bool) {
 			bRow := bRaw.Data[i*bRaw.Stride:]
 			for j := range m {
 				v := math.Abs(bRow[j])
-				r += v
+				r += wB * v
 				if v > ra {
 					ra = v
 				}
 			}
 			for j := range p {
 				v := math.Abs(cRaw.Data[j*cRaw.Stride+i])
-				c += v
+				c += wC * v
 				if v > ca {
 					ca = v
 				}
