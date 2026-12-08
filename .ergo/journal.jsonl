@@ -339,3 +339,4 @@
 {"version":1,"task_id":"6TZKKC","kind":"created","at":"2026-12-07T23:47:17.154419Z"}
 {"version":1,"task_id":"VZ4SBG","kind":"done","at":"2026-12-08T00:06:43.746541Z","agent":"coordinator@vz4sbg","text":"Harness done (census/vz4sbg): candidate-independent strict-axis probes. Regression: 24 of 24 blockers flagged, 0 of 19 controls. Rescore done. Arbiter ruling in census/vz4sbg/ruling.md: det bar at axis probes, anchor with ρ_R; user Q-A = exact eigenvalues. Remaining harness changes 1–9 are carried by DP5QM3. Filed KOOUZC, L7ZGEM, 6TZKKC; promoted IHNWBO."}
 {"version":1,"task_id":"KZAN2V","kind":"created","at":"2026-12-08T01:00:34.995264Z"}
+{"version":1,"task_id":"DP5QM3","kind":"claim","at":"2026-12-08T01:01:01.155962Z","agent":"coordinator@dp5qm3"}
