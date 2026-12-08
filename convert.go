@@ -743,7 +743,9 @@ func zohAugmentedExp(a, b *mat.Dense, dt float64) (ad, bd *mat.Dense) {
 // stiff pole beside them loses the slow dynamics to the squarings. ok is
 // false when the fold is accurate, E is rank deficient, or the generalized
 // Schur form zeroed the stiff part's E (deflated); sp.foldUncertified then
-// reports a full-rank E at foldAccurateECond or more. A split that is not
+// reports a full-rank E at illConditionedECond or more, in the band below
+// foldAccurateECond too (T35VTE): there the fold's error follows
+// ε·‖E⁻¹A‖, which cond(E) does not bound. A split that is not
 // certified is ok with sp.err set (stiffSplit): the caller returns that
 // error, never the parts.
 func stiffDescriptorParts(sys *System) (stiffSplit, bool) {
@@ -758,7 +760,7 @@ func stiffDescriptorPartsRiders(sys *System, riders *mat.Dense) (stiffSplit, boo
 	}
 	sp, ok := stiffExplicitSplitRiders(sys, riders)
 	if !ok || sp.deflated {
-		return stiffSplit{foldUncertified: sp.eCond >= foldAccurateECond}, false
+		return stiffSplit{foldUncertified: sp.eCond >= illConditionedECond}, false
 	}
 	return sp, true
 }
@@ -776,9 +778,10 @@ func stiffDescriptorPartsRiders(sys *System, riders *mat.Dense) (stiffSplit, boo
 // and the delay-free Step, Lsim, Impulse and Initial (newPencilRoute) take
 // the parts from the stiffPencilSplit gate (cond(E) 1e4) instead; a split
 // those refuse below foldAccurateECond returns the fold unverified, above
-// it the error. From foldAccurateECond the delay-free time responses never
-// return the LU fold with a nil error: where the parts do not apply
-// (stiffSplit.foldUncertified) the fold's response is unverified.
+// it the error. From illConditionedECond the delay-free time responses
+// never return the LU fold with a nil error: where the parts do not apply
+// (stiffSplit.foldUncertified, a diagonal E included) the fold's response
+// is unverified.
 const foldAccurateECond = 1e6
 
 // foldInaccurateParts is stiffDescriptorParts for an E whose LU condition

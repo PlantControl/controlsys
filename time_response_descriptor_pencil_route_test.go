@@ -324,12 +324,20 @@ func TestTimeResponseDeflatedFoldFinite(t *testing.T) {
 	}
 }
 
-// TestTimeResponseBandEquilibratedExitKeepsFold: cond/32 (LU condition
-// estimate in [1e4, 1e6), equilibrated under 1e4) keeps the LU fold with a
-// nil error on every API, sample for sample as the fold, within the line.
-func TestTimeResponseBandEquilibratedExitKeepsFold(t *testing.T) {
+// TestTimeResponseBandEquilibratedExitFoldUnverified: cond/32 (LU
+// condition estimate in [1e4, 1e6), equilibrated under 1e4) takes the LU
+// fold, sample for sample, within the line here; the split does not apply,
+// so no certificate covers it and every API returns it with an error
+// wrapping ErrAccuracyUnverified (T35VTE, C6 of FW6QOL; nil before).
+func TestTimeResponseBandEquilibratedExitFoldUnverified(t *testing.T) {
 	k := bandEquilibratedCase
 	sys := k.sys(t)
+	if sp, ok := stiffDescriptorParts(sys); ok || !sp.foldUncertified {
+		t.Fatalf("%s: parts ok %t, fold uncertified %t; want the uncertified fold", k.name, ok, sp.foldUncertified)
+	}
+	if sp, ok := stiffExplicitSplit(sys); ok || sp.eCond < illConditionedECond || sp.eCond >= foldAccurateECond {
+		t.Fatalf("%s: split ok %t, eCond %.3g; want the band's equilibrated exit", k.name, ok, sp.eCond)
+	}
 	x0 := mat.NewVecDense(len(k.x0), append([]float64(nil), k.x0...))
 	fold, fx0, _, err := sys.timeResponseForm(x0)
 	if err != nil {
@@ -338,8 +346,8 @@ func TestTimeResponseBandEquilibratedExitKeepsFold(t *testing.T) {
 	tt, u := bandLsimInput()
 	for _, api := range timeResponseAPIs {
 		resp, err := k.run(t, api)
-		if err != nil || resp == nil {
-			t.Fatalf("%s %s: err %v", k.name, api, err)
+		if resp == nil || !errors.Is(err, ErrAccuracyUnverified) {
+			t.Fatalf("%s %s: response %t, err %v; want a response, unverified", k.name, api, resp != nil, err)
 		}
 		var want *TimeResponse
 		switch api {
