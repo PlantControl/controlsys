@@ -138,3 +138,28 @@ func TestAllMarginNyquistNoiseBoundOverflowUnverified(t *testing.T) {
 		t.Fatalf("AllMargin error %v, want ErrAccuracyUnverified", err)
 	}
 }
+
+// TestNyquistPhaseScanNoiseBoundOverflowUnverified: with b = [1, 2^552, 0]
+// and c = [2^552, 1, 0] the noise bound 2^−90·‖C‖·‖x‖ of the scan towards
+// Nyquist leaves float64 range at the resonance ω ≈ 2 (ρ = 0.9999), while it
+// stays finite at Nyquist. A crossing found there cannot be told from noise,
+// so the scan reports it unverified (AERIZF).
+func TestNyquistPhaseScanNoiseBoundOverflowUnverified(t *testing.T) {
+	big := math.Ldexp(1, 552)
+	c, s := 0.9999*math.Cos(2), 0.9999*math.Sin(2)
+	sys, err := New(mat.NewDense(3, 3, []float64{0.5, 0, 0, 0, c, -s, 0, s, c}), mat.NewDense(3, 1, []float64{1, big, 0}), mat.NewDense(1, 3, []float64{big, 1, 0}), mat.NewDense(1, 1, []float64{0}), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	loop, err := newRationalLoop(sys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, solve, co, ok := ddSISOPhaseNoise(loop.absorbed, pointAt(-1)); !ok || math.IsInf(max(solve, co), 1) {
+		t.Fatalf("Nyquist noise bound %v, %v (%v), want finite", solve, co, ok)
+	}
+	f := func(w float64) float64 { return phaseOffsetDeg(loop.eval.at(w)) }
+	if got, err := loop.nyquistPhaseCrossings(nil, f, 1e-7); !errors.Is(err, ErrAccuracyUnverified) {
+		t.Errorf("nyquistPhaseCrossings = %v, %v; want ErrAccuracyUnverified", got, err)
+	}
+}
