@@ -1351,7 +1351,7 @@ type poleEigen struct {
 }
 
 func newPoleEigen(A *mat.Dense) (*poleEigen, bool) {
-	var eig mat.Eigen
+	var eig storedEigen
 	if !eig.Factorize(A, mat.EigenBoth) {
 		return nil, false
 	}

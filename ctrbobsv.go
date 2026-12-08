@@ -274,7 +274,7 @@ func isStabilizable(op string, A, B *mat.Dense, continuous bool) (bool, error) {
 	// bound seen) may be no coupling at all, so PBH decides.
 	an := frobNorm(A)
 	weak := res.MinCoupling <= max(float64(n)*math.Sqrt(eps())*an, float64(n)*eps()*an*res.Amplification)
-	var eig mat.Eigen
+	var eig storedEigen
 	if nc2 := n - res.NCont; nc2 > 0 {
 		auc := mat.NewDense(nc2, nc2, nil)
 		aRaw := res.A.RawMatrix()
@@ -327,7 +327,7 @@ func unstablePBHDeficient(p *pbhSolver, lams []complex128, continuous bool, floo
 	if !need {
 		return false
 	}
-	var eig mat.Eigen
+	var eig storedEigen
 	if !eig.Factorize(p.A, mat.EigenBoth) {
 		return true
 	}
@@ -399,7 +399,7 @@ func diskSigmaMin(p *pbhSolver, center complex128, radius, floor float64, mean c
 // eigenvalueErrorBounds is n·eps·‖A‖_F·κ(λ) for each eigenvalue of a
 // factorization with both eigenvector sets, κ = ‖x‖‖y‖/|yᴴx|, capped at
 // band where a mode is defective to rounding.
-func eigenvalueErrorBounds(eig *mat.Eigen, A *mat.Dense, n int, band float64) []float64 {
+func eigenvalueErrorBounds(eig *storedEigen, A *mat.Dense, n int, band float64) []float64 {
 	an := frobNorm(A)
 	var vr, vl mat.CDense
 	eig.VectorsTo(&vr)

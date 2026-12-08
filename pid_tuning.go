@@ -3374,7 +3374,7 @@ func pidTuningIdealRealization(model *System, c *PID2, lag int) (a, abs *mat.Den
 // outside the exact test's boundary
 // (Re s < −1e-10, |z| < 1−1e-10; inside also within poleStabilityTolerance).
 func pidTuningEigenDiscVerdict(a *mat.Dense, continuous bool, eta float64) (stable, decided bool) {
-	var eig mat.Eigen
+	var eig storedEigen
 	if !eig.Factorize(a, mat.EigenBoth) {
 		return false, false
 	}

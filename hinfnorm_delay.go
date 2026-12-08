@@ -547,7 +547,7 @@ func (e *delayLFT) unstableDifferenceOperator() bool {
 		}
 		return newExpPoly(d22, e.tau).rhpRoot(d22, e.tau)
 	}
-	var eig mat.Eigen
+	var eig storedEigen
 	if !eig.Factorize(liftD22(d22, mult), mat.EigenNone) {
 		return false
 	}

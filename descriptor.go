@@ -63,8 +63,11 @@ func (p descriptorPolicy) poles(op string, A *mat.Dense, n int) ([]complex128, e
 		}
 		return poles, nil
 	}
-	var eig mat.Eigen
+	var eig storedEigen
 	if !eig.Factorize(A, mat.EigenNone) {
+		if eig.lossy {
+			return nil, fmt.Errorf("%s: A spans more than the eigensolver's range after balancing: %w", op, ErrAccuracyUnverified)
+		}
 		return nil, fmt.Errorf("%s: eigenvalue decomposition failed to converge: %w", op, ErrSchurFailed)
 	}
 	return eig.Values(nil), nil
@@ -357,7 +360,7 @@ func fullRankPoles(A, E *mat.Dense, alphar, alphai, beta []float64) []complex128
 	var lu mat.LU
 	lu.Factorize(E)
 	var fold mat.Dense
-	var eig mat.Eigen
+	var eig storedEigen
 	if fullRankSolve(&lu, &fold, A) != nil || !eig.Factorize(&fold, mat.EigenNone) {
 		return poles
 	}
@@ -1073,7 +1076,7 @@ func (sys *System) chainSplitReproducible(red *System, poly []*mat.Dense, respli
 	w := mat.Norm(sys.A, 2) / mat.Norm(sys.E, 2)
 	pts := []complex128{complex(0.6*w, 0.8*w), complex(0, 1e2*w), complex(0, 1e4*w), complex(0, 1e6*w)}
 	if nr, _ := red.A.Dims(); nr > 0 {
-		var eig mat.Eigen
+		var eig storedEigen
 		if !eig.Factorize(red.A, mat.EigenNone) {
 			return false
 		}
@@ -1714,7 +1717,7 @@ func reductionRefutedBelow(sys, red *System, poly []*mat.Dense) bool {
 	}
 	var poles []complex128
 	if nf > 0 {
-		var eig mat.Eigen
+		var eig storedEigen
 		if !eig.Factorize(red.A, mat.EigenNone) {
 			return false
 		}
@@ -1851,7 +1854,7 @@ func refitFromPencil(sys, red *System, dropped []*mat.Dense) (fixed *System, ok 
 	}
 	var poles []complex128
 	if nf > 0 {
-		var eig mat.Eigen
+		var eig storedEigen
 		if !eig.Factorize(red.A, mat.EigenNone) {
 			return nil, false, 0
 		}
@@ -1903,7 +1906,7 @@ func refitPolyFromPencil(sys, red *System, poly []*mat.Dense, maxDeg int) (fixed
 	if m == 0 || p == 0 || nf == 0 || maxDeg < 1 || sys.internalDelayCount() > 0 {
 		return nil, nil, false, 0
 	}
-	var eig mat.Eigen
+	var eig storedEigen
 	if !eig.Factorize(red.A, mat.EigenNone) {
 		return nil, nil, false, 0
 	}
@@ -1954,7 +1957,7 @@ func refitPolyKeepDegree(sys, red *System, poly []*mat.Dense) (fixed *System, fp
 	if m == 0 || p == 0 || nf == 0 || sys.internalDelayCount() > 0 {
 		return nil, nil, false
 	}
-	var eig mat.Eigen
+	var eig storedEigen
 	if !eig.Factorize(red.A, mat.EigenNone) {
 		return nil, nil, false
 	}

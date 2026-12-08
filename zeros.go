@@ -331,7 +331,7 @@ func eigZeros(sys *System, DinvC *mat.Dense) ([]complex128, error) {
 	var M mat.Dense
 	M.Mul(sys.B, DinvC)
 	M.Sub(sys.A, &M)
-	var eig mat.Eigen
+	var eig storedEigen
 	if !eig.Factorize(&M, mat.EigenNone) {
 		return nil, fmt.Errorf("eigenvalues of A-BD⁻¹C did not converge: %w", ErrSchurFailed)
 	}

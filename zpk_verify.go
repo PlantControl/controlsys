@@ -109,7 +109,7 @@ func newZPKRowCheck(ref *System) (*zpkRowCheck, bool) {
 	}
 	ab, scale := balance(a, n)
 	c.ab, c.scale = mat.NewDense(n, n, ab), scale
-	var eig mat.Eigen
+	var eig storedEigen
 	if !eig.Factorize(c.ab, mat.EigenNone) {
 		return c, false
 	}

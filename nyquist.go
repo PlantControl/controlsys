@@ -295,7 +295,7 @@ func nyquistPoleErrors(sys *System, poles []complex128) []float64 {
 	if r, _ := a.Dims(); r != n {
 		return nil
 	}
-	var eig mat.Eigen
+	var eig storedEigen
 	if !eig.Factorize(mat.DenseCopyOf(a), mat.EigenBoth) {
 		return nil
 	}

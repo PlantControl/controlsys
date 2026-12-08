@@ -839,7 +839,7 @@ func splitFastPencilRiders(fast *System, riders *mat.Dense) (parts []*System, ze
 	if n == 1 {
 		return whole(nil)
 	}
-	var eig mat.Eigen
+	var eig storedEigen
 	if !eig.Factorize(folded.A, mat.EigenNone) {
 		return whole(nil)
 	}

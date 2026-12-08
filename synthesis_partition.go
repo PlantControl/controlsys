@@ -191,7 +191,7 @@ func (gp *generalizedPlantPartition) closedLoopPoles(Ak, Bk, Ck, Dk *mat.Dense) 
 	setBlock(clA, gp.n, 0, mulDense(Bk, gp.C2))
 	setBlock(clA, gp.n, gp.n, Ak)
 
-	var eig mat.Eigen
+	var eig storedEigen
 	if ok := eig.Factorize(clA, mat.EigenNone); !ok {
 		return nil, fmt.Errorf("%s: closed-loop eigenvalues: %w", gp.op, ErrSchurFailed)
 	}

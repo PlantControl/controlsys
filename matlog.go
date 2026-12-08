@@ -23,7 +23,7 @@ func matLog(a *mat.Dense) (*mat.Dense, error) {
 		return logarithm, nil
 	}
 	if !matrixRightHalfPlane(a) {
-		var eig mat.Eigen
+		var eig storedEigen
 		if !eig.Factorize(a, mat.EigenNone) {
 			return nil, fmt.Errorf("matLog: eigendecomposition failed: %w", ErrSchurFailed)
 		}

@@ -540,7 +540,7 @@ func placePoleError(A, B, K *mat.Dense, poles []complex128) float64 {
 	var cl mat.Dense
 	cl.Mul(B, K)
 	cl.Sub(A, &cl)
-	var eig mat.Eigen
+	var eig storedEigen
 	if !eig.Factorize(&cl, mat.EigenNone) {
 		return math.Inf(1)
 	}

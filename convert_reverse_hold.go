@@ -34,7 +34,7 @@ func (sys *System) d2cZOHRobust() (*System, error) {
 	negative := false
 	var values []complex128
 	if !matrixRightHalfPlane(sys.A) {
-		var eig mat.Eigen
+		var eig storedEigen
 		if !eig.Factorize(sys.A, mat.EigenNone) {
 			return nil, fmt.Errorf("zoh: eigenvalue computation failed: %w", ErrSchurFailed)
 		}

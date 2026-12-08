@@ -780,7 +780,7 @@ func smithStein(f, w xMat) (xMat, bool) {
 // loopEig is the float64 eigenvalues of the closed loop Ae − BeK formed
 // in extended precision and rounded once; nil if they do not converge.
 func loopEig(acl xMat) []complex128 {
-	var ed mat.Eigen
+	var ed storedEigen
 	if !ed.Factorize(acl.dense(), mat.EigenNone) {
 		return nil
 	}

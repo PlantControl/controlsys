@@ -1770,7 +1770,7 @@ func removedModeProbes(blocks []*mat.Dense, discrete bool) ([]complex128, bool) 
 				}
 			}
 		default:
-			var eig mat.Eigen
+			var eig storedEigen
 			if !eig.Factorize(blk, mat.EigenNone) {
 				return nil, false
 			}

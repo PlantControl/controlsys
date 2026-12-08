@@ -221,7 +221,7 @@ func (p Poly) Roots() ([]complex128, error) {
 	}
 	comp := mat.NewDense(deg, deg, data)
 
-	var eig mat.Eigen
+	var eig storedEigen
 	if !eig.Factorize(comp, mat.EigenNone) {
 		return nil, fmt.Errorf("Poly.Roots: companion eigenvalues: %w", ErrSchurFailed)
 	}

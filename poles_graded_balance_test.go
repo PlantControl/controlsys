@@ -1,0 +1,259 @@
+package controlsys
+
+import (
+	"errors"
+	"math"
+	"math/cmplx"
+	"testing"
+
+	"plantcontrol.org/v1/gonum/mat"
+)
+
+// Census cell axis-hid/426-unc, grad variant, arm64 draw (IHNWBO, from
+// 4DA4FO): A is a power-of-two similarity of a model with a lightly damped
+// pair near the unit circle, graded by up to 2^±825.
+func polesGradedHiddenPairSystem(t *testing.T) *System {
+	t.Helper()
+	A := mat.NewDense(4, 4, []float64{
+		-0x1.02f7ce1490ca9p-04, -0x1.bbeacd751db6ap-93, 0x1.a95b713abf4ep+360, -0x1.31c93b44b880cp+726,
+		0x1.5df35fc908794p+90, 0x1.3bf87cdb87c7bp-02, 0x1.22f94c8ee7efap+457, 0x1.2910b18447085p+819,
+		-0x1.5a2014ac9a249p-372, 0x1.0826315b6ffbap-462, 0x1.378a57d32d23ep-04, 0x1.10628322b6741p+357,
+		0x1.f5bff2e330151p-729, -0x1.df4ada2864524p-825, 0x1.254abb31954dap-365, 0x1.a5c361267ffffp-01,
+	})
+	B := mat.NewDense(4, 1, []float64{0x1.1480d1f40fc91p+599, 0x1.131d1a56cd157p+690, -0x1.59fe4f4251a74p+231, -0x1.9f0fbdf8ddcap-130})
+	C := mat.NewDense(1, 4, []float64{0x1.4e98b95a0982cp-576, -0x1.53bffb5c13522p-674, -0x1.ecf5559d06968p-211, -0x1.66891c44ec98ep+150})
+	sys, err := New(A, B, C, mat.NewDense(1, 1, nil), 0.1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sys
+}
+
+// Census cell axis-kept/37-unobs, grad variant, arm64 draw (IHNWBO): state
+// grading 2^[133 −693 306 −638] of a minimal model with poles −2.36,
+// −1.27 and a pair at ±0.0299i. Reduce cut it to order 3 with nil, wrong
+// by 2.4e7 at the pair.
+func reduceGradedAxisPairSystem(t *testing.T) *System {
+	t.Helper()
+	A := mat.NewDense(4, 4, []float64{
+		-0x1.32e43f05d2b28p-02, 0x1.5696641b6405dp+824, 0x1.439aa4785a00cp-176, -0x1.41e1741271e37p+770,
+		0x1.f59dfc24add21p-826, -0x1.21cfd8f7056ccp+00, 0x1.ab2beb5925f12p-1000, 0x1.a92810f51569fp-57,
+		-0x1.f191526dbd456p+172, 0x1.e3b58cc763a4fp+997, -0x1.090803641476ap-01, 0x1.2eedeb0844fe5p+940,
+		-0x1.1c91d2ebf704dp-773, 0x1.29c18768447b3p+54, 0x1.3a7aed3299702p-945, -0x1.aed1a7c64506ap+00,
+	})
+	B := mat.NewDense(4, 1, []float64{0x1.042df84832437p+35, -0x1.21bb66fc13331p-793, -0x1.cb61b5f5111d9p+207, -0x1.c54a5e69ed15cp-736})
+	C := mat.NewDense(1, 4, []float64{0x1.610f43e61ba8ap-190, -0x1.77bb000cae905p+635, -0x1.84be570a5c37fp-365, 0x1.ab42f52238c31p+580})
+	sys, err := New(A, B, C, mat.NewDense(1, 1, nil), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sys
+}
+
+// requirePolesNear fails unless got and want match one to one within tol.
+func requirePolesNear(t *testing.T, got, want []complex128, tol float64) {
+	t.Helper()
+	if len(got) != len(want) {
+		t.Fatalf("%d poles %v, want %d %v", len(got), got, len(want), want)
+	}
+	used := make([]bool, len(got))
+	for _, w := range want {
+		k, best := -1, math.Inf(1)
+		for i, g := range got {
+			if d := cmplx.Abs(g - w); !used[i] && d < best {
+				k, best = i, d
+			}
+		}
+		if best > tol {
+			t.Fatalf("pole %v: nearest of %v is %.3g away, tol %.3g", w, got, best, tol)
+		}
+		used[k] = true
+	}
+}
+
+func TestPolesGradedMatrixBalanceFirst(t *testing.T) {
+	exact := []complex128{
+		complex(0.6337827133302691, 0.7735111326178328), complex(0.6337827133302691, -0.7735111326178328),
+		-0.11266943983542803, -0.009739579551324045,
+	}
+	sys := polesGradedHiddenPairSystem(t)
+	p, err := sys.Poles()
+	if err != nil {
+		t.Fatal(err)
+	}
+	requirePolesNear(t, p, exact, 1e-14)
+	pd, err := sys.PolesDetail()
+	if err != nil {
+		t.Fatal(err)
+	}
+	requirePolesNear(t, pd, exact, 1e-14)
+}
+
+func TestPolesGradedAxisPairBalanceFirst(t *testing.T) {
+	exact := []complex128{-2.3601334637726685, -1.2721689510363468, complex(0, 0.02985965724033206), complex(0, -0.02985965724033206)}
+	p, err := reduceGradedAxisPairSystem(t).Poles()
+	if err != nil {
+		t.Fatal(err)
+	}
+	requirePolesNear(t, p, exact, 1e-14)
+}
+
+func TestReduceGradedAxisPairKeepsMinimalModel(t *testing.T) {
+	sys := reduceGradedAxisPairSystem(t)
+	for _, opts := range []*ReduceOpts{nil, {Equalize: true}, {Mode: ReduceUncontrollable}, {Mode: ReduceUnobservable}} {
+		res, err := sys.Reduce(opts)
+		if err != nil {
+			continue
+		}
+		if n, _, _ := res.Sys.Dims(); n != 4 {
+			p, _ := res.Sys.Poles()
+			t.Errorf("opts %+v: cut the minimal model to order %d with nil, poles %v", opts, n, p)
+		}
+	}
+}
+
+// gradedSimilarity returns D·Â·D⁻¹ with D = diag(2^e).
+func gradedSimilarity(ah []float64, e []int) *mat.Dense {
+	n := len(e)
+	a := make([]float64, n*n)
+	for i := range n {
+		for j := range n {
+			a[i*n+j] = math.Ldexp(ah[i*n+j], e[i]-e[j])
+		}
+	}
+	return mat.NewDense(n, n, a)
+}
+
+var gradedEigenCases = []struct {
+	name string
+	ah   []float64
+	e    []int
+}{
+	{"dense", []float64{
+		-1.3, 0.7, 2.1, -0.4,
+		0.9, -0.2, 0.5, 1.7,
+		-1.1, 0.3, 0.8, -0.6,
+		0.4, -1.9, 0.25, -2.2,
+	}, []int{0, 250, -250, 500}},
+	{"isolated", []float64{
+		-1.3, 0.7, 2.1, -0.4, 0.3,
+		0, 0.45, 0, 0, 0,
+		-1.1, 0.3, 0.8, -0.6, 1.2,
+		0.4, -1.9, 0.25, -2.2, -0.5,
+		0, 0, 0, 0, -3.5,
+	}, []int{-300, 120, 400, 0, -200}},
+}
+
+func TestStoredEigenGradedValuesMatchBalanced(t *testing.T) {
+	for _, tc := range gradedEigenCases {
+		n := len(tc.e)
+		var ref mat.Eigen
+		if !ref.Factorize(mat.NewDense(n, n, tc.ah), mat.EigenNone) {
+			t.Fatal("reference eigen failed")
+		}
+		var eig storedEigen
+		if !eig.Factorize(gradedSimilarity(tc.ah, tc.e), mat.EigenNone) {
+			t.Fatalf("%s: factorize failed", tc.name)
+		}
+		requirePolesNear(t, eig.Values(nil), ref.Values(nil), 1e-13)
+	}
+}
+
+func TestStoredEigenGradedVectorsInStoredCoordinates(t *testing.T) {
+	for _, tc := range gradedEigenCases {
+		n := len(tc.e)
+		a := gradedSimilarity(tc.ah, tc.e)
+		var eig storedEigen
+		if !eig.Factorize(a, mat.EigenBoth) {
+			t.Fatalf("%s: factorize failed", tc.name)
+		}
+		vals := eig.Values(nil)
+		var x, y mat.CDense
+		eig.VectorsTo(&x)
+		eig.LeftVectorsTo(&y)
+		for k, lam := range vals {
+			var nx, ny float64
+			for i := range n {
+				nx += cmplx.Abs(x.At(i, k)) * cmplx.Abs(x.At(i, k))
+				ny += cmplx.Abs(y.At(i, k)) * cmplx.Abs(y.At(i, k))
+			}
+			if math.Abs(nx-1) > 1e-12 || math.Abs(ny-1) > 1e-12 {
+				t.Errorf("%s λ=%v: ‖x‖²=%v ‖y‖²=%v, want 1", tc.name, lam, nx, ny)
+			}
+			for i := range n {
+				var rx, ry complex128
+				var sx, sy float64
+				for j := range n {
+					rx += complex(a.At(i, j), 0) * x.At(j, k)
+					sx += math.Abs(a.At(i, j)) * cmplx.Abs(x.At(j, k))
+					ry += cmplx.Conj(y.At(j, k)) * complex(a.At(j, i), 0)
+					sy += cmplx.Abs(y.At(j, k)) * math.Abs(a.At(j, i))
+				}
+				rx -= lam * x.At(i, k)
+				ry -= lam * cmplx.Conj(y.At(i, k))
+				sx += cmplx.Abs(lam * x.At(i, k))
+				sy += cmplx.Abs(lam * y.At(i, k))
+				if cmplx.Abs(rx) > 1e-12*sx || cmplx.Abs(ry) > 1e-12*sy {
+					t.Errorf("%s λ=%v row %d: |Ax−λx| %.3g of %.3g, |yᴴA−λyᴴ| %.3g of %.3g", tc.name, lam, i, cmplx.Abs(rx), sx, cmplx.Abs(ry), sy)
+				}
+			}
+		}
+	}
+}
+
+func TestPoleEigenGradedMovementMatchesBalanced(t *testing.T) {
+	for _, tc := range gradedEigenCases {
+		n := len(tc.e)
+		ah := mat.NewDense(n, n, tc.ah)
+		a := gradedSimilarity(tc.ah, tc.e)
+		ref, ok := newPoleEigen(ah)
+		if !ok {
+			t.Fatal("reference failed")
+		}
+		pe, ok := newPoleEigen(a)
+		if !ok {
+			t.Fatalf("%s: newPoleEigen failed", tc.name)
+		}
+		for k, lam := range pe.poles {
+			j := 0
+			for i, r := range ref.poles {
+				if cmplx.Abs(r-lam) < cmplx.Abs(ref.poles[j]-lam) {
+					j = i
+				}
+			}
+			got, want := pe.movement(a, k), ref.movement(ah, j)
+			if math.Abs(got-want) > 1e-8*want {
+				t.Errorf("%s λ=%v: movement %.6g, balanced %.6g", tc.name, lam, got, want)
+			}
+		}
+	}
+}
+
+func TestStoredEigenUngradedMatchesEigen(t *testing.T) {
+	a := mat.NewDense(4, 4, gradedEigenCases[0].ah)
+	var ref mat.Eigen
+	var eig storedEigen
+	if !ref.Factorize(a, mat.EigenBoth) || !eig.Factorize(a, mat.EigenBoth) {
+		t.Fatal("factorize failed")
+	}
+	if eig.scale != nil {
+		t.Fatal("balanced an in-range matrix")
+	}
+	want, got := ref.Values(nil), eig.Values(nil)
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("values %v, mat.Eigen %v", got, want)
+		}
+	}
+}
+
+func TestPolesBalancedBeyondRangeUnverified(t *testing.T) {
+	sys, err := New(mat.NewDense(2, 2, []float64{1e300, 0, 0, 1e-300}), mat.NewDense(2, 1, []float64{1, 1}), mat.NewDense(1, 2, []float64{1, 1}), mat.NewDense(1, 1, nil), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := sys.Poles()
+	if !errors.Is(err, ErrAccuracyUnverified) {
+		t.Fatalf("poles %v err %v, want ErrAccuracyUnverified", p, err)
+	}
+}

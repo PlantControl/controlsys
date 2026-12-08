@@ -1575,7 +1575,7 @@ type pidtuneLoop struct {
 	lu                    mat.LU
 	b1e12, b1e12d2, block *mat.Dense
 	byOrder               map[int]*pidtuneLoopBuffers
-	eig                   mat.Eigen
+	eig                   storedEigen
 	poles                 []complex128
 }
 
