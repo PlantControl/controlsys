@@ -86,6 +86,50 @@ func TestAllMarginExtremeIOScalePhaseCrossings(t *testing.T) {
 	}
 }
 
+var axisHidUnc = struct {
+	a, b, c []float64
+	dt      float64
+}{
+	a:  []float64{0x1.3dac3a2914139p-01, -0x1.782a962adbeedp-02, 0x1.1f42938fc9835p-02, 0x1.eec50d9cd5652p-02, 0x1.7ee47d33a055cp-02, -0x1.baf72c47e05b6p-02, 0x1.b02f89436eap-03, -0x1.9fc5643a42fb7p-01, 0x1.8449cbbf2401bp-01, 0x1.676f602cc9f15p+00, -0x1.eee018a6d435ap-04, -0x1.74212b3388f9bp-02, -0x1.04a840de52b9ap-03, 0x1.cf86e3724ea86p-02, 0x1.1233e7c9e7547p-01, 0x1.af5570045347p-03, -0x1.398f57eb711b6p-01, 0x1.6a40226be9375p-01, -0x1.cf55b42616ed7p-03, 0x1.299881877940bp-01, -0x1.7e4b1810b76bdp-04, 0x1.a442b2f1c68e5p-03, -0x1.130194a128c32p-01, 0x1.f5ed822201921p-02, 0x1.03d5b66521db4p-04, -0x1.27cc0e40dfefep-02, 0x1.de872e6e67ae9p-03, -0x1.88934eb39ffbep-03, -0x1.7a2ab7ad9b369p-02, 0x1.527597f20bbdep-02, -0x1.4c7d2184700e7p-06, 0x1.34fae4817ac45p-03, -0x1.1e6e781fcbb81p-03, 0x1.0942325a285e6p-07, 0x1.3ad48ea2972adp-02, 0x1.266392b8f8ddep-01},
+	b:  []float64{-0x1.eadc8e15220bap-02, 0x1.30e7861c407d5p-01, -0x1.45ae6111f43e9p+00, 0x1.8bb0952cf3c64p-02, 0x1.9c45292d40b6bp-02, 0x1.86ac42a6c531dp-05},
+	c:  []float64{0x1.144501fc47783p+01, 0x1.b254d743ef839p-04, 0x1.db17c60075f89p-02, -0x1.1276754c3dc89p-03, 0x1.23023808b7b36p+00, 0x1.2441c0d442781p-01},
+	dt: 0x1.999999999999ap-04,
+}
+
+// TestAllMarginExtremeIOScaleRealPencil: with B ~ 2^432 and C ~ 2^581 the
+// L − L~ pencil is swamped by B·C and QZ lost every boundary root, the
+// crossing at 2.3089 and the pair beside Nyquist (AERIZF, axis-hid/0-unc).
+// Exact crossings and margins of the stored data (integer polynomial).
+func TestAllMarginExtremeIOScaleRealPencil(t *testing.T) {
+	m := axisHidUnc
+	wantW := []float64{2.308902025702042, 31.415926485378577, math.Pi / m.dt}
+	for _, c := range []struct {
+		name   string
+		eb, ec int
+		gm     []float64
+	}{
+		{"edge 2^1013", 432, 581, []float64{-6116.126294209853, -6114.732359532081, -6131.784354721234}},
+		{"ovf 2^947", 336, 611, []float64{-5718.766699933399, -5717.372765255627, -5734.424760444779}},
+	} {
+		sys := ioScaledLoop(t, m.a, m.b, m.c, m.dt, c.eb, c.ec)
+		res, err := AllMargin(sys)
+		if err != nil {
+			t.Fatalf("%s: AllMargin: %v", c.name, err)
+		}
+		if len(res.PhaseCrossFreqs) != len(wantW) {
+			t.Fatalf("%s: phase crossings %v, want %v", c.name, res.PhaseCrossFreqs, wantW)
+		}
+		for i, w := range res.PhaseCrossFreqs {
+			if math.Abs(w-wantW[i]) > 1e-10*wantW[i] {
+				t.Errorf("%s: phase crossing %d at %v, want %v", c.name, i, w, wantW[i])
+			}
+			if math.Abs(res.GainMargins[i]-c.gm[i]) > 1e-6 {
+				t.Errorf("%s: gain margin %d %v dB, want %v", c.name, i, res.GainMargins[i], c.gm[i])
+			}
+		}
+	}
+}
+
 // TestDDSISOPhaseNoiseIOScaleExact: the double-double response and its
 // noise bounds scale with an exact I/O scaling instead of overflowing on
 // ‖C‖²·‖x‖² (AERIZF).
