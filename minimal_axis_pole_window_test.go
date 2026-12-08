@@ -117,7 +117,7 @@ func axisWindowRadiusExcess(t *testing.T, sys, red *System, tol float64) float64
 	}
 	nr, _, _ := red.Dims()
 	rho0R := 0.0
-	for _, a := range newBalancedRealization(red, nr, red.B.RawMatrix().Cols, red.C.RawMatrix().Rows).a {
+	for _, a := range newReduceBalancedRealization(red, nr, red.B.RawMatrix().Cols, red.C.RawMatrix().Rows).a {
 		rho0R = math.Hypot(rho0R, a)
 	}
 	rho0R *= float64(nr) * eps()

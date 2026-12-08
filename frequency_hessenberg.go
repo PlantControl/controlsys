@@ -28,6 +28,59 @@ func newBalancedRealization(sys *System, n, m, p int) balancedRealization {
 	return br
 }
 
+// ioWeights returns the powers of two with which |B| and |C| enter
+// balance's row and column sums (ioBalanceWeights).
+func (br *balancedRealization) ioWeights() (wB, wC float64) {
+	n := br.n
+	ref := 0.0
+	for i := range n {
+		for j := range n {
+			if i == j {
+				continue
+			}
+			ref = math.Max(ref, math.Abs(br.a[i*n+j]))
+			if br.e != nil {
+				ref = math.Max(ref, math.Abs(br.e[i*n+j]))
+			}
+		}
+	}
+	return ioBalanceWeights(ref, maxAbsSlice(br.b), maxAbsSlice(br.c))
+}
+
+func maxAbsSlice(v []float64) float64 {
+	mx := 0.0
+	for _, x := range v {
+		mx = math.Max(mx, math.Abs(x))
+	}
+	return mx
+}
+
+// ioBalanceWeights returns 2^−kB and 2^−kC: kB ≥ 0 is the binary exponent
+// of bMax = max|B| less that of ref, the largest off-diagonal |A| or |E|
+// (the sums balancing skips the diagonal), floored at 0, kC likewise for
+// cMax. Balancing [A B; C 0] is not invariant to the scale of B and C: with
+// B or C far above A's scale, as after I/O or time scaling, their sums
+// dominate, the scaling distorts Â, and the resolution ρ = nε‖Â‖ that
+// Reduce's pole windows read is inflated (newReduceBalancedRealization). Weighing
+// B and C down to A's scale makes the scaling invariant to scaling B or C
+// up, or A down, by a power of two once they are at or above A's scale; a
+// B or C below A's scale is never weighed up, so models with B and C in
+// scale balance as before. B̂ and Ĉ keep their stored scale.
+func ioBalanceWeights(ref, bMax, cMax float64) (wB, wC float64) {
+	if ref == 0 || !isFinite(ref) {
+		return 1, 1
+	}
+	_, eA := math.Frexp(ref)
+	w := func(mx float64) float64 {
+		if mx == 0 || !isFinite(mx) {
+			return 1
+		}
+		_, ev := math.Frexp(mx)
+		return math.Ldexp(1, -max(0, min(1022, ev-eA)))
+	}
+	return w(bMax), w(cMax)
+}
+
 // stateUnderflow reports whether a state of br's solution x at pt, entry
 // (i, j) at x[i*rs+j*cs], was lost below the normal range: balancing keeps
 // B̂ and Ĉ in range but not D⁻¹x, and refinement cannot see a lost state,
@@ -1821,6 +1874,12 @@ var errNonFinitePencil = fmt.Errorf("non-finite complex matrix: %w", ErrInvalidA
 // input-driven mode with a near-empty A row is shrunk until B̂ and Ĉ span
 // many decades and roundoff in QᵀB̂ swamps the response.
 func (br *balancedRealization) balance(t []float64) {
+	br.balanceWeighted(t, 1, 1)
+}
+
+// balanceWeighted is balance with |B| and |C| weighted by wB and wC in the
+// row and column sums; the range limits read the stored entries.
+func (br *balancedRealization) balanceWeighted(t []float64, wB, wC float64) {
 	const (
 		radix = 2.0
 		maxIt = 100
@@ -1860,10 +1919,10 @@ func (br *balancedRealization) balance(t []float64) {
 				}
 			}
 			for k := range p {
-				col += addCol(c[k*n+i])
+				col += wC * addCol(c[k*n+i])
 			}
 			for k := range m {
-				row += addRow(b[i*m+k])
+				row += wB * addRow(b[i*m+k])
 			}
 			if col == 0 || row == 0 {
 				continue

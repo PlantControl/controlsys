@@ -860,6 +860,25 @@ func probeDead(g, r []complex128, gc, rc []float64, tol float64) bool {
 	return false
 }
 
+// newReduceBalancedRealization is Reduce's balancing: [A B; C 0] with B
+// and C weighed down to A's scale (ioWeights, balanceWeighted), so the
+// resolution ρ = nε‖Â‖_F that grants Reduce's kept-axis windows
+// (axisProbes, sharedPoleWindows) does not grow with an I/O or time
+// scaling, and the band solves (bandResponses) run on the same balancing
+// as that ρ. The weights are Reduce's only, not newBalancedRealization's:
+// its other consumers assume B̂ and Ĉ balanced jointly with Â at their
+// stored scale, and weighting them broke three (DP5QM3): the explicit
+// transfer function's fast-tier inverse, whose residual reads the sweep's
+// plainly balanced Â; the margin loop's QZ crossing pencils, which contain
+// B and C and failed to converge; and margin's SISO evaluator, which
+// dropped a phase crossing with a nil error.
+func newReduceBalancedRealization(sys *System, n, m, p int) balancedRealization {
+	br := newRealizationCopy(sys, n, m, p)
+	wB, wC := br.ioWeights()
+	br.balanceWeighted(nil, wB, wC)
+	return br
+}
+
 // bandResponses returns the bounded responses of sys and red at pts, and
 // whether the band may judge them. A response or bound that overflows, or
 // with 2^(eB+eC) < 1 an entry not structurally zero whose terms fall below
@@ -880,7 +899,7 @@ func probeDead(g, r []complex128, gc, rc []float64, tol float64) bool {
 func bandResponses(sys, red *System, pts []complex128) (boundedResponse, boundedResponse, bool) {
 	n, m, p := sys.Dims()
 	nr, _, _ := red.Dims()
-	rf, rc := newBalancedRealization(sys, n, m, p), newBalancedRealization(red, nr, m, p)
+	rf, rc := newReduceBalancedRealization(sys, n, m, p), newReduceBalancedRealization(red, nr, m, p)
 	eB, eC := maxExponent(rf.b), maxExponent(rf.c)
 	under, scaled := eB+eC < 0, false
 	up := under && eB <= 0 && eC <= 0
@@ -1187,7 +1206,7 @@ func axisProbes(sys *System, removed []*mat.Dense) ([]complex128, modelPoles, bo
 	mp := modelPoles{evals: evals, beta: beta, resolved: make([]bool, ne), rho: make([]float64, ne),
 		foot: make([]complex128, ne), reach: make([]float64, ne), hidden: make([]bool, ne)}
 	norm := 0.0
-	for _, a := range newBalancedRealization(sys, n, m, p).a {
+	for _, a := range newReduceBalancedRealization(sys, n, m, p).a {
 		norm = math.Hypot(norm, a)
 	}
 	mp.norm, mp.rho0 = norm, float64(n)*eps()*norm
@@ -1373,7 +1392,7 @@ func sharedPoleWindows(mp modelPoles, red *System, tol float64) (poleWindows, bo
 	}
 	w.cutPoles = evR
 	rho0R := 0.0
-	for _, a := range newBalancedRealization(red, nr, red.B.RawMatrix().Cols, red.C.RawMatrix().Rows).a {
+	for _, a := range newReduceBalancedRealization(red, nr, red.B.RawMatrix().Cols, red.C.RawMatrix().Rows).a {
 		rho0R = math.Hypot(rho0R, a)
 	}
 	rho0R *= float64(nr) * eps()
