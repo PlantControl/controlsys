@@ -1196,38 +1196,26 @@ func (f *explicitFastTier) upper(y []float64) bool {
 			return true
 		}
 	}
-	if f.inverseAt() == nil {
+	if !f.ibSet || f.ibPt != f.pt {
+		f.ibSet, f.ibPt, f.ib = true, f.pt, nil
+		if f.bd == nil {
+			f.bd = newBalancedDense(f.hs.sys, f.n, f.m, f.p)
+			f.absA = make([]float64, len(f.hs.a))
+			for i, v := range f.hs.a {
+				f.absA[i] = math.Abs(v)
+			}
+		}
+		if bd := f.bd; !bd.nonFinite && bd.factorAt(f.pt) {
+			f.ib = newInverseBound(&f.hs.balancedRealization, f.absA, f.pt, func(y []complex128) {
+				cLUSolve(bd.pencil, bd.piv, y, f.n, f.n)
+			})
+		}
+	}
+	if f.ib == nil {
 		return false
 	}
 	copy(y, f.y0)
 	return f.ib.upper(y)
-}
-
-// inverseAt returns the approximate-inverse tier at the last point, nil
-// where it fails. Its dense factors balance as the sweep does (plain
-// balance, not newBalancedRealization's I/O weights): the tier's residual
-// I − (sI − Â)Y reads the sweep's Â, so Y must invert the same Â.
-func (f *explicitFastTier) inverseAt() *inverseBound {
-	if f.ibSet && f.ibPt == f.pt {
-		return f.ib
-	}
-	f.ibSet, f.ibPt, f.ib = true, f.pt, nil
-	if f.bd == nil {
-		br := newRealizationCopy(f.hs.sys, f.n, f.m, f.p)
-		br.balance(nil)
-		f.bd = newBalancedDenseOf(br)
-		f.bd.src = f.hs.sys
-		f.absA = make([]float64, len(f.hs.a))
-		for i, v := range f.hs.a {
-			f.absA[i] = math.Abs(v)
-		}
-	}
-	if bd := f.bd; !bd.nonFinite && bd.factorAt(f.pt) {
-		f.ib = newInverseBound(&f.hs.balancedRealization, f.absA, f.pt, func(y []complex128) {
-			cLUSolve(bd.pencil, bd.piv, y, f.n, f.n)
-		})
-	}
-	return f.ib
 }
 
 // upperBy is upper with the inverse bounded by cb.

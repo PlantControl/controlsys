@@ -40,7 +40,7 @@ const (
 // scalings of B and of the C row give the same verdict to the same
 // candidate; where a scaling is inexact the stored row is used. evals are
 // the eigenvalues of ref's A (no eigenvectors); ρ₀ =
-// n_r·ε·‖Â‖_F, Â the row's plain power-of-two balanced A (br); the
+// n_r·ε·‖Â‖_F, Â the power-of-two balanced A of boundedResponse; the
 // rounding bounds β (eigenRoundingBounds) and the per-pole resolutions
 // ρ_k = min(ρ₀, 2n_r·β_k) of the poles resolved from zero (modelPoles) are
 // formed only when a point lies within n_r·ε·|s| + ρ₀ of an eigenvalue, a

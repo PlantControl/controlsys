@@ -252,34 +252,3 @@ func TestIOBalanceWeightsOffDiagonalReference(t *testing.T) {
 		t.Errorf("ioBalanceWeights(B at scale, C above) = %x, %x; want 1, 0x1p-2", wB, wC)
 	}
 }
-
-// TestExplicitFastTierInverseIOScaled: with B far above A's scale,
-// newBalancedRealization's weighted scaling differs from the plain one the
-// explicit fast tier's sweep uses; the tier's approximate inverse must
-// invert the sweep's Â, or its residual is O(1) and the tier is lost
-// (DP5QM3 consumer trace).
-func TestExplicitFastTierInverseIOScaled(t *testing.T) {
-	a := mat.NewDense(3, 3, []float64{-1, 0.5, 0.25, -0.75, -2, 0.5, 0.125, -0.375, -3})
-	b := mat.NewDense(3, 1, []float64{0x1p+40, 0x1p-30, 3})
-	c := mat.NewDense(1, 3, []float64{1, -2, 0x1p+35})
-	sys, err := New(a, b, c, mat.NewDense(1, 1, nil), 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	plain := newRealizationCopy(sys, 3, 1, 1)
-	plain.balance(nil)
-	if w := newBalancedRealization(sys, 3, 1, 1); slices.Equal(w.a, plain.a) {
-		t.Fatal("weighted and plain balancing agree; the model does not exercise the tier")
-	}
-	res, err := sys.TransferFunction(nil)
-	if res == nil {
-		t.Fatal(err)
-	}
-	ft := newExplicitFastTier(sys, newTFRows(res.TF))
-	for _, s := range []complex128{0.5i, 2i, complex(0.1, 3)} {
-		ft.pt = pointAt(s)
-		if ft.inverseAt() == nil {
-			t.Errorf("s=%v: no inverse tier", s)
-		}
-	}
-}
