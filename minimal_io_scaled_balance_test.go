@@ -226,3 +226,26 @@ func TestReduceIOScaledCutMatchesUnscaled(t *testing.T) {
 		}
 	}
 }
+
+// TestIOBalanceWeightsOffDiagonalReference: the weights refer B and C to
+// the largest off-diagonal |A|, the entries the balancing sums read; a
+// large diagonal, which no diagonal similarity changes, does not rescale
+// them (newBalancedRealization and Equalize alike).
+func TestIOBalanceWeightsOffDiagonalReference(t *testing.T) {
+	a := mat.NewDense(2, 2, []float64{0x1p+40, 0x1.8p-1, -0x1.4p-2, -0x1p+40})
+	b := mat.NewDense(2, 1, []float64{0x1p+3, 0x1.8p-1})
+	c := mat.NewDense(1, 2, []float64{0x1.cp-6, 0x1p-9})
+	sys, err := New(a, b, c, mat.NewDense(1, 1, nil), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	br := newRealizationCopy(sys, 2, 1, 1)
+	wB, wC := br.ioWeights()
+	if wB != 0x1p-4 || wC != 0x1p+5 {
+		t.Errorf("ioWeights = %x, %x; want 0x1p-4, 0x1p+5", wB, wC)
+	}
+	eB, eC := equalizeIOWeights(a.RawMatrix(), b.RawMatrix(), c.RawMatrix(), 2, 1, 1)
+	if eB != wB || eC != wC {
+		t.Errorf("equalizeIOWeights = %x, %x; want %x, %x", eB, eC, wB, wC)
+	}
+}
