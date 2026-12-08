@@ -333,11 +333,8 @@
 {"version":1,"task_id":"L7ZGEM","kind":"created","at":"2026-12-07T23:47:17.133004Z"}
 {"version":1,"task_id":"6TZKKC","kind":"created","at":"2026-12-07T23:47:17.154419Z"}
 {"version":1,"task_id":"KZAN2V","kind":"created","at":"2026-12-08T01:00:34.995264Z"}
-{"version":1,"task_id":"DP5QM3","kind":"claim","at":"2026-12-08T01:01:01.155962Z","agent":"coordinator@dp5qm3"}
 {"version":1,"task_id":"W2CJG5","kind":"created","at":"2026-12-08T03:08:18.699873Z"}
 {"version":1,"task_id":"R6XLBU","kind":"created","at":"2026-12-08T03:08:18.72123Z"}
-{"version":1,"task_id":"AERIZF","kind":"created","at":"2026-12-08T13:35:38.725935Z"}
 {"version":1,"task_id":"VR7PLC","kind":"created","at":"2026-12-08T13:35:46.36625Z"}
 {"version":1,"task_id":"UZHTIE","kind":"created","at":"2026-12-08T13:45:46.477628Z"}
 {"version":1,"task_id":"AERIZF","kind":"claim","at":"2026-12-08T20:54:45.75744Z","agent":"coordinator@aerizf"}
-{"version":1,"task_id":"DP5QM3","kind":"done","at":"2026-12-08T22:09:50.888335Z","agent":"coordinator@dp5qm3","text":"Merged #608 (03ca8c42): I/O-weighted balancing scoped to Reduce sites; CI green"}
