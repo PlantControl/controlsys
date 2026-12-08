@@ -1197,6 +1197,11 @@ func (r *rationalLoop) realCandidates() ([]float64, error) {
 	N := 2*n + 1
 	m, k := make([]float64, N*N), make([]float64, N*N)
 	u := 2 * n
+	var ref float64
+	for i := range r.a {
+		ref = max(ref, math.Abs(r.a[i]), math.Abs(r.e[i]))
+	}
+	b, c := realPencilIO(r.b, ref), realPencilIO(r.c, ref)
 	for i := range n {
 		for j := range n {
 			m[i*N+j] = r.a[i*n+j]
@@ -1209,17 +1214,38 @@ func (r *rationalLoop) realCandidates() ([]float64, error) {
 				k[(n+i)*N+n+j] = r.e[i*n+j]
 			}
 		}
-		m[i*N+u] = r.b[i]
-		m[u*N+i] = r.c[i]
+		m[i*N+u] = b[i]
+		m[u*N+i] = c[i]
 		if r.discrete() {
-			m[(n+i)*N+u] = -r.b[i]
-			k[u*N+n+i] = r.c[i]
+			m[(n+i)*N+u] = -b[i]
+			k[u*N+n+i] = c[i]
 		} else {
-			m[(n+i)*N+u] = r.b[i]
-			m[u*N+n+i] = r.c[i]
+			m[(n+i)*N+u] = b[i]
+			m[u*N+n+i] = c[i]
 		}
 	}
 	return r.boundaryRoots(m, k, N)
+}
+
+// realPencilIO is v scaled by a power of two down to about ref, the largest
+// magnitude of A and E, when it lies above ref/√eps; v itself otherwise.
+// L − L~ = 0 holds where L·α − (L·α)~ = 0 for any α > 0, so B and C scale
+// apart; under an I/O scaling of 2^1000, B or C ~ 2^500 swamps A and QZ
+// loses every boundary root (AERIZF). scaleInputRowCol takes the other side.
+func realPencilIO(v []float64, ref float64) []float64 {
+	var mx float64
+	for _, x := range v {
+		mx = max(mx, math.Abs(x))
+	}
+	if ref == 0 || !(mx > ref/math.Sqrt(eps())) || math.IsInf(mx, 0) {
+		return v
+	}
+	s := math.Ldexp(1, -int(math.Round(math.Log2(mx/ref))))
+	o := make([]float64, len(v))
+	for i, x := range v {
+		o[i] = x * s
+	}
+	return o
 }
 
 // marginBoundaryBand is the relative distance from the imaginary axis, or
@@ -2014,7 +2040,7 @@ func (r *rationalLoop) phaseCrossings() ([]float64, error) {
 	}
 	out = r.dropRefuted(out, realPoles, f)
 	out = r.mergeResonanceCrossings(out, r.resonanceCrossings(pairs, realPoles, f, 1e-7), f)
-	return r.nyquistPhaseCrossings(out, f, 1e-7), nil
+	return r.nyquistPhaseCrossings(out, f, 1e-7)
 }
 
 // nyquistPhaseCrossings adds the discrete phase crossings below Nyquist and
@@ -2040,14 +2066,16 @@ func (r *rationalLoop) phaseCrossings() ([]float64, error) {
 // off the negative real axis, so a sign of f there is no rounding; a
 // high-order loop pays two noise solves rather than ~50 double-double
 // solves. The noise at the ends stands for the band's: crossings beside
-// poles on the arc there are the resonance scan's.
-func (r *rationalLoop) nyquistPhaseCrossings(ws []float64, f func(float64) float64, tol float64) []float64 {
+// poles on the arc there are the resonance scan's. A noise bound beyond
+// float64 range where it decides a crossing, at a scan crossing or at
+// Nyquist, leaves the crossings ErrAccuracyUnverified.
+func (r *rationalLoop) nyquistPhaseCrossings(ws []float64, f func(float64) float64, tol float64) ([]float64, error) {
 	if !r.discrete() {
-		return ws
+		return ws, nil
 	}
 	wTop := r.nyquist()
 	if h, ok := r.eval.try(wTop); !ok || cmplx.IsInf(h) || cmplx.IsNaN(h) {
-		return ws
+		return ws, nil
 	}
 	t := wTop / 2
 	if len(ws) > 0 {
@@ -2055,8 +2083,8 @@ func (r *rationalLoop) nyquistPhaseCrossings(ws []float64, f func(float64) float
 	}
 	floor := math.Inf(1)
 	if t < wTop && r.eval.sys.internalDelayCount() == 0 {
-		_, _, c0, ok0 := ddSISOResponseNoise(r.eval.sys, r.eval.td.frequencyPoint(t))
-		_, _, c1, ok1 := ddSISOResponseNoise(r.eval.sys, r.eval.td.frequencyPoint(wTop))
+		_, _, c0, ok0 := ddSISOPhaseNoise(r.eval.sys, r.eval.td.frequencyPoint(t))
+		_, _, c1, ok1 := ddSISOPhaseNoise(r.eval.sys, r.eval.td.frequencyPoint(wTop))
 		r.eval.ddSolves += 2
 		if ok0 && ok1 {
 			floor = nyquistScanDDAbove * max(c0, c1)
@@ -2077,13 +2105,18 @@ func (r *rationalLoop) nyquistPhaseCrossings(ws []float64, f func(float64) float
 		}
 		return v
 	}
+	unbounded := false
 	aboveNoise := func(w float64, coeffs bool) bool {
 		if r.eval.sys.internalDelayCount() > 0 {
 			return true
 		}
-		h, solve, round, ok := ddSISOResponseNoise(r.eval.sys, r.eval.td.frequencyPoint(w))
+		h, solve, round, ok := ddSISOPhaseNoise(r.eval.sys, r.eval.td.frequencyPoint(w))
 		if coeffs {
 			solve = max(solve, round)
+		}
+		if ok && math.IsInf(solve, 1) {
+			unbounded = true
+			return true
 		}
 		return !ok || !(cmplx.Abs(h) <= solve)
 	}
@@ -2110,10 +2143,17 @@ func (r *rationalLoop) nyquistPhaseCrossings(ws []float64, f func(float64) float
 		}
 		a, fa = b, fb
 	}
-	if (len(out) == 0 || wTop > out[len(out)-1]*(1+1e-9)) && r.nyquistCrossover(ft, tol, aboveNoise) {
-		out = append(out, wTop)
+	if len(out) == 0 || wTop > out[len(out)-1]*(1+1e-9) {
+		cross, bounded := r.nyquistCrossover(ft, tol, aboveNoise)
+		unbounded = unbounded || !bounded
+		if cross {
+			out = append(out, wTop)
+		}
 	}
-	return out
+	if unbounded {
+		return out, fmt.Errorf("phase crossings below Nyquist: response noise bound beyond float64 range: %w", ErrAccuracyUnverified)
+	}
+	return out, nil
 }
 
 // nyquistCrossover reports whether L(−1) of the loop as given is a phase
@@ -2121,17 +2161,22 @@ func (r *rationalLoop) nyquistPhaseCrossings(ws []float64, f func(float64) float
 // beyond the coefficient noise, as L(−1) of an ulp of |D| from C = num −
 // D·den rounded; a NaN bound counts as above it. L real below Nyquist too has
 // no isolated crossing there. Where the solve at z = −1 fails, the phase at
-// frequencyPoint(π/Dt) decides, gated on both bounds there.
-func (r *rationalLoop) nyquistCrossover(ft func(float64) float64, tol float64, aboveNoise func(float64, bool) bool) bool {
+// frequencyPoint(π/Dt) decides, gated on both bounds there. bounded is false
+// where a noise bound beyond float64 range would decide a crossing.
+func (r *rationalLoop) nyquistCrossover(ft func(float64) float64, tol float64, aboveNoise func(float64, bool) bool) (cross, bounded bool) {
 	wTop := r.nyquist()
-	h, solve, coeffs, ok := r.nyquistResponse()
+	r.eval.ddSolves++
+	h, solve, coeffs, ok := ddSISOPhaseNoise(r.absorbed, pointAt(-1))
 	if !ok {
-		return math.Abs(ft(wTop)) <= tol && math.Abs(ft(wTop*(1-1e-3))) > tol && aboveNoise(wTop, true)
+		return math.Abs(ft(wTop)) <= tol && math.Abs(ft(wTop*(1-1e-3))) > tol && aboveNoise(wTop, true), true
 	}
 	if r.eval.sys.D.At(0, 0) != 0 {
 		solve = max(solve, coeffs)
 	}
-	return real(h) < 0 && !(-real(h) <= solve) && math.Abs(ft(wTop*(1-1e-3))) > tol
+	if math.IsInf(solve, 1) {
+		return false, !(real(h) < 0 && math.Abs(ft(wTop*(1-1e-3))) > tol)
+	}
+	return real(h) < 0 && !(-real(h) <= solve) && math.Abs(ft(wTop*(1-1e-3))) > tol, true
 }
 
 // dropRefuted removes the polished ws inside the scan band of a real pole

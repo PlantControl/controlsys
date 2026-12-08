@@ -237,7 +237,7 @@ func TestNyquistPhaseCrossingsScanCost(t *testing.T) {
 		}
 		r.eval.ddSolves = 0
 		f := func(w float64) float64 { return phaseOffsetDeg(r.eval.at(w)) }
-		got := r.nyquistPhaseCrossings(slices.Clone(ws), f, 1e-7)
+		got, _ := r.nyquistPhaseCrossings(slices.Clone(ws), f, 1e-7)
 		if !slices.Equal(got, ws) {
 			t.Errorf("%v: nyquistPhaseCrossings = %v, want %v", kind, got, ws)
 		}
