@@ -1197,11 +1197,6 @@ func (r *rationalLoop) realCandidates() ([]float64, error) {
 	N := 2*n + 1
 	m, k := make([]float64, N*N), make([]float64, N*N)
 	u := 2 * n
-	var ref float64
-	for i := range r.a {
-		ref = max(ref, math.Abs(r.a[i]), math.Abs(r.e[i]))
-	}
-	b, c := realPencilIO(r.b, ref), realPencilIO(r.c, ref)
 	for i := range n {
 		for j := range n {
 			m[i*N+j] = r.a[i*n+j]
@@ -1214,38 +1209,17 @@ func (r *rationalLoop) realCandidates() ([]float64, error) {
 				k[(n+i)*N+n+j] = r.e[i*n+j]
 			}
 		}
-		m[i*N+u] = b[i]
-		m[u*N+i] = c[i]
+		m[i*N+u] = r.b[i]
+		m[u*N+i] = r.c[i]
 		if r.discrete() {
-			m[(n+i)*N+u] = -b[i]
-			k[u*N+n+i] = c[i]
+			m[(n+i)*N+u] = -r.b[i]
+			k[u*N+n+i] = r.c[i]
 		} else {
-			m[(n+i)*N+u] = b[i]
-			m[u*N+n+i] = c[i]
+			m[(n+i)*N+u] = r.b[i]
+			m[u*N+n+i] = r.c[i]
 		}
 	}
 	return r.boundaryRoots(m, k, N)
-}
-
-// realPencilIO is v scaled by a power of two down to about ref, the largest
-// magnitude of A and E, when it lies above ref/√eps; v itself otherwise.
-// L − L~ = 0 holds where L·α − (L·α)~ = 0 for any α > 0, so B and C scale
-// apart; under an I/O scaling of 2^1000, B or C ~ 2^500 swamps A and QZ
-// loses every boundary root (AERIZF). scaleInputRowCol takes the other side.
-func realPencilIO(v []float64, ref float64) []float64 {
-	var mx float64
-	for _, x := range v {
-		mx = max(mx, math.Abs(x))
-	}
-	if ref == 0 || !(mx > ref/math.Sqrt(eps())) || math.IsInf(mx, 0) {
-		return v
-	}
-	s := math.Ldexp(1, -int(math.Round(math.Log2(mx/ref))))
-	o := make([]float64, len(v))
-	for i, x := range v {
-		o[i] = x * s
-	}
-	return o
 }
 
 // marginBoundaryBand is the relative distance from the imaginary axis, or
