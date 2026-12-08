@@ -327,7 +327,6 @@
 {"version":1,"task_id":"O3YS2P","kind":"created","at":"2026-12-07T14:29:48.199959Z"}
 {"version":1,"task_id":"2S2632","kind":"created","at":"2026-12-07T15:40:30.999455Z"}
 {"version":1,"task_id":"K3MMC2","kind":"created","at":"2026-12-07T15:40:31.025326Z"}
-{"version":1,"task_id":"MJZHZT","kind":"claim","at":"2026-12-07T17:13:05.582565Z","agent":"coordinator@mjzhzt"}
 {"version":1,"task_id":"WZ7HGQ","kind":"created","at":"2026-12-07T19:32:52.324816Z"}
 {"version":1,"task_id":"DJMJ7T","kind":"created","at":"2026-12-07T19:32:52.349165Z"}
 {"version":1,"task_id":"KOOUZC","kind":"created","at":"2026-12-07T23:47:17.029366Z"}
@@ -337,4 +336,3 @@
 {"version":1,"task_id":"DP5QM3","kind":"claim","at":"2026-12-08T01:01:01.155962Z","agent":"coordinator@dp5qm3"}
 {"version":1,"task_id":"W2CJG5","kind":"created","at":"2026-12-08T03:08:18.699873Z"}
 {"version":1,"task_id":"R6XLBU","kind":"created","at":"2026-12-08T03:08:18.72123Z"}
-{"version":1,"task_id":"MJZHZT","kind":"done","at":"2026-12-08T12:49:20.226649Z","agent":"coordinator@mjzhzt","text":"merged #607"}
