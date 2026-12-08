@@ -877,9 +877,10 @@ var errBelowNormalRange = fmt.Errorf("response entry below float64's normal rang
 // the exact response, as D_ij where output i reads no state input j
 // reaches (dOnly) and, n ≤ exactDetMaxOrder off a pole, as an exact 0 of
 // the exact solve; or where its bar, bar[k] from the tier that passed (nil
-// for none), is normal. A nonzero entry on an I/O-delayed channel is
-// judged after its factor instead (applyIODelayMatrixBelow), where the
-// returned value lies; a 0 there needs the exact proof.
+// for none), is normal. An entry on an I/O-delayed channel is judged here
+// before its factor and again after it (applyIODelayMatrixBelow): a factor
+// that lifts it into the range lifts its rounding error with it (MJZHZT).
+// A 0 there needs the exact proof.
 func belowRange(sys *System, pt frequencyPoint, dst []complex128, bar []float64) bool {
 	return slices.ContainsFunc(dst, subnormalModulus) && belowRangeUnproved(sys, pt, dst, bar)
 }
@@ -896,9 +897,8 @@ func belowRangeUnproved(sys *System, pt frequencyPoint, dst []complex128, bar []
 		}
 		delayed := delay != nil && delay.At(k/m, k%m) != 0
 		switch {
-		case delayed && v != 0:
 		case v == complex(sys.D.At(k/m, k%m), 0) && dOnly(sys, k/m, k%m):
-		case !delayed && bar != nil && bar[k] >= 0x1p-1022:
+		case (v != 0 || !delayed) && bar != nil && bar[k] >= 0x1p-1022:
 		case v == 0 && n <= exactDetMaxOrder:
 			if r := exactPointOf(sys, pt); !r.ok || !r.zero[k] {
 				return true

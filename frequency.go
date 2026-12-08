@@ -196,8 +196,11 @@ func unwrapBodePhase(phase []float64, p, m, nw int) {
 // to 16, an exact 0 of the exact solve. Otherwise it is returned with
 // ErrAccuracyUnverified: a rounding there errs by up to 2⁻¹⁰⁷⁴
 // absolutely, beyond a relative bound that underflows too. On an
-// I/O-delayed channel an entry is judged after its factor, and a 0 there
-// needs the exact proof.
+// I/O-delayed channel an entry is judged both before its factor, the
+// delay-free value as above (an explicit model's), and after it, where a
+// nonzero value below the range is unverified; a 0 there needs the exact
+// proof. A factor that lifts a delay-free value from below the range lifts
+// its rounding error with it.
 //
 // For a model with internal delays the response is the stored model's at
 // the exact point λ (jω, or the exact on-circle z) with each internal delay
