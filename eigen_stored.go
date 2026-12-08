@@ -46,7 +46,7 @@ func (e *storedEigen) Factorize(a mat.Matrix, kind mat.EigenKind) bool {
 	raw := b.RawMatrix()
 	e.scale = make([]float64, n)
 	e.ilo, e.ihi = gonum.Implementation{}.Dgebal(lapack.PermuteScale, n, raw.Data, raw.Stride, e.scale)
-	if balancedLossy(raw, n) {
+	if balancedLossy(raw, n, e.ilo, e.ihi, kind != mat.EigenNone) {
 		e.lossy = true
 		return false
 	}
@@ -54,8 +54,10 @@ func (e *storedEigen) Factorize(a mat.Matrix, kind mat.EigenKind) bool {
 }
 
 // balancedLossy reports whether xGEEV would still scale the balanced
-// matrix so that a nonzero entry falls below the normal range.
-func balancedLossy(raw blas64.General, n int) bool {
+// matrix so that a nonzero entry it reads falls below the normal range.
+// The eigenvalues read only the diagonal and the unreduced block
+// [ilo, ihi]; the eigenvectors read every entry.
+func balancedLossy(raw blas64.General, n, ilo, ihi int, vectors bool) bool {
 	big := 0.0
 	for i := range n {
 		for _, v := range raw.Data[i*raw.Stride : i*raw.Stride+n] {
@@ -67,8 +69,9 @@ func balancedLossy(raw blas64.General, n int) bool {
 	}
 	floor := math.SmallestNonzeroFloat64 * 0x1p52 * (big / geevBignum)
 	for i := range n {
-		for _, v := range raw.Data[i*raw.Stride : i*raw.Stride+n] {
-			if v != 0 && math.Abs(v) < floor {
+		for j, v := range raw.Data[i*raw.Stride : i*raw.Stride+n] {
+			read := vectors || i == j || (ilo <= i && i <= ihi && ilo <= j && j <= ihi)
+			if read && v != 0 && math.Abs(v) < floor {
 				return true
 			}
 		}

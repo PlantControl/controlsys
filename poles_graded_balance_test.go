@@ -264,3 +264,40 @@ func TestPolesBalancedBeyondRangeUnverified(t *testing.T) {
 		t.Fatalf("poles %v err %v, want ErrAccuracyUnverified", p, err)
 	}
 }
+
+// Census cell planted/10, grad variant, arm64 draw (IHNWBO): balancing
+// leaves a 2^1013 entry outside the unreduced block, so xGEEV still scales
+// the balanced matrix; the entries it flushes there do not reach the
+// eigenvalues.
+func TestPolesGradedIsolatedEntriesBeyondRange(t *testing.T) {
+	A := mat.NewDense(6, 6, []float64{
+		-0x1.3a99e27597deep-01, 0, 0, 0, 0, 0,
+		-0x1.c76fe8fabbe58p+305, -0x1.bd0d55505a836p+47, 0, 0, 0, 0,
+		0x1.953b4b4a26dc3p+414, -0x1.3111259d90441p+107, -0x1.2cd8f15c3e91p-01, 0x1.afab7b257f72ap+421, 0x1.9fd7eaf000165p+1013, 0x1.dee34dbbd6482p+394,
+		0x1.3ea354f8833bcp-07, 0x1.50339658cec9dp-315, 0, -0x1.e2ddc9111096ep+42, 0, 0,
+		-0x1.20b368d686ff2p-600, -0x1.79baeedf655a4p-911, 0, 0x1.04b9ed5051bacp-597, -0x1.03e09eb7ca33dp+00, 0x1.d66ec299d1406p-622,
+		0x1.141feb7fa63ecp+19, -0x1.ea6949daa02a4p-290, 0, -0x1.c9aea75c4a8b4p+20, 0, -0x1.9bf2824317919p-02,
+	})
+	ones := mat.NewDense(6, 1, []float64{1, 1, 1, 1, 1, 1})
+	sys, err := New(A, ones, mat.DenseCopyOf(ones.T()), mat.NewDense(1, 1, nil), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := sys.Poles()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []complex128{-0.587592642317107, -1.0151461790757843, -0.4022922852945086, -8.295580714050357e+12, -2.446699701322897e+14, -0.6144552963777963}
+	if len(p) != len(want) {
+		t.Fatalf("poles %v, want %v", p, want)
+	}
+	for _, w := range want {
+		best := math.Inf(1)
+		for _, g := range p {
+			best = min(best, cmplx.Abs(g-w)/cmplx.Abs(w))
+		}
+		if best > 1e-12 {
+			t.Errorf("pole %v: nearest of %v off by %.3g relative", w, p, best)
+		}
+	}
+}
