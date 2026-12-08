@@ -19,7 +19,7 @@ type pow2Scaling struct {
 // Reduce cut wrongly with nil (DP5QM3; QMVNHR and VZ4SBG censuses, rows
 // frozen from arm64): balancing [A B; C 0] with B or C far out of scale
 // relative to A distorted Â and inflated the resolution ρ that grants
-// kept-axis windows (newBalancedRealization).
+// kept-axis windows (newReduceBalancedRealization).
 type ioScaledRepro struct {
 	key     string
 	a, b, c *mat.Dense
@@ -121,13 +121,13 @@ func (r ioScaledRepro) variants() []pow2Scaling {
 	return vs
 }
 
-// TestNewBalancedRealizationIOScaleInvariant: once B and C are at or above
+// TestReduceBalancedRealizationIOScaleInvariant: once B and C are at or above
 // A's scale, the balancing of the model with B or C scaled up, or A scaled
 // down, by an exact power of two is the balancing of the model scaled
 // alike, entry for entry, so ‖Â‖ and the resolution ρ that Reduce's windows
 // and the frequency solvers read do not grow with the I/O or time scale
 // (DP5QM3).
-func TestNewBalancedRealizationIOScaleInvariant(t *testing.T) {
+func TestReduceBalancedRealizationIOScaleInvariant(t *testing.T) {
 	for _, r := range ioScaledRepros {
 		n, _ := r.a.Dims()
 		_, m := r.b.Dims()
@@ -138,7 +138,7 @@ func TestNewBalancedRealizationIOScaleInvariant(t *testing.T) {
 		if !ok {
 			t.Fatalf("%s: lift %+v not exact", r.key, r0)
 		}
-		br0 := newBalancedRealization(ref, n, m, p)
+		br0 := newReduceBalancedRealization(ref, n, m, p)
 		for _, d := range []int{2, 8, 64} {
 			vs := []pow2Scaling{{"B", 0, r0.eb + d, r0.ec}, {"C", 0, r0.eb, r0.ec + d}, {"BC", 0, r0.eb + d, r0.ec + d}}
 			if r.dt == 0 {
@@ -149,7 +149,7 @@ func TestNewBalancedRealizationIOScaleInvariant(t *testing.T) {
 				if !ok {
 					continue
 				}
-				br := newBalancedRealization(sys, n, m, p)
+				br := newReduceBalancedRealization(sys, n, m, p)
 				for _, c := range []struct {
 					name     string
 					got, ref []float64

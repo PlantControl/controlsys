@@ -24,8 +24,7 @@ type balancedRealization struct {
 
 func newBalancedRealization(sys *System, n, m, p int) balancedRealization {
 	br := newRealizationCopy(sys, n, m, p)
-	wB, wC := br.ioWeights()
-	br.balanceWeighted(nil, wB, wC)
+	br.balance(nil)
 	return br
 }
 
@@ -61,8 +60,8 @@ func maxAbsSlice(v []float64) float64 {
 // (the sums balancing skips the diagonal), floored at 0, kC likewise for
 // cMax. Balancing [A B; C 0] is not invariant to the scale of B and C: with
 // B or C far above A's scale, as after I/O or time scaling, their sums
-// dominate, the scaling distorts Â, and the resolution ρ = nε‖Â‖ the
-// frequency solvers and Reduce's pole windows read is inflated. Weighing
+// dominate, the scaling distorts Â, and the resolution ρ = nε‖Â‖ that
+// Reduce's pole windows read is inflated (newReduceBalancedRealization). Weighing
 // B and C down to A's scale makes the scaling invariant to scaling B or C
 // up, or A down, by a power of two once they are at or above A's scale; a
 // B or C below A's scale is never weighed up, so models with B and C in
