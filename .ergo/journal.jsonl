@@ -340,3 +340,4 @@
 {"version":1,"task_id":"VR7PLC","kind":"created","at":"2026-12-08T13:35:46.36625Z"}
 {"version":1,"task_id":"UZHTIE","kind":"created","at":"2026-12-08T13:45:46.477628Z"}
 {"version":1,"task_id":"AERIZF","kind":"claim","at":"2026-12-08T20:54:45.75744Z","agent":"coordinator@aerizf"}
+{"version":1,"task_id":"DP5QM3","kind":"done","at":"2026-12-08T22:09:50.888335Z","agent":"coordinator@dp5qm3","text":"Merged #608 (03ca8c42): I/O-weighted balancing scoped to Reduce sites; CI green"}
