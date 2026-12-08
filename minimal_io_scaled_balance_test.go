@@ -19,8 +19,7 @@ type pow2Scaling struct {
 // Reduce cut wrongly with nil (DP5QM3; QMVNHR and VZ4SBG censuses, rows
 // frozen from arm64): balancing [A B; C 0] with B or C far out of scale
 // relative to A distorted Â and inflated the resolution ρ that grants
-// kept-axis windows (newBalancedRealization), and Equalize's balancing
-// changed the staircase's coordinates the same way (equalize).
+// kept-axis windows (newBalancedRealization).
 type ioScaledRepro struct {
 	key     string
 	a, b, c *mat.Dense
@@ -109,9 +108,8 @@ func (r ioScaledRepro) sys(t *testing.T, v pow2Scaling) (*System, bool) {
 	return sys, true
 }
 
-// ioScaledVariants are the repro's census scalings plus B or C alone and
-// A alone by small and large powers of two (twin/1-true went wrong under
-// Equalize with C·2^2 alone).
+// variants are the repro's census scalings plus B or C alone and A alone
+// by small and large powers of two.
 func (r ioScaledRepro) variants() []pow2Scaling {
 	vs := slices.Clone(r.vars)
 	for _, d := range []int{-64, -2, 2, 8, 64} {
@@ -123,33 +121,45 @@ func (r ioScaledRepro) variants() []pow2Scaling {
 	return vs
 }
 
-// TestNewBalancedRealizationIOScaleInvariant: the balancing of a model
-// scaled by an exact power of two in B, C or A is the balancing of the
-// model scaled alike, entry for entry, so ‖Â‖ and the resolution ρ that
-// Reduce's windows and the frequency solvers read do not grow with the
-// I/O or time scale (DP5QM3).
+// TestNewBalancedRealizationIOScaleInvariant: once B and C are at or above
+// A's scale, the balancing of the model with B or C scaled up, or A scaled
+// down, by an exact power of two is the balancing of the model scaled
+// alike, entry for entry, so ‖Â‖ and the resolution ρ that Reduce's windows
+// and the frequency solvers read do not grow with the I/O or time scale
+// (DP5QM3).
 func TestNewBalancedRealizationIOScaleInvariant(t *testing.T) {
 	for _, r := range ioScaledRepros {
 		n, _ := r.a.Dims()
 		_, m := r.b.Dims()
 		p, _ := r.c.Dims()
-		ref, _ := r.sys(t, pow2Scaling{})
+		unscaled, _ := r.sys(t, pow2Scaling{})
+		r0 := pow2Scaling{"lift", 0, ioScaledLift(unscaled.A, unscaled.B, n), ioScaledLift(unscaled.A, unscaled.C, n)}
+		ref, ok := r.sys(t, r0)
+		if !ok {
+			t.Fatalf("%s: lift %+v not exact", r.key, r0)
+		}
 		br0 := newBalancedRealization(ref, n, m, p)
-		for _, v := range r.variants() {
-			sys, ok := r.sys(t, v)
-			if !ok {
-				continue
+		for _, d := range []int{2, 8, 64} {
+			vs := []pow2Scaling{{"B", 0, r0.eb + d, r0.ec}, {"C", 0, r0.eb, r0.ec + d}, {"BC", 0, r0.eb + d, r0.ec + d}}
+			if r.dt == 0 {
+				vs = append(vs, pow2Scaling{"A", -d, r0.eb, r0.ec})
 			}
-			br := newBalancedRealization(sys, n, m, p)
-			for _, c := range []struct {
-				name     string
-				got, ref []float64
-				e        int
-			}{{"Â", br.a, br0.a, v.a}, {"B̂", br.b, br0.b, v.eb}, {"Ĉ", br.c, br0.c, v.ec}} {
-				for i, x := range c.got {
-					if want := math.Ldexp(c.ref[i], c.e); x != want {
-						t.Errorf("%s %s(a=%d eb=%d ec=%d): %s[%d] = %x, want %x", r.key, v.name, v.a, v.eb, v.ec, c.name, i, x, want)
-						break
+			for _, v := range vs {
+				sys, ok := r.sys(t, v)
+				if !ok {
+					continue
+				}
+				br := newBalancedRealization(sys, n, m, p)
+				for _, c := range []struct {
+					name     string
+					got, ref []float64
+					e        int
+				}{{"Â", br.a, br0.a, v.a}, {"B̂", br.b, br0.b, v.eb - r0.eb}, {"Ĉ", br.c, br0.c, v.ec - r0.ec}} {
+					for i, x := range c.got {
+						if want := math.Ldexp(c.ref[i], c.e); x != want {
+							t.Errorf("%s %s(a=%d eb=%d ec=%d): %s[%d] = %x, want %x", r.key, v.name, v.a, v.eb, v.ec, c.name, i, x, want)
+							break
+						}
 					}
 				}
 			}
@@ -157,37 +167,32 @@ func TestNewBalancedRealizationIOScaleInvariant(t *testing.T) {
 	}
 }
 
-// TestReduceEqualizeIOScaleInvariant: Equalize's state scaling D is the
-// same for the model and for its exact power-of-two scalings of B, C or A
-// (DP5QM3: axis-kept/37-unobs ovf cut wrongly under Equalize with the
-// frequency solvers' balancing already invariant).
-func TestReduceEqualizeIOScaleInvariant(t *testing.T) {
-	for _, r := range ioScaledRepros {
-		n, _ := r.a.Dims()
-		_, m := r.b.Dims()
-		p, _ := r.c.Dims()
-		d0, _ := equalize(mat.DenseCopyOf(r.a), mat.DenseCopyOf(r.b), mat.DenseCopyOf(r.c), n, m, p)
-		for _, v := range r.variants() {
-			sys, ok := r.sys(t, v)
-			if !ok {
-				continue
-			}
-			d, _ := equalize(mat.DenseCopyOf(sys.A), mat.DenseCopyOf(sys.B), mat.DenseCopyOf(sys.C), n, m, p)
-			if !slices.Equal(d, d0) {
-				t.Errorf("%s %s(a=%d eb=%d ec=%d): D = %v, unscaled %v", r.key, v.name, v.a, v.eb, v.ec, d, d0)
+// ioScaledLift returns the power of two that lifts max|M| to the binary
+// exponent of the largest off-diagonal |A|.
+func ioScaledLift(a, m *mat.Dense, n int) int {
+	ref := 0.0
+	for i := range n {
+		for j := range n {
+			if i != j {
+				ref = math.Max(ref, math.Abs(a.At(i, j)))
 			}
 		}
 	}
+	_, eA := math.Frexp(ref)
+	_, eM := math.Frexp(maxAbsSlice(m.RawMatrix().Data))
+	return max(0, eA-eM)
 }
 
 // TestReduceIOScaledCutMatchesUnscaled: Reduce of an exactly scaled repro
 // either refuses to cut (the band refuses responses beyond the double
-// range) or returns the unscaled model's cut scaled alike, in every mode. At base these scalings returned
-// cuts wrong by 10⁶–10⁸·tol beside a kept axis pole (twin/1-true ovf eq,
-// axis-kept/14-, 23-, 44-unobs) while the unscaled model is unreduced or
-// cut correctly.
+// range) or returns the unscaled model's cut scaled alike. At base these
+// scalings returned cuts wrong by 10⁶–10⁸·tol beside a kept axis pole
+// (axis-kept/4-unc, 14-, 23-, 44-unobs) while the unscaled
+// model is unreduced or cut correctly. Equalize is left out: its DGEBAL
+// and TB01ID scalings read B and C at their stored scale, so its cut's
+// coordinates follow the I/O scale (the census judges those cuts).
 func TestReduceIOScaledCutMatchesUnscaled(t *testing.T) {
-	modes := []*ReduceOpts{{}, {Equalize: true}, {Mode: ReduceUncontrollable}, {Mode: ReduceUnobservable}}
+	modes := []*ReduceOpts{{}, {Mode: ReduceUncontrollable}, {Mode: ReduceUnobservable}}
 	for _, r := range ioScaledRepros {
 		ref, _ := r.sys(t, pow2Scaling{})
 		for mi, opts := range modes {
@@ -230,7 +235,7 @@ func TestReduceIOScaledCutMatchesUnscaled(t *testing.T) {
 // TestIOBalanceWeightsOffDiagonalReference: the weights refer B and C to
 // the largest off-diagonal |A|, the entries the balancing sums read; a
 // large diagonal, which no diagonal similarity changes, does not rescale
-// them (newBalancedRealization and Equalize alike).
+// them, and a B or C below that scale is never weighed up.
 func TestIOBalanceWeightsOffDiagonalReference(t *testing.T) {
 	a := mat.NewDense(2, 2, []float64{0x1p+40, 0x1.8p-1, -0x1.4p-2, -0x1p+40})
 	b := mat.NewDense(2, 1, []float64{0x1p+3, 0x1.8p-1})
@@ -240,12 +245,10 @@ func TestIOBalanceWeightsOffDiagonalReference(t *testing.T) {
 		t.Fatal(err)
 	}
 	br := newRealizationCopy(sys, 2, 1, 1)
-	wB, wC := br.ioWeights()
-	if wB != 0x1p-4 || wC != 0x1p+5 {
-		t.Errorf("ioWeights = %x, %x; want 0x1p-4, 0x1p+5", wB, wC)
+	if wB, wC := br.ioWeights(); wB != 0x1p-4 || wC != 1 {
+		t.Errorf("ioWeights = %x, %x; want 0x1p-4, 1", wB, wC)
 	}
-	eB, eC := equalizeIOWeights(a.RawMatrix(), b.RawMatrix(), c.RawMatrix(), 2, 1, 1)
-	if eB != wB || eC != wC {
-		t.Errorf("equalizeIOWeights = %x, %x; want %x, %x", eB, eC, wB, wC)
+	if wB, wC := ioBalanceWeights(0x1.8p-1, 0x1.8p-1, 0x1p+1); wB != 1 || wC != 0x1p-2 {
+		t.Errorf("ioBalanceWeights(B at scale, C above) = %x, %x; want 1, 0x1p-2", wB, wC)
 	}
 }

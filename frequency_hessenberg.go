@@ -56,15 +56,17 @@ func maxAbsSlice(v []float64) float64 {
 	return mx
 }
 
-// ioBalanceWeights returns 2^−kB and 2^−kC: kB is the binary exponent of
-// bMax = max|B| less that of ref, the largest off-diagonal |A| or |E| (the
-// sums balancing skips the diagonal), kC likewise for cMax. Balancing
-// [A B; C 0] is not invariant to the scale of B and C: with B or C out of
-// scale relative to A, as after I/O or time scaling, their sums dominate,
-// the scaling distorts Â, and the resolution ρ = nε‖Â‖ the frequency
-// solvers and Reduce's pole windows read is inflated. Weighting the sums
-// makes the scaling invariant to an exact power-of-two scaling of B, C or
-// A alone; B̂ and Ĉ keep their stored scale.
+// ioBalanceWeights returns 2^−kB and 2^−kC: kB ≥ 0 is the binary exponent
+// of bMax = max|B| less that of ref, the largest off-diagonal |A| or |E|
+// (the sums balancing skips the diagonal), floored at 0, kC likewise for
+// cMax. Balancing [A B; C 0] is not invariant to the scale of B and C: with
+// B or C far above A's scale, as after I/O or time scaling, their sums
+// dominate, the scaling distorts Â, and the resolution ρ = nε‖Â‖ the
+// frequency solvers and Reduce's pole windows read is inflated. Weighing
+// B and C down to A's scale makes the scaling invariant to scaling B or C
+// up, or A down, by a power of two once they are at or above A's scale; a
+// B or C below A's scale is never weighed up, so models with B and C in
+// scale balance as before. B̂ and Ĉ keep their stored scale.
 func ioBalanceWeights(ref, bMax, cMax float64) (wB, wC float64) {
 	if ref == 0 || !isFinite(ref) {
 		return 1, 1
@@ -75,7 +77,7 @@ func ioBalanceWeights(ref, bMax, cMax float64) (wB, wC float64) {
 			return 1
 		}
 		_, ev := math.Frexp(mx)
-		return math.Ldexp(1, -max(-1022, min(1022, ev-eA)))
+		return math.Ldexp(1, -max(0, min(1022, ev-eA)))
 	}
 	return w(bMax), w(cMax)
 }
