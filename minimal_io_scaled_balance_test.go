@@ -122,10 +122,10 @@ func (r ioScaledRepro) variants() []pow2Scaling {
 }
 
 // TestReduceBalancedRealizationIOScaleInvariant: once B and C are at or above
-// A's scale, the balancing of the model with B or C scaled up, or A scaled
-// down, by an exact power of two is the balancing of the model scaled
-// alike, entry for entry, so ‖Â‖ and the resolution ρ that Reduce's windows
-// and the frequency solvers read do not grow with the I/O or time scale
+// A's scale, Reduce's balancing of the model with B or C scaled up, or A
+// scaled down, by an exact power of two is the balancing of the model
+// scaled alike, entry for entry, so ‖Â‖ and the resolution ρ that Reduce's
+// windows and band solves read do not grow with the I/O or time scale
 // (DP5QM3).
 func TestReduceBalancedRealizationIOScaleInvariant(t *testing.T) {
 	for _, r := range ioScaledRepros {
