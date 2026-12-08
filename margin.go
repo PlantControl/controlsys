@@ -1078,6 +1078,10 @@ type resonancePoleSet struct{ pairs, reals, cluster []float64 }
 
 // newRationalLoop fails with ErrContinuousInternalDelay when sys has
 // continuous internal delays, for which no finite-dimensional form exists.
+// The loop's crossing pencils contain B and C, so it balances [A B; C 0]
+// with B and C at their stored scale (balance), not newBalancedRealization's
+// I/O weights, which keep a B or C far above A's scale out of the scaling
+// and leave the pencils too badly scaled for QZ.
 func newRationalLoop(sys *System) (*rationalLoop, error) {
 	fsys, err := finiteDimensionalModel(sys, "margin")
 	if err != nil {
@@ -1097,7 +1101,8 @@ func newRationalLoop(sys *System) (*rationalLoop, error) {
 		r.delayed = ioDelayTotal(fsys, 0, 0) != 0
 	}
 	r.n, _, _ = fd.Dims()
-	br := newBalancedRealization(fd, r.n, 1, 1)
+	br := newRealizationCopy(fd, r.n, 1, 1)
+	br.balance(nil)
 	r.a, r.b, r.c, r.e = br.a, br.b, br.c, br.e
 	if r.e == nil {
 		r.e = make([]float64, r.n*r.n)
