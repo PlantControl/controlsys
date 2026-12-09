@@ -2124,7 +2124,7 @@ func pidtuneIntegratingCrossover(plant *System) (float64, error) {
 	if err != nil {
 		return 0, err
 	}
-	poles, err := model.Poles()
+	poles, err := model.timeResponsePoles()
 	if err != nil {
 		return 0, err
 	}
@@ -2137,7 +2137,7 @@ func pidtuneIntegratingCrossover(plant *System) (float64, error) {
 	}
 	w := pidtuneSlowestRoot(plant, poles, at, tol)
 	if math.IsInf(w, 1) {
-		zeros, err := model.zerosValue()
+		zeros, err := model.zerosValueOpt(true)
 		if err != nil {
 			return 0, err
 		}

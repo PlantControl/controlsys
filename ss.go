@@ -262,7 +262,8 @@ func (sys *System) Poles() ([]complex128, error) {
 // A. Step, Impulse, Initial and Lsim size their horizon and grid from it,
 // Nyquist counts open-loop RHP poles and indents the contour with it, and
 // TunePID's DC and integrator signs and Pidtune's zero-at-integrator test
-// read it, so their results do not depend on the balance-first path.
+// and integrating-plant crossover read it, so their results do not depend
+// on the balance-first path.
 func (sys *System) timeResponsePoles() ([]complex128, error) {
 	n, _, _ := sys.Dims()
 	if n == 0 {
