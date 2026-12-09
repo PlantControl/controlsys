@@ -131,6 +131,11 @@ type sisoEval struct {
 	// diskExact records that at's last value is exactResponseAt's, off DC
 	// within the dc rounding disk, where the plain double solve fails.
 	diskExact bool
+	// io is the I/O normalisation of sys (ioNormalised), nil when sys needs
+	// none, and ioEval its double solve: where every solve of sys fails,
+	// at takes 2^k times its response.
+	io     *ioNormal
+	ioEval func(frequencyPoint, []complex128) error
 }
 
 func newSISOEval(sys *System) (*sisoEval, error) {
@@ -147,6 +152,9 @@ func newSISOEval(sys *System) (*sisoEval, error) {
 			return nil, err
 		}
 		e.eval = fe.pointSolver(math.MaxInt).evalInto
+		if e.io = ioNormalised(sys); e.io != nil {
+			e.ioEval = newFrequencyEvaluator(e.io.sys).pointSolver(math.MaxInt).evalInto
+		}
 	}
 	e.delay = effectiveIODelayMatrix(sys, 1, 1, true)
 	return e, nil
@@ -173,7 +181,9 @@ func (e *sisoEval) at(w float64) complex128 {
 			e.ddSolves++
 		}
 		if !ok {
-			return e.fail(w, err)
+			if h, ok = e.ioAt(pt); !ok {
+				return e.fail(w, err)
+			}
 		}
 		e.dst[0] = h
 	}
@@ -187,6 +197,40 @@ func (e *sisoEval) at(w float64) complex128 {
 	}
 	e.resolved = e.resolved || w > 0
 	return e.dst[0]
+}
+
+// ioAt is 2^k times the double solve of the I/O normalisation at pt, ok
+// false where that fails or leaves float64 range.
+func (e *sisoEval) ioAt(pt frequencyPoint) (complex128, bool) {
+	if e.io == nil {
+		return 0, false
+	}
+	g := []complex128{0}
+	if e.ioEval(pt, g) != nil {
+		return 0, false
+	}
+	return e.io.scaleUp(g[0])
+}
+
+// overflowCrossing reports whether L at ω is beyond float64 range and
+// within 90° of −180°, as a phase crossing there could be: the double solve
+// of the I/O normalisation resolves L·2^−k, 2^k times it does not.
+func (e *sisoEval) overflowCrossing(w float64) bool {
+	if e.io == nil {
+		return false
+	}
+	pt := e.td.frequencyPoint(w)
+	g := []complex128{0}
+	if e.ioEval(pt, g) != nil {
+		return false
+	}
+	if _, ok := e.io.scaleUp(g[0]); ok {
+		return false
+	}
+	if e.delay != nil && applyIODelayMatrixAtS(e.sys, pt, g, 1, 1, e.delay) != nil {
+		return true
+	}
+	return math.Abs(phaseOffsetDeg(g[0])) < 90
 }
 
 // resolve is L(jω) as FreqResponse resolves it, ok false where that
@@ -515,7 +559,7 @@ func interpCrossing(omega []float64, k int, a, b float64) crossing {
 func refineCrossing(wLo, wHi float64, evalFn func(float64) float64) float64 {
 	fLo := evalFn(wLo)
 	for range 64 {
-		wMid := math.Sqrt(wLo * wHi)
+		wMid := geoMean(wLo, wHi)
 		if wMid <= wLo || wMid >= wHi {
 			break
 		}
@@ -527,7 +571,7 @@ func refineCrossing(wLo, wHi float64, evalFn func(float64) float64) float64 {
 			fLo = fMid
 		}
 	}
-	return math.Sqrt(wLo * wHi)
+	return geoMean(wLo, wHi)
 }
 
 // ulpTol widens tol for a bisected sign change of f at c to what one
@@ -586,15 +630,17 @@ func allMargin(sys *System) (*AllMarginResult, error) {
 	}
 	res := &AllMarginResult{}
 	var eval *sisoEval
+	var overflow error
 	if loop != nil {
 		eval = loop.eval
 		if res.GainCrossFreqs, err = loop.gainCrossings(1); err != nil {
 			return nil, err
 		}
 		if !loop.delayed {
-			if res.PhaseCrossFreqs, err = loop.phaseCrossings(); err != nil {
+			if res.PhaseCrossFreqs, err = loop.phaseCrossings(); err != nil && !errors.Is(err, errPhaseOverflow) {
 				return nil, err
 			}
+			overflow = err
 		}
 	} else if eval, err = newSISOEval(sys); err != nil {
 		return nil, err
@@ -631,7 +677,7 @@ func allMargin(sys *System) (*AllMarginResult, error) {
 	if err := eval.checkSkipped(); err != nil {
 		return nil, err
 	}
-	return res, nil
+	return res, overflow
 }
 
 // gridMarginCrossings searches an adaptive grid of a continuous delayed loop
@@ -688,6 +734,11 @@ func Margin(sys *System) (*MarginResult, error) {
 		return nil, err
 	}
 	all, err := allMargin(sys)
+	if errors.Is(err, errPhaseOverflow) {
+		if m := pickMargins(all); m.hasPhaseCross && math.Abs(m.GainMargin) < overflowDB {
+			return m, nil
+		}
+	}
 	if err != nil {
 		return nil, fmt.Errorf("Margin: %w", err)
 	}
@@ -1044,6 +1095,10 @@ type rationalLoop struct {
 	// absorbed is the discrete loop with its delays absorbed as states, for
 	// L at z = −1, where e^{−jkπ} = (−1)^k sets the sign.
 	absorbed *System
+	// real is the balanced realization of the I/O normalisation of the
+	// loop (ioNormalised) for the pencil of L − L~, whose roots it keeps;
+	// nil where the loop needs none.
+	real *pencilRealization
 	// poles caches resonancePoles for the gain and phase searches of one loop.
 	poles *resonancePoleSet
 	// gainRejected records that the last gainCrossings rejected a pencil
@@ -1076,6 +1131,31 @@ type rationalLoop struct {
 
 type resonancePoleSet struct{ pairs, reals, cluster []float64 }
 
+// pencilRealization is the balanced (A, B, C, E) a boundary pencil is built
+// from, E the identity for explicit models.
+type pencilRealization struct{ a, b, c, e []float64 }
+
+func newPencilRealization(sys *System, n int) *pencilRealization {
+	br := newBalancedRealization(sys, n, 1, 1)
+	pr := &pencilRealization{a: br.a, b: br.b, c: br.c, e: br.e}
+	if pr.e == nil {
+		pr.e = make([]float64, n*n)
+		for i := range n {
+			pr.e[i*n+i] = 1
+		}
+	}
+	return pr
+}
+
+// ref is the largest magnitude of A and E.
+func (pr *pencilRealization) ref() float64 {
+	var ref float64
+	for i := range pr.a {
+		ref = max(ref, math.Abs(pr.a[i]), math.Abs(pr.e[i]))
+	}
+	return ref
+}
+
 // newRationalLoop fails with ErrContinuousInternalDelay when sys has
 // continuous internal delays, for which no finite-dimensional form exists.
 func newRationalLoop(sys *System) (*rationalLoop, error) {
@@ -1097,13 +1177,10 @@ func newRationalLoop(sys *System) (*rationalLoop, error) {
 		r.delayed = ioDelayTotal(fsys, 0, 0) != 0
 	}
 	r.n, _, _ = fd.Dims()
-	br := newBalancedRealization(fd, r.n, 1, 1)
-	r.a, r.b, r.c, r.e = br.a, br.b, br.c, br.e
-	if r.e == nil {
-		r.e = make([]float64, r.n*r.n)
-		for i := range r.n {
-			r.e[i*r.n+i] = 1
-		}
+	pr := newPencilRealization(fd, r.n)
+	r.a, r.b, r.c, r.e = pr.a, pr.b, pr.c, pr.e
+	if io := ioNormalised(fd); io != nil && fd.D.At(0, 0) == 0 {
+		r.real = newPencilRealization(io.sys, r.n)
 	}
 	r.d = fd.D.At(0, 0)
 	return r, nil
@@ -1166,7 +1243,7 @@ func (r *rationalLoop) gainCandidates(gamma float64) ([]float64, error) {
 		}
 	}
 	m[u*N+u] = d*d - 1
-	return r.boundaryRoots(m, k, N)
+	return r.boundaryRoots(m, k, N, (&pencilRealization{a: r.a, e: r.e}).ref())
 }
 
 // ioScale splits 1/gamma between B and C as bs·cs = 1/gamma, powers of two
@@ -1193,33 +1270,37 @@ func ioScale(b, c []float64, gamma float64) (bs, cs float64) {
 //
 //	z·[E 0 0; 0 A 0; 0 C 0] − [A 0 B; 0 E −B; C 0 0].
 func (r *rationalLoop) realCandidates() ([]float64, error) {
+	pr := r.real
+	if pr == nil {
+		pr = &pencilRealization{a: r.a, b: r.b, c: r.c, e: r.e}
+	}
 	n := r.n
 	N := 2*n + 1
 	m, k := make([]float64, N*N), make([]float64, N*N)
 	u := 2 * n
 	for i := range n {
 		for j := range n {
-			m[i*N+j] = r.a[i*n+j]
-			k[i*N+j] = r.e[i*n+j]
+			m[i*N+j] = pr.a[i*n+j]
+			k[i*N+j] = pr.e[i*n+j]
 			if r.discrete() {
-				m[(n+i)*N+n+j] = r.e[i*n+j]
-				k[(n+i)*N+n+j] = r.a[i*n+j]
+				m[(n+i)*N+n+j] = pr.e[i*n+j]
+				k[(n+i)*N+n+j] = pr.a[i*n+j]
 			} else {
-				m[(n+i)*N+n+j] = -r.a[i*n+j]
-				k[(n+i)*N+n+j] = r.e[i*n+j]
+				m[(n+i)*N+n+j] = -pr.a[i*n+j]
+				k[(n+i)*N+n+j] = pr.e[i*n+j]
 			}
 		}
-		m[i*N+u] = r.b[i]
-		m[u*N+i] = r.c[i]
+		m[i*N+u] = pr.b[i]
+		m[u*N+i] = pr.c[i]
 		if r.discrete() {
-			m[(n+i)*N+u] = -r.b[i]
-			k[u*N+n+i] = r.c[i]
+			m[(n+i)*N+u] = -pr.b[i]
+			k[u*N+n+i] = pr.c[i]
 		} else {
-			m[(n+i)*N+u] = r.b[i]
-			m[u*N+n+i] = r.c[i]
+			m[(n+i)*N+u] = pr.b[i]
+			m[u*N+n+i] = pr.c[i]
 		}
 	}
-	return r.boundaryRoots(m, k, N)
+	return r.boundaryRoots(m, k, N, pr.ref())
 }
 
 // marginBoundaryBand is the relative distance from the imaginary axis, or
@@ -1231,11 +1312,7 @@ const marginBoundaryBand = 1e-2
 // boundaryRoots maps the finite eigenvalues of the N×N pencil (m, k) near
 // the imaginary axis (continuous) or the unit circle (discrete) to
 // frequencies in (0, ∞) or (0, π/Dt], merging those that agree to rounding.
-func (r *rationalLoop) boundaryRoots(m, k []float64, N int) ([]float64, error) {
-	var ref float64
-	for i := range r.a {
-		ref = max(ref, math.Abs(r.a[i]), math.Abs(r.e[i]))
-	}
+func (r *rationalLoop) boundaryRoots(m, k []float64, N int, ref float64) ([]float64, error) {
 	scaleInputRowCol(m, k, N, ref)
 	kNorm := frobenius(k)
 	alphar, alphai, beta := make([]float64, N), make([]float64, N), make([]float64, N)
@@ -1993,12 +2070,13 @@ func (r *rationalLoop) phaseCrossings() ([]float64, error) {
 	}
 	r.eval.extended = true
 	var cands []float64
-	stray := false
+	stray, overflow := false, false
 	for _, w := range reals {
 		if r.discrete() && w >= r.nyquist() {
 			continue
 		}
 		h, ok := r.eval.try(w)
+		overflow = overflow || !ok && r.eval.overflowCrossing(w)
 		off := math.Abs(phaseOffsetDeg(h))
 		stray = stray || !ok || min(off, 180-off) > strayRootDeg
 		if !ok || off < 90 {
@@ -2014,8 +2092,21 @@ func (r *rationalLoop) phaseCrossings() ([]float64, error) {
 	}
 	out = r.dropRefuted(out, realPoles, f)
 	out = r.mergeResonanceCrossings(out, r.resonanceCrossings(pairs, realPoles, f, 1e-7), f)
-	return r.nyquistPhaseCrossings(out, f, 1e-7)
+	out, err = r.nyquistPhaseCrossings(out, f, 1e-7)
+	if err == nil && overflow {
+		err = errPhaseOverflow
+	}
+	return out, err
 }
+
+// errPhaseOverflow marks phase crossings complete but for pencil roots
+// where |L| is beyond float64 range near −180°, each a possible crossing
+// with |GM| above overflowDB; Margin's pick is decided without them where
+// it lies below.
+var errPhaseOverflow = fmt.Errorf("phase crossing candidate: response beyond float64 range: %w", ErrAccuracyUnverified)
+
+// overflowDB is 20·log10 of the largest float64.
+var overflowDB = 20 * math.Log10(math.MaxFloat64)
 
 // nyquistPhaseCrossings adds the discrete phase crossings below Nyquist and
 // above the others in ws that the pencil missed, then Nyquist itself as
@@ -2049,6 +2140,9 @@ func (r *rationalLoop) nyquistPhaseCrossings(ws []float64, f func(float64) float
 	}
 	wTop := r.nyquist()
 	if h, ok := r.eval.try(wTop); !ok || cmplx.IsInf(h) || cmplx.IsNaN(h) {
+		if r.eval.overflowCrossing(wTop) {
+			return ws, fmt.Errorf("phase crossing at Nyquist: response beyond float64 range: %w", ErrAccuracyUnverified)
+		}
 		return ws, nil
 	}
 	t := wTop / 2
@@ -2699,7 +2793,7 @@ func (r *rationalLoop) exactCrossing(c, wTop float64, ft, crossTol func(float64)
 func (r *rationalLoop) flat(ws []float64, within func(float64) bool, wTop float64) bool {
 	probes := []float64{ws[0] / 2}
 	for i := 1; i < len(ws); i++ {
-		probes = append(probes, math.Sqrt(ws[i-1]*ws[i]))
+		probes = append(probes, geoMean(ws[i-1], ws[i]))
 	}
 	if last := ws[len(ws)-1]; last < wTop {
 		probes = append(probes, min(2*last, (last+wTop)/2))
