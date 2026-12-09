@@ -431,9 +431,8 @@ func berkowitzColumn(n, r int, M []*big.Int) []*big.Int {
 	return out
 }
 
-// absSqIm is |p(jw)|² as a polynomial in X = w².
-func absSqIm(p ipoly) ipoly {
-	var re, im ipoly
+// ipolySplit is p(jw) = re(X) + j·w·im(X) in X = w².
+func ipolySplit(p ipoly) (re, im ipoly) {
 	for i, v := range p {
 		s := new(big.Int).Set(v)
 		if (i/2)%2 == 1 {
@@ -452,13 +451,22 @@ func absSqIm(p ipoly) ipoly {
 			im[h] = s
 		}
 	}
-	o := ipolyMul(re, re)
-	x := ipolyMul(im, im)
-	if len(x) > 0 {
-		x = append(ipoly{new(big.Int)}, x...)
+	return re, im
+}
+
+// ipolyShift is X·p.
+func ipolyShift(p ipoly) ipoly {
+	if len(p) == 0 {
+		return p
 	}
+	return append(ipoly{new(big.Int)}, p...)
+}
+
+// absSqIm is |p(jw)|² as a polynomial in X = w².
+func absSqIm(p ipoly) ipoly {
+	re, im := ipolySplit(p)
 	one := big.NewInt(1)
-	return ipolyAxpy(one, o, one, x)
+	return ipolyAxpy(one, ipolyMul(re, re), one, ipolyShift(ipolyMul(im, im)))
 }
 
 // ipolyBilinear is Σ p_i (1+v)^i (1−v)^{n−i}: p(z)·(1−v)^n at z = (1+v)/(1−v).
@@ -492,12 +500,44 @@ type crossingCounter struct {
 }
 
 func newCrossingCounter(n int, a, b, c []float64, d, dt, gamma float64) (*crossingCounter, bool) {
-	if n == 0 || n > marginCountMaxOrder || !(gamma > 0) || math.IsInf(gamma, 0) {
+	lp, ok := newLoopPolys(n, a, b, c, d, dt)
+	if !ok {
 		return nil, false
 	}
-	kb, kc, kd, kg := floatScale(b), floatScale(c), floatScale([]float64{d}), floatScale([]float64{gamma})
+	return lp.crossingCounter(gamma)
+}
+
+func (lp *loopPolys) crossingCounter(gamma float64) (*crossingCounter, bool) {
+	if !(gamma > 0) || math.IsInf(gamma, 0) {
+		return nil, false
+	}
+	kg := floatScale([]float64{gamma})
+	if kg > 4000 {
+		return nil, false
+	}
+	g := scaledInt(gamma, kg)
+	P := ipolyAxpy(new(big.Int).Lsh(big.NewInt(1), uint(2*kg)), lp.num2, new(big.Int).Neg(new(big.Int).Mul(g, g)), lp.den2)
+	return &crossingCounter{p: P, k: lp.k, dt: lp.dt}, true
+}
+
+// loopPolys is the explicit SISO loop (a, b, c, d) as N/D of integer
+// polynomials, exactly: in t = 2^k·s (continuous) or in the bilinear v,
+// z = (1+v)/(1−v) (discrete), with numZ, denZ in z. num2 and den2 are
+// |N|² and |D|² on the boundary, in X = x², x = 2^k·ω or tan(ωΔt/2).
+type loopPolys struct {
+	num, den, numZ, denZ ipoly
+	num2, den2           ipoly
+	k                    int
+	dt                   float64
+}
+
+func newLoopPolys(n int, a, b, c []float64, d, dt float64) (*loopPolys, bool) {
+	if n == 0 || n > marginCountMaxOrder {
+		return nil, false
+	}
+	kb, kc, kd := floatScale(b), floatScale(c), floatScale([]float64{d})
 	K := floatScale(a)
-	if K > 4000 || kb > 4000 || kc > 4000 || kd > 4000 || kg > 4000 {
+	if K > 4000 || kb > 4000 || kc > 4000 || kd > 4000 {
 		return nil, false
 	}
 	N1 := n + 1
@@ -530,14 +570,15 @@ func newCrossingCounter(n int, a, b, c []float64, d, dt, gamma float64) (*crossi
 		p2kd.Mul(p2kd, sh)
 		R = ipolyAxpy(new(big.Int).Lsh(big.NewInt(1), uint(kd)), R, new(big.Int), nil)
 	}
-	num := ipolyAxpy(big.NewInt(1), R, dh, q1)
-	den := ipolyAxpy(p2kd, q1, new(big.Int), nil)
+	lp := &loopPolys{k: K, dt: dt}
+	lp.num = ipolyAxpy(big.NewInt(1), R, dh, q1)
+	lp.den = ipolyAxpy(p2kd, q1, new(big.Int), nil)
+	lp.numZ, lp.denZ = lp.num, lp.den
 	if dt > 0 {
-		num, den = ipolyBilinear(num, n), ipolyBilinear(den, n)
+		lp.num, lp.den = ipolyBilinear(lp.num, n), ipolyBilinear(lp.den, n)
 	}
-	g := scaledInt(gamma, kg)
-	P := ipolyAxpy(new(big.Int).Lsh(big.NewInt(1), uint(2*kg)), absSqIm(num), new(big.Int).Neg(new(big.Int).Mul(g, g)), absSqIm(den))
-	return &crossingCounter{p: P, k: K, dt: dt}, true
+	lp.num2, lp.den2 = absSqIm(lp.num), absSqIm(lp.den)
+	return lp, true
 }
 
 // point is X at ω as num/2^q.
@@ -574,11 +615,15 @@ func (cc *crossingCounter) omegaOf(num *big.Int, q int) float64 {
 	f := new(big.Float).SetPrec(200).SetInt(num)
 	f.SetMantExp(f, -q)
 	f.Sqrt(f)
-	x, _ := f.Float64()
 	if cc.dt > 0 {
+		x, _ := f.Float64()
 		return 2 * math.Atan(x) / cc.dt
 	}
-	return math.Ldexp(x, -cc.k)
+	if f.Sign() == 0 {
+		return 0
+	}
+	x, _ := f.SetMantExp(f, -cc.k).Float64()
+	return x
 }
 
 // oddMultiplicityAt reports whether the root of P at num/2^q has odd
@@ -782,24 +827,17 @@ func (r *rationalLoop) reconcileExact(ws []float64, wTop float64) ([]float64, bo
 // crossingCounter is the exact crossing polynomial of the stored loop at
 // r.gamma, formed once per level.
 func (r *rationalLoop) crossingCounter() (*crossingCounter, bool) {
-	sys := r.exactCore()
-	if sys == nil || !(r.gamma > 0) {
-		return nil, false
-	}
-	n, _, _ := sys.Dims()
-	if n > marginCountMaxOrder {
+	if !(r.gamma > 0) {
 		return nil, false
 	}
 	if r.counter != nil && r.counterGamma == r.gamma {
 		return r.counter, true
 	}
-	ar, br, cr := sys.A.RawMatrix(), sys.B.RawMatrix(), sys.C.RawMatrix()
-	a, b, c := make([]float64, n*n), make([]float64, n), make([]float64, n)
-	for i := range n {
-		copy(a[i*n:(i+1)*n], ar.Data[i*ar.Stride:i*ar.Stride+n])
-		b[i], c[i] = br.Data[i*br.Stride], cr.Data[i]
+	lp := r.corePolys()
+	if lp == nil {
+		return nil, false
 	}
-	cc, ok := newCrossingCounter(n, a, b, c, sys.D.At(0, 0), sys.Dt, r.gamma)
+	cc, ok := lp.crossingCounter(r.gamma)
 	if !ok {
 		return nil, false
 	}
@@ -991,26 +1029,21 @@ func powMod(a, e uint64) uint64 {
 // rationals: modulo the prime, which does not divide its leading
 // coefficient, gcd(p, p′) is a constant. False proves nothing.
 func squarefreeModPrime(p ipoly) bool {
-	m := big.NewInt(squarefreePrime)
-	red := func(q ipoly) []uint64 {
-		o := make([]uint64, len(q))
-		t := new(big.Int)
-		for i, c := range q {
-			o[i] = t.Mod(c, m).Uint64()
-		}
-		for len(o) > 0 && o[len(o)-1] == 0 {
-			o = o[:len(o)-1]
-		}
-		return o
-	}
-	a := red(p)
-	if len(a) != len(p) {
+	dp := ipolyDeriv(p)
+	return len(reduceModPrime(dp)) == len(dp) && coprimeModPrime(p, dp)
+}
+
+// coprimeModPrime reports a proof that p and q have no common factor over
+// the rationals: modulo the prime, which does not divide p's leading
+// coefficient, gcd(p, q) is a constant. A common factor g of degree ≥ 1
+// keeps its degree modulo the prime (its leading coefficient divides
+// p's) and divides both. False proves nothing.
+func coprimeModPrime(p, q ipoly) bool {
+	a := reduceModPrime(p)
+	if len(a) != len(p) || len(a) == 0 {
 		return false
 	}
-	b := red(ipolyDeriv(p))
-	if len(b) != len(p)-1 {
-		return false
-	}
+	b := reduceModPrime(q)
 	for len(b) > 0 {
 		inv := powMod(b[len(b)-1], squarefreePrime-2)
 		for len(a) >= len(b) {
@@ -1029,6 +1062,19 @@ func squarefreeModPrime(p ipoly) bool {
 		a, b = b, a
 	}
 	return len(a) == 1
+}
+
+func reduceModPrime(q ipoly) []uint64 {
+	m := big.NewInt(squarefreePrime)
+	o := make([]uint64, len(q))
+	t := new(big.Int)
+	for i, c := range q {
+		o[i] = t.Mod(c, m).Uint64()
+	}
+	for len(o) > 0 && o[len(o)-1] == 0 {
+		o = o[:len(o)-1]
+	}
+	return o
 }
 
 // firstIsolated reports whether Descartes' rule proves p root-free on

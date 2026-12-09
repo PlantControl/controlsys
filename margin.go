@@ -637,7 +637,7 @@ func allMargin(sys *System) (*AllMarginResult, error) {
 			return nil, err
 		}
 		if !loop.delayed {
-			if res.PhaseCrossFreqs, err = loop.phaseCrossings(); err != nil && !errors.Is(err, errPhaseOverflow) {
+			if res.PhaseCrossFreqs, err = loop.phaseCrossings(); err != nil && !errors.Is(err, errPhaseOverflow) && !errors.Is(err, errPhaseUnresolved) {
 				return nil, err
 			}
 			overflow = err
@@ -661,12 +661,40 @@ func allMargin(sys *System) (*AllMarginResult, error) {
 	}
 	// Beside a pair 1 ± jε the double solve's |L| is off by up to ~1e-5.
 	eval.extended, eval.exact = loop != nil, loop != nil
-	for _, w := range res.GainCrossFreqs {
+	var pc *phaseCounter
+	if loop != nil && !loop.delayed {
+		pc = loop.exactPhaseCounter()
+	}
+	var unresolved error
+	for i, w := range res.GainCrossFreqs {
+		if pc != nil {
+			if i > 0 && w == res.GainCrossFreqs[i-1] || i+1 < len(res.GainCrossFreqs) && w == res.GainCrossFreqs[i+1] {
+				unresolved = errMarginValue
+			} else if v, ok := pc.phaseMargin(w); ok {
+				res.PhaseMargins = append(res.PhaseMargins, v)
+				continue
+			}
+			unresolved = errMarginValue
+		}
 		res.PhaseMargins = append(res.PhaseMargins, phaseMarginDeg(eval.at(w)))
 	}
 	for _, w := range res.PhaseCrossFreqs {
+		nyquist := loop != nil && loop.discrete() && w == loop.nyquist()
+		if pc != nil {
+			gm, ok := 0.0, false
+			if nyquist {
+				gm, ok = pc.nyquistCrossing()
+			} else {
+				gm, ok = pc.gainMargin(w)
+			}
+			if ok {
+				res.GainMargins = append(res.GainMargins, gm)
+				continue
+			}
+			unresolved = errMarginValue
+		}
 		h := eval.at(w)
-		if loop != nil && loop.discrete() && w == loop.nyquist() {
+		if nyquist {
 			if hn, _, _, ok := loop.nyquistResponse(); ok {
 				h = hn
 			}
@@ -674,6 +702,9 @@ func allMargin(sys *System) (*AllMarginResult, error) {
 		res.GainMargins = append(res.GainMargins, -20*math.Log10(cmplx.Abs(h)))
 	}
 	eval.extended, eval.exact = false, false
+	if overflow == nil {
+		overflow = unresolved
+	}
 	if err := eval.checkSkipped(); err != nil {
 		return nil, err
 	}
@@ -1127,6 +1158,12 @@ type rationalLoop struct {
 	// counter caches crossingCounter at counterGamma.
 	counter      *crossingCounter
 	counterGamma float64
+	// gainPolys caches corePolys.
+	gainPolys *loopPolys
+	polysDone bool
+	// phase caches exactPhaseCounter.
+	phase     *phaseCounter
+	phaseDone bool
 }
 
 type resonancePoleSet struct{ pairs, reals, cluster []float64 }
@@ -2064,6 +2101,24 @@ func (r *rationalLoop) highFrequency() float64 {
 // polish, or when the pencil has no root at all, the scan beside real poles
 // next to z = 1 takes in the ring too.
 func (r *rationalLoop) phaseCrossings() ([]float64, error) {
+	if ws, ok, err := r.exactPhaseCrossings(); ok && err == nil {
+		if _, cross := r.phase.nyquistCrossing(); cross && r.discrete() {
+			ws = append(ws, r.nyquist())
+		}
+		return ws, nil
+	} else if ok {
+		ws, perr := r.pencilPhaseCrossings()
+		if perr != nil && !errors.Is(perr, ErrAccuracyUnverified) {
+			return nil, perr
+		}
+		return ws, err
+	}
+	return r.pencilPhaseCrossings()
+}
+
+// pencilPhaseCrossings is phaseCrossings outside the exact scope: the
+// pencil roots of L − L~, polished, with the resonance and Nyquist scans.
+func (r *rationalLoop) pencilPhaseCrossings() ([]float64, error) {
 	reals, err := r.realCandidates()
 	if err != nil {
 		return nil, err
@@ -2135,6 +2190,12 @@ var overflowDB = 20 * math.Log10(math.MaxFloat64)
 // float64 range where it decides a crossing, at a scan crossing or at
 // Nyquist, leaves the crossings ErrAccuracyUnverified.
 func (r *rationalLoop) nyquistPhaseCrossings(ws []float64, f func(float64) float64, tol float64) ([]float64, error) {
+	return r.nyquistCrossings(ws, f, tol, true)
+}
+
+// nyquistCrossings is nyquistPhaseCrossings, with the scan below Nyquist
+// only when scan is set: the exact phase crossings need none.
+func (r *rationalLoop) nyquistCrossings(ws []float64, f func(float64) float64, tol float64, scan bool) ([]float64, error) {
 	if !r.discrete() {
 		return ws, nil
 	}
@@ -2194,7 +2255,7 @@ func (r *rationalLoop) nyquistPhaseCrossings(ws []float64, f func(float64) float
 	if t < wTop {
 		fa = ft(t)
 	}
-	for gap := (wTop - t) / 2; gap > 0; gap /= 2 {
+	for gap := (wTop - t) / 2; scan && gap > 0; gap /= 2 {
 		b := wTop - gap
 		if b <= a {
 			break

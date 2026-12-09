@@ -362,14 +362,17 @@ func TestAllMarginNyquistExactSign(t *testing.T) {
 
 // EOJHCC, D ≠ 0: beside a (z+1)³ cluster with num(−1) = 0 exactly, the
 // biproper realization's L near π lies within its coefficient noise, of
-// C = num − D·den rounded; the scan took a sign change there at π − 1.4e-6
-// for a crossover, and π for another. Oracle: the coefficients in big
-// floats, with no crossing in (3, π] and L(−1) = 0.
-func TestAllMarginNyquistBiproperNoise(t *testing.T) {
+// C = num − D·den rounded, and the given coefficients have no crossing in
+// (3, π] and L(−1) = 0. The stored model, that realization, has
+// L(−1) < 0 and a crossing just below π, both at |L| ~ 1e-17: AllMargin
+// reports the stored model's (stored-exact contract). Oracle: exactmarg.py
+// (Fraction, Faddeev–LeVerrier on the realization), independent of
+// controlsys numerics (7YCCJ2).
+func TestAllMarginNyquistBiproperStoredCrossings(t *testing.T) {
 	num := []float64{-0.011933620198413512, -0.035800758950438785, -0.03580065730565901, -0.011933518553633738}
 	den := []float64{1, -0.1415166906468338, 0.16103257676435861, 0.6346090124581071}
 	if polyAtMinusOne(num, den).Sign() != 0 || slices.ContainsFunc(bigNyquistPhaseCrossings(num, den, 0), func(th float64) bool { return th > 3 }) {
-		t.Fatal("oracle: want L(−1) = 0 and no crossing above 3")
+		t.Fatal("oracle: want L(−1) = 0 and no crossing above 3 of the given coefficients")
 	}
 	r, err := (&TransferFunc{Num: [][][]float64{{num}}, Den: [][]float64{den}, Dt: 1}).StateSpace()
 	if err != nil {
@@ -379,7 +382,18 @@ func TestAllMarginNyquistBiproperNoise(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if slices.ContainsFunc(res.PhaseCrossFreqs, func(w float64) bool { return w > 3 }) {
-		t.Errorf("θpc %.17g gm %v, want none above 3", res.PhaseCrossFreqs, res.GainMargins)
+	var w, gm []float64
+	for i, x := range res.PhaseCrossFreqs {
+		if x > 3 {
+			w, gm = append(w, x), append(gm, res.GainMargins[i])
+		}
+	}
+	wantW, wantGM := []float64{3.1415912970369027, math.Pi}, []float64{343.7299278827999, 343.36403646000457}
+	ok := len(w) == 2
+	for i := 0; ok && i < 2; i++ {
+		ok = math.Abs(w[i]-wantW[i]) <= 1e-12*wantW[i] && math.Abs(gm[i]-wantGM[i]) <= 1e-9*wantGM[i]
+	}
+	if !ok {
+		t.Errorf("θpc above 3 %.17g gm %v, want %.17g gm %v", w, gm, wantW, wantGM)
 	}
 }
