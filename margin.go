@@ -604,7 +604,13 @@ func phaseMarginDeg(h complex128) float64 {
 // realization (the Hamiltonian pencil of |L| = 1, as in the H∞ norm, and the
 // system pencil of L − L~), refined on the exact state-space response, so no
 // frequency grid can miss them and high-order loops lose none to
-// transfer-function round-off. Descriptor loops are supported.
+// transfer-function round-off. Descriptor loops are supported. For explicit
+// SISO loops of order up to 24 (after the states that cannot reach the
+// loop are dropped), the phase crossovers, and the margins at every
+// crossover, are those of the stored model exactly, from its transfer
+// function as integer polynomials; where float64 cannot resolve them (two
+// crossovers within one ulp of ω) the result is returned with
+// ErrAccuracyUnverified.
 // Continuous delays keep |L(jω)| rational, so gain crossovers stay exact;
 // phase crossovers of continuous delayed loops, and both kinds for continuous
 // internal delays, come from a delay-aware adaptive frequency search. A loop
@@ -2750,6 +2756,10 @@ func (r *rationalLoop) polish(cands []float64, f func(float64) float64, tol floa
 		if _, ok := guard(best / 2); zeroRoot && len(out) == 0 && within(best/2) || pole0 && !ok {
 			continue
 		}
+		// Tag flat-accept (7YCCJ2): an unbracketed root within tol is taken
+		// for a crossing; on a flat phase it can lie percents off. The exact
+		// phase polynomial replaces this within its scope; beyond it
+		// (descriptor loops, order above marginCountMaxOrder) it is a hole.
 		if v <= vTol && (len(out) == 0 || best > out[len(out)-1]*(1+1e-12)) {
 			out = append(out, best)
 		}

@@ -267,13 +267,15 @@ func ioScaledLoopD(t *testing.T, a, b, c []float64, d, dt float64, eb, ec int) *
 	return sys
 }
 
-// TestAllMarginBiproperIOScaleKeepsStoredPencil: the biproper loop of
+// TestAllMarginBiproperIOScaleFlatPhaseCrossing: the biproper loop of
 // census row nse-rot/56 under B·2^541, C·2^469 has one phase crossing, at
 // 2.2008657596e8 (exact, integer polynomial), where its phase is flat to
 // within the polish tolerance over about 1%. The pencil of L − L~ on the
-// I/O normalisation placed its root 1.3% off and polish accepted it there,
-// so biproper loops keep the stored realization's pencil (UZHTIE).
-func TestAllMarginBiproperIOScaleKeepsStoredPencil(t *testing.T) {
+// I/O normalisation placed its root 1.3% off and polish accepted it there
+// (UZHTIE), so biproper loops keep the stored realization's pencil; within
+// the exact scope the crossing comes from the exact phase polynomial and
+// neither pencil is used (7YCCJ2).
+func TestAllMarginBiproperIOScaleFlatPhaseCrossing(t *testing.T) {
 	sys := ioScaledLoopD(t, []float64{-0x1.80bcc0240106bp+49, -0x1.928b438b81e82p+50, -0x1.928b438b81e77p+50, -0x1.a52cc1f0e34c7p+51},
 		[]float64{-0x1.29d14689e8f1ep+47, -0x1.3799ee0a90759p+48}, []float64{0x1.0394280d8dd02p+00, -0x1.22c527dd8b10bp+01}, -0x1.7cc309355da7ap-01, 0, 541, 469)
 	res, err := AllMargin(sys)

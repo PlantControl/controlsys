@@ -433,22 +433,15 @@ func berkowitzColumn(n, r int, M []*big.Int) []*big.Int {
 
 // ipolySplit is p(jw) = re(X) + j·w·im(X) in X = w².
 func ipolySplit(p ipoly) (re, im ipoly) {
+	re, im = newIpoly((len(p)+1)/2), newIpoly(len(p)/2)
 	for i, v := range p {
-		s := new(big.Int).Set(v)
-		if (i/2)%2 == 1 {
-			s.Neg(s)
+		o := re
+		if i%2 == 1 {
+			o = im
 		}
-		h := i / 2
-		if i%2 == 0 {
-			for len(re) <= h {
-				re = append(re, new(big.Int))
-			}
-			re[h] = s
-		} else {
-			for len(im) <= h {
-				im = append(im, new(big.Int))
-			}
-			im[h] = s
+		o[i/2].Set(v)
+		if (i/2)%2 == 1 {
+			o[i/2].Neg(o[i/2])
 		}
 	}
 	return re, im
@@ -529,6 +522,7 @@ type loopPolys struct {
 	num2, den2           ipoly
 	k                    int
 	dt                   float64
+	sc                   signScratch
 }
 
 func newLoopPolys(n int, a, b, c []float64, d, dt float64) (*loopPolys, bool) {

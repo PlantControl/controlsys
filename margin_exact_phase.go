@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"math/big"
+	"math/bits"
 	"slices"
 )
 
@@ -286,23 +287,39 @@ func (r *rationalLoop) exactPhaseCrossings() (ws []float64, ok bool, err error) 
 	return ws, true, nil
 }
 
-// evalScaled is p(m/2^q)·2^(q·deg p), exactly.
-func (p ipoly) evalScaled(m *big.Int, q int) *big.Int {
-	acc, t := new(big.Int), new(big.Int)
+// mantAt is p(m/2^q)·2^(q·deg p), exact, as its sign and |·| = f·2^e
+// (mantExp).
+func (p ipoly) mantAt(m *big.Int, q int, s *signScratch) (f float64, e, sign int) {
+	acc, mul := &s.acc, &s.mul
+	acc.SetInt64(0)
 	d := len(p) - 1
 	for i := d; i >= 0; i-- {
-		acc.Mul(acc, m)
-		acc.Add(acc, t.Lsh(p[i], uint(q*(d-i))))
+		mul.Mul(acc, m)
+		acc, mul = mul, acc
+		acc.Add(acc, s.t.Lsh(p[i], uint(q*(d-i))))
 	}
-	return acc
+	f, e = mantExp(acc)
+	return f, e, acc.Sign()
 }
 
-// mantExp is |x| = m·2^e, m in [0.5, 1) to float64 precision.
+// mantExp is |x| = m·2^e, m in [0.5, 1), from its leading 64 bits
+// truncated and rounded to float64; 0 for x = 0.
 func mantExp(x *big.Int) (m float64, e int) {
-	f := new(big.Float).SetInt(x)
-	e = f.MantExp(f)
-	m, _ = f.Float64()
-	return math.Abs(m), e
+	n := x.BitLen()
+	if n == 0 {
+		return 0, 0
+	}
+	w := x.Bits()
+	var top uint64
+	for i := len(w) - 1; i >= 0 && n-64 < (i+1)*bits.UintSize; i-- {
+		sh := i*bits.UintSize - (n - 64)
+		if sh >= 0 {
+			top |= uint64(w[i]) << uint(sh)
+		} else {
+			top |= uint64(w[i]) >> uint(-sh)
+		}
+	}
+	return math.Ldexp(float64(top), -64), n
 }
 
 // xBracket is the X bracket (lo, hi)/2^q of the float ω bracket [a, b].
@@ -331,8 +348,9 @@ func settle(p ipoly, lo, hi *big.Int, q int, val func(*big.Int, int) float64) (f
 	case sl == 0 || sl == sh || descartesIn(p, lo, q, hi, q) != 1:
 		return 0, false
 	}
-	lo, hi = new(big.Int).Set(lo), new(big.Int).Set(hi)
+	lo, hi, m := new(big.Int).Set(lo), new(big.Int).Set(hi), new(big.Int)
 	vl, vh := val(lo, q), val(hi, q)
+	var sc signScratch
 	for range 4096 {
 		if vl == vh {
 			return vl, true
@@ -340,16 +358,18 @@ func settle(p ipoly, lo, hi *big.Int, q int, val func(*big.Int, int) float64) (f
 		lo.Lsh(lo, 1)
 		hi.Lsh(hi, 1)
 		q++
-		m := new(big.Int).Add(lo, hi)
+		m.Add(lo, hi)
 		m.Rsh(m, 1)
-		switch sm := p.signAt(m, q); {
+		switch sm := p.signAtScratch(m, q, &sc); {
 		case sm == 0:
 			v := val(m, q)
 			return v, !math.IsNaN(v)
 		case sm == sl:
-			lo, vl = m, val(m, q)
+			lo, m = m, lo
+			vl = val(lo, q)
 		default:
-			hi, vh = m, val(m, q)
+			hi, m = m, hi
+			vh = val(hi, q)
 		}
 	}
 	return 0, false
@@ -357,13 +377,11 @@ func settle(p ipoly, lo, hi *big.Int, q int, val func(*big.Int, int) float64) (f
 
 // gainMarginAt is −20·log10|L| at X = m/2^q.
 func (lp *loopPolys) gainMarginAt(m *big.Int, q int) float64 {
-	a := lp.num2.evalScaled(m, q)
-	b := lp.den2.evalScaled(m, q)
-	if a.Sign() == 0 || b.Sign() == 0 {
+	ma, ea, sa := lp.num2.mantAt(m, q, &lp.sc)
+	mb, eb, sb := lp.den2.mantAt(m, q, &lp.sc)
+	if sa == 0 || sb == 0 {
 		return math.NaN()
 	}
-	ma, ea := mantExp(a)
-	mb, eb := mantExp(b)
 	return -10 * log10Scaled(ma/mb, ea-eb+q*(len(lp.den2)-len(lp.num2)))
 }
 
@@ -389,20 +407,18 @@ func (pc *phaseCounter) gainMargin(w float64) (float64, bool) {
 // arg(R(X) + j·√X·Q(X)), Q unreduced, its scaled values carried as
 // float64 mantissas and integer exponents.
 func (pc *phaseCounter) phaseMarginAt(m *big.Int, q int) float64 {
-	y := pc.im.evalScaled(m, q)
-	x := pc.re.evalScaled(m, q)
-	if x.Sign() == 0 && y.Sign() == 0 {
+	my, ey, sy := pc.im.mantAt(m, q, &pc.lp.sc)
+	mx, ex, sx := pc.re.mantAt(m, q, &pc.lp.sc)
+	if sx == 0 && sy == 0 {
 		return math.NaN()
 	}
 	var ang float64
 	switch {
-	case y.Sign() == 0:
-		ang = math.Atan2(0, float64(x.Sign()))
-	case x.Sign() == 0:
-		ang = math.Atan2(float64(y.Sign()), 0)
+	case sy == 0:
+		ang = math.Atan2(0, float64(sx))
+	case sx == 0:
+		ang = math.Atan2(float64(sy), 0)
 	default:
-		mx, ex := mantExp(x)
-		my, ey := mantExp(y)
 		mX, eX := mantExp(m)
 		eX -= q
 		if eX%2 != 0 {
@@ -415,7 +431,7 @@ func (pc *phaseCounter) phaseMarginAt(m *big.Int, q int) float64 {
 		} else {
 			vy = math.Ldexp(vy, e)
 		}
-		ang = math.Atan2(float64(y.Sign())*vy, float64(x.Sign())*vx)
+		ang = math.Atan2(float64(sy)*vy, float64(sx)*vx)
 	}
 	pm := 180 + ang*180/math.Pi
 	if pm > 180 {
