@@ -448,8 +448,8 @@ func (r *rationalLoop) gainBeyondFloat() bool {
 	for _, c := range cc.p[:len(cc.p)-1] {
 		top = max(top, c.BitLen())
 	}
-	if top-lead+2 <= n.BitLen()-1-q {
-		// Cauchy: every root has |X| < 1 + max|c_i/c_n| < 2^(top−lead+2).
+	if max(top-lead+1, 0)+1 <= n.BitLen()-1-q {
+		// Cauchy: every root has |X| < 1 + max|c_i/c_n| < 1 + 2^(top−lead+1).
 		return false
 	}
 	if descartesIn(cc.p, n, q, nil, 0) == 0 {
