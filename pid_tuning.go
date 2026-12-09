@@ -414,7 +414,7 @@ const (
 // an integrator it is finite, and the samples below wc then fail. A sample
 // try cannot resolve is skipped, so it never fails the design.
 func pidTuningDCSign(plant *System, try func(float64) (complex128, bool), wc float64) float64 {
-	if stable, err := plant.IsStable(); err != nil || !stable {
+	if stable, err := plant.isStable(true); err != nil || !stable {
 		return 0
 	}
 	g, err := plant.integratingDCGain()
@@ -456,7 +456,7 @@ func pidTuningIntegratorSign(plant *System, wc float64) float64 {
 	if err != nil {
 		return 0
 	}
-	poles, err := model.Poles()
+	poles, err := model.timeResponsePoles()
 	if err != nil {
 		return 0
 	}

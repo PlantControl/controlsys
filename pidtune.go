@@ -895,7 +895,7 @@ func pidtuneZeroAtIntegrator(plant *System) bool {
 	if err != nil {
 		return false
 	}
-	poles, err := model.Poles()
+	poles, err := model.timeResponsePoles()
 	if err != nil {
 		return false
 	}
