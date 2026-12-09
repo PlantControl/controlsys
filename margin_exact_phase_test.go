@@ -296,3 +296,39 @@ func TestPidtuneGainCrossingBeyondFloat(t *testing.T) {
 		t.Errorf("Kp, Ki = %g, %g; want %g, %g", pid.Kp, pid.Ki, kp, ki)
 	}
 }
+
+// TestAllMarginExactPhaseRootClasses pins root classes of the exact phase
+// polynomial (7YCCJ2): an even-multiplicity root where the phase touches −180°
+// at ω = 1/√3 (not dyadic, L = −3) is no crossover; the factor a pole pair on
+// the jω axis shares with the phase polynomial is no crossover and does not
+// stop the exact path; a mode at z = −1 that the realization does not show
+// cancels from L(−1) = −6, which crosses at Nyquist. Oracle: exactmarg.py.
+func TestAllMarginExactPhaseRootClasses(t *testing.T) {
+	checkExactMargins(t, []exactMarginCase{
+		{
+			name: "tangent −180° touch, even root of the phase polynomial",
+			a:    []float64{0x0p+00, 0x0p+00, -0x1p+00, 0x1p+00, 0x0p+00, -0x1.8p+01, 0x0p+00, 0x1p+00, -0x1.8p+01},
+			b:    []float64{-0x1.8p+01, -0x1p+03, -0x1.2p+03},
+			c:    []float64{0x0p+00, 0x0p+00, 0x1p+00},
+			ph:   []float64{}, gm: []float64{},
+			gc: []float64{8.836908448686565}, pm: []float64{-76.39974138423361},
+		},
+		{
+			name: "pole pair on the jω axis",
+			a:    []float64{0x0p+00, 0x0p+00, -0x0p+00, 0x1p+00, 0x0p+00, -0x1p+00, 0x0p+00, 0x1p+00, -0x0p+00},
+			b:    []float64{0x1p+01, 0x1p+00, 0x0p+00},
+			c:    []float64{0x0p+00, 0x0p+00, 0x1p+00},
+			ph:   []float64{}, gm: []float64{},
+			gc: []float64{1.610687125532097}, pm: []float64{-51.15399263436393},
+		},
+		{
+			name: "hidden mode at z = −1",
+			a:    []float64{-0x1.8p-01, 0x1p-02, 0x1p-02, -0x1.8p-01},
+			b:    []float64{0x1p+00, 0x1p+00},
+			c:    []float64{0x1.8p+01, 0x0p+00},
+			dt:   0x1.999999999999ap-04,
+			ph:   []float64{31.41592653589793}, gm: []float64{-15.563025007672874},
+			gc: []float64{}, pm: []float64{},
+		},
+	})
+}
