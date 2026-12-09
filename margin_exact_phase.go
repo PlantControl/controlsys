@@ -595,11 +595,22 @@ func divZPlusOne(p ipoly) ipoly {
 // phaseMargin is the phase margin at the gain crossing w, the single root
 // of |N|² − |D|² in the X bracket of [pred(w), succ(w)], or else of
 // w·(1 ± 1e-9), the window the gain search reconciles its crossings in.
+// Discrete, at the Nyquist frequency, which a crossing just below the
+// exact one rounds to, it is the single root above X(pred(w)): no float ω
+// lies between.
 func (pc *phaseCounter) phaseMargin(w float64) (float64, bool) {
 	if pc.gain1 == nil {
-		pc.gain1 = ipolyAxpy(big.NewInt(1), pc.lp.num2, big.NewInt(-1), pc.lp.den2)
+		pc.gain1 = ipolyAxpy(big.NewInt(1), pc.lp.num2, big.NewInt(-1), pc.lp.den2).trim()
 	}
 	p := pc.gain1
+	if len(p) < 2 {
+		return 0, false
+	}
+	if pc.lp.dt > 0 && w >= math.Pi/pc.lp.dt {
+		lo, q := pc.cc.point(math.Nextafter(w, 0))
+		hi := new(big.Int).Lsh(big.NewInt(1), uint(rootBoundBits(p)+q))
+		return settle(p, lo, hi, q, pc.phaseMarginAt)
+	}
 	for _, b := range [][2]float64{{math.Nextafter(w, 0), math.Nextafter(w, math.Inf(1))}, {w * (1 - 1e-9), w * (1 + 1e-9)}} {
 		lo, hi, q := pc.cc.xBracket(b[0], b[1])
 		if v, ok := settle(p, lo, hi, q, pc.phaseMarginAt); ok {

@@ -1602,6 +1602,8 @@ func (r *rationalLoop) endCrossings(ws []float64, lg, tol float64) ([]float64, e
 		if len(ws) > 0 {
 			pHi = ws[len(ws)-1] * (1 + 1e-6)
 		}
+	} else if _, inScope := r.crossingCounter(); inScope {
+		return nil, errGainUnresolved
 	} else if !math.IsInf(pLo, 0) {
 		s0, s := endSign(0), cs.sgn(cs.ft(pLo))
 		if dcAtLevel {
@@ -1682,6 +1684,11 @@ func (r *rationalLoop) endCrossings(ws []float64, lg, tol float64) ([]float64, e
 	}
 	return ws, nil
 }
+
+// errGainUnresolved marks gain crossings of a loop in the exact crossing
+// polynomial's scope that it does not resolve in float64 (crossings): a
+// search in float64 does not stand in for it.
+var errGainUnresolved = fmt.Errorf("gain crossings: exact crossings not resolved in float64: %w", ErrAccuracyUnverified)
 
 // marginDCMaxOrder caps the order whose DC end certifiedDC takes from the
 // exact DC limit where DCGain does not certify it; marginEndMaxOrder caps

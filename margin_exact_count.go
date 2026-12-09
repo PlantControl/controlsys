@@ -240,9 +240,32 @@ type rootInterval struct {
 	exact  bool
 }
 
+// isolateSeparationBits caps the bisections isolatePositive spends below
+// the scale of the smallest root: roots closer than 2^-400 relative stay
+// unseparated.
+const isolateSeparationBits = 400
+
+// rootBoundBits is b with every root of p (p[len−1] ≠ 0) below 2^b in
+// modulus (Fujiwara-type bound, as max_k (|c_{d−k}|/|c_d|)^{1/k} + 1).
+func rootBoundBits(p ipoly) int {
+	d := len(p) - 1
+	lead := p[d].BitLen()
+	bnd := 0
+	for k := 1; k <= d; k++ {
+		if p[d-k].Sign() == 0 {
+			continue
+		}
+		bnd = max(bnd, (p[d-k].BitLen()-lead+k)/k+1)
+	}
+	return bnd
+}
+
 // isolatePositive isolates the positive roots of the squarefree p by
 // Descartes' rule of signs on Möbius-transformed bisections (VCA). ok is
-// false where the recursion does not separate the roots within depth.
+// false where the recursion does not separate the roots within
+// isolateSeparationBits of the scale of the smallest root: the depth
+// spans the roots' range, from the bound on their moduli down to the
+// reversed polynomial's bound on their reciprocals.
 func isolatePositive(p ipoly) ([]rootInterval, bool) {
 	p = p.trim()
 	for len(p) > 0 && p[0].Sign() == 0 {
@@ -255,15 +278,8 @@ func isolatePositive(p ipoly) ([]rootInterval, bool) {
 	if signVariations(p) == 0 {
 		return nil, true
 	}
-	lead := p[d].BitLen()
-	bnd := 0
-	for k := 1; k <= d; k++ {
-		if p[d-k].Sign() == 0 {
-			continue
-		}
-		bnd = max(bnd, (p[d-k].BitLen()-lead+k)/k+1)
-	}
-	bnd++
+	bnd := rootBoundBits(p) + 1
+	maxDepth := bnd + rootBoundBits(ipolyReverse(p)) + isolateSeparationBits
 	q := newIpoly(d + 1)
 	for i, v := range p {
 		q[i].Lsh(v, uint(bnd*i))
@@ -289,7 +305,7 @@ func isolatePositive(p ipoly) ([]rootInterval, bool) {
 			out = append(out, rootInterval{lo: lo, hi: hi, q: den})
 			continue
 		}
-		if j.depth > 400 {
+		if j.depth > maxDepth {
 			return nil, false
 		}
 		left := newIpoly(d + 1)
@@ -639,10 +655,15 @@ func (cc *crossingCounter) oddMultiplicityAt(num *big.Int, q int) bool {
 }
 
 // crossings are the gain crossings in (0, wTop): the float ω at which the
-// exact sign of P changes from its float predecessor; ok is false where two
-// crossings fall between adjacent float64 ω, a crossing is subnormal, P
-// vanishes identically, or the isolation does not converge. With first set
-// it refines only the lowest crossing.
+// exact sign of P changes from its float predecessor or, where the
+// crossings beside it leave no such float to itself, as for two crossings
+// one ulp apart, the float its root rounds to (roundRoot), which two
+// crossings may share. Discrete, wTop is the Nyquist frequency fl(π)/Dt:
+// every positive root of P lies below the exact Nyquist frequency, so one
+// rounding to wTop or above is a crossing at wTop. Continuous, a crossing
+// above math.MaxFloat64 is left out (gainBeyondFloat). ok is false where a
+// crossing is subnormal, P vanishes identically, or the isolation does not
+// converge. With first set it refines only the lowest crossing.
 func (cc *crossingCounter) crossings(wTop float64, first bool) (ws []float64, ok bool) {
 	P := cc.p
 	S := P
@@ -676,16 +697,21 @@ func (cc *crossingCounter) crossings(wTop float64, first bool) (ws []float64, ok
 			}
 			lo, hi = cc.omegaOf(r.lo, r.q), cc.omegaOf(r.hi, r.q)
 		}
-		if !(lo < wTop) {
+		w, ok := 0.0, false
+		if lo < wTop {
+			w, ok = cc.refine(lo, hi)
+		}
+		if !ok {
+			if w, ok = cc.roundRoot(S, r); !ok || w < 0x1p-1022 {
+				return nil, false
+			}
+		}
+		if cc.dt > 0 {
+			w = min(w, wTop)
+		} else if !(w < wTop) {
 			continue
 		}
-		w, ok := cc.refine(lo, hi)
-		if !ok {
-			return nil, false
-		}
-		if w < wTop {
-			ws = append(ws, w)
-		}
+		ws = append(ws, w)
 	}
 	slices.Sort(ws)
 	return ws, true
@@ -819,7 +845,7 @@ func (r *rationalLoop) reconcileExact(ws []float64, wTop float64) ([]float64, bo
 		out = append(out, v)
 	}
 	for _, w := range ws {
-		if !(w < wTop) {
+		if !(w < wTop) && (len(out) == 0 || out[len(out)-1] != w) {
 			out = append(out, w)
 		}
 	}
