@@ -67,7 +67,7 @@ func splitModalHold(a, b *mat.Dense, dt float64, leaf holdLeaf, root, swapFree b
 		return func(l complex128) bool { return cmplx.Abs(l) < qzLargeRatio*rho }
 	}
 	if !upperQuasiTriangular(a) {
-		var eig storedEigen
+		var eig mat.Eigen
 		if !eig.Factorize(a, mat.EigenNone) {
 			return slowLeaf()
 		}

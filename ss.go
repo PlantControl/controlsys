@@ -257,6 +257,28 @@ func (sys *System) Poles() ([]complex128, error) {
 	return newDescriptorPolicy(sys).poles("Poles", sys.A, n)
 }
 
+// timeResponsePoles is Poles with the eigenvalues of an explicit A taken
+// from mat.Eigen as stored, not balanced first as Poles does for a graded
+// A. Step, Impulse, Initial and Lsim size their horizon and grid from it,
+// so their responses do not depend on the balance-first path.
+func (sys *System) timeResponsePoles() ([]complex128, error) {
+	n, _, _ := sys.Dims()
+	if n == 0 {
+		return nil, nil
+	}
+	if err := finiteSystemMatrices("Poles", sys, ErrInvalidArgument); err != nil {
+		return nil, err
+	}
+	if sys.LFT != nil {
+		zd, err := sys.zeroDelayApprox()
+		if err != nil {
+			return nil, fmt.Errorf("Poles: %w", err)
+		}
+		sys = zd
+	}
+	return newDescriptorPolicy(sys).polesEigen("Poles", sys.A, n, true)
+}
+
 // IsStable reports whether every pole lies in the open left half-plane
 // (continuous) or the open unit disk (discrete), clear of a boundary band: a
 // pole p is stable only if Re p < −tol (continuous) or |p| < 1 − tol

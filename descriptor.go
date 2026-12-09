@@ -50,6 +50,12 @@ func (p descriptorPolicy) validate(n int) error {
 // entries are rejected first: LAPACK balancing (Dgebal) never terminates on
 // NaN.
 func (p descriptorPolicy) poles(op string, A *mat.Dense, n int) ([]complex128, error) {
+	return p.polesEigen(op, A, n, false)
+}
+
+// polesEigen is poles; legacy takes the eigenvalues of an explicit A from
+// mat.Eigen as stored, as the time responses do (see timeResponsePoles).
+func (p descriptorPolicy) polesEigen(op string, A *mat.Dense, n int, legacy bool) ([]complex128, error) {
 	if err := requireFiniteDense(op, "A", A); err != nil {
 		return nil, err
 	}
@@ -62,6 +68,13 @@ func (p descriptorPolicy) poles(op string, A *mat.Dense, n int) ([]complex128, e
 			return nil, fmt.Errorf("%s: %w", op, err)
 		}
 		return poles, nil
+	}
+	if legacy {
+		var eig mat.Eigen
+		if !eig.Factorize(A, mat.EigenNone) {
+			return nil, fmt.Errorf("%s: eigenvalue decomposition failed to converge: %w", op, ErrSchurFailed)
+		}
+		return eig.Values(nil), nil
 	}
 	var eig storedEigen
 	if !eig.Factorize(A, mat.EigenNone) {
