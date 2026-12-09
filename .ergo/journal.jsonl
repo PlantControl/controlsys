@@ -336,13 +336,10 @@
 {"version":1,"task_id":"R6XLBU","kind":"created","at":"2026-12-08T03:08:18.72123Z"}
 {"version":1,"task_id":"VR7PLC","kind":"created","at":"2026-12-08T13:35:46.36625Z"}
 {"version":1,"task_id":"IHNWBO","kind":"claim","at":"2026-12-08T22:10:04.553282Z","agent":"coordinator@ihnwbo"}
-{"version":1,"task_id":"7YCCJ2","kind":"created","at":"2026-12-08T23:22:21.686379Z"}
 {"version":1,"task_id":"4EWCXI","kind":"created","at":"2026-12-08T23:22:21.708352Z"}
 {"version":1,"task_id":"RS2HVH","kind":"created","at":"2026-12-09T02:55:10.776533Z"}
 {"version":1,"task_id":"ES5LHX","kind":"created","at":"2026-12-09T04:17:28.215643Z"}
-{"version":1,"task_id":"7YCCJ2","kind":"claim","at":"2026-12-09T05:51:10.998839Z","agent":"coordinator@7yccj2"}
 {"version":1,"task_id":"6KWGJ3","kind":"created","at":"2026-12-09T10:34:01.604447Z"}
 {"version":1,"task_id":"QUK262","kind":"created","at":"2026-12-09T10:34:01.630134Z"}
 {"version":1,"task_id":"DT5PL6","kind":"created","at":"2026-12-09T14:04:03.066232Z"}
 {"version":1,"task_id":"J6Y73S","kind":"created","at":"2026-12-09T14:30:43.370211Z"}
-{"version":1,"task_id":"7YCCJ2","kind":"done","at":"2026-12-09T16:00:34.364007Z","agent":"coordinator@7yccj2","text":"Merged #611 (e81b2a1e): exact phase crossings/margins of stored model; 0 WORSE, 686/754 cleared"}
