@@ -1885,8 +1885,17 @@ type pidtuneAltCrossover func() (wc float64, src pidtuneCrossover, ok bool)
 // fallback pidtuneNoCrossoverSource gives. Pidtune designs at the
 // alternate only where the primary has no design passing its exact checks
 // (A2OX65 ruling (c)), so a primary that passes is unchanged.
+//
+// A gain crossing above math.MaxFloat64 (errGainBeyondFloat) is no
+// crossover to design at; the reported ones below it stand.
 func plantCrossoverChoice(plant *System) (float64, pidtuneCrossover, pidtuneAltCrossover, error) {
 	all, err := AllMargin(plant)
+	if errors.Is(err, errGainBeyondFloat) {
+		all, err = allMargin(plant)
+		if errors.Is(err, errGainBeyondFloat) {
+			err = nil
+		}
+	}
 	if err != nil {
 		return 0, pidtuneCrossGain, nil, err
 	}

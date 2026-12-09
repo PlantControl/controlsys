@@ -715,7 +715,7 @@ func allMargin(sys *System) (*AllMarginResult, error) {
 	}
 	eval.extended, eval.exact = false, false
 	if overflow == nil {
-		overflow = cmp.Or(beyond, unresolved)
+		overflow = cmp.Or(unresolved, beyond)
 	}
 	exact := pc != nil && unresolved == nil && loop.phaseExact && loop.exactShown == 1
 	if err := eval.checkSkipped(); err != nil && !exact {

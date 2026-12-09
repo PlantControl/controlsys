@@ -271,3 +271,28 @@ func TestAllMarginGainCrossingBeyondFloat(t *testing.T) {
 		},
 	})
 }
+
+// TestPidtuneGainCrossingBeyondFloat: census row planted/34 under
+// B·2^≈450–500, C·2^≈565 (edge) crosses |G| = 1 above math.MaxFloat64, so
+// AllMargin of the plant is unverified. That crossing is no crossover to
+// design at; the PI design at the one below it, Kp, Ki here, is exact-
+// checked stable with one crossover, PM 66.2997° (census/7yccj2/pidexact,
+// verify.py), and stays nil (7YCCJ2).
+func TestPidtuneGainCrossingBeyondFloat(t *testing.T) {
+	c := exactMarginCase{
+		a: []float64{-0x1.dadd7d2958652p+00, 0x1.f33a999a1741p-08, 0x1.c42522141c894p-02, 0x1.74893628dea32p-05, 0x0p+00, 0x0p+00, -0x1.6ba5e440ba8b5p-02, 0x0p+00, 0x1.327f99fa40b8cp+03, 0x0p+00, 0x0p+00, -0x1.f5ed1f00f347cp-09, -0x1.af82e3ea44f64p+48, 0x1.251c2bfd0f559p-02, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, -0x1.04d0bbc0dfb27p+01, 0x0p+00, 0x1.4bb144ca627d8p+04, 0x1.3a41e2d1ca289p-02, -0x1.cdb423b3cd239p+03, 0x1.79273df280ebap+01, -0x1.d6a5f62805e02p-01},
+		b: []float64{-0x1.22b24b9be9b7ap+449, 0x1.fb464c7d311bep+454, 0x1.48ab5fcb814fep+498, 0x1.4a0befe3265cp+454, -0x1.d0989881b8b1ap+455},
+		c: []float64{-0x1.376f10b68b813p+569, -0x1.65b885728465p+562, -0x1.3c4bfc2e3a24cp+566, -0x1.39d7ab7afdc72p+564, 0x0p+00},
+	}
+	sys := c.system(t)
+	if _, err := AllMargin(sys); !errors.Is(err, ErrAccuracyUnverified) {
+		t.Errorf("AllMargin err %v, want ErrAccuracyUnverified", err)
+	}
+	pid, err := Pidtune(sys, PidtunePI, 0, nil)
+	if err != nil {
+		t.Fatalf("Pidtune: %v", err)
+	}
+	if kp, ki := -0x1.e66badde7bb8dp-1021, -0x1.0001d3cef2557p-968; math.Abs(pid.Kp-kp) > 1e-9*math.Abs(kp) || math.Abs(pid.Ki-ki) > 1e-9*math.Abs(ki) {
+		t.Errorf("Kp, Ki = %g, %g; want %g, %g", pid.Kp, pid.Ki, kp, ki)
+	}
+}
