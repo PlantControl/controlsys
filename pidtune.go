@@ -1935,11 +1935,13 @@ type pidtuneAltCrossover func(nonFinite bool) (wc float64, src pidtuneCrossover,
 // Outside AllMargin's exact scope (errOutsideExact) the choice is made on
 // the search's crossings, searched set: a design there passes its own
 // exact checks, but a rejection of every design is no evidence that none
-// exists (pidStabilityScreen.uncertified, QUK262).
+// exists (pidStabilityScreen.uncertified, QUK262). Descriptor plants stay
+// outside that scope here: their exact crossings include the near-infinite
+// modes of a rounding-singular E, which no PI design can use.
 func plantCrossoverChoice(plant *System) (float64, pidtuneCrossover, pidtuneAltCrossover, bool, error) {
-	all, err := AllMargin(plant)
+	all, err := allMarginChecked(plant, false)
 	if errors.Is(err, errGainBeyondFloat) {
-		all, err = allMargin(plant)
+		all, err = allMargin(plant, false)
 		if errors.Is(err, errGainBeyondFloat) {
 			err = nil
 		}

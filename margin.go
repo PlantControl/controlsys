@@ -627,10 +627,16 @@ func phaseMarginDeg(h complex128) float64 {
 // whose gain stays at 1 or whose phase stays at −180° has no isolated
 // crossings and reports none; ω = 0 is never reported.
 func AllMargin(sys *System) (*AllMarginResult, error) {
+	return allMarginChecked(sys, true)
+}
+
+// allMarginChecked is AllMargin, with descriptor loops in the exact scope
+// only when descriptor is set.
+func allMarginChecked(sys *System, descriptor bool) (*AllMarginResult, error) {
 	if _, err := newSISOLoopModel(sys, "AllMargin"); err != nil {
 		return nil, err
 	}
-	res, err := allMargin(sys)
+	res, err := allMargin(sys, descriptor)
 	if errors.Is(err, errOutsideExact) {
 		return res, fmt.Errorf("AllMargin: %w", err)
 	}
@@ -640,7 +646,7 @@ func AllMargin(sys *System) (*AllMarginResult, error) {
 	return res, nil
 }
 
-func allMargin(sys *System) (*AllMarginResult, error) {
+func allMargin(sys *System, descriptor bool) (*AllMarginResult, error) {
 	loop, err := newRationalLoop(sys)
 	if errors.Is(err, ErrContinuousInternalDelay) {
 		loop = nil
@@ -651,7 +657,7 @@ func allMargin(sys *System) (*AllMarginResult, error) {
 	var eval *sisoEval
 	var overflow, beyond, outside error
 	if loop != nil {
-		loop.descriptorExact = true
+		loop.descriptorExact = descriptor
 		eval = loop.eval
 		if res.GainCrossFreqs, err = loop.gainCrossings(1); err != nil {
 			return nil, err
@@ -812,7 +818,7 @@ func Margin(sys *System) (*MarginResult, error) {
 	if _, err := newSISOLoopModel(sys, "Margin"); err != nil {
 		return nil, err
 	}
-	all, err := allMargin(sys)
+	all, err := allMargin(sys, true)
 	if errors.Is(err, errOutsideExact) {
 		return pickMargins(all), fmt.Errorf("Margin: %w", err)
 	}

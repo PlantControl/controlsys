@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"strconv"
 	"testing"
 
 	"plantcontrol.org/v1/gonum/mat"
@@ -293,5 +294,43 @@ func TestPidtuneBeyondExactScopeDesigns(t *testing.T) {
 	}
 	if wc, _, _, searched, err := plantCrossoverChoice(plant); err != nil || !searched || !(wc > 0) {
 		t.Fatalf("plantCrossoverChoice: wc=%g searched=%v err=%v; want the search's crossover", wc, searched, err)
+	}
+}
+
+// TestPidtuneDescriptorPlantKeepsSearchedCrossover: a rounding-singular E
+// gives the stored loop an exact gain crossing near 1/ε; AllMargin reports
+// it, Pidtune's crossover choice keeps the search's crossings, flagged
+// searched (QUK262).
+func TestPidtuneDescriptorPlantKeepsSearchedCrossover(t *testing.T) {
+	hex := func(xs ...string) []float64 {
+		out := make([]float64, len(xs))
+		for i, x := range xs {
+			v, err := strconv.ParseFloat(x, 64)
+			if err != nil {
+				t.Fatal(err)
+			}
+			out[i] = v
+		}
+		return out
+	}
+	A := mat.NewDense(3, 3, hex("0x1.6b2e6e45b4a68p-02", "0x1.02101b0fd42d4p+01", "-0x1.316cd29fd0437p-01", "0x1.720549749135ap-04", "-0x1.01702efee14ccp-02", "0x1.ba274657d190ap-04", "-0x1.e4f9b6799efc2p-01", "-0x1.afbb98690913ap+00", "-0x1.c4d679d8f981cp-01"))
+	B := mat.NewDense(3, 1, hex("0x1.5f698dcd7776cp-02", "0x1.ad7916b22e21fp-02", "-0x1.985588a29bf8bp+00"))
+	C := mat.NewDense(1, 3, hex("0x1.1d62a615341c8p+00", "-0x1.140e11d7acbeap+01", "0x1.74d890fd2135ap-01"))
+	D := mat.NewDense(1, 1, hex("-0x1.1481f5a83890cp-04"))
+	E := mat.NewDense(3, 3, hex("0x1.8252c40e3f977p-01", "-0x1.7b3d6f8b7017cp-03", "0x1.87aa56f6f3813p-01", "-0x1.272bba8dad73cp-01", "0x1.5f37280243c9ap-03", "-0x1.493e363fa49c3p-02", "-0x1.d117f81bcc2d1p-01", "0x1.ccac55cc4a659p-02", "0x1.115392cf061a2p+00"))
+	plant, err := NewDescriptor(A, B, C, D, E, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	all, err := AllMargin(plant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(all.GainCrossFreqs) != 1 || math.Abs(all.GainCrossFreqs[0]/3538071267593402.5-1) > 1e-9 {
+		t.Fatalf("AllMargin gain crossings %v, want the exact one near 3.538e15", all.GainCrossFreqs)
+	}
+	wc, _, _, searched, err := plantCrossoverChoice(plant)
+	if err != nil || !searched || !(wc > 0 && wc < 1e10) {
+		t.Fatalf("plantCrossoverChoice: wc=%g searched=%v err=%v; want the search's crossover, searched", wc, searched, err)
 	}
 }
