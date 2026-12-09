@@ -358,3 +358,56 @@ func TestIsStabilizableBalancedBeyondRangeKeepsVerdict(t *testing.T) {
 		}
 	}
 }
+
+// Canon modal keeps the eigenvalues of A as stored (IHNWBO ruling 2).
+// Census cell kalman-d8/1475/3.0.1, time variant, arm64 draw: A beyond
+// 2^459; the balance-first eigenvectors gave a modal A whose spectrum was
+// 3.5e9 rounding bounds from exact. The reference is mat.Eigen of the exact
+// rescaling A·2⁻⁶⁰⁰, inside xGEEV's range.
+func TestCanonModalBeyondRangeSpectrum(t *testing.T) {
+	A := mat.NewDense(4, 4, []float64{
+		-0x1.d4430a70e09e5p+608, -0x1.ecd9b46517ea3p+637, 0x1.2f6beb8820a8bp+618, 0x1.5a7a0f1c1766fp+600,
+		0x1.c8724c34fd7edp+573, -0x1.5c354190abfabp+607, 0x1.6aaca076c7abdp+587, 0x1.2d2b128e88254p+569,
+		0x1.7895185de2c66p+595, 0x1.e1b533c129133p+628, -0x1.a1993e4d8a20dp+609, -0x1.32f39ed6b577cp+588,
+		0x1.2743b66339c4dp+613, 0x1.32b1526ac0eb1p+647, 0x1.7d0252f24e883p+627, -0x1.07c0be6a05a4p+609,
+	})
+	B := mat.NewDense(4, 2, []float64{
+		0x1.b06ce9dc2ee31p+386, -0x1.9cce16c319281p+384, -0x1.7d770c30bd869p+350, 0x1.3f4e3453e872cp+352,
+		0x1.1894de0f2073dp+372, -0x1.cb7f9ca76f528p+372, -0x1.10c9ce40f34fcp+393, -0x1.1c3887463b46p+389,
+	})
+	C := mat.NewDense(2, 4, []float64{
+		-0x1.081d1d288605cp+244, -0x1.1a94e265fabf8p+279, -0x1.a6bea56fa114bp+257, -0x1.9a7fe0910509ap+239,
+		0x1.2b6a019bddf31p+244, -0x1.56293812de605p+274, -0x1.d7dea1d5017d6p+258, 0x1.c12305f90a93cp+239,
+	})
+	sys, err := New(A, B, C, mat.NewDense(2, 2, nil), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := Canon(sys, CanonModal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spectrum := func(M *mat.Dense) []complex128 {
+		s := mat.DenseCopyOf(M)
+		s.Scale(0x1p-600, s)
+		var eig mat.Eigen
+		if !eig.Factorize(s, mat.EigenNone) {
+			t.Fatal("mat.Eigen failed")
+		}
+		return eig.Values(nil)
+	}
+	want, got := spectrum(A), spectrum(res.Sys.A)
+	rho := 0.0
+	for _, w := range want {
+		rho = math.Max(rho, cmplx.Abs(w))
+	}
+	for _, w := range want {
+		best := math.Inf(1)
+		for _, g := range got {
+			best = math.Min(best, cmplx.Abs(g-w))
+		}
+		if best > 1e-10*rho {
+			t.Errorf("Canon modal eigenvalue %v·2^600: nearest of %v off by %.3g·ρ", w, got, best/rho)
+		}
+	}
+}

@@ -88,7 +88,7 @@ func canonModal(sys *System) (*CanonResult, error) {
 // eigen-residual exceeds rounding level.
 func canonModalEig(sys *System, policy realizationTransformPolicy) (*CanonResult, error) {
 	n, m, p := policy.n, policy.m, policy.p
-	var eig storedEigen
+	var eig mat.Eigen
 	ok := eig.Factorize(sys.A, mat.EigenRight)
 	if !ok {
 		return nil, fmt.Errorf("eigendecomposition did not converge: %w", ErrSchurFailed)
