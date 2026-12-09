@@ -482,6 +482,13 @@ type pidStabilityScreen struct {
 	eval         *sisoEval
 	hiddenStable func() (bool, error)
 	maxTail      float64
+	// uncertified records a rejection the screen cannot resolve: a
+	// continuous loop failed with every pole below the tolerance's
+	// absolute floor poleStabilityTolerance(0) = 1e-10, so the boundary
+	// band holds the whole spectrum, as under a time scaling by 2^−400;
+	// or the plant's response at a crossover left float64 range
+	// (errPidtuneNonFiniteGain).
+	uncertified bool
 	// rational is model, or for a discrete plant with only external
 	// delays the undelayed plant, whose loop is model's with the delay
 	// z^-lag factored out: the shift chain AbsorbDelay adds defeats
@@ -595,7 +602,19 @@ func (s *pidStabilityScreen) closedLoopPoles(c *PID2) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	return pidTuningPolesStable(poles, loop.A, s.model, cs), nil
+	return s.polesStable(poles, loop.A, cs), nil
+}
+
+// polesStable is pidTuningPolesStable, recording an instability no pole
+// certifies (uncertified).
+func (s *pidStabilityScreen) polesStable(poles []complex128, a *mat.Dense, cs *System) bool {
+	stable := pidTuningPolesStable(poles, a, s.model, cs)
+	if !stable && s.model.Dt == 0 && !slices.ContainsFunc(poles, func(p complex128) bool {
+		return !(cmplx.Abs(p) < poleStabilityTolerance(0))
+	}) {
+		s.uncertified = true
+	}
+	return stable
 }
 
 const (

@@ -199,8 +199,15 @@ func pidtune(plant *System, pidType PidtuneType, wc float64, opts *PidtuneOption
 			}
 		}
 	}
+	if errors.Is(first, ErrPIDTuningTargetUnattainable) && screen.uncertified {
+		return nil, fmt.Errorf("Pidtune: %v; a rejection rests on poles all within the stability tolerance or a response beyond float64 range: %w", first, ErrAccuracyUnverified)
+	}
 	return nil, fmt.Errorf("Pidtune: %w", first)
 }
+
+// errPidtuneNonFiniteGain is a plant response at a trial crossover beyond
+// float64 range: no design there, and no evidence that none exists.
+var errPidtuneNonFiniteGain = fmt.Errorf("response beyond float64 range: %w", ErrPIDTuningTargetUnattainable)
 
 // pidtuneAt is pidtune's automatic design at the crossover wc from src.
 func pidtuneAt(plant *System, eval *sisoEval, screen *pidStabilityScreen, pidType PidtuneType, pm float64, explicit bool, wc float64, src pidtuneCrossover, hasI bool) (*PID, error) {
@@ -567,6 +574,9 @@ func (r *pidtuneRun) signed(wc, sign float64, gated, lagFloor bool) (*PID, error
 func (r *pidtuneRun) checked(wc, sign float64, gated, stableFilter, lagFloor bool) (*PID, error) {
 	pd := r.pd
 	pid, err := pidtuneGains(r.plant, &r.at, r.pidType, wc, r.pm, sign, stableFilter, lagFloor, pd, pidtunePIDFIterate)
+	if errors.Is(err, errPidtuneNonFiniteGain) {
+		r.screen.uncertified = true
+	}
 	if err == nil {
 		r.keepFirst(pid, wc)
 		err = r.check(pid, wc, gated)
@@ -1680,7 +1690,7 @@ func (l *pidtuneLoop) stable(screen *pidStabilityScreen, c *PID2) (bool, error) 
 		l.poles = make([]complex128, n)
 	}
 	l.poles = l.eig.Values(l.poles[:n])
-	return pidTuningPolesStable(l.poles, b.a, plant, cs), nil
+	return screen.polesStable(l.poles, b.a, cs), nil
 }
 
 const pidtuneMarginTol = 0.5
@@ -2379,7 +2389,10 @@ func computePIDGainsPositive(plant *System, at *pidtunePlantPoint, pidType Pidtu
 	magP := cmplx.Abs(h)
 	phaseP := cmplx.Phase(h) * 180 / math.Pi
 
-	if magP == 0 || math.IsNaN(magP) || math.IsInf(magP, 0) {
+	if math.IsNaN(magP) || math.IsInf(magP, 0) {
+		return nil, fmt.Errorf("plant has zero or infinite gain at wc=%g: %w", wc, errPidtuneNonFiniteGain)
+	}
+	if magP == 0 {
 		return nil, fmt.Errorf("plant has zero or infinite gain at wc=%g: %w", wc, ErrPIDTuningTargetUnattainable)
 	}
 

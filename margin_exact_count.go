@@ -431,18 +431,24 @@ func berkowitzColumn(n, r int, M []*big.Int) []*big.Int {
 	return out
 }
 
-// ipolySplit is p(jw) = re(X) + j·w·im(X) in X = w².
+// ipolySplit is p(jw) = re(X) + j·w·im(X) in X = w², sharing the entries
+// of p it does not negate.
 func ipolySplit(p ipoly) (re, im ipoly) {
-	re, im = newIpoly((len(p)+1)/2), newIpoly(len(p)/2)
+	re, im = make(ipoly, (len(p)+1)/2), make(ipoly, len(p)/2)
+	var neg []big.Int
 	for i, v := range p {
 		o := re
 		if i%2 == 1 {
 			o = im
 		}
-		o[i/2].Set(v)
-		if (i/2)%2 == 1 {
-			o[i/2].Neg(o[i/2])
+		if (i/2)%2 == 0 {
+			o[i/2] = v
+			continue
 		}
+		if neg == nil {
+			neg = make([]big.Int, (len(p)+1)/2)
+		}
+		o[i/2] = neg[i/4*2+i%2].Neg(v)
 	}
 	return re, im
 }
