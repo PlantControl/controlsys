@@ -572,8 +572,8 @@ func (pc *phaseCounter) nyquistCrossing() (gm float64, ok bool) {
 
 func atMinusOne(p ipoly) *big.Int {
 	s := new(big.Int)
-	for i := len(p) - 1; i >= 0; i-- {
-		s.Neg(s).Add(s, p[i])
+	for _, v := range slices.Backward(p) {
+		s.Neg(s).Add(s, v)
 	}
 	return s
 }
