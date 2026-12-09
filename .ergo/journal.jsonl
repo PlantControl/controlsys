@@ -342,3 +342,4 @@
 {"version":1,"task_id":"UZHTIE","kind":"claim","at":"2026-12-09T00:59:50.761206Z","agent":"coordinator@uzhtie"}
 {"version":1,"task_id":"RS2HVH","kind":"created","at":"2026-12-09T02:55:10.776533Z"}
 {"version":1,"task_id":"ES5LHX","kind":"created","at":"2026-12-09T04:17:28.215643Z"}
+{"version":1,"task_id":"UZHTIE","kind":"done","at":"2026-12-09T05:51:02.435181Z","agent":"coordinator@uzhtie","text":"Merged #610: exact pow2 I/O normalisation for margin evaluator and L−L~ pencil (D=0); F5 overflow → unverified; successors 7YCCJ2 ES5LHX"}
