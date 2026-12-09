@@ -899,7 +899,7 @@ func pidtuneZeroAtIntegrator(plant *System) bool {
 	if err != nil {
 		return false
 	}
-	zeros, err := model.zerosValue()
+	zeros, err := model.zerosValueOpt(true)
 	if err != nil {
 		return false
 	}

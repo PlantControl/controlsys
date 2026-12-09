@@ -2,6 +2,7 @@ package controlsys
 
 import (
 	"context"
+	"math"
 	"testing"
 
 	"plantcontrol.org/v1/gonum/mat"
@@ -49,5 +50,26 @@ func TestTunePIDBeyondRangeStoredPoles(t *testing.T) {
 				t.Fatalf("TunePID phase margin %v, want 63 as the unscaled twin", pm)
 			}
 		})
+	}
+}
+
+// Pidtune's zero-at-integrator test compares legacy poles with zeros from
+// the same legacy eigenvalues: mixed with balance-first zeros it reported a
+// zero at the integrator on this graded twin of nse-rot/283 (IHNWBO).
+func TestPidtuneBeyondRangeZeroAtIntegrator(t *testing.T) {
+	sys, err := New(
+		mat.NewDense(2, 2, []float64{-0x1.597ed2c9676bdp+49, 0x1.c74af985cf614p-866, 0x1.c74af985cf53ep+954, -0x1.2bfde89dc916bp+40}),
+		mat.NewDense(2, 1, []float64{-0x1.ba00e7acff647p-303, 0x1.233c4a2abc82ap+603}),
+		mat.NewDense(1, 2, []float64{-0x1.d43c98d6507e2p+350, 0x1.e3d09d2a711b4p-560}),
+		mat.NewDense(1, 1, []float64{0x1.759d64e3352b6p-04}), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, err := Pidtune(sys, PidtunePI, 0, nil)
+	if err != nil {
+		t.Fatalf("Pidtune: %v", err)
+	}
+	if math.Abs(pid.Kp-0.13774132407100453) > 1e-6 || math.Abs(pid.Ki-1.0380553193177922) > 1e-5 {
+		t.Fatalf("Pidtune Kp=%v Ki=%v, want the unscaled twin's 0.1377, 1.038", pid.Kp, pid.Ki)
 	}
 }
