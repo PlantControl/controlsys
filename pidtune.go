@@ -1903,7 +1903,10 @@ type pidtuneAltCrossover func() (wc float64, src pidtuneCrossover, ok bool)
 // (A2OX65 ruling (c)), so a primary that passes is unchanged.
 //
 // A gain crossing above math.MaxFloat64 (errGainBeyondFloat) is no
-// crossover to design at; the reported ones below it stand.
+// crossover to design at; the reported ones below it stand. Nor is,
+// discrete, one AllMargin reports at the Nyquist frequency, the float a
+// crossing just below the exact one rounds to: the design needs wc below
+// it.
 func plantCrossoverChoice(plant *System) (float64, pidtuneCrossover, pidtuneAltCrossover, error) {
 	all, err := AllMargin(plant)
 	if errors.Is(err, errGainBeyondFloat) {
@@ -1914,6 +1917,9 @@ func plantCrossoverChoice(plant *System) (float64, pidtuneCrossover, pidtuneAltC
 	}
 	if err != nil {
 		return 0, pidtuneCrossGain, nil, err
+	}
+	if plant.Dt > 0 {
+		all.GainCrossFreqs = slices.DeleteFunc(slices.Clone(all.GainCrossFreqs), func(w float64) bool { return !(w < math.Pi/plant.Dt) })
 	}
 	wcMin := pidtuneMinCrossover(plant)
 	dcLevel, dcDone := 0.0, false
