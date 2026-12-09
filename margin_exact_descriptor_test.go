@@ -228,6 +228,22 @@ func TestAllMarginBeyondExactScopeUnverified(t *testing.T) {
 	}
 }
 
+// A continuous input delay leaves |L| rational: the gain crossings of the
+// order-30 loop are outside the exact scope as without it, ErrAccuracyUnverified
+// with the search's crossings, those of the delay-free twin (QUK262 gain
+// half; the phase crossings are the delay-aware grid's).
+func TestAllMarginDelayedGainBeyondExactScopeUnverified(t *testing.T) {
+	twin := marginHighOrderLoop(t, 30, 0)
+	want, _ := AllMargin(twin)
+	sys := twin.Copy()
+	sys.InputDelay = []float64{0.125}
+	all, err := AllMargin(sys)
+	if !errors.Is(err, errOutsideExact) || all == nil {
+		t.Fatalf("AllMargin = %v, %v; want the search's result with errOutsideExact", all, err)
+	}
+	marginExactMatch(t, "gain", all.GainCrossFreqs, want.GainCrossFreqs)
+}
+
 // A discrete loop of order 4 whose input delay of 30 samples, absorbed,
 // takes it past the exact scope: |L| keeps the order-4 core's exact gain
 // crossings, but the phase crossings come from the search, so the result
