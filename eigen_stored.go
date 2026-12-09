@@ -181,3 +181,24 @@ func (e *storedEigen) backTransform(v *mat.CDense, left bool) {
 		}
 	}
 }
+
+// geevFlushes reports whether xGEEV's scaling of a to bignum would push a
+// nonzero entry below the normal range: a graded beyond what one scaling
+// keeps, not merely large.
+func geevFlushes(a *mat.Dense) bool {
+	big := maxAbsEntry(a)
+	if !(big > geevBignum) {
+		return false
+	}
+	floor := math.SmallestNonzeroFloat64 * 0x1p52 * (big / geevBignum)
+	raw := a.RawMatrix()
+	r, c := a.Dims()
+	for i := range r {
+		for _, v := range raw.Data[i*raw.Stride : i*raw.Stride+c] {
+			if v != 0 && math.Abs(v) < floor {
+				return true
+			}
+		}
+	}
+	return false
+}
