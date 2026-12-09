@@ -604,12 +604,12 @@ func (s *pidStabilityScreen) closedLoopPoles(c *PID2) (bool, error) {
 	if errors.Is(err, ErrAlgebraicLoop) {
 		return false, nil
 	}
-	if err != nil {
-		return false, err
-	}
-	if !allFiniteDense(loop.A) {
+	if errors.Is(err, ErrOverflow) {
 		s.uncertified, s.nonFinite = true, true
 		return false, errPidtuneNonFiniteLoop
+	}
+	if err != nil {
+		return false, err
 	}
 	poles, err := loop.Poles()
 	if err != nil {
