@@ -40,7 +40,12 @@ const (
 // as MATLAB pidtune(sys,type,wc,opts)
 // (https://www.mathworks.com/help/control/ref/dynamicsystem.pidtune.html).
 // wc = 0 picks the crossover from the plant, capped at (180°−PM)/(2τ) for a
-// loop delay τ so the delay lag leaves room for the margin; a negative or
+// loop delay τ so the delay lag leaves room for the margin. A plant gain
+// crossover above math.MaxFloat64, at or above the Nyquist frequency π/Ts,
+// or whose design has no finite float64 realisation is not a crossover to
+// design at; with none left Pidtune falls back as for a plant without one,
+// and a search resting on such a design returns ErrAccuracyUnverified
+// with no controller. A negative or
 // non-finite wc, or a phase margin outside (0, 180), returns
 // ErrInvalidArgument, as does a plant whose frequency response is
 // numerically singular where Pidtune evaluates it (the error also wraps
