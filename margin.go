@@ -636,11 +636,14 @@ func allMargin(sys *System) (*AllMarginResult, error) {
 	}
 	res := &AllMarginResult{}
 	var eval *sisoEval
-	var overflow error
+	var overflow, beyond error
 	if loop != nil {
 		eval = loop.eval
 		if res.GainCrossFreqs, err = loop.gainCrossings(1); err != nil {
 			return nil, err
+		}
+		if loop.gainBeyondFloat() {
+			beyond = errGainBeyondFloat
 		}
 		if !loop.delayed {
 			if res.PhaseCrossFreqs, err = loop.phaseCrossings(); err != nil && !errors.Is(err, errPhaseOverflow) && !errors.Is(err, errPhaseUnresolved) {
@@ -712,7 +715,7 @@ func allMargin(sys *System) (*AllMarginResult, error) {
 	}
 	eval.extended, eval.exact = false, false
 	if overflow == nil {
-		overflow = unresolved
+		overflow = cmp.Or(beyond, unresolved)
 	}
 	exact := pc != nil && unresolved == nil && loop.phaseExact && loop.exactShown == 1
 	if err := eval.checkSkipped(); err != nil && !exact {

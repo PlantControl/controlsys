@@ -243,3 +243,31 @@ func TestAllMarginExactUnevaluableLoop(t *testing.T) {
 		},
 	})
 }
+
+// TestAllMarginGainCrossingBeyondFloat: census edge variants, B and C
+// scaled by up to ~2^600. kalman-d0/2/4.1.1 crosses |L| = 1 above
+// math.MaxFloat64, where no ω can be reported, so the result is
+// unverified; while the float solve overflowed this was masked by the
+// phase path's unverified result, which the exact phase polynomial now
+// resolves (7YCCJ2). axis-kept/7-unc crosses at 6.5e302, in range.
+func TestAllMarginGainCrossingBeyondFloat(t *testing.T) {
+	beyond := exactMarginCase{
+		a: []float64{-0x1.5e25d47b8c6f6p+01, 0x1.395623f075635p+00, 0x1.01c871d8d89ecp+01, -0x1.32e2aafe9b5b7p+00, 0x0p+00, 0x1.b62234470e89dp-01, 0x1.4d905d8d456ebp+00, -0x1.d3a2b21b0d8a9p+00, -0x1.57ddae30e5852p+00, 0x1.a4ae1d5e099dep-04, 0x0p+00, -0x1.ad9567e660a37p-01, 0x1.2026f2e49d3a6p-01, 0x1.d18b3d49bbc08p-03, -0x1.153c806db0724p-01, -0x1.b1e59d1b652d2p+00, 0x0p+00, -0x1.1b1df487b48ccp-03, 0x1.0c4dc7c1fadafp-01, 0x1.ef3d1d4e8b2p-04, 0x1.c6e8127d6d9dfp-01, -0x1.53c4a3101596ep+00, 0x0p+00, 0x1.aaaf08b97e306p-01, -0x1.4ffe756cad2cp-02, -0x1.574ae1435b6c5p-01, -0x1.070427fd65921p-02, -0x1.82531c3ce272cp-01, 0x1.69424f52f4716p-01, 0x1.5f1efeaa75044p-04, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x1.7ea771ac5bb72p-01},
+		b: []float64{-0x1.7162fde4e1c4cp+449, -0x1.753b375df4a1p+449, 0x1.094676cf6f0d6p+448, -0x1.9d93fc0070a5bp+449, -0x1.53949a74d0189p+449, 0x0p+00},
+		c: []float64{-0x1.7e6e86bac64bfp+603, 0x1.7f124acf06332p+602, 0x1.1e7d566ebee4bp+603, 0x1.2f109127402e4p+603, 0x0p+00, -0x1.126fabe9d428ep+603},
+	}
+	if res, err := AllMargin(beyond.system(t)); !errors.Is(err, ErrAccuracyUnverified) {
+		t.Errorf("kalman-d0/2/4.1.1 edge: AllMargin = %+v, %v; want ErrAccuracyUnverified", res, err)
+	}
+	checkExactMargins(t, []exactMarginCase{
+		{
+			name: "axis-kept/7-unc edge",
+			a:    []float64{-0x1.0eb7faa6d9b58p-01, 0x1.6090118ceb64dp-02, 0x1.806e5b0169d82p-02, -0x1.94f1ad320dd0cp-01, 0x1.5a13ea32571cdp-01, -0x1.8919baa23ef37p-02, -0x1.6e50731f32bd8p-01, -0x1.ec99f4ff752f1p-02, -0x1.6cc893843e935p-03, -0x1.056400380e55cp-01, 0x1.bc4a73cf3de73p-05, -0x1.751e5f9e4b112p-02, -0x1.8befe2ded9b68p-04, 0x1.995a7b904b9f2p-02, 0x1.5972d9169d1efp-03, -0x1.eb6b3787e7ccap-02, 0x1.8ec21fecca0cap-02, 0x1.8245e69661614p-02, -0x1.9cf6d57be9d6bp-01, 0x1.1a0273f211696p-01, 0x1.11a8a368ebb34p-02, -0x1.8c9774ebd4d3dp-02, -0x1.744343a4a6c6bp-01, 0x1.ea3a8832c7648p-04, -0x1.8fc35881a0e8ep+00},
+			b:    []float64{0x1.ffdea8cb34f01p+513, 0x1.7fe2f19e9836fp+513, -0x1.dc91d5145cdp+513, 0x1.f497cf5aa32b3p+514, 0x1.bd56a414525a3p+513},
+			c:    []float64{0x1.059a5b2c25e29p+494, -0x1.539bcaf47e7cdp+494, 0x1.f886a0b44c7c6p+494, -0x1.cfca02ec37c9bp+492, 0x1.6973dd2defc8ap+495},
+			d:    0x0p+00, dt: 0x0p+00,
+			ph: []float64{0.01871117247390483, 2.6216687804125582}, gm: []float64{-6395.672371444717, -6049.282667900863},
+			gc: []float64{6.498857652311378e+302}, pm: []float64{-90.0},
+		},
+	})
+}
