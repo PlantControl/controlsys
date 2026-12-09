@@ -3151,7 +3151,6 @@ func Damp(sys *System) ([]DampInfo, error) {
 // long horizon, or a kept stiff unstable mode) returns an error wrapping
 // ErrOverflow and no response.
 func Step(sys *System, tFinal float64) (*TimeResponse, error) {
-	sys, _, unv := gradedTimeResponse(sys, nil)
 	if err := requireTimeResponse("Step", sys, tFinal); err != nil {
 		return nil, err
 	}
@@ -3167,7 +3166,7 @@ func Step(sys *System, tFinal float64) (*TimeResponse, error) {
 	if err == nil && sys.reductionUnverified() {
 		err = fmt.Errorf("Step: descriptor reduction: %w", ErrAccuracyUnverified)
 	}
-	return gradedTimeResponseErr("Step", resp, err, unv)
+	return resp, err
 }
 
 func step(sys *System, tFinal float64) (*TimeResponse, error) {
@@ -3269,13 +3268,12 @@ func partsHoldVerdict(sys, sim *System) foldVerdict {
 // wrapping ErrAccuracyUnverified) and a response beyond float64 range are
 // handled as in Step.
 func Impulse(sys *System, tFinal float64) (*TimeResponse, error) {
-	sys, _, unv := gradedTimeResponse(sys, nil)
 	resp, err := impulse(sys, tFinal)
 	resp, err = boundedTimeResponse("Impulse", resp, err)
 	if err == nil && sys.reductionUnverified() {
 		err = fmt.Errorf("Impulse: descriptor reduction: %w", ErrAccuracyUnverified)
 	}
-	return gradedTimeResponseErr("Impulse", resp, err, unv)
+	return resp, err
 }
 
 func impulse(sys *System, tFinal float64) (*TimeResponse, error) {
@@ -3847,10 +3845,8 @@ func delayChainAuto(sys *System, tFinal float64, kind standardInputResponse) (*T
 // without outputs returns ErrDimensionMismatch; one without inputs is
 // valid.
 func Initial(sys *System, x0 *mat.VecDense, tFinal float64) (*TimeResponse, error) {
-	sys, x0, unv := gradedTimeResponse(sys, x0)
 	resp, err := initial(sys, x0, tFinal)
-	resp, err = boundedTimeResponse("Initial", resp, err)
-	return gradedTimeResponseErr("Initial", resp, err, unv)
+	return boundedTimeResponse("Initial", resp, err)
 }
 
 func initial(sys *System, x0 *mat.VecDense, tFinal float64) (*TimeResponse, error) {
@@ -4253,13 +4249,12 @@ func (sys *System) continuousFreeSamples(x0 *mat.VecDense, steps int, dt float64
 // with an error wrapping ErrAccuracyUnverified, and one beyond float64
 // range ErrOverflow and no response.
 func Lsim(sys *System, u *mat.Dense, t []float64, x0 *mat.VecDense) (*TimeResponse, error) {
-	sys, x0, unv := gradedTimeResponse(sys, x0)
 	resp, err := lsim(sys, u, t, x0)
 	resp, err = boundedTimeResponse("Lsim", resp, err)
 	if err == nil && sys.reductionUnverified() {
 		err = fmt.Errorf("Lsim: descriptor reduction: %w", ErrAccuracyUnverified)
 	}
-	return gradedTimeResponseErr("Lsim", resp, err, unv)
+	return resp, err
 }
 
 func lsim(sys *System, u *mat.Dense, t []float64, x0 *mat.VecDense) (*TimeResponse, error) {
