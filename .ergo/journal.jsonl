@@ -341,3 +341,4 @@
 {"version":1,"task_id":"IHNWBO","kind":"claim","at":"2026-12-08T22:10:04.553282Z","agent":"coordinator@ihnwbo"}
 {"version":1,"task_id":"7YCCJ2","kind":"created","at":"2026-12-08T23:22:21.686379Z"}
 {"version":1,"task_id":"4EWCXI","kind":"created","at":"2026-12-08T23:22:21.708352Z"}
+{"version":1,"task_id":"AERIZF","kind":"done","at":"2026-12-09T00:59:41.489914Z","agent":"coordinator@aerizf","text":"Merged #609: discrete Nyquist phase-noise bound overflow fixed; successors UZHTIE 7YCCJ2 VR7PLC 4EWCXI"}
