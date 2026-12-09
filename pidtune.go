@@ -128,6 +128,12 @@ const (
 // inside the stability region does not, unless it leaves that pole within
 // the stability screen's tolerance of the boundary. TunePID offers bounded search with
 // achieved-target evidence.
+// Where the search finds no design and a rejection rests on evidence the
+// screen cannot resolve (every closed-loop pole of a continuous loop
+// within the tolerance's absolute floor, or a plant response beyond
+// float64 range), the result is ErrAccuracyUnverified, not
+// ErrPIDTuningTargetUnattainable; like every Pidtune error it comes with
+// no controller.
 func Pidtune(plant *System, pidType PidtuneType, wc float64, opts *PidtuneOptions) (*PID, error) {
 	pid, err := pidtune(plant, pidType, wc, opts)
 	if errors.Is(err, ErrSingularTransform) && !errors.Is(err, ErrInvalidArgument) {
