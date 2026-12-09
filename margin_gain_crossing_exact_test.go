@@ -157,3 +157,30 @@ func TestAllMarginGainCrossingNyquistPencilRoot(t *testing.T) {
 		t.Errorf("exactCrossings with the pencil's Nyquist root = %v, %v; want one crossing", ws, ok)
 	}
 }
+
+// TestPidtuneGainCrossingAtNyquist: AllMargin reports the gain crossing
+// of matched/3 (edge variant) just below the exact Nyquist frequency at
+// fl(π)/Ts, where no design can sit (wc must lie below it). Pidtune passes
+// over it, as over one above math.MaxFloat64, and designs as before
+// (6KWGJ3); the design is stable with PM 60° at ω = 0.0609 by an exact
+// check (census/6kwgj3/pidexact/verifyd.py).
+func TestPidtuneGainCrossingAtNyquist(t *testing.T) {
+	c := exactMarginCase{
+		a:  []float64{0x1.fff008014c834p-01, 0x1p+00, 0, 0, 0, 0, 0, 0x1.ff14e78b5613p-01, 0x1.0683a33eaf435p+15, 0x1.ffdef9767968ap+01, 0x1.41b61bd4adc53p+12, 0x1.fff3edbc90ea8p+01, 0, 0, 0x1.ffbdf2ecf2d14p-01, 0x1.f30b15886b9dap-14, 0, 0, 0, 0, -0x1.f30b15886b9dap-14, 0x1.ffbdf2ecf2d14p-01, 0x1.41b61bd4adc53p+12, 0x1.fff3edbc90ea8p+01, 0, 0, 0, 0, 0x1.ffe7db7921d4fp-01, 0x1.975893e319adbp-11, 0, 0, 0, 0, -0x1.975893e319adbp-11, 0x1.ffe7db7921d4fp-01},
+		b:  []float64{0, 0x1.f5a3bc97e0744p+481, 0, 0x1.f5a3bc97e0744p+481, 0, 0x1.f5a3bc97e0744p+481},
+		c:  []float64{0x1.fff80400a641ap+465, 0x1p+465, 0, 0, 0, 0},
+		dt: 0x1.0624dd2f1a9fcp-10,
+	}
+	sys := c.system(t)
+	res, err := AllMargin(sys)
+	if err != nil || len(res.GainCrossFreqs) == 0 || res.GainCrossFreqs[len(res.GainCrossFreqs)-1] != math.Pi/c.dt {
+		t.Fatalf("AllMargin = %v, %v; want a gain crossing at fl(π)/Ts", res, err)
+	}
+	pid, err := Pidtune(sys, PidtunePI, 0, nil)
+	if err != nil {
+		t.Fatalf("Pidtune: %v", err)
+	}
+	if kp, ki := 0x1.7dc188d51bc6ep-1019, 0x1.80545fb9c1a63p-1021; math.Abs(pid.Kp-kp) > 1e-9*kp || math.Abs(pid.Ki-ki) > 1e-9*ki {
+		t.Errorf("Kp, Ki = %g, %g; want %g, %g", pid.Kp, pid.Ki, kp, ki)
+	}
+}

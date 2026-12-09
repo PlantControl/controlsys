@@ -606,13 +606,17 @@ func phaseMarginDeg(h complex128) float64 {
 // frequency grid can miss them and high-order loops lose none to
 // transfer-function round-off. Descriptor loops are supported. For explicit
 // SISO loops of order up to 24 (after the states that cannot reach the
-// loop are dropped), the phase crossovers, and the margins at every
-// crossover, are those of the stored model exactly, from its transfer
-// function as integer polynomials, each phase crossover the float its root
-// rounds to (for discrete loops within a few ulps, ω = 2·atan(·)/Ts being
-// formed in float64); where float64 cannot resolve a margin (two gain crossovers at
-// one float ω) or a gain crossover lies above math.MaxFloat64, the result
-// is ErrAccuracyUnverified.
+// loop are dropped), the phase and gain crossovers, and the margins at
+// every crossover, are those of the stored model exactly, from its
+// transfer function as integer polynomials, each phase crossover the float
+// its root rounds to (for discrete loops within a few ulps, ω = 2·atan(·)/Ts
+// being formed in float64), each gain crossover within 1e-9 of its root
+// (the float it rounds to where two lie within an ulp). A discrete gain
+// crossover just below the exact Nyquist frequency that rounds to
+// fl(π)/Ts is reported there. Where float64 cannot resolve a margin (two
+// gain crossovers at one float ω) or a crossover (the exact polynomial's
+// roots not separated, or subnormal), or a gain crossover lies above
+// math.MaxFloat64, the result is ErrAccuracyUnverified.
 // Continuous delays keep |L(jω)| rational, so gain crossovers stay exact;
 // phase crossovers of continuous delayed loops, and both kinds for continuous
 // internal delays, come from a delay-aware adaptive frequency search. A loop
