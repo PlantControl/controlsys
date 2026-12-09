@@ -83,24 +83,27 @@ func TestAllMarginGainCrossingsOneUlpApart(t *testing.T) {
 	}
 }
 
-// TestIsolatePositiveWideRootRange: roots 2^-1200 and 2^1200 need over
-// 2400 bisections; the isolation's depth spans the roots' range instead of
+// TestIsolatePositiveWideRootRange: roots 1/(3·2^1200) and 3·2^1200, and
+// 1/(3·2^1200) and 1/(5·2^1200), need over 1200 bisections; the isolation's depth spans the roots' range instead of
 // a fixed 400 (6KWGJ3).
 func TestIsolatePositiveWideRootRange(t *testing.T) {
-	big1200 := new(big.Int).Lsh(big.NewInt(1), 1200)
-	mid := new(big.Int).Lsh(big.NewInt(1), 2400)
+	r := new(big.Int).Lsh(big.NewInt(3), 1200)
+	mid := new(big.Int).Mul(r, r)
 	mid.Add(mid, big.NewInt(1)).Neg(mid)
-	p := ipoly{new(big.Int).Set(big1200), mid, new(big.Int).Set(big1200)}
-	roots, ok := isolatePositive(p)
-	if !ok || len(roots) != 2 {
-		t.Fatalf("isolatePositive: %d roots, ok %v; want 2", len(roots), ok)
-	}
-	for _, r := range roots {
-		if r.exact {
-			continue
+	f := new(big.Int).Lsh(big.NewInt(5), 1200)
+	tinyMid := new(big.Int).Add(r, f)
+	for _, p := range []ipoly{
+		{new(big.Int).Set(r), mid, new(big.Int).Set(r)},
+		{big.NewInt(1), tinyMid.Neg(tinyMid), new(big.Int).Mul(r, f)},
+	} {
+		roots, ok := isolatePositive(p)
+		if !ok || len(roots) != 2 {
+			t.Fatalf("isolatePositive: %d roots, ok %v; want 2", len(roots), ok)
 		}
-		if p.signAt(r.lo, r.q) == p.signAt(r.hi, r.q) {
-			t.Errorf("interval (%v, %v)/2^%d does not bracket a root", r.lo, r.hi, r.q)
+		for _, r := range roots {
+			if !r.exact && p.signAt(r.lo, r.q) == p.signAt(r.hi, r.q) {
+				t.Errorf("interval (%v, %v)/2^%d does not bracket a root", r.lo, r.hi, r.q)
+			}
 		}
 	}
 }
@@ -127,5 +130,30 @@ func TestGainCrossingsExactUnresolvedIsUnverified(t *testing.T) {
 	r.counter, r.counterGamma = &crossingCounter{p: ipoly{c0, c1, c2}}, 1
 	if ws, err := r.gainCrossings(1); !errors.Is(err, ErrAccuracyUnverified) {
 		t.Fatalf("gainCrossings = %v, %v; want ErrAccuracyUnverified", ws, err)
+	}
+}
+
+// TestAllMarginGainCrossingNyquistPencilRoot: L = k(z+1)/z, k = 1e20,
+// crosses |L| = 1 at θ = π − 2·asin(1/(2k)), which rounds to fl(π)/Ts;
+// there z+1 ≈ jδ, so L ≈ −j and PM = 90°. The pencil puts its root at
+// z = −1 too: one crossing, reported once (6KWGJ3).
+func TestAllMarginGainCrossingNyquistPencilRoot(t *testing.T) {
+	checkExactMargins(t, []exactMarginCase{{
+		name: "k(z+1)/z",
+		a:    []float64{0}, b: []float64{1}, c: []float64{1e20}, d: 1e20, dt: 0.1,
+		gc: []float64{math.Pi / 0.1},
+		pm: []float64{90},
+	}})
+	sys, err := NewFromSlices(1, 1, 1, []float64{0}, []float64{1}, []float64{1e20}, []float64{1e20}, 0.1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := newRationalLoop(sys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.gamma = 1
+	if ws, ok := r.exactCrossings([]float64{r.nyquist()}, r.nyquist()); !ok || len(ws) != 1 {
+		t.Errorf("exactCrossings with the pencil's Nyquist root = %v, %v; want one crossing", ws, ok)
 	}
 }
