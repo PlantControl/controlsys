@@ -72,3 +72,31 @@ func TestTimeResponsePolesGradedMatchEigen(t *testing.T) {
 		}
 	}
 }
+
+// Ruling 2 on IHNWBO: the frequency pole-limit evaluator keeps mat.Eigen of
+// the stored A, so Margin and the frequency responses do not move with the
+// eigenvalue fix.
+func TestFrequencyPoleLimitGradedStoredEigenvalues(t *testing.T) {
+	sys := reduceGradedAxisPairSystem(t)
+	var eig mat.Eigen
+	eig.Factorize(sys.A, mat.EigenNone)
+	want := eig.Values(nil)
+	pe, ok := newLegacyPoleEigen(sys.A)
+	if !ok {
+		t.Fatal("newLegacyPoleEigen failed")
+	}
+	scale := 0.0
+	for i := range want {
+		if pe.poles[i] != want[i] {
+			t.Fatalf("newLegacyPoleEigen pole %d = %v, want mat.Eigen %v", i, pe.poles[i], want[i])
+		}
+		scale = math.Max(scale, cmplx.Abs(want[i]))
+	}
+	g, err := poleSpacing(sys, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g.scale != scale {
+		t.Errorf("poleSpacing scale = %g, want stored-A eigen scale %g", g.scale, scale)
+	}
+}
