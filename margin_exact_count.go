@@ -744,6 +744,8 @@ func (r *rationalLoop) exactCrossings(ws []float64, wTop float64) ([]float64, bo
 	out, ok := r.reconcileExact(ws, wTop)
 	if !ok {
 		r.exactFailed = r.gamma
+	} else {
+		r.exactShown = r.gamma
 	}
 	return out, ok
 }

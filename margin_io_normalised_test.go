@@ -1,7 +1,6 @@
 package controlsys
 
 import (
-	"errors"
 	"math"
 	"math/big"
 	"math/cmplx"
@@ -172,13 +171,14 @@ var axisHidUnc = struct {
 	dt: 0x1.999999999999ap-04,
 }
 
-// TestAllMarginNyquistOverflowUnverified: L = 2^k/(z + 0.5) crosses −180°
+// TestAllMarginNyquistOverflowCrossing: L = 2^k/(z + 0.5) crosses −180°
 // at Nyquist only, where L(−1) = −2^(k+1). Past 2^1023 that is beyond
-// float64 range: the crossing is not told from a pole at z = −1, so the
-// result is unverified, not [] with nil (UZHTIE F5). In range at 2^1000 the
-// crossing and its gain margin stand; −2^1023/(z + 0.5), positive beyond
-// range at Nyquist, has no crossing there.
-func TestAllMarginNyquistOverflowUnverified(t *testing.T) {
+// float64 range, and the float solve did not tell the crossing from a pole
+// at z = −1: the result was [] with nil (UZHTIE F5), then unverified. The
+// exact L(−1) of the stored polynomials decides it, with GM
+// −20·(k+1)·log10 2 (7YCCJ2). −2^1023/(z + 0.5), positive beyond range at
+// Nyquist, has no crossing there.
+func TestAllMarginNyquistOverflowCrossing(t *testing.T) {
 	loop := func(eb, ec int) *System {
 		sys, err := New(mat.NewDense(1, 1, []float64{-0.5}), mat.NewDense(1, 1, []float64{math.Ldexp(1, eb)}), mat.NewDense(1, 1, []float64{math.Ldexp(1, ec)}), mat.NewDense(1, 1, nil), 1)
 		if err != nil {
@@ -187,12 +187,13 @@ func TestAllMarginNyquistOverflowUnverified(t *testing.T) {
 		return sys
 	}
 	for _, e := range [][2]int{{512, 511}, {512, 512}, {1000, 23}} {
+		gm := -20 * float64(e[0]+e[1]+1) * math.Log10(2)
 		res, err := AllMargin(loop(e[0], e[1]))
-		if !errors.Is(err, ErrAccuracyUnverified) {
-			t.Errorf("2^%d: AllMargin = %+v, %v; want ErrAccuracyUnverified", e[0]+e[1], res, err)
+		if err != nil || len(res.PhaseCrossFreqs) != 1 || res.PhaseCrossFreqs[0] != math.Pi || len(res.GainCrossFreqs) != 0 || math.Abs(res.GainMargins[0]-gm) > 1e-9 {
+			t.Errorf("2^%d: AllMargin = %+v, %v; want [π] GM %v", e[0]+e[1], res, err, gm)
 		}
-		if _, err := Margin(loop(e[0], e[1])); !errors.Is(err, ErrAccuracyUnverified) {
-			t.Errorf("2^%d: Margin error %v, want ErrAccuracyUnverified", e[0]+e[1], err)
+		if m, err := Margin(loop(e[0], e[1])); err != nil || math.Abs(m.GainMargin-gm) > 1e-9 {
+			t.Errorf("2^%d: Margin = %+v, %v; want GM %v", e[0]+e[1], m, err, gm)
 		}
 	}
 	pos, err := New(mat.NewDense(1, 1, []float64{-0.5}), mat.NewDense(1, 1, []float64{0x1p512}), mat.NewDense(1, 1, []float64{-0x1p511}), mat.NewDense(1, 1, nil), 1)

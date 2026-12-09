@@ -176,3 +176,70 @@ func TestAllMarginCoincidentGainCrossingsUnverified(t *testing.T) {
 		t.Errorf("AllMargin = %+v, %v; want ErrAccuracyUnverified", res, err)
 	}
 }
+
+// TestAllMarginPhaseCrossingsWithinOneUlp: beside a hidden mode two roots
+// of the phase polynomial can lie within an ulp or two of ω. Each crossing
+// is the float its own root rounds to, with the margin at that root:
+// axis-hid/16-unc and axis-hid/7-unc unf cross −180° twice 1–2 ulps
+// apart, axis-hid/10-unobs crosses −180° and 0° within one ulp of 44.06,
+// axis-hid/12-unobs unf likewise at 20.94. Sign tests of Q at floats
+// cannot part them, and they were reported unresolved or missed (7YCCJ2).
+func TestAllMarginPhaseCrossingsWithinOneUlp(t *testing.T) {
+	checkExactMargins(t, []exactMarginCase{
+		{
+			name: "axis-hid/16-unc",
+			a:    []float64{0x1.88c828177c5a3p-01, -0x1.049df76419edcp-04, 0x1.b33e5dfe55cdfp-03, -0x1.28180ad91554p-01, 0x1.043c2a6b8a23dp+00, -0x1.38435be867547p-01, -0x1.1f075dc15b32ap-01, 0x1.00479f8d53ffp+00, -0x1.8db09d0557a45p-03, -0x1.cbbe5504b5ac2p-01, -0x1.58e18354b1cf7p-07, -0x1.c74f3bd98e345p-02, 0x1.5d43aa12190ffp-05, 0x1.3887efe7d212fp-04, -0x1.a5d93e8946477p-02, 0x1.a29a84c2b4cbbp-04},
+			b:    []float64{0x1.d2f8e299ad89bp-06, 0x1.e525423ae0b7fp-02, 0x1.6f1ed67334647p-01, 0x1.275fdef4b1637p-02},
+			c:    []float64{0x1.e46502a4c6a1ep-02, -0x1.e13f836d8a864p-01, 0x1.5929190f90b63p-03, 0x1.fdf6039ed7abfp-02},
+			d:    0x0p+00, dt: 0x1.999999999999ap-04,
+			ph: []float64{4.956732320492316, 4.956732320492317}, gm: []float64{7.534694475176496, 24.09351898641093},
+			gc: []float64{}, pm: []float64{},
+		},
+		{
+			name: "axis-hid/7-unc unf",
+			a:    []float64{-0x1.320a109237666p+00, -0x1.953e6d2ae1faep-06, 0x1.e1e22f3ca2609p-05, 0x1.98cad543b40b8p-03, 0x1.8996f003709fap-01, 0x1.429a1ba61e4cap-01, -0x1.661f3793ab6cdp-04, 0x1.3de55643ab808p-01, 0x1.9e08ad18cfd27p-01, -0x1.c62c1e3998979p-03, 0x1.0e3ce2f24c711p-04, 0x1.8ba4855c9b3e6p-01, -0x1.9a067b1fac3f7p-04, -0x1.45aac657dc5dbp+00, 0x1.341edd1caa5f8p-01, -0x1.0f4888d4364bp-01, 0x1.45a2ccd47456ap-03, -0x1.4dc5ecf457da5p-03, 0x1.3501dbb09c5f1p-02, 0x1.1c01effab2066p-01, -0x1.37f8465c11506p-01, 0x1.90019f319c6e2p-02, -0x1.f56e16b5f1a7bp-02, -0x1.9e935fcdfe529p-03, 0x1.f90c206d5caf9p-01},
+			b:    []float64{0x1.240e47b188adcp-533, -0x1.07c10c2965e27p-532, 0x1.300c8db9b2f6p-533, -0x1.0d0836568efd1p-533, 0x1.10ee2bdd71866p-532},
+			c:    []float64{0x1.ddaf56ec59fecp-538, -0x1.5c416f23d048fp-535, 0x1.0f5250766f052p-534, -0x1.8e56cb7c07bd7p-534, 0x1.682df1ea3f018p-533},
+			d:    0x0p+00, dt: 0x1.999999999999ap-04,
+			ph: []float64{26.037778767487314, 26.037778767487318, 31.41592653589793}, gm: []float64{6400.699602303212, 6414.4919303968745, 6405.18213976487},
+			gc: []float64{}, pm: []float64{},
+		},
+		{
+			name: "axis-hid/10-unobs",
+			a:    []float64{-0x1.8591ec2f816e7p+00, -0x1.8b71d5e77e2fdp+03, 0x1.4c80e58ae6af3p-01, 0x1.3b8dbaaf07fe9p+02, -0x1.3c4a621415f5dp+03, 0x1.9ab45b19b1434p+03, -0x1.d4eed0371cbafp-01, 0x1.9041199738538p+00, 0x1.2449143b2e825p+04, 0x1.aced2d3396386p+04, -0x1.a1e16e86fc4e1p-01, -0x1.17ce300a6787ap+01, -0x1.587e0f4262b0cp+01, -0x1.82d20a5a601f6p+00, -0x1.1b37f47a88adap+02, -0x1.66953cac1c4c9p+01, -0x1.39814164d43f5p+04, 0x1.ec8369da88ebdp-02, -0x1.34cfa0e00cdc9p-01, -0x1.83d97731733c7p+04, 0x1.44ce8f59a2c15p+03, -0x1.ad5bb71af9ff9p+04, 0x1.eb8372760b2cdp+01, 0x1.778ec900a7f93p+04, 0x1.f15bf3163a667p-02},
+			b:    []float64{0x1.131f417156e1ap+00, 0x1.c58fe78ecf02ep-01, 0x1.d315eaf594d63p-01, -0x1.6de08da271fb5p-01, 0x1.5b959b180e33ep-02},
+			c:    []float64{-0x1.36faaa03f9958p+01, 0x1.1406af0847001p-05, -0x1.39a52ba411f99p-05, 0x1.0d4809ff3b36cp+00, 0x1.858d42f26dd3fp-02},
+			d:    0x0p+00, dt: 0x0p+00,
+			ph: []float64{44.062579937857336}, gm: []float64{34.735276330847725},
+			gc: []float64{2.241547078775774}, pm: []float64{-45.57815195818074},
+		},
+		{
+			name: "axis-hid/12-unobs unf",
+			a:    []float64{0x1.161ca0727f74cp-01, -0x1.8f4c26d5ef646p-02, -0x1.5cdd8d23466dbp-03, 0x1.9c4e4feed57fbp-03, -0x1.4d0574bb6ba54p-01, -0x1.472279341de45p-03, 0x1.012637d01456ep-01, 0x1.7394bd50b8a22p-04, -0x1.284a266783a4cp-01, -0x1.170c3e8090fb2p+00, 0x1.beda7ca6a34f4p-02, 0x1.3aeeb9cb9877p-01, -0x1.12a5c01aeb047p+00, -0x1.7b2f4fb608e1cp-01, -0x1.ab1bd67603772p-01, -0x1.c45036d5bcc09p-02, 0x1.8e3ab6963cc6fp-01, 0x1.4b728e402c2c1p-01, -0x1.6f0935f79343dp-01, 0x1.e61f66b020d03p-06, -0x1.750445a4f2691p-02, -0x1.dc936a38f8a8dp-03, 0x1.adc6359f23215p-02, -0x1.4108026d5a4dp-02, 0x1.d31d95e145e16p-08},
+			b:    []float64{0x1.67287668d436cp-352, 0x1.0761fd7faa805p-350, -0x1.29d01291f45f4p-352, -0x1.14aa67abc891cp-349, -0x1.d575c855d278dp-351},
+			c:    []float64{-0x1.9e96df46887a8p-704, 0x1.8b6df6214a811p-702, -0x1.ccf9f786bb986p-703, -0x1.99231bdf5cf4dp-703, -0x1.c8b63ca4785f3p-706},
+			d:    0x0p+00, dt: 0x1.999999999999ap-04,
+			ph: []float64{20.944537154450266, 31.41592653589793}, gm: []float64{6332.031128167117, 6307.732119574261},
+			gc: []float64{}, pm: []float64{},
+		},
+	})
+}
+
+// TestAllMarginExactUnevaluableLoop: kalman-d0/18/3.1.2 under B·2^≈500,
+// C·2^≈530 is singular to the double solve at every ω, so AllMargin
+// failed with "loop response at ω=10: singular complex matrix" though its
+// one crossing, at Nyquist, and its gain margin come from the exact
+// polynomials and need no evaluation (7YCCJ2).
+func TestAllMarginExactUnevaluableLoop(t *testing.T) {
+	checkExactMargins(t, []exactMarginCase{
+		{
+			name: "kalman-d0/18/3.1.2 edge",
+			a:    []float64{-0x1.2c5c515d81f12p-04, 0x1.3b2f7bb2895edp+00, -0x1.14af7058c3e6fp-01, -0x1.a14b382431135p+00, -0x1.ad4ffa2d0f7b2p+00, -0x1.255a3a2596437p-02, -0x1.f69c2800872d9p-03, -0x1.298f3a62dc418p-02, -0x1.1b19c573a8bfep-02, 0x1.446c55387e1ep-04, 0x1.fe026f6d34ecep-04, 0x1.396a9d249ec16p-02, -0x1.0a3754c992598p-01, 0x1.f43ea17769a88p-05, 0x1.68c18ec114584p-02, 0x1.0cfbfa727e6bp+00, 0x1.0fbe7beb7512ap+00, 0x1.059a5a105b6e4p+00, -0x1.bc2096314684p+00, -0x1.d7788c2637812p-03, -0x1.960fa223763c4p-01, 0x1.d9db8a3a0cfcap-01, 0x1.082b3d41090aep+01, -0x1.99b1281895577p-04, -0x1.4ccb251a247bp+00, 0x1.e5933fd3bf12fp-02, -0x1.f79e7273f10edp-01, 0x1.8ddd96c848c9cp-01, 0x1.07e2ef168f97ap-02, -0x1.00ad5eb78346p+00, -0x1.5f2b5b99db2c7p+00, -0x1.914ed50b0f361p-03, -0x1.90b767e1ab8b2p-02, 0x1.b44845be89d1p-02, 0x1.69aa680de704dp-02, -0x1.6c9a4e3150972p-04},
+			b:    []float64{0x1.271b0f6429ed2p+505, 0x1.48ec23c41a897p+504, -0x1.1302bc4274294p+505, 0x1.9f67a006d3ea3p+504, -0x1.1aa0faf8d9f96p+504, -0x1.3ab7a20d49cb9p+503},
+			c:    []float64{-0x1.3331a1e3c3382p+531, -0x1.0c3febc8efdc7p+530, -0x1.0b601d2b7f707p+532, 0x1.8d0d562605fe6p+532, -0x1.35be6a9d18035p+532, -0x1.d2e4de595bfe3p+530},
+			d:    0x0p+00, dt: 0x1.999999999999ap-04,
+			ph: []float64{31.41592653589793}, gm: []float64{-6267.495557054119},
+			gc: []float64{}, pm: []float64{},
+		},
+	})
+}

@@ -120,28 +120,31 @@ func TestAllMarginPhaseCrossNyquistZeroCluster(t *testing.T) {
 }
 
 // 6OPXWW: beside an exact zero cluster at z = −1 the scan towards Nyquist
-// took a sign change of rounding residue, |L| ~ 1e-41, for a crossover, and
-// L(−1) of ~1 ulp of |D| for one at Nyquist. Oracle: the coefficients in big
-// floats, whose phase at the reported crossover tends to 0°, not −180°, and
-// the crossovers below 3 found as before.
+// took a sign change of rounding residue, |L| ~ 1e-41, for a crossover.
+// Oracle: the coefficients in big floats, whose phase at the reported
+// crossover tends to 0°, not −180°, and the crossovers below 3 found as
+// before. The realization's L(−1), of order 1e-16 and negative in cases 1
+// and 2, is a crossing at Nyquist of the stored model (exact oracle
+// census/7yccj2/exact/exactmarg.py, 7YCCJ2), GM nyq.
 func TestAllMarginNyquistZeroClusterNoise(t *testing.T) {
 	cases := []struct {
 		num, den, want []float64
+		nyq            float64
 	}{
 		{
 			[]float64{0.004446950175721477, 0.01778780070288591, 0.026681701054328863, 0.01778780070288591, 0.004446950175721477},
 			[]float64{1, 0.5924323257687443, 0.17033971248001745, 0.08044852775749614, -0.13270444245004534, -0.27271221810899804, -0.1506786024130224, 0.012149078195984445, 0.007692746757699009},
-			[]float64{0.55129690992, 1.61388467294, 2.67343541852},
+			[]float64{0.55129690992, 1.61388467294, 2.67343541852}, 0,
 		},
 		{
 			[]float64{-0.004387008771532378, -0.01735277121673983, -0.025736271196440508, -0.016962263828791034, -0.004191755077557978},
 			[]float64{1, 0.04447989509354311, -0.9820837702600874, -0.033079139783047384, 0.2251477532922962},
-			nil,
+			nil, 355.38348255128767,
 		},
 		{
 			[]float64{-0.6955939875900586, -1.3911879751801173, -0.6955939875900586},
 			[]float64{1, -0.20632506540049872, -0.12389966592884397},
-			nil,
+			nil, 319.1337497595746,
 		},
 	}
 	for i, c := range cases {
@@ -159,7 +162,10 @@ func TestAllMarginNyquistZeroClusterNoise(t *testing.T) {
 			t.Fatalf("case %d: %v", i, err)
 		}
 		var got []float64
-		for _, w := range res.PhaseCrossFreqs {
+		for j, w := range res.PhaseCrossFreqs {
+			if w == math.Pi && c.nyq != 0 && math.Abs(res.GainMargins[j]-c.nyq) <= 1e-9*c.nyq {
+				continue
+			}
 			if w > 3 {
 				t.Errorf("case %d: crossover %.17g (GM %g dB), want none above 3", i, w, res.GainMargins[len(got)])
 			} else {

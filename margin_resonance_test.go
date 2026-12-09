@@ -167,8 +167,9 @@ func bigGainMarginDB(num, den []float64, w float64) float64 {
 // BYP4ZM: beside a pair with ζ ~ 1e-12 the phase crossover lies within ulps
 // of the pole and f moves by ~0.1° per ulp; the scan held it to 1e-3° and to
 // clearance points rounded past the |f| = 90 bracket end, and missed it.
-// Oracle: as for TestAllMargin_LightlyDampedPhaseCrossover; GM from big.Float
-// |L| at the reported ω, since |L| moves by ~1e-4 per ulp there.
+// Oracle: as for TestAllMargin_LightlyDampedPhaseCrossover. |L| moves by
+// ~1e-4 per ulp there, and the GM is that at the exact root (7YCCJ2), so it
+// must lie between the big.Float GMs one ulp either side of the reported ω.
 func TestAllMarginPhaseCrossUltraLightResonance(t *testing.T) {
 	skipSlowUnderRace(t)
 	type tc struct {
@@ -208,8 +209,10 @@ func TestAllMarginPhaseCrossUltraLightResonance(t *testing.T) {
 		ok := len(all.PhaseCrossFreqs) == len(want)
 		for k := 0; ok && k < len(want); k++ {
 			w := all.PhaseCrossFreqs[k]
-			gm := bigGainMarginDB(c.num, c.den, w)
-			ok = math.Abs(w-want[k]) <= 1e-9*want[k] && math.Abs(all.GainMargins[k]-gm) <= 1e-6*max(1, math.Abs(gm))
+			g0, g1 := bigGainMarginDB(c.num, c.den, math.Nextafter(w, 0)), bigGainMarginDB(c.num, c.den, math.Nextafter(w, math.Inf(1)))
+			lo, hi := min(g0, g1), max(g0, g1)
+			gm, tol := all.GainMargins[k], 1e-6*max(1, math.Abs(g0))
+			ok = math.Abs(w-want[k]) <= 1e-9*want[k] && gm >= lo-tol && gm <= hi+tol
 		}
 		if !ok {
 			t.Errorf("case %d num %v den %v: wpc %v GM %v, want %v", i, c.num, c.den, all.PhaseCrossFreqs, all.GainMargins, want)

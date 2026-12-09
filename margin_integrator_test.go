@@ -286,21 +286,25 @@ func TestAllMarginTinyGainNearUnitCluster(t *testing.T) {
 // Nyquist; the pole limit at Nyquist is no crossover. The response carries
 // relative rounding of order eps/(2·cos(θ/2))⁴, which bounds ω and the
 // margins. For k < 0 over (z+1)⁴ alone, arg L = π − 2θ meets −π only at
-// the pole θ = π, so there is no phase crossover.
+// the pole θ = π, so there is no phase crossover. The realization's
+// cluster splits off z = −1; where its L(−1) is finite and negative the
+// stored model crosses at Nyquist, GM nyq (exact oracle
+// census/7yccj2/exact/exactmarg.py, 7YCCJ2).
 func TestAllMarginNyquistPoleCluster(t *testing.T) {
 	cases := []struct {
 		k      float64
 		zs, ps []float64
 		dt     float64
+		nyq    float64
 	}{
-		{-1e-6, nil, nil, 1}, {-5.32259e-11, nil, nil, 1}, {-7.926960706503617e-11, nil, nil, 1},
-		{-1.7380762773365073e-06, nil, nil, 1}, {-0.0014485035794807087, nil, nil, 0.79},
-		{1e-6, nil, nil, 1}, {2.33286e-6, []float64{0.49718}, nil, 1},
-		{2.919066787947241e-06, nil, []float64{-0.13565250527172176}, 0.79},
-		{-0.4751559371429119, []float64{0.36215662478514177}, []float64{-0.3392596002410553}, 0.01},
-		{8.016558531989637e-08, nil, []float64{0.3435098967102221}, 0.1},
-		{-6.214045044554006e-06, []float64{-0.17935431128743506}, []float64{0.22517105094095477}, 0.01},
-		{-0.1987764295225583, []float64{-0.19913536571637425}, []float64{0.26106995883500667}, 0.1},
+		{-1e-6, nil, nil, 1, 0}, {-5.32259e-11, nil, nil, 1, 0}, {-7.926960706503617e-11, nil, nil, 1, 0},
+		{-1.7380762773365073e-06, nil, nil, 1, 0}, {-0.0014485035794807087, nil, nil, 0.79, 0},
+		{1e-6, nil, nil, 1, 0}, {2.33286e-6, []float64{0.49718}, nil, 1, 0},
+		{2.919066787947241e-06, nil, []float64{-0.13565250527172176}, 0.79, 0},
+		{-0.4751559371429119, []float64{0.36215662478514177}, []float64{-0.3392596002410553}, 0.01, 0},
+		{8.016558531989637e-08, nil, []float64{0.3435098967102221}, 0.1, -177.17155476118654},
+		{-6.214045044554006e-06, []float64{-0.17935431128743506}, []float64{0.22517105094095477}, 0.01, 0},
+		{-0.1987764295225583, []float64{-0.19913536571637425}, []float64{0.26106995883500667}, 0.1, 0},
 	}
 	poly := func(k float64, rs []float64) []float64 {
 		p := []float64{k}
@@ -362,6 +366,9 @@ func TestAllMarginNyquistPoleCluster(t *testing.T) {
 		res, err := AllMargin(r.Sys)
 		if err != nil {
 			t.Fatalf("k %g zs %v ps %v dt %g: %v", c.k, c.zs, c.ps, c.dt, err)
+		}
+		if n := len(res.PhaseCrossFreqs); c.nyq != 0 && n > 0 && res.PhaseCrossFreqs[n-1] == math.Pi/c.dt && math.Abs(res.GainMargins[n-1]-c.nyq) <= 1e-9*math.Abs(c.nyq) {
+			res.PhaseCrossFreqs, res.GainMargins = res.PhaseCrossFreqs[:n-1], res.GainMargins[:n-1]
 		}
 		ok := len(res.GainCrossFreqs) == len(thg) && len(res.PhaseCrossFreqs) == len(thp)
 		for i := 0; ok && i < len(thg); i++ {

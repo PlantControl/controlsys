@@ -684,13 +684,16 @@ func allMargin(sys *System) (*AllMarginResult, error) {
 		}
 		res.PhaseMargins = append(res.PhaseMargins, phaseMarginDeg(eval.at(w)))
 	}
-	for _, w := range res.PhaseCrossFreqs {
+	for i, w := range res.PhaseCrossFreqs {
 		nyquist := loop != nil && loop.discrete() && w == loop.nyquist()
 		if pc != nil {
 			gm, ok := 0.0, false
-			if nyquist {
+			switch {
+			case nyquist:
 				gm, ok = pc.nyquistCrossing()
-			} else {
+			case loop.phaseExact:
+				gm, ok = pc.rootGainMargin(i)
+			default:
 				gm, ok = pc.gainMargin(w)
 			}
 			if ok {
@@ -711,7 +714,8 @@ func allMargin(sys *System) (*AllMarginResult, error) {
 	if overflow == nil {
 		overflow = unresolved
 	}
-	if err := eval.checkSkipped(); err != nil {
+	exact := pc != nil && unresolved == nil && loop.phaseExact && loop.exactShown == 1
+	if err := eval.checkSkipped(); err != nil && !exact {
 		return nil, err
 	}
 	return res, overflow
@@ -1159,8 +1163,12 @@ type rationalLoop struct {
 	// core caches exactCore.
 	core     *System
 	coreDone bool
-	// exactFailed is the last level whose exact crossings did not resolve.
-	exactFailed float64
+	// exactFailed is the last level whose exact crossings did not resolve;
+	// exactShown the last whose crossings the exact count confirmed.
+	exactFailed, exactShown float64
+	// phaseExact: the phase crossings are those of the exact phase
+	// polynomial.
+	phaseExact bool
 	// counter caches crossingCounter at counterGamma.
 	counter      *crossingCounter
 	counterGamma float64
@@ -2111,6 +2119,7 @@ func (r *rationalLoop) phaseCrossings() ([]float64, error) {
 		if _, cross := r.phase.nyquistCrossing(); cross && r.discrete() {
 			ws = append(ws, r.nyquist())
 		}
+		r.phaseExact = true
 		return ws, nil
 	} else if ok {
 		ws, perr := r.pencilPhaseCrossings()

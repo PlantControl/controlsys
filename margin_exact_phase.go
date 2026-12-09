@@ -18,8 +18,10 @@ type phaseCounter struct {
 	cc crossingCounter // p = Q
 	re ipoly
 	// im is Im(N·conj D)/x before the factors are removed; s is the
-	// squarefree part of Q, set by crossings.
+	// squarefree part of Q and roots its isolating intervals of the
+	// crossings, set by crossings.
 	im, s ipoly
+	roots []rootInterval
 	// gain1 is |N|² − |D|², set by phaseMargin.
 	gain1 ipoly
 	lp    *loopPolys
@@ -48,13 +50,13 @@ func (lp *loopPolys) phaseCounter() *phaseCounter {
 }
 
 // errPhaseUnresolved marks phase crossings the exact polynomial does not
-// resolve in float64: the isolation or the side test does not converge, a
-// crossing is not a normal float, or two share a float ω.
+// resolve in float64: the isolation or the side test does not converge, or
+// a crossing is not a positive finite float.
 var errPhaseUnresolved = fmt.Errorf("phase crossings: exact crossings not resolved in float64: %w", ErrAccuracyUnverified)
 
-// crossings returns the phase crossings in (0, wTop), ascending: the float
-// ω at which the exact sign of Q changes from its float predecessor
-// (crossingCounter.refine). ok is false where they are not resolved.
+// crossings returns the phase crossings in (0, wTop), ascending, each the
+// float ω its root rounds to (roundRoot): two within one ulp share it.
+// ok is false where they are not resolved.
 func (pc *phaseCounter) crossings(wTop float64) ([]float64, bool) {
 	q := pc.cc.p
 	if len(q) <= 1 {
@@ -83,35 +85,54 @@ func (pc *phaseCounter) crossings(wTop float64) ([]float64, bool) {
 		if side >= 0 {
 			continue
 		}
-		var lo, hi float64
 		if r.exact {
 			if !pc.cc.oddMultiplicityAt(r.lo, r.q) {
 				continue
 			}
-			lo = pc.cc.omegaOf(r.lo, r.q)
-			hi = lo
-		} else {
-			if q.signAt(r.lo, r.q) == q.signAt(r.hi, r.q) {
-				continue
-			}
-			lo, hi = pc.cc.omegaOf(r.lo, r.q), pc.cc.omegaOf(r.hi, r.q)
-		}
-		if !(lo < wTop) {
+		} else if q.signAt(r.lo, r.q) == q.signAt(r.hi, r.q) {
 			continue
 		}
-		w, ok := pc.cc.refine(lo, hi)
-		if !ok {
+		w, ok := pc.cc.roundRoot(S, r)
+		if !ok || w == 0 || math.IsInf(w, 0) || len(ws) > 0 && w < ws[len(ws)-1] {
 			return nil, false
 		}
 		if !(w < wTop) {
 			continue
 		}
-		if len(ws) > 0 && !(w > ws[len(ws)-1]) {
-			return nil, false
-		}
 		ws = append(ws, w)
+		pc.roots = append(pc.roots, r)
 	}
 	return ws, true
+}
+
+// roundRoot is the float ω of the single root of the squarefree S in r:
+// r is bisected until omegaOf rounds both ends to one float.
+func (cc *crossingCounter) roundRoot(S ipoly, r rootInterval) (float64, bool) {
+	if r.exact {
+		return cc.omegaOf(r.lo, r.q), true
+	}
+	lo, hi, q := new(big.Int).Set(r.lo), new(big.Int).Set(r.hi), r.q
+	sl := S.signAt(lo, q)
+	for range 4096 {
+		wl, wh := cc.omegaOf(lo, q), cc.omegaOf(hi, q)
+		if wl == wh {
+			return wl, true
+		}
+		lo.Lsh(lo, 1)
+		hi.Lsh(hi, 1)
+		q++
+		m := new(big.Int).Add(lo, hi)
+		m.Rsh(m, 1)
+		switch sm := S.signAt(m, q); {
+		case sm == 0:
+			return cc.omegaOf(m, q), true
+		case sm == sl:
+			lo = m
+		default:
+			hi = m
+		}
+	}
+	return 0, false
 }
 
 // side is the sign of R at the root r of the squarefree S, on an interval
@@ -396,8 +417,19 @@ func log10Scaled(m float64, e int) float64 {
 	return math.Log10(fm) + float64(e)*math.Log10(2)
 }
 
-// gainMargin is the gain margin at the phase crossing w of crossings,
-// whose root lies in (pred(w), w].
+// rootGainMargin is the gain margin at the i-th phase crossing of
+// crossings.
+func (pc *phaseCounter) rootGainMargin(i int) (float64, bool) {
+	r := pc.roots[i]
+	if r.exact {
+		v := pc.lp.gainMarginAt(r.lo, r.q)
+		return v, !math.IsNaN(v)
+	}
+	return settle(pc.s, r.lo, r.hi, r.q, pc.lp.gainMarginAt)
+}
+
+// gainMargin is the gain margin at a phase crossing w whose root lies in
+// (pred(w), w].
 func (pc *phaseCounter) gainMargin(w float64) (float64, bool) {
 	lo, hi, q := pc.cc.xBracket(math.Nextafter(w, 0), w)
 	return settle(pc.s, lo, hi, q, pc.lp.gainMarginAt)
