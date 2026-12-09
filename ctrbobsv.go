@@ -283,10 +283,11 @@ func isStabilizable(op string, A, B *mat.Dense, continuous bool) (bool, error) {
 				auc.Set(i, j, aRaw.Data[(res.NCont+i)*aRaw.Stride+(res.NCont+j)])
 			}
 		}
-		if !eig.Factorize(auc, mat.EigenNone) {
+		vals, ok := eig.valuesOrLegacy(auc)
+		if !ok {
 			return false, fmt.Errorf("%s: eigenvalues of the uncontrollable part: %w", op, ErrSchurFailed)
 		}
-		for _, v := range eig.Values(nil) {
+		for _, v := range vals {
 			if poleOnOrOutsideStabilityBoundary(v, continuous, poleStabilityTolerance(v)) {
 				return false, nil
 			}
@@ -294,10 +295,11 @@ func isStabilizable(op string, A, B *mat.Dense, continuous bool) (bool, error) {
 	} else if !weak {
 		return true, nil
 	}
-	if !eig.Factorize(A, mat.EigenNone) {
+	vals, ok := eig.valuesOrLegacy(A)
+	if !ok {
 		return false, fmt.Errorf("%s: eigenvalues of A: %w", op, ErrSchurFailed)
 	}
-	return !boundaryPBHDeficient(A, B, eig.Values(nil), continuous, weak), nil
+	return !boundaryPBHDeficient(A, B, vals, continuous, weak), nil
 }
 
 // unstablePBHDeficient reports a computed λ on or outside the stability

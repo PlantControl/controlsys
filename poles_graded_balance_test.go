@@ -315,3 +315,15 @@ func TestStoredEigenVectorsBeyondRangeUnverified(t *testing.T) {
 		t.Fatal("eigenvalues refused")
 	}
 }
+
+// Ruling 2 on IHNWBO: where the balanced A is still beyond xGEEV's range,
+// IsStabilizable keeps the verdict of the eigenvalues of A as stored
+// instead of failing.
+func TestIsStabilizableBalancedBeyondRangeKeepsVerdict(t *testing.T) {
+	A := mat.NewDense(2, 2, []float64{-1e300, 0, 0, -1e-300})
+	for _, B := range []*mat.Dense{mat.NewDense(2, 1, []float64{1, 1}), mat.NewDense(2, 1, []float64{1, 0})} {
+		if _, err := IsStabilizable(A, B, true); err != nil {
+			t.Errorf("IsStabilizable(B=%v) error %v, want a verdict", B.RawMatrix().Data, err)
+		}
+	}
+}

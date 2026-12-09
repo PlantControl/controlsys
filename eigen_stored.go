@@ -181,3 +181,21 @@ func (e *storedEigen) backTransform(v *mat.CDense, left bool) {
 		}
 	}
 }
+
+// valuesOrLegacy returns the eigenvalues of a as Factorize computes them,
+// or, where the balanced matrix is lossy, those of mat.Eigen on a as
+// stored: IsStabilizable keeps its verdict on such an A rather than
+// failing (IHNWBO ruling 2).
+func (e *storedEigen) valuesOrLegacy(a mat.Matrix) ([]complex128, bool) {
+	if e.Factorize(a, mat.EigenNone) {
+		return e.Values(nil), true
+	}
+	if !e.lossy {
+		return nil, false
+	}
+	var eig mat.Eigen
+	if !eig.Factorize(a, mat.EigenNone) {
+		return nil, false
+	}
+	return eig.Values(nil), true
+}
