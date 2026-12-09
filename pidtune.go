@@ -199,7 +199,7 @@ func pidtune(plant *System, pidType PidtuneType, wc float64, opts *PidtuneOption
 	// The selection's alternate crossover, tried only where the primary has
 	// no design that passes, under the same exact checks (A2OX65 ruling (c)).
 	if alt != nil && errors.Is(first, ErrPIDTuningTargetUnattainable) {
-		if w, s, ok := alt(); ok {
+		if w, s, ok := alt(screen.nonFinite); ok {
 			if pid, err := pidtuneAt(plant, eval, screen, pidType, pm, explicit, w, s, hasI); err == nil {
 				return pid, nil
 			}
@@ -214,6 +214,12 @@ func pidtune(plant *System, pidType PidtuneType, wc float64, opts *PidtuneOption
 // errPidtuneNonFiniteGain is a plant response at a trial crossover beyond
 // float64 range: no design there, and no evidence that none exists.
 var errPidtuneNonFiniteGain = fmt.Errorf("response beyond float64 range: %w", ErrPIDTuningTargetUnattainable)
+
+// errPidtuneNonFiniteLoop is a design whose gains or closed-loop state
+// matrix leave float64 range, as at a crossover ω ~ 1e290: no
+// realisation to decide, so no evidence that no design exists
+// (errPidtuneNonFiniteGain).
+var errPidtuneNonFiniteLoop = fmt.Errorf("closed loop: %w", errPidtuneNonFiniteGain)
 
 // pidtuneAt is pidtune's automatic design at the crossover wc from src.
 func pidtuneAt(plant *System, eval *sisoEval, screen *pidStabilityScreen, pidType PidtuneType, pm float64, explicit bool, wc float64, src pidtuneCrossover, hasI bool) (*PID, error) {
@@ -1686,8 +1692,9 @@ func (l *pidtuneLoop) stable(screen *pidStabilityScreen, c *PID2) (bool, error) 
 		subBlock(b.a, n1, n1, b.block3)
 	}
 
-	if err := requireFiniteDense("Poles", "A", b.a); err != nil {
-		return false, err
+	if !allFiniteDense(b.a) {
+		screen.uncertified, screen.nonFinite = true, true
+		return false, errPidtuneNonFiniteLoop
 	}
 	if !l.eig.Factorize(b.a, mat.EigenNone) {
 		return false, fmt.Errorf("Poles: eigenvalue decomposition failed to converge: %w", ErrSchurFailed)
@@ -1782,8 +1789,8 @@ func autoCrossoverChoice(plant *System, wcTarget, pm float64) (float64, pidtuneC
 	}
 	var capAlt pidtuneAltCrossover
 	if alt != nil {
-		capAlt = func() (float64, pidtuneCrossover, bool) {
-			w, s, ok := alt()
+		capAlt = func(nonFinite bool) (float64, pidtuneCrossover, bool) {
+			w, s, ok := alt(nonFinite)
 			if w = capped(w); ok && w == capped(wc) {
 				ok = false
 			}
@@ -1890,8 +1897,10 @@ func plantCrossoverSource(plant *System) (float64, pidtuneCrossover, error) {
 }
 
 // pidtuneAltCrossover is the alternate crossover of plantCrossoverChoice,
+// given whether the primary's designs had no finite float64 realisation
+// (pidStabilityScreen.nonFinite),
 // ok false where there is none.
-type pidtuneAltCrossover func() (wc float64, src pidtuneCrossover, ok bool)
+type pidtuneAltCrossover func(nonFinite bool) (wc float64, src pidtuneCrossover, ok bool)
 
 // plantCrossoverChoice is plantCrossoverSource with, where the selection
 // had a choice, the alternate: for a gain crossing at or below
@@ -1901,6 +1910,10 @@ type pidtuneAltCrossover func() (wc float64, src pidtuneCrossover, ok bool)
 // fallback pidtuneNoCrossoverSource gives. Pidtune designs at the
 // alternate only where the primary has no design passing its exact checks
 // (A2OX65 ruling (c)), so a primary that passes is unchanged.
+//
+// A gain crossing whose designs have no finite float64 realisation
+// (pidStabilityScreen.nonFinite), as one at ω ~ 1e290, is no crossover to
+// design at either: its alternate is the fallback (6KWGJ3).
 //
 // A gain crossing above math.MaxFloat64 (errGainBeyondFloat) is no
 // crossover to design at; the reported ones below it stand. Nor is,
@@ -1928,7 +1941,11 @@ func plantCrossoverChoice(plant *System) (float64, pidtuneCrossover, pidtuneAltC
 			dcLevel, dcDone = pidtuneDCLevelCrossover(plant), true
 		}
 		if w > wcMin && w > dcLevel {
-			alt := func() (float64, pidtuneCrossover, bool) {
+			alt := func(nonFinite bool) (float64, pidtuneCrossover, bool) {
+				if nonFinite {
+					wc, src, err := pidtuneNoCrossoverSource(plant)
+					return wc, src, err == nil && wc != w
+				}
 				poles, err := plant.Poles()
 				if err != nil {
 					return 0, pidtuneCrossGain, false
@@ -1947,7 +1964,7 @@ func plantCrossoverChoice(plant *System) (float64, pidtuneCrossover, pidtuneAltC
 	var alt pidtuneAltCrossover
 	if len(all.GainCrossFreqs) > 0 && err == nil {
 		w := all.GainCrossFreqs[0]
-		alt = func() (float64, pidtuneCrossover, bool) { return w, pidtuneCrossGain, w > 0 && w != wc }
+		alt = func(bool) (float64, pidtuneCrossover, bool) { return w, pidtuneCrossGain, w > 0 && w != wc }
 	}
 	return wc, src, alt, err
 }

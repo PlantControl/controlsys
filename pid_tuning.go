@@ -489,6 +489,11 @@ type pidStabilityScreen struct {
 	// or the plant's response at a crossover left float64 range
 	// (errPidtuneNonFiniteGain).
 	uncertified bool
+	// nonFinite records a design whose closed-loop state matrix left
+	// float64 range: no realisation to decide, a rejection without
+	// evidence (uncertified), and no crossover to design at
+	// (plantCrossoverChoice).
+	nonFinite bool
 	// rational is model, or for a discrete plant with only external
 	// delays the undelayed plant, whose loop is model's with the delay
 	// z^-lag factored out: the shift chain AbsorbDelay adds defeats
@@ -577,6 +582,10 @@ func (s *pidStabilityScreen) returnSensitivity(c *PID2) float64 {
 }
 
 func (s *pidStabilityScreen) closedLoopPoles(c *PID2) (bool, error) {
+	if !allFinite([]float64{c.Kp, c.Ki, c.Kd, c.Tf}) {
+		s.uncertified, s.nonFinite = true, true
+		return false, errPidtuneNonFiniteLoop
+	}
 	controller := &PID{Kp: c.Kp, Ki: c.Ki, Kd: c.Kd, Tf: c.Tf, Dt: c.Dt, IFormula: c.IFormula, DFormula: c.DFormula}
 	cs, err := controller.explicitSystem()
 	if err != nil {
@@ -597,6 +606,10 @@ func (s *pidStabilityScreen) closedLoopPoles(c *PID2) (bool, error) {
 	}
 	if err != nil {
 		return false, err
+	}
+	if !allFiniteDense(loop.A) {
+		s.uncertified, s.nonFinite = true, true
+		return false, errPidtuneNonFiniteLoop
 	}
 	poles, err := loop.Poles()
 	if err != nil {
