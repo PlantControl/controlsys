@@ -224,8 +224,9 @@ func interior(S ipoly, r rootInterval) (lo, hi *big.Int, q int, exact, ok bool) 
 }
 
 // exactPhaseCounter is the phaseCounter of the stored loop, its discrete
-// delays absorbed, formed once; nil outside the exact scope (explicit
-// delay-free SISO loops whose structural core is of order up to
+// delays absorbed, formed once; nil outside the exact scope (SISO loops
+// without continuous delays whose structural core, or descriptor
+// realization under descriptorExact, is of order up to
 // marginCountMaxOrder).
 func (r *rationalLoop) exactPhaseCounter() *phaseCounter {
 	if r.phaseDone {
@@ -239,7 +240,7 @@ func (r *rationalLoop) exactPhaseCounter() *phaseCounter {
 	if sys := r.eval.sys; !sys.HasDelay() {
 		lp = r.corePolys()
 	} else if r.discrete() && r.absorbed != nil && !r.absorbed.HasDelay() {
-		lp = exactLoopPolys(r.absorbed)
+		lp = exactLoopPolys(r.absorbed, r.descriptorExact)
 	}
 	if lp == nil {
 		return nil
@@ -249,22 +250,31 @@ func (r *rationalLoop) exactPhaseCounter() *phaseCounter {
 }
 
 // corePolys is the loopPolys of exactCore, formed once; nil outside its
-// scope.
+// scope. Under descriptorExact a descriptor loop is in it, whole.
 func (r *rationalLoop) corePolys() *loopPolys {
 	if !r.polysDone {
 		r.polysDone = true
 		if sys := r.exactCore(); sys != nil {
 			r.gainPolys = loopPolysOf(sys)
+		} else if r.descriptorExact {
+			r.gainPolys = exactLoopPolys(r.eval.sys, true)
 		}
 	}
 	return r.gainPolys
 }
 
 // exactLoopPolys is the loopPolys of the structural core of the explicit
-// SISO sys, nil outside the exact scope.
-func exactLoopPolys(sys *System) *loopPolys {
-	if _, m, p := sys.Dims(); m != 1 || p != 1 || sys.internalDelayCount() != 0 || newDescriptorPolicy(sys).isDescriptor() {
+// SISO sys, or with descriptor set of the descriptor SISO sys itself; nil
+// outside the exact scope.
+func exactLoopPolys(sys *System, descriptor bool) *loopPolys {
+	if _, m, p := sys.Dims(); m != 1 || p != 1 || sys.internalDelayCount() != 0 {
 		return nil
+	}
+	if newDescriptorPolicy(sys).isDescriptor() {
+		if !descriptor {
+			return nil
+		}
+		return loopPolysOf(sys)
 	}
 	if core := structuralCore(sys); core != nil {
 		return loopPolysOf(core)
@@ -283,7 +293,18 @@ func loopPolysOf(sys *System) *loopPolys {
 		copy(a[i*n:(i+1)*n], ar.Data[i*ar.Stride:i*ar.Stride+n])
 		b[i], c[i] = br.Data[i*br.Stride], cr.Data[i]
 	}
-	lp, ok := newLoopPolys(n, a, b, c, sys.D.At(0, 0), sys.Dt)
+	var lp *loopPolys
+	ok := false
+	if newDescriptorPolicy(sys).isDescriptor() {
+		er := sys.E.RawMatrix()
+		e := make([]float64, n*n)
+		for i := range n {
+			copy(e[i*n:(i+1)*n], er.Data[i*er.Stride:i*er.Stride+n])
+		}
+		lp, ok = newDescriptorLoopPolys(n, e, a, b, c, sys.D.At(0, 0), sys.Dt)
+	} else {
+		lp, ok = newLoopPolys(n, a, b, c, sys.D.At(0, 0), sys.Dt)
+	}
 	if !ok {
 		return nil
 	}

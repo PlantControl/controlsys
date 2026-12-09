@@ -957,6 +957,17 @@ func (r *rationalLoop) exactCore() *System {
 	return r.core
 }
 
+// staticCore reports whether the stored SISO loop keeps no state
+// (structuralCore), n = 0 included: L is D times its delays, |L| ≡ |D|.
+func (r *rationalLoop) staticCore() bool {
+	sys := r.eval.sys
+	n, m, p := sys.Dims()
+	if m != 1 || p != 1 || sys.internalDelayCount() != 0 {
+		return false
+	}
+	return n == 0 || !newDescriptorPolicy(sys).isDescriptor() && r.exactCore() == nil
+}
+
 // exactCoreOr is exactCore, or sys where it has none (MIMO, no kept state).
 func (r *rationalLoop) exactCoreOr(sys *System) *System {
 	if c := r.exactCore(); c != nil {

@@ -604,11 +604,12 @@ func phaseMarginDeg(h complex128) float64 {
 // realization (the Hamiltonian pencil of |L| = 1, as in the H∞ norm, and the
 // system pencil of L − L~), refined on the exact state-space response, so no
 // frequency grid can miss them and high-order loops lose none to
-// transfer-function round-off. Descriptor loops are supported. For explicit
-// SISO loops of order up to 24 (after the states that cannot reach the
-// loop are dropped), the phase and gain crossovers, and the margins at
-// every crossover, are those of the stored model exactly, from its
-// transfer function as integer polynomials, each phase crossover the float
+// transfer-function round-off. Descriptor loops are supported. For SISO
+// loops of order up to 24 (explicit after the states that cannot reach
+// the loop are dropped; descriptor, singular E included, as stored), the
+// phase and gain crossovers, and the margins at every crossover, are those
+// of the stored model exactly, from its transfer function as integer
+// polynomials, each phase crossover the float
 // its root rounds to (for discrete loops within a few ulps, ω = 2·atan(·)/Ts
 // being formed in float64), each gain crossover within 1e-9 of its root
 // (the float it rounds to where two lie within an ulp). A discrete gain
@@ -617,6 +618,9 @@ func phaseMarginDeg(h complex128) float64 {
 // gain crossovers at one float ω) or a crossover (the exact polynomial's
 // roots not separated, or subnormal), or a gain crossover lies above
 // math.MaxFloat64, the result is ErrAccuracyUnverified.
+// Beyond that scope (order above 24, or data whose exact binary scaling is
+// too wide), the pencil search's crossovers and margins are returned with
+// ErrAccuracyUnverified: it does not prove it found every crossover.
 // Continuous delays keep |L(jω)| rational, so gain crossovers stay exact;
 // phase crossovers of continuous delayed loops, and both kinds for continuous
 // internal delays, come from a delay-aware adaptive frequency search. A loop
@@ -627,6 +631,9 @@ func AllMargin(sys *System) (*AllMarginResult, error) {
 		return nil, err
 	}
 	res, err := allMargin(sys)
+	if errors.Is(err, errOutsideExact) {
+		return res, fmt.Errorf("AllMargin: %w", err)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("AllMargin: %w", err)
 	}
@@ -642,11 +649,18 @@ func allMargin(sys *System) (*AllMarginResult, error) {
 	}
 	res := &AllMarginResult{}
 	var eval *sisoEval
-	var overflow, beyond error
+	var overflow, beyond, outside error
 	if loop != nil {
+		loop.descriptorExact = true
 		eval = loop.eval
 		if res.GainCrossFreqs, err = loop.gainCrossings(1); err != nil {
 			return nil, err
+		}
+		static := loop.staticCore()
+		if _, ok := loop.crossingCounter(); static {
+			res.GainCrossFreqs = nil
+		} else if !ok {
+			outside = fmt.Errorf("gain %w", errOutsideExact)
 		}
 		if loop.gainBeyondFloat() {
 			beyond = errGainBeyondFloat
@@ -656,6 +670,11 @@ func allMargin(sys *System) (*AllMarginResult, error) {
 				return nil, err
 			}
 			overflow = err
+			if static && !loop.eval.sys.HasDelay() {
+				res.PhaseCrossFreqs, overflow = nil, nil
+			} else if loop.exactPhaseCounter() == nil {
+				outside = fmt.Errorf("phase %w", errOutsideExact)
+			}
 		}
 	} else if eval, err = newSISOEval(sys); err != nil {
 		return nil, err
@@ -727,8 +746,16 @@ func allMargin(sys *System) (*AllMarginResult, error) {
 	if err := eval.checkSkipped(); err != nil && !exact {
 		return nil, err
 	}
-	return res, overflow
+	return res, cmp.Or(outside, overflow)
 }
+
+// errOutsideExact marks crossings, and margins at them, from the
+// frequency search outside the exact polynomials' scope (a structural core
+// or descriptor realization of order above marginCountMaxOrder, or data
+// whose binary scaling exceeds their cap): the search can neither prove
+// that it found every crossing nor that each lies on one. AllMargin and
+// Margin return its result with it.
+var errOutsideExact = fmt.Errorf("crossings from a frequency search outside the exact scope: %w", ErrAccuracyUnverified)
 
 // gridMarginCrossings searches an adaptive grid of a continuous delayed loop
 // for phase crossovers, and for gain crossovers when withGain is set.
@@ -778,12 +805,17 @@ func finitePhaseDeg(h complex128) float64 {
 // closest to 0° of the SISO loop sys with their crossover frequencies, like
 // MATLAB [Gm,Pm,Wcg,Wcp] = margin(sys) with Gm in dB; see AllMargin for the
 // crossover search. Where MATLAB reports NaN for a missing crossover
-// frequency, GainCrossover and PhaseCrossover report ok = false.
+// frequency, GainCrossover and PhaseCrossover report ok = false. Beyond
+// AllMargin's exact scope the pick from the search's crossovers is
+// returned with ErrAccuracyUnverified.
 func Margin(sys *System) (*MarginResult, error) {
 	if _, err := newSISOLoopModel(sys, "Margin"); err != nil {
 		return nil, err
 	}
 	all, err := allMargin(sys)
+	if errors.Is(err, errOutsideExact) {
+		return pickMargins(all), fmt.Errorf("Margin: %w", err)
+	}
 	if errors.Is(err, errPhaseOverflow) {
 		if m := pickMargins(all); m.hasPhaseCross && math.Abs(m.GainMargin) < overflowDB {
 			return m, nil
@@ -1178,6 +1210,9 @@ type rationalLoop struct {
 	// phaseExact: the phase crossings are those of the exact phase
 	// polynomial.
 	phaseExact bool
+	// descriptorExact takes a descriptor loop into the exact polynomials'
+	// scope (AllMargin's search; Bandwidth keeps its own).
+	descriptorExact bool
 	// counter caches crossingCounter at counterGamma.
 	counter      *crossingCounter
 	counterGamma float64
@@ -2783,8 +2818,9 @@ func (r *rationalLoop) polish(cands []float64, f func(float64) float64, tol floa
 		}
 		// Tag flat-accept (7YCCJ2): an unbracketed root within tol is taken
 		// for a crossing; on a flat phase it can lie percents off. The exact
-		// phase polynomial replaces this within its scope; beyond it
-		// (descriptor loops, order above marginCountMaxOrder) it is a hole.
+		// phase polynomial replaces this within its scope; beyond it AllMargin
+		// reports the search's crossings as unverified (errOutsideExact,
+		// QUK262).
 		if v <= vTol && (len(out) == 0 || best > out[len(out)-1]*(1+1e-12)) {
 			out = append(out, best)
 		}
