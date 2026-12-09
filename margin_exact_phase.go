@@ -433,7 +433,13 @@ func (r *rationalLoop) gainBeyondFloat() bool {
 	if lp == nil {
 		return false
 	}
-	cc, ok := lp.crossingCounter(1)
+	var cc *crossingCounter
+	ok := false
+	if r.gamma == 1 {
+		cc, ok = r.crossingCounter()
+	} else {
+		cc, ok = lp.crossingCounter(1)
+	}
 	if !ok || len(cc.p) == 0 {
 		return false
 	}

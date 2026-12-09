@@ -608,9 +608,10 @@ func phaseMarginDeg(h complex128) float64 {
 // SISO loops of order up to 24 (after the states that cannot reach the
 // loop are dropped), the phase crossovers, and the margins at every
 // crossover, are those of the stored model exactly, from its transfer
-// function as integer polynomials; where float64 cannot resolve them (two
-// crossovers within one ulp of ω) the result is returned with
-// ErrAccuracyUnverified.
+// function as integer polynomials, each phase crossover the float its root
+// rounds to; where float64 cannot resolve a margin (two gain crossovers at
+// one float ω) or a gain crossover lies above math.MaxFloat64, the result
+// is ErrAccuracyUnverified.
 // Continuous delays keep |L(jω)| rational, so gain crossovers stay exact;
 // phase crossovers of continuous delayed loops, and both kinds for continuous
 // internal delays, come from a delay-aware adaptive frequency search. A loop
