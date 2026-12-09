@@ -421,9 +421,10 @@ func log10Scaled(m float64, e int) float64 {
 // beyond the largest float64 ω.
 var errGainBeyondFloat = fmt.Errorf("gain crossing beyond float64 range: %w", ErrAccuracyUnverified)
 
-// gainBeyondFloat reports whether Descartes' rule leaves room for a gain
-// crossing of the stored continuous loop above math.MaxFloat64, where
-// none can be reported.
+// gainBeyondFloat reports whether the stored continuous loop may cross
+// |L| = 1 above math.MaxFloat64, where no crossing can be reported: a root
+// of odd multiplicity of the exact gain polynomial there, or one not
+// isolated from it.
 func (r *rationalLoop) gainBeyondFloat() bool {
 	if r.discrete() || r.delayed {
 		return false
@@ -437,7 +438,45 @@ func (r *rationalLoop) gainBeyondFloat() bool {
 		return false
 	}
 	n, q := cc.point(math.MaxFloat64)
-	return descartesIn(cc.p, n, q, nil, 0) != 0
+	if descartesIn(cc.p, n, q, nil, 0) == 0 {
+		return false
+	}
+	S := cc.p
+	if !squarefreeModPrime(S) {
+		if g := ipolyGCD(S, ipolyDeriv(S)); len(g) > 1 {
+			S = ipolyExactQuo(S, g)
+		}
+	}
+	roots, ok := isolatePositive(S)
+	if !ok {
+		return true
+	}
+	for _, r := range roots {
+		if r.exact {
+			if cmpScaled(r.lo, r.q, n, q) > 0 && cc.oddMultiplicityAt(r.lo, r.q) {
+				return true
+			}
+			continue
+		}
+		if cmpScaled(r.hi, r.q, n, q) <= 0 || cc.p.signAt(r.lo, r.q) == cc.p.signAt(r.hi, r.q) {
+			continue
+		}
+		if cmpScaled(r.lo, r.q, n, q) >= 0 || S.signAt(n, q) == 0 || S.signAt(n, q) == S.signAt(r.lo, r.q) {
+			return true
+		}
+	}
+	return false
+}
+
+// cmpScaled compares a/2^qa with b/2^qb.
+func cmpScaled(a *big.Int, qa int, b *big.Int, qb int) int {
+	x, y := new(big.Int).Set(a), new(big.Int).Set(b)
+	if qa < qb {
+		x.Lsh(x, uint(qb-qa))
+	} else {
+		y.Lsh(y, uint(qa-qb))
+	}
+	return x.Cmp(y)
 }
 
 // rootGainMargin is the gain margin at the i-th phase crossing of
