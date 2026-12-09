@@ -120,28 +120,31 @@ func TestAllMarginPhaseCrossNyquistZeroCluster(t *testing.T) {
 }
 
 // 6OPXWW: beside an exact zero cluster at z = −1 the scan towards Nyquist
-// took a sign change of rounding residue, |L| ~ 1e-41, for a crossover, and
-// L(−1) of ~1 ulp of |D| for one at Nyquist. Oracle: the coefficients in big
-// floats, whose phase at the reported crossover tends to 0°, not −180°, and
-// the crossovers below 3 found as before.
+// took a sign change of rounding residue, |L| ~ 1e-41, for a crossover.
+// Oracle: the coefficients in big floats, whose phase at the reported
+// crossover tends to 0°, not −180°, and the crossovers below 3 found as
+// before. The realization's L(−1), of order 1e-16 and negative in cases 1
+// and 2, is a crossing at Nyquist of the stored model (exact oracle
+// census/7yccj2/exact/exactmarg.py, 7YCCJ2), GM nyq.
 func TestAllMarginNyquistZeroClusterNoise(t *testing.T) {
 	cases := []struct {
 		num, den, want []float64
+		nyq            float64
 	}{
 		{
 			[]float64{0.004446950175721477, 0.01778780070288591, 0.026681701054328863, 0.01778780070288591, 0.004446950175721477},
 			[]float64{1, 0.5924323257687443, 0.17033971248001745, 0.08044852775749614, -0.13270444245004534, -0.27271221810899804, -0.1506786024130224, 0.012149078195984445, 0.007692746757699009},
-			[]float64{0.55129690992, 1.61388467294, 2.67343541852},
+			[]float64{0.55129690992, 1.61388467294, 2.67343541852}, 0,
 		},
 		{
 			[]float64{-0.004387008771532378, -0.01735277121673983, -0.025736271196440508, -0.016962263828791034, -0.004191755077557978},
 			[]float64{1, 0.04447989509354311, -0.9820837702600874, -0.033079139783047384, 0.2251477532922962},
-			nil,
+			nil, 355.38348255128767,
 		},
 		{
 			[]float64{-0.6955939875900586, -1.3911879751801173, -0.6955939875900586},
 			[]float64{1, -0.20632506540049872, -0.12389966592884397},
-			nil,
+			nil, 319.1337497595746,
 		},
 	}
 	for i, c := range cases {
@@ -159,7 +162,10 @@ func TestAllMarginNyquistZeroClusterNoise(t *testing.T) {
 			t.Fatalf("case %d: %v", i, err)
 		}
 		var got []float64
-		for _, w := range res.PhaseCrossFreqs {
+		for j, w := range res.PhaseCrossFreqs {
+			if w == math.Pi && c.nyq != 0 && math.Abs(res.GainMargins[j]-c.nyq) <= 1e-9*c.nyq {
+				continue
+			}
 			if w > 3 {
 				t.Errorf("case %d: crossover %.17g (GM %g dB), want none above 3", i, w, res.GainMargins[len(got)])
 			} else {
@@ -362,14 +368,17 @@ func TestAllMarginNyquistExactSign(t *testing.T) {
 
 // EOJHCC, D ≠ 0: beside a (z+1)³ cluster with num(−1) = 0 exactly, the
 // biproper realization's L near π lies within its coefficient noise, of
-// C = num − D·den rounded; the scan took a sign change there at π − 1.4e-6
-// for a crossover, and π for another. Oracle: the coefficients in big
-// floats, with no crossing in (3, π] and L(−1) = 0.
-func TestAllMarginNyquistBiproperNoise(t *testing.T) {
+// C = num − D·den rounded, and the given coefficients have no crossing in
+// (3, π] and L(−1) = 0. The stored model, that realization, has
+// L(−1) < 0 and a crossing just below π, both at |L| ~ 1e-17: AllMargin
+// reports the stored model's (stored-exact contract). Oracle: exactmarg.py
+// (Fraction, Faddeev–LeVerrier on the realization), independent of
+// controlsys numerics (7YCCJ2).
+func TestAllMarginNyquistBiproperStoredCrossings(t *testing.T) {
 	num := []float64{-0.011933620198413512, -0.035800758950438785, -0.03580065730565901, -0.011933518553633738}
 	den := []float64{1, -0.1415166906468338, 0.16103257676435861, 0.6346090124581071}
 	if polyAtMinusOne(num, den).Sign() != 0 || slices.ContainsFunc(bigNyquistPhaseCrossings(num, den, 0), func(th float64) bool { return th > 3 }) {
-		t.Fatal("oracle: want L(−1) = 0 and no crossing above 3")
+		t.Fatal("oracle: want L(−1) = 0 and no crossing above 3 of the given coefficients")
 	}
 	r, err := (&TransferFunc{Num: [][][]float64{{num}}, Den: [][]float64{den}, Dt: 1}).StateSpace()
 	if err != nil {
@@ -379,7 +388,18 @@ func TestAllMarginNyquistBiproperNoise(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if slices.ContainsFunc(res.PhaseCrossFreqs, func(w float64) bool { return w > 3 }) {
-		t.Errorf("θpc %.17g gm %v, want none above 3", res.PhaseCrossFreqs, res.GainMargins)
+	var w, gm []float64
+	for i, x := range res.PhaseCrossFreqs {
+		if x > 3 {
+			w, gm = append(w, x), append(gm, res.GainMargins[i])
+		}
+	}
+	wantW, wantGM := []float64{3.1415912970369027, math.Pi}, []float64{343.7299278827999, 343.36403646000457}
+	ok := len(w) == 2
+	for i := 0; ok && i < 2; i++ {
+		ok = math.Abs(w[i]-wantW[i]) <= 1e-12*wantW[i] && math.Abs(gm[i]-wantGM[i]) <= 1e-9*wantGM[i]
+	}
+	if !ok {
+		t.Errorf("θpc above 3 %.17g gm %v, want %.17g gm %v", w, gm, wantW, wantGM)
 	}
 }

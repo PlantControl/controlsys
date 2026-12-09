@@ -1,7 +1,6 @@
 package controlsys
 
 import (
-	"errors"
 	"math"
 	"math/big"
 	"math/cmplx"
@@ -172,13 +171,14 @@ var axisHidUnc = struct {
 	dt: 0x1.999999999999ap-04,
 }
 
-// TestAllMarginNyquistOverflowUnverified: L = 2^k/(z + 0.5) crosses −180°
+// TestAllMarginNyquistOverflowCrossing: L = 2^k/(z + 0.5) crosses −180°
 // at Nyquist only, where L(−1) = −2^(k+1). Past 2^1023 that is beyond
-// float64 range: the crossing is not told from a pole at z = −1, so the
-// result is unverified, not [] with nil (UZHTIE F5). In range at 2^1000 the
-// crossing and its gain margin stand; −2^1023/(z + 0.5), positive beyond
-// range at Nyquist, has no crossing there.
-func TestAllMarginNyquistOverflowUnverified(t *testing.T) {
+// float64 range, and the float solve did not tell the crossing from a pole
+// at z = −1: the result was [] with nil (UZHTIE F5), then unverified. The
+// exact L(−1) of the stored polynomials decides it, with GM
+// −20·(k+1)·log10 2 (7YCCJ2). −2^1023/(z + 0.5), positive beyond range at
+// Nyquist, has no crossing there.
+func TestAllMarginNyquistOverflowCrossing(t *testing.T) {
 	loop := func(eb, ec int) *System {
 		sys, err := New(mat.NewDense(1, 1, []float64{-0.5}), mat.NewDense(1, 1, []float64{math.Ldexp(1, eb)}), mat.NewDense(1, 1, []float64{math.Ldexp(1, ec)}), mat.NewDense(1, 1, nil), 1)
 		if err != nil {
@@ -187,12 +187,13 @@ func TestAllMarginNyquistOverflowUnverified(t *testing.T) {
 		return sys
 	}
 	for _, e := range [][2]int{{512, 511}, {512, 512}, {1000, 23}} {
+		gm := -20 * float64(e[0]+e[1]+1) * math.Log10(2)
 		res, err := AllMargin(loop(e[0], e[1]))
-		if !errors.Is(err, ErrAccuracyUnverified) {
-			t.Errorf("2^%d: AllMargin = %+v, %v; want ErrAccuracyUnverified", e[0]+e[1], res, err)
+		if err != nil || len(res.PhaseCrossFreqs) != 1 || res.PhaseCrossFreqs[0] != math.Pi || len(res.GainCrossFreqs) != 0 || math.Abs(res.GainMargins[0]-gm) > 1e-9 {
+			t.Errorf("2^%d: AllMargin = %+v, %v; want [π] GM %v", e[0]+e[1], res, err, gm)
 		}
-		if _, err := Margin(loop(e[0], e[1])); !errors.Is(err, ErrAccuracyUnverified) {
-			t.Errorf("2^%d: Margin error %v, want ErrAccuracyUnverified", e[0]+e[1], err)
+		if m, err := Margin(loop(e[0], e[1])); err != nil || math.Abs(m.GainMargin-gm) > 1e-9 {
+			t.Errorf("2^%d: Margin = %+v, %v; want GM %v", e[0]+e[1], m, err, gm)
 		}
 	}
 	pos, err := New(mat.NewDense(1, 1, []float64{-0.5}), mat.NewDense(1, 1, []float64{0x1p512}), mat.NewDense(1, 1, []float64{-0x1p511}), mat.NewDense(1, 1, nil), 1)
@@ -211,8 +212,9 @@ func TestAllMarginNyquistOverflowUnverified(t *testing.T) {
 // TestAllMarginDiscreteResonanceIOScaleCrossing: L = 2^k·s/((z−p)(z−p̄)),
 // p = c + js stored, is real where cos ω = c, with L = 2^k·s/(c²+s²−1) < 0:
 // one phase crossing, at acos(c). At 2^1000 to 2^1016 the stored-scale
-// solve failed there and the result was [] with nil; past 2^1016 |L| at the
-// crossing is beyond float64 range and the result is unverified (UZHTIE).
+// solve failed there and the result was [] with nil (UZHTIE); past 2^1016
+// |L| at the crossing is beyond float64 range, its GM in dB is not, and
+// comes from the exact polynomials (7YCCJ2).
 func TestAllMarginDiscreteResonanceIOScaleCrossing(t *testing.T) {
 	c, s := 0.999*math.Cos(2.8), 0.999*math.Sin(2.8)
 	loop := func(k int) *System {
@@ -226,16 +228,11 @@ func TestAllMarginDiscreteResonanceIOScaleCrossing(t *testing.T) {
 	den := new(big.Float).SetPrec(256).SetFloat64(1)
 	den.Sub(den, new(big.Float).Mul(bc, bc)).Sub(den, new(big.Float).Mul(bs, bs))
 	ratio, _ := new(big.Float).Quo(bs, den).Float64()
-	for _, k := range []int{1000, 1016} {
+	for _, k := range []int{1000, 1016, 1017, 1020} {
 		gm := -20 * (float64(k)*math.Log10(2) + math.Log10(ratio))
 		res, err := AllMargin(loop(k))
 		if err != nil || len(res.PhaseCrossFreqs) != 1 || math.Abs(res.PhaseCrossFreqs[0]-math.Acos(c)) > 1e-12 || math.Abs(res.GainMargins[0]-gm) > 1e-9 {
 			t.Errorf("2^%d: AllMargin = %+v, %v; want [%v] GM %v", k, res, err, math.Acos(c), gm)
-		}
-	}
-	for _, k := range []int{1017, 1020} {
-		if res, err := AllMargin(loop(k)); !errors.Is(err, ErrAccuracyUnverified) {
-			t.Errorf("2^%d: AllMargin = %+v, %v; want ErrAccuracyUnverified", k, res, err)
 		}
 	}
 }
@@ -271,13 +268,15 @@ func ioScaledLoopD(t *testing.T, a, b, c []float64, d, dt float64, eb, ec int) *
 	return sys
 }
 
-// TestAllMarginBiproperIOScaleKeepsStoredPencil: the biproper loop of
+// TestAllMarginBiproperIOScaleFlatPhaseCrossing: the biproper loop of
 // census row nse-rot/56 under B·2^541, C·2^469 has one phase crossing, at
 // 2.2008657596e8 (exact, integer polynomial), where its phase is flat to
 // within the polish tolerance over about 1%. The pencil of L − L~ on the
-// I/O normalisation placed its root 1.3% off and polish accepted it there,
-// so biproper loops keep the stored realization's pencil (UZHTIE).
-func TestAllMarginBiproperIOScaleKeepsStoredPencil(t *testing.T) {
+// I/O normalisation placed its root 1.3% off and polish accepted it there
+// (UZHTIE), so biproper loops keep the stored realization's pencil; within
+// the exact scope the crossing comes from the exact phase polynomial and
+// neither pencil is used (7YCCJ2).
+func TestAllMarginBiproperIOScaleFlatPhaseCrossing(t *testing.T) {
 	sys := ioScaledLoopD(t, []float64{-0x1.80bcc0240106bp+49, -0x1.928b438b81e82p+50, -0x1.928b438b81e77p+50, -0x1.a52cc1f0e34c7p+51},
 		[]float64{-0x1.29d14689e8f1ep+47, -0x1.3799ee0a90759p+48}, []float64{0x1.0394280d8dd02p+00, -0x1.22c527dd8b10bp+01}, -0x1.7cc309355da7ap-01, 0, 541, 469)
 	res, err := AllMargin(sys)
@@ -290,14 +289,15 @@ func TestAllMarginBiproperIOScaleKeepsStoredPencil(t *testing.T) {
 // TestMarginPicksPastOverflowCrossing: census row matched-hid/5-unc-false
 // under B·2^560, C·2^467 crosses −180° at 0.92651, where |L| is beyond
 // float64 range (exact GM −6167.76 dB), and at 33.95276 (GM −6000.61 dB).
-// AllMargin cannot return the first and is unverified; Margin's pick, the
-// GM closest to 0 dB, is the second whatever the first is, since |GM| of a
-// response beyond float64 range exceeds 20·log10(MaxFloat64) (UZHTIE).
+// Margin's pick, the GM closest to 0 dB, is the second (UZHTIE); AllMargin
+// takes both GMs from the exact polynomials, the first in dB within range
+// though |L| is not (7YCCJ2; independent Fraction check exactmarg.py).
 func TestMarginPicksPastOverflowCrossing(t *testing.T) {
 	sys := ioScaledLoopD(t, []float64{0x1.f6fe5b7dc543ep-01, 0x1.00834b6426005p-07, 0, 0, 0, 0, -0x1.7ae1d1c57a16bp-01, -0x1.00834b6426005p-07, 0x1.f6fe5b7dc543ep-01, 0x1.8197c15b85c44p+08, 0x1p+00, 0, 0, 0x1.5dfe3c9f0d497p-02, 0, 0, 0x1.fc3c74e0c3aa1p-01, 0x1.52ac86e5d847cp-08, 0, 0, -0x1.2e73dd8e424cbp+00, 0, 0, -0x1.52ac86e5d847cp-08, 0x1.fc3c74e0c3aa1p-01, 0x1.3bfd055769e8dp+08, 0x1.fef3da7fd7982p+01, 0x1.0d371215bf6p-04, 0, 0, 0, 0, 0x1.fde7b4ffaf303p-01, 0x1.9d1690f6b327fp-07, -0x1.22b55bd4ed7c5p+00, 0, 0, 0, 0, -0x1.9d1690f6b327fp-07, 0x1.fde7b4ffaf303p-01, 0x1.4f2a42cc80ae6p+01, 0, 0, 0, 0, 0, 0, 0x1.fdd1d80f1a271p-01},
 		[]float64{0, 0, 0, 0x1.469b14e4aea91p-45, 0, 0x1.469b14e4aea91p-45, 0}, []float64{0x1.f60504b944b6cp+08, 0x1.fb7f2dbee2a1fp+01, 0x1.8197c15b85c44p+08, 0x1p+00, 0, 0, -0x1.0ecef0c876e38p+01}, 0, 0x1.47ae147ae147bp-07, 560, 467)
-	if res, err := AllMargin(sys); !errors.Is(err, ErrAccuracyUnverified) {
-		t.Errorf("AllMargin = %+v, %v; want ErrAccuracyUnverified", res, err)
+	res, err := AllMargin(sys)
+	if err != nil || len(res.PhaseCrossFreqs) != 2 || math.Abs(res.GainMargins[0]+6167.763860619196) > 1e-6 || math.Abs(res.GainMargins[1]+6000.607116700302) > 1e-6 {
+		t.Errorf("AllMargin = %+v, %v; want GM [−6167.763860619196 −6000.607116700302]", res, err)
 	}
 	m, err := Margin(sys)
 	const w, gm = 33.95275772149026, -6000.607116700302

@@ -604,7 +604,15 @@ func phaseMarginDeg(h complex128) float64 {
 // realization (the Hamiltonian pencil of |L| = 1, as in the H∞ norm, and the
 // system pencil of L − L~), refined on the exact state-space response, so no
 // frequency grid can miss them and high-order loops lose none to
-// transfer-function round-off. Descriptor loops are supported.
+// transfer-function round-off. Descriptor loops are supported. For explicit
+// SISO loops of order up to 24 (after the states that cannot reach the
+// loop are dropped), the phase crossovers, and the margins at every
+// crossover, are those of the stored model exactly, from its transfer
+// function as integer polynomials, each phase crossover the float its root
+// rounds to (for discrete loops within a few ulps, ω = 2·atan(·)/Ts being
+// formed in float64); where float64 cannot resolve a margin (two gain crossovers at
+// one float ω) or a gain crossover lies above math.MaxFloat64, the result
+// is ErrAccuracyUnverified.
 // Continuous delays keep |L(jω)| rational, so gain crossovers stay exact;
 // phase crossovers of continuous delayed loops, and both kinds for continuous
 // internal delays, come from a delay-aware adaptive frequency search. A loop
@@ -630,14 +638,17 @@ func allMargin(sys *System) (*AllMarginResult, error) {
 	}
 	res := &AllMarginResult{}
 	var eval *sisoEval
-	var overflow error
+	var overflow, beyond error
 	if loop != nil {
 		eval = loop.eval
 		if res.GainCrossFreqs, err = loop.gainCrossings(1); err != nil {
 			return nil, err
 		}
+		if loop.gainBeyondFloat() {
+			beyond = errGainBeyondFloat
+		}
 		if !loop.delayed {
-			if res.PhaseCrossFreqs, err = loop.phaseCrossings(); err != nil && !errors.Is(err, errPhaseOverflow) {
+			if res.PhaseCrossFreqs, err = loop.phaseCrossings(); err != nil && !errors.Is(err, errPhaseOverflow) && !errors.Is(err, errPhaseUnresolved) {
 				return nil, err
 			}
 			overflow = err
@@ -661,12 +672,43 @@ func allMargin(sys *System) (*AllMarginResult, error) {
 	}
 	// Beside a pair 1 ± jε the double solve's |L| is off by up to ~1e-5.
 	eval.extended, eval.exact = loop != nil, loop != nil
-	for _, w := range res.GainCrossFreqs {
+	var pc *phaseCounter
+	if loop != nil && !loop.delayed {
+		pc = loop.exactPhaseCounter()
+	}
+	var unresolved error
+	for i, w := range res.GainCrossFreqs {
+		if pc != nil {
+			if i > 0 && w == res.GainCrossFreqs[i-1] || i+1 < len(res.GainCrossFreqs) && w == res.GainCrossFreqs[i+1] {
+				unresolved = errMarginValue
+			} else if v, ok := pc.phaseMargin(w); ok {
+				res.PhaseMargins = append(res.PhaseMargins, v)
+				continue
+			}
+			unresolved = errMarginValue
+		}
 		res.PhaseMargins = append(res.PhaseMargins, phaseMarginDeg(eval.at(w)))
 	}
-	for _, w := range res.PhaseCrossFreqs {
+	for i, w := range res.PhaseCrossFreqs {
+		nyquist := loop != nil && loop.discrete() && w == loop.nyquist()
+		if pc != nil {
+			gm, ok := 0.0, false
+			switch {
+			case nyquist:
+				gm, ok = pc.nyquistCrossing()
+			case loop.phaseExact:
+				gm, ok = pc.rootGainMargin(i)
+			default:
+				gm, ok = pc.gainMargin(w)
+			}
+			if ok {
+				res.GainMargins = append(res.GainMargins, gm)
+				continue
+			}
+			unresolved = errMarginValue
+		}
 		h := eval.at(w)
-		if loop != nil && loop.discrete() && w == loop.nyquist() {
+		if nyquist {
 			if hn, _, _, ok := loop.nyquistResponse(); ok {
 				h = hn
 			}
@@ -674,7 +716,11 @@ func allMargin(sys *System) (*AllMarginResult, error) {
 		res.GainMargins = append(res.GainMargins, -20*math.Log10(cmplx.Abs(h)))
 	}
 	eval.extended, eval.exact = false, false
-	if err := eval.checkSkipped(); err != nil {
+	if overflow == nil {
+		overflow = cmp.Or(unresolved, beyond)
+	}
+	exact := pc != nil && unresolved == nil && loop.phaseExact && loop.exactShown == 1
+	if err := eval.checkSkipped(); err != nil && !exact {
 		return nil, err
 	}
 	return res, overflow
@@ -1122,11 +1168,21 @@ type rationalLoop struct {
 	// core caches exactCore.
 	core     *System
 	coreDone bool
-	// exactFailed is the last level whose exact crossings did not resolve.
-	exactFailed float64
+	// exactFailed is the last level whose exact crossings did not resolve;
+	// exactShown the last whose crossings the exact count confirmed.
+	exactFailed, exactShown float64
+	// phaseExact: the phase crossings are those of the exact phase
+	// polynomial.
+	phaseExact bool
 	// counter caches crossingCounter at counterGamma.
 	counter      *crossingCounter
 	counterGamma float64
+	// gainPolys caches corePolys.
+	gainPolys *loopPolys
+	polysDone bool
+	// phase caches exactPhaseCounter.
+	phase     *phaseCounter
+	phaseDone bool
 }
 
 type resonancePoleSet struct{ pairs, reals, cluster []float64 }
@@ -2064,6 +2120,25 @@ func (r *rationalLoop) highFrequency() float64 {
 // polish, or when the pencil has no root at all, the scan beside real poles
 // next to z = 1 takes in the ring too.
 func (r *rationalLoop) phaseCrossings() ([]float64, error) {
+	if ws, ok, err := r.exactPhaseCrossings(); ok && err == nil {
+		if _, cross := r.phase.nyquistCrossing(); cross && r.discrete() {
+			ws = append(ws, r.nyquist())
+		}
+		r.phaseExact = true
+		return ws, nil
+	} else if ok {
+		ws, perr := r.pencilPhaseCrossings()
+		if perr != nil && !errors.Is(perr, ErrAccuracyUnverified) {
+			return nil, perr
+		}
+		return ws, err
+	}
+	return r.pencilPhaseCrossings()
+}
+
+// pencilPhaseCrossings is phaseCrossings outside the exact scope: the
+// pencil roots of L − L~, polished, with the resonance and Nyquist scans.
+func (r *rationalLoop) pencilPhaseCrossings() ([]float64, error) {
 	reals, err := r.realCandidates()
 	if err != nil {
 		return nil, err
@@ -2135,6 +2210,12 @@ var overflowDB = 20 * math.Log10(math.MaxFloat64)
 // float64 range where it decides a crossing, at a scan crossing or at
 // Nyquist, leaves the crossings ErrAccuracyUnverified.
 func (r *rationalLoop) nyquistPhaseCrossings(ws []float64, f func(float64) float64, tol float64) ([]float64, error) {
+	return r.nyquistCrossings(ws, f, tol, true)
+}
+
+// nyquistCrossings is nyquistPhaseCrossings, with the scan below Nyquist
+// only when scan is set: the exact phase crossings need none.
+func (r *rationalLoop) nyquistCrossings(ws []float64, f func(float64) float64, tol float64, scan bool) ([]float64, error) {
 	if !r.discrete() {
 		return ws, nil
 	}
@@ -2194,7 +2275,7 @@ func (r *rationalLoop) nyquistPhaseCrossings(ws []float64, f func(float64) float
 	if t < wTop {
 		fa = ft(t)
 	}
-	for gap := (wTop - t) / 2; gap > 0; gap /= 2 {
+	for gap := (wTop - t) / 2; scan && gap > 0; gap /= 2 {
 		b := wTop - gap
 		if b <= a {
 			break
@@ -2689,6 +2770,10 @@ func (r *rationalLoop) polish(cands []float64, f func(float64) float64, tol floa
 		if _, ok := guard(best / 2); zeroRoot && len(out) == 0 && within(best/2) || pole0 && !ok {
 			continue
 		}
+		// Tag flat-accept (7YCCJ2): an unbracketed root within tol is taken
+		// for a crossing; on a flat phase it can lie percents off. The exact
+		// phase polynomial replaces this within its scope; beyond it
+		// (descriptor loops, order above marginCountMaxOrder) it is a hole.
 		if v <= vTol && (len(out) == 0 || best > out[len(out)-1]*(1+1e-12)) {
 			out = append(out, best)
 		}
