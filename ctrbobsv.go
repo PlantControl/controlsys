@@ -274,7 +274,7 @@ func isStabilizable(op string, A, B *mat.Dense, continuous bool) (bool, error) {
 	// bound seen) may be no coupling at all, so PBH decides.
 	an := frobNorm(A)
 	weak := res.MinCoupling <= max(float64(n)*math.Sqrt(eps())*an, float64(n)*eps()*an*res.Amplification)
-	var eig storedEigen
+	var eig mat.Eigen
 	if nc2 := n - res.NCont; nc2 > 0 {
 		auc := mat.NewDense(nc2, nc2, nil)
 		aRaw := res.A.RawMatrix()
@@ -283,11 +283,10 @@ func isStabilizable(op string, A, B *mat.Dense, continuous bool) (bool, error) {
 				auc.Set(i, j, aRaw.Data[(res.NCont+i)*aRaw.Stride+(res.NCont+j)])
 			}
 		}
-		vals, ok := eig.valuesOrLegacy(auc)
-		if !ok {
+		if !eig.Factorize(auc, mat.EigenNone) {
 			return false, fmt.Errorf("%s: eigenvalues of the uncontrollable part: %w", op, ErrSchurFailed)
 		}
-		for _, v := range vals {
+		for _, v := range eig.Values(nil) {
 			if poleOnOrOutsideStabilityBoundary(v, continuous, poleStabilityTolerance(v)) {
 				return false, nil
 			}
@@ -295,11 +294,10 @@ func isStabilizable(op string, A, B *mat.Dense, continuous bool) (bool, error) {
 	} else if !weak {
 		return true, nil
 	}
-	vals, ok := eig.valuesOrLegacy(A)
-	if !ok {
+	if !eig.Factorize(A, mat.EigenNone) {
 		return false, fmt.Errorf("%s: eigenvalues of A: %w", op, ErrSchurFailed)
 	}
-	return !boundaryPBHDeficient(A, B, vals, continuous, weak), nil
+	return !boundaryPBHDeficient(A, B, eig.Values(nil), continuous, weak), nil
 }
 
 // unstablePBHDeficient reports a computed λ on or outside the stability
@@ -329,7 +327,7 @@ func unstablePBHDeficient(p *pbhSolver, lams []complex128, continuous bool, floo
 	if !need {
 		return false
 	}
-	var eig storedEigen
+	var eig mat.Eigen
 	if !eig.Factorize(p.A, mat.EigenBoth) {
 		return true
 	}
@@ -401,7 +399,7 @@ func diskSigmaMin(p *pbhSolver, center complex128, radius, floor float64, mean c
 // eigenvalueErrorBounds is n·eps·‖A‖_F·κ(λ) for each eigenvalue of a
 // factorization with both eigenvector sets, κ = ‖x‖‖y‖/|yᴴx|, capped at
 // band where a mode is defective to rounding.
-func eigenvalueErrorBounds(eig *storedEigen, A *mat.Dense, n int, band float64) []float64 {
+func eigenvalueErrorBounds(eig *mat.Eigen, A *mat.Dense, n int, band float64) []float64 {
 	an := frobNorm(A)
 	var vr, vl mat.CDense
 	eig.VectorsTo(&vr)

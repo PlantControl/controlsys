@@ -316,9 +316,40 @@ func TestStoredEigenVectorsBeyondRangeUnverified(t *testing.T) {
 	}
 }
 
-// Ruling 2 on IHNWBO: where the balanced A is still beyond xGEEV's range,
-// IsStabilizable keeps the verdict of the eigenvalues of A as stored
-// instead of failing.
+// IsStabilizable and IsDetectable keep the eigenvalues of A as stored
+// (IHNWBO ruling 2). Census cell axis-kept/422-unobs, time variant, arm64
+// draw: A beyond 2^459 whose exact spectrum holds 0; the staircase finds
+// no controllable part, so the verdict rests on the rounded sign of that
+// eigenvalue. mat.Eigen leaves it at −1.6e185 (stabilizable); the
+// balance-first path puts it at +1.0e185.
+func TestIsStabilizableBeyondRangeStoredEigenvalues(t *testing.T) {
+	A := mat.NewDense(3, 3, []float64{
+		-0x1.b9710daa2ea02p+665, 0x1.b47ceaec9804fp+664, -0x1.a6741cdf6d5bfp+664,
+		0x1.08941b7129586p+661, -0x1.c5fb0c77e3706p+665, -0x1.8e2f64ca88febp+664,
+		-0x1.31d0d7fe1d4a4p+667, 0x1.6c1c5403952c1p+664, -0x1.86cd793a822c6p+666,
+	})
+	B := mat.NewDense(3, 1, []float64{-0x1.1799adbc5e706p+596, 0x1.f0daf1869c5cbp+594, -0x1.b19d2888c8433p+593})
+	var eig mat.Eigen
+	if !eig.Factorize(A, mat.EigenNone) {
+		t.Fatal("mat.Eigen failed")
+	}
+	want := true
+	for _, v := range eig.Values(nil) {
+		if poleOnOrOutsideStabilityBoundary(v, true, poleStabilityTolerance(v)) {
+			want = false
+		}
+	}
+	got, err := IsStabilizable(A, B, true)
+	if err != nil || got != want {
+		t.Errorf("IsStabilizable = %v, %v; want %v from mat.Eigen of A as stored", got, err, want)
+	}
+	got, err = IsDetectable(mat.DenseCopyOf(A.T()), mat.DenseCopyOf(B.T()), true)
+	if err != nil || got != want {
+		t.Errorf("IsDetectable = %v, %v; want %v", got, err, want)
+	}
+}
+
+// A balanced A still beyond xGEEV's range gives a verdict, not an error.
 func TestIsStabilizableBalancedBeyondRangeKeepsVerdict(t *testing.T) {
 	A := mat.NewDense(2, 2, []float64{-1e300, 0, 0, -1e-300})
 	for _, B := range []*mat.Dense{mat.NewDense(2, 1, []float64{1, 1}), mat.NewDense(2, 1, []float64{1, 0})} {
