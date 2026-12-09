@@ -68,7 +68,7 @@ func (sys *System) Nyquist(omega []float64, nPoints int) (*NyquistResult, error)
 		return nil, fmt.Errorf("Nyquist: %w", err)
 	}
 
-	poles, err := sys.Poles()
+	poles, err := sys.timeResponsePoles()
 	if err != nil {
 		return nil, fmt.Errorf("Nyquist: %w", err)
 	}
@@ -295,7 +295,7 @@ func nyquistPoleErrors(sys *System, poles []complex128) []float64 {
 	if r, _ := a.Dims(); r != n {
 		return nil
 	}
-	var eig storedEigen
+	var eig mat.Eigen
 	if !eig.Factorize(mat.DenseCopyOf(a), mat.EigenBoth) {
 		return nil
 	}
