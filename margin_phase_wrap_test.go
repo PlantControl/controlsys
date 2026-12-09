@@ -77,7 +77,7 @@ func TestPolishInteriorCandidateBesideWrap(t *testing.T) {
 func TestNyquistPhaseCrossingsCloseBelow(t *testing.T) {
 	_, loop, f := yauykmLoop(t)
 	in := []float64{1.6891706744270651, math.Pi * (1 - 5e-7)}
-	if got := loop.nyquistPhaseCrossings(in, f, 1e-7); !slices.Equal(got, append(slices.Clone(in), math.Pi)) {
+	if got, _ := loop.nyquistPhaseCrossings(in, f, 1e-7); !slices.Equal(got, append(slices.Clone(in), math.Pi)) {
 		t.Errorf("nyquistPhaseCrossings = %v, want π appended", got)
 	}
 }

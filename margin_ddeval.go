@@ -118,10 +118,24 @@ func ddSISOResponse(sys *System, pt frequencyPoint) (h complex128, ok bool) {
 // as of C = num − D·den rounded when D ≠ 0. coeffs is NaN when the double
 // transposed solve for y fails.
 func ddSISOResponseNoise(sys *System, pt frequencyPoint) (h complex128, solve, coeffs float64, ok bool) {
-	return ddSISOSolve(sys, pt, true)
+	return ddSISOSolveNoise(sys, pt, true, false)
+}
+
+// ddSISOPhaseNoise is ddSISOResponseNoise with ‖C‖‖x‖ formed from scaled
+// norms, finite wherever it is in range: under an exact I/O scaling of
+// 2^1011, ‖C‖²‖x‖² overflowed and the phase search read every crossing
+// beside Nyquist as noise (AERIZF). Only the phase search takes it:
+// Bandwidth's DC end keeps the overflowing bound, unverified, as Pidtune
+// past it designs unstable loops at such scales.
+func ddSISOPhaseNoise(sys *System, pt frequencyPoint) (h complex128, solve, coeffs float64, ok bool) {
+	return ddSISOSolveNoise(sys, pt, true, true)
 }
 
 func ddSISOSolve(sys *System, pt frequencyPoint, withNoise bool) (h complex128, solve, coeffs float64, ok bool) {
+	return ddSISOSolveNoise(sys, pt, withNoise, false)
+}
+
+func ddSISOSolveNoise(sys *System, pt frequencyPoint, withNoise, scaledNorms bool) (h complex128, solve, coeffs float64, ok bool) {
 	n, _ := sys.A.Dims()
 	d := sys.D.At(0, 0)
 	if n == 0 {
@@ -210,13 +224,23 @@ func ddSISOSolve(sys *System, pt frequencyPoint, withNoise bool) (h complex128, 
 	q := ddComplex{dd{-qr, 0}, dd{-qi, 0}}
 	h = y.mul(q).add(ddComplex{re: dd{d, 0}}).complex128()
 	ap, aq := cmplx.Abs(pt.p), cmplx.Abs(pt.q)
-	var cNorm, xNorm float64
-	for i := range n {
-		xi := x[i].complex128()
-		cNorm += cr.Data[i] * cr.Data[i]
-		xNorm += real(xi)*real(xi) + imag(xi)*imag(xi)
+	if scaledNorms {
+		cv, xv := make([]float64, n), make([]float64, 2*n)
+		for i := range n {
+			xi := x[i].complex128()
+			cv[i] = cr.Data[i]
+			xv[2*i], xv[2*i+1] = real(xi), imag(xi)
+		}
+		solve = 0x1p-90*aq*blas64.Nrm2(blas64.Vector{N: n, Inc: 1, Data: cv})*blas64.Nrm2(blas64.Vector{N: 2 * n, Inc: 1, Data: xv}) + 0x1p-90*math.Abs(d)
+	} else {
+		var cNorm, xNorm float64
+		for i := range n {
+			xi := x[i].complex128()
+			cNorm += cr.Data[i] * cr.Data[i]
+			xNorm += real(xi)*real(xi) + imag(xi)*imag(xi)
+		}
+		solve = 0x1p-90 * (aq*math.Sqrt(cNorm*xNorm) + math.Abs(d))
 	}
-	solve = 0x1p-90 * (aq*math.Sqrt(cNorm*xNorm) + math.Abs(d))
 	coeffs = math.NaN()
 	piv := make([]int, n)
 	if withNoise && cLUFactor(mt, piv, n) {
@@ -227,8 +251,8 @@ func ddSISOSolve(sys *System, pt frequencyPoint, withNoise bool) (h complex128, 
 		cLUSolve(mt, piv, yt, n, 1)
 		var sum float64
 		for i := range n {
-			yi := cmplx.Abs(yt[i])
-			sum += math.Abs(cr.Data[i])*cmplx.Abs(x[i].complex128()) + yi*math.Abs(br.Data[i*br.Stride])
+			yi := eps() * cmplx.Abs(yt[i])
+			sum += eps()*math.Abs(cr.Data[i])*cmplx.Abs(x[i].complex128()) + yi*math.Abs(br.Data[i*br.Stride])
 			for j := range n {
 				var e float64
 				if sys.E != nil {
@@ -239,7 +263,7 @@ func ddSISOSolve(sys *System, pt frequencyPoint, withNoise bool) (h complex128, 
 				sum += yi * (ap*math.Abs(e) + aq*math.Abs(ar.Data[i*ar.Stride+j])) * cmplx.Abs(x[j].complex128())
 			}
 		}
-		coeffs = eps() * (aq*sum + math.Abs(d))
+		coeffs = aq*sum + eps()*math.Abs(d)
 	}
 	if math.IsNaN(real(h)) || math.IsInf(real(h), 0) || math.IsNaN(imag(h)) || math.IsInf(imag(h), 0) || math.IsNaN(solve) {
 		return 0, 0, 0, false
