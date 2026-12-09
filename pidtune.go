@@ -2379,7 +2379,10 @@ func computePIDGainsPositive(plant *System, at *pidtunePlantPoint, pidType Pidtu
 	magP := cmplx.Abs(h)
 	phaseP := cmplx.Phase(h) * 180 / math.Pi
 
-	if magP == 0 || math.IsNaN(magP) || math.IsInf(magP, 0) {
+	if math.IsNaN(magP) || math.IsInf(magP, 0) {
+		return nil, fmt.Errorf("plant response at wc=%g beyond float64 range: %w", wc, ErrAccuracyUnverified)
+	}
+	if magP == 0 {
 		return nil, fmt.Errorf("plant has zero or infinite gain at wc=%g: %w", wc, ErrPIDTuningTargetUnattainable)
 	}
 

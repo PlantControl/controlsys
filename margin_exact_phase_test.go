@@ -296,3 +296,20 @@ func TestPidtuneGainCrossingBeyondFloat(t *testing.T) {
 		t.Errorf("Kp, Ki = %g, %g; want %g, %g", pid.Kp, pid.Ki, kp, ki)
 	}
 }
+
+// TestPidtunePlantResponseBeyondFloat: census row axis-kept/6-unc under
+// B·2^≈540, C·2^≈487 (edge) has a finite nonzero response at the chosen crossover
+// that float64 cannot hold. Pidtune called that "zero or infinite gain",
+// ErrPIDTuningTargetUnattainable, a claim that no design exists; it is
+// unverified (7YCCJ2: reached once AllMargin resolved the plant's phase
+// crossings exactly).
+func TestPidtunePlantResponseBeyondFloat(t *testing.T) {
+	c := exactMarginCase{
+		a: []float64{-0x1.1047e57f8ee3p-02, -0x1.5dc164add553p-03, -0x1.5beefc8a43f36p-03, -0x1.a39a43689fd62p-04, -0x1.ce9c98bb75874p-04, 0x1.a2356b5a2b969p-02, -0x1.bbb66bab00be4p-01, 0x1.8dfda7105b0d4p-05, 0x1.cd24209b4f0aep-02, -0x1.146c3752d9e2ap-01, -0x1.3dfad6f0871b8p+00, 0x1.8ce9a3cf42fc2p-01, -0x1.7167087e39c57p-01, 0x1.840bf9a4a6bd6p-01, 0x1.733def21ef9dcp-01, -0x1.242fbcc579521p-03, 0x1.8301801e9da2ep-02, 0x1.f9e1057605e53p-01, -0x1.28a86cadc8a88p+01, 0x1.911f3451c963p-03, -0x1.8d0c188d7d86fp-02, 0x1.e76e8635b6713p-03, -0x1.6d58d5691c117p-01, 0x1.b68532f3699e9p-02, 0x1.dc52ffd76d94p-05},
+		b: []float64{-0x1.e175e359c9854p+538, -0x1.db65dbd677e35p+540, 0x1.2608c87169d6p+538, 0x1.f3528cd8d5701p+539, 0x1.92b6efdde0a2ep+539},
+		c: []float64{0x1.a70435acdefa1p+487, 0x1.36570fa7d4cd2p+484, 0x1.43905e6cb948ap+487, -0x1.e9261676945f8p+486, 0x1.c24fdebff5e5bp+484},
+	}
+	if _, err := Pidtune(c.system(t), PidtunePI, 0, nil); !errors.Is(err, ErrAccuracyUnverified) || errors.Is(err, ErrPIDTuningTargetUnattainable) {
+		t.Errorf("err %v, want ErrAccuracyUnverified", err)
+	}
+}
