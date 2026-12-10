@@ -328,7 +328,6 @@
 {"version":1,"task_id":"K3MMC2","kind":"created","at":"2026-12-07T15:40:31.025326Z"}
 {"version":1,"task_id":"WZ7HGQ","kind":"created","at":"2026-12-07T19:32:52.324816Z"}
 {"version":1,"task_id":"DJMJ7T","kind":"created","at":"2026-12-07T19:32:52.349165Z"}
-{"version":1,"task_id":"KOOUZC","kind":"created","at":"2026-12-07T23:47:17.029366Z"}
 {"version":1,"task_id":"L7ZGEM","kind":"created","at":"2026-12-07T23:47:17.133004Z"}
 {"version":1,"task_id":"6TZKKC","kind":"created","at":"2026-12-07T23:47:17.154419Z"}
 {"version":1,"task_id":"KZAN2V","kind":"created","at":"2026-12-08T01:00:34.995264Z"}
@@ -348,6 +347,4 @@
 {"version":1,"task_id":"CAVKMK","kind":"created","at":"2026-12-10T01:47:31.717417Z"}
 {"version":1,"task_id":"Z3KXTP","kind":"created","at":"2026-12-10T01:47:31.739102Z"}
 {"version":1,"task_id":"AGXYSL","kind":"created","at":"2026-12-10T02:09:45.82986Z"}
-{"version":1,"task_id":"W2CJG5","kind":"claim","at":"2026-12-10T02:10:20.464922Z","agent":"coordinator@w2cjg5"}
-{"version":1,"task_id":"W2CJG5","kind":"done","at":"2026-12-10T11:32:01.550205Z","agent":"coordinator@w2cjg5","text":"merged #614; gradR x3 keyed cells clear with IHNWBO (rerun in IHNWBO gate)"}
 {"version":1,"task_id":"KOOUZC","kind":"claim","at":"2026-12-10T11:32:01.603031Z","agent":"coordinator@koouzc"}
