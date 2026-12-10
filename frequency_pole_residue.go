@@ -603,7 +603,7 @@ func resolvableFromDC(d float64, dc complex128) bool {
 // reordering or a Sylvester separation fails.
 func growCluster(ps *poleSchurData, dc complex128) (*poleCluster, bool) {
 	n := ps.n
-	pe, ok := newPoleEigen(mat.NewDense(n, n, slices.Clone(ps.a)))
+	pe, ok := newLegacyPoleEigen(mat.NewDense(n, n, slices.Clone(ps.a)))
 	if !ok {
 		return nil, false
 	}

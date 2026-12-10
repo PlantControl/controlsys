@@ -83,7 +83,7 @@ func autoTimeScales(sys *System) (tFinal, maxWn, unstableTf float64, err error) 
 	n, _, _ := sys.Dims()
 	var poles []complex128
 	if n > 0 {
-		if poles, err = sys.Poles(); err != nil {
+		if poles, err = sys.timeResponsePoles(); err != nil {
 			return 0, 0, 0, err
 		}
 	}

@@ -30,7 +30,7 @@ func matLogSpectral(A *mat.Dense) (*mat.Dense, error) {
 		return nil, err
 	}
 
-	var eig mat.Eigen
+	var eig storedEigen
 	if !eig.Factorize(A, mat.EigenRight) {
 		return nil, fmt.Errorf("matLog: eigendecomposition failed: %w", ErrSchurFailed)
 	}

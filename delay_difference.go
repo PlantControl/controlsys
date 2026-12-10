@@ -270,7 +270,7 @@ func centreRadius(d22 *mat.Dense, theta []float64) float64 {
 			e.Set(i+n, j, v*sn)
 		}
 	}
-	var eig mat.Eigen
+	var eig storedEigen
 	if !eig.Factorize(e, mat.EigenNone) {
 		return math.NaN()
 	}
@@ -678,7 +678,7 @@ func (p expPoly) rhpRoot(d22 *mat.Dense, tau []float64) bool {
 		}
 	}
 	var mus []complex128
-	var eig mat.Eigen
+	var eig storedEigen
 	if eig.Factorize(d22, mat.EigenNone) {
 		mus = eig.Values(nil)
 	}

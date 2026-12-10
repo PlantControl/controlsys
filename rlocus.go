@@ -194,7 +194,7 @@ func RootLocus(sys *System, gains []float64) (*RootLocusResult, error) {
 			work[i] = aFlat[i] - kEff*bc[i]
 		}
 		M := mat.NewDense(n, n, work)
-		var eig mat.Eigen
+		var eig storedEigen
 		if !eig.Factorize(M, mat.EigenNone) {
 			return nil, fmt.Errorf("%s: eigenvalues of A-BKC at K=%g: %w", op, K, ErrSchurFailed)
 		}
@@ -1681,7 +1681,7 @@ func (e *eigCond) weight(r, c int) float64 {
 // entrywise rounding scale of a (|a| when w is nil): a relative change ε of
 // W moves λᵢ by ≈ ε·κᵢ to first order.
 func eigCondition(a, w []float64, n int) (*eigCond, bool) {
-	var eig mat.Eigen
+	var eig storedEigen
 	if !eig.Factorize(mat.NewDense(n, n, slices.Clone(a)), mat.EigenBoth) {
 		return nil, false
 	}

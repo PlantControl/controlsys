@@ -72,7 +72,14 @@ func (sys *System) Zeros() ([]complex128, error) {
 // that use the zeros as a value (seeds, scales, matched-pole fits): the
 // computed zeros as before the certificate, at no added cost.
 func (sys *System) zerosValue() ([]complex128, error) {
-	res, err := sys.zerosDetailOpt("Zeros", false)
+	return sys.zerosValueOpt(false)
+}
+
+// zerosValueOpt is zerosValue, with the A−BD⁻¹C eigenvalues of a square
+// invertible-D model from mat.Eigen as stored when legacy is set (see
+// timeResponsePoles).
+func (sys *System) zerosValueOpt(legacy bool) ([]complex128, error) {
+	res, err := sys.zerosDetailOpt("Zeros", false, legacy)
 	if res == nil {
 		return nil, err
 	}
@@ -90,10 +97,10 @@ func (sys *System) ZerosDetail() (*ZerosResult, error) {
 }
 
 func (sys *System) zerosDetail(op string) (*ZerosResult, error) {
-	return sys.zerosDetailOpt(op, true)
+	return sys.zerosDetailOpt(op, true, false)
 }
 
-func (sys *System) zerosDetailOpt(op string, certify bool) (*ZerosResult, error) {
+func (sys *System) zerosDetailOpt(op string, certify, legacy bool) (*ZerosResult, error) {
 	if err := requireFiniteSystem(op, sys); err != nil {
 		return nil, err
 	}
@@ -113,7 +120,7 @@ func (sys *System) zerosDetailOpt(op string, certify bool) (*ZerosResult, error)
 	case sys.IsDescriptor():
 		res, err = descriptorZeros(sys)
 	default:
-		res, err = mimoZeros(sys)
+		res, err = mimoZerosWork(sys, &zerosWork{legacy: legacy})
 		if err == nil && certify {
 			res, err = certifyZeros(sys, res)
 		}
@@ -240,7 +247,7 @@ func mimoZerosWork(sys *System, w *zerosWork) (*ZerosResult, error) {
 		if !nearZero(luD.Det()) || luD.Cond() <= dInvCondMax {
 			var DinvC mat.Dense
 			if err := luD.SolveTo(&DinvC, false, sys.C); err == nil {
-				zeros, err := eigZeros(sys, &DinvC)
+				zeros, err := eigZeros(sys, &DinvC, w.legacy)
 				if err != nil {
 					return nil, err
 				}
@@ -277,6 +284,7 @@ func mimoZerosWork(sys *System, w *zerosWork) (*ZerosResult, error) {
 // value is ready for use. Each buffer is cleared when handed out, so a reused
 // one computes exactly what a fresh allocation does.
 type zerosWork struct {
+	legacy                        bool
 	real, d                       []float64
 	bf, af, pencil, dp, tau, pass []float64
 	query, work, qz, rd           []float64
@@ -327,15 +335,26 @@ func realizationCopyInto(sys *System, n, m, p int, f []float64) balancedRealizat
 }
 
 // eigZeros returns the refined eigenvalues of A − B·(D⁻¹C), sorted.
-func eigZeros(sys *System, DinvC *mat.Dense) ([]complex128, error) {
+func eigZeros(sys *System, DinvC *mat.Dense, legacy bool) ([]complex128, error) {
 	var M mat.Dense
 	M.Mul(sys.B, DinvC)
 	M.Sub(sys.A, &M)
-	var eig mat.Eigen
-	if !eig.Factorize(&M, mat.EigenNone) {
+	var ok bool
+	var zeros []complex128
+	if legacy {
+		var eig mat.Eigen
+		if ok = eig.Factorize(&M, mat.EigenNone); ok {
+			zeros = eig.Values(nil)
+		}
+	} else {
+		var eig storedEigen
+		if ok = eig.Factorize(&M, mat.EigenNone); ok {
+			zeros = eig.Values(nil)
+		}
+	}
+	if !ok {
 		return nil, fmt.Errorf("eigenvalues of A-BD⁻¹C did not converge: %w", ErrSchurFailed)
 	}
-	zeros := eig.Values(nil)
 	scale := mat.Norm(sys.A, 1) + mat.Norm(sys.B, 1)*mat.Norm(DinvC, 1)
 	tol := eps() * scale / zeroRefineTol
 	if failed := refineZeros(sys, zeros, scale, func(az float64) bool { return az < tol }); failed > 0 {

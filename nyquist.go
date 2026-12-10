@@ -68,7 +68,7 @@ func (sys *System) Nyquist(omega []float64, nPoints int) (*NyquistResult, error)
 		return nil, fmt.Errorf("Nyquist: %w", err)
 	}
 
-	poles, err := sys.Poles()
+	poles, err := sys.timeResponsePoles()
 	if err != nil {
 		return nil, fmt.Errorf("Nyquist: %w", err)
 	}

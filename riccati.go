@@ -1396,7 +1396,7 @@ func closedLoopStable(A, B, K, E *mat.Dense, eig []complex128) bool {
 		}
 		acl = &f
 	}
-	var ed mat.Eigen
+	var ed storedEigen
 	if !ed.Factorize(acl, mat.EigenNone) {
 		return false
 	}
@@ -5430,7 +5430,7 @@ func (problem *riccatiProblem) stableGain(continuous bool, K *mat.Dense) ([]comp
 		}
 		acl = &ea
 	}
-	var eig mat.Eigen
+	var eig storedEigen
 	if !eig.Factorize(acl, mat.EigenNone) {
 		return nil, false
 	}

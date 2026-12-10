@@ -244,7 +244,7 @@ func originResponseInto(sys *System, sp poleGeometry, dst []complex128) (done bo
 	rouche := func() bool {
 		move := sp.originMove
 		if !(move > 0) {
-			pe, ok := newPoleEigen(sys.A)
+			pe, ok := newLegacyPoleEigen(sys.A)
 			if !ok {
 				return false
 			}
@@ -985,7 +985,7 @@ func dcRoundingDisk(sys *System) (radius float64, inside bool) {
 	if n == 0 || sys.internalDelayCount() > 0 || newDescriptorPolicy(sys).isDescriptor() {
 		return 0, false
 	}
-	pe, ok := newPoleEigen(sys.A)
+	pe, ok := newLegacyPoleEigen(sys.A)
 	if !ok {
 		return 0, false
 	}
@@ -1011,7 +1011,7 @@ func dcDiskPoleCount(sys *System) int {
 	if n == 0 || sys.internalDelayCount() > 0 || newDescriptorPolicy(sys).isDescriptor() {
 		return 0
 	}
-	pe, ok := newPoleEigen(sys.A)
+	pe, ok := newLegacyPoleEigen(sys.A)
 	if !ok {
 		return 0
 	}
@@ -1206,7 +1206,7 @@ func poleSpacing(sys *System, s complex128) (poleGeometry, error) {
 	var poles []complex128
 	if n > 0 {
 		var err error
-		if poles, err = newDescriptorPolicy(sys).poles("pole limit", sys.A, n); err != nil {
+		if poles, err = newDescriptorPolicy(sys).polesEigen("pole limit", sys.A, n, true); err != nil {
 			return poleGeometry{}, err
 		}
 	}
@@ -1305,7 +1305,7 @@ func poleSpacing(sys *System, s complex128) (poleGeometry, error) {
 // modulus is within n/2 times its bound, the scale γ_n = nu of the
 // single-pole cluster test of originPoleCluster.
 func resolvedPoles(A *mat.Dense, n int) (poles []complex128, resolved []bool, move float64, inside bool) {
-	poles, yax, yx, ok := eigenvalueRoundingTerms(A, n)
+	poles, yax, yx, ok := eigenvalueRoundingTermsWith(A, n, newLegacyPoleEigen)
 	if !ok {
 		return nil, nil, 0, false
 	}
@@ -1328,7 +1328,11 @@ func resolvedPoles(A *mat.Dense, n int) (poles []complex128, resolved []bool, mo
 // first order, how far componentwise rounding of A moves it. ok is false
 // where the factorization fails.
 func eigenvalueRoundingTerms(A *mat.Dense, n int) (poles []complex128, yax, yx []float64, ok bool) {
-	pe, ok := newPoleEigen(A)
+	return eigenvalueRoundingTermsWith(A, n, newPoleEigen)
+}
+
+func eigenvalueRoundingTermsWith(A *mat.Dense, n int, factor func(*mat.Dense) (*poleEigen, bool)) (poles []complex128, yax, yx []float64, ok bool) {
+	pe, ok := factor(A)
 	if !ok {
 		return nil, nil, nil, false
 	}
@@ -1351,6 +1355,22 @@ type poleEigen struct {
 }
 
 func newPoleEigen(A *mat.Dense) (*poleEigen, bool) {
+	var eig storedEigen
+	if !eig.Factorize(A, mat.EigenBoth) {
+		return nil, false
+	}
+	pe := &poleEigen{poles: eig.Values(nil)}
+	eig.VectorsTo(&pe.x)
+	eig.LeftVectorsTo(&pe.y)
+	return pe, true
+}
+
+// newLegacyPoleEigen is newPoleEigen on mat.Eigen of A as stored. The
+// pole-limit evaluator of the frequency responses and margins
+// (poleSpacing, dcRoundingDisk, growCluster) keeps it: its gates were
+// tuned on those eigenvalues, and the balance-first ones move a graded
+// model's verdicts (IHNWBO ruling 2).
+func newLegacyPoleEigen(A *mat.Dense) (*poleEigen, bool) {
 	var eig mat.Eigen
 	if !eig.Factorize(A, mat.EigenBoth) {
 		return nil, false

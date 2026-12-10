@@ -257,6 +257,31 @@ func (sys *System) Poles() ([]complex128, error) {
 	return newDescriptorPolicy(sys).poles("Poles", sys.A, n)
 }
 
+// timeResponsePoles is Poles with the eigenvalues of an explicit A taken
+// from mat.Eigen as stored, not balanced first as Poles does for a graded
+// A. Step, Impulse, Initial and Lsim size their horizon and grid from it,
+// Nyquist counts open-loop RHP poles and indents the contour with it, and
+// TunePID's DC and integrator signs and Pidtune's zero-at-integrator test
+// and integrating-plant crossover read it, so their results do not depend
+// on the balance-first path.
+func (sys *System) timeResponsePoles() ([]complex128, error) {
+	n, _, _ := sys.Dims()
+	if n == 0 {
+		return nil, nil
+	}
+	if err := finiteSystemMatrices("Poles", sys, ErrInvalidArgument); err != nil {
+		return nil, err
+	}
+	if sys.LFT != nil {
+		zd, err := sys.zeroDelayApprox()
+		if err != nil {
+			return nil, fmt.Errorf("Poles: %w", err)
+		}
+		sys = zd
+	}
+	return newDescriptorPolicy(sys).polesEigen("Poles", sys.A, n, true)
+}
+
 // IsStable reports whether every pole lies in the open left half-plane
 // (continuous) or the open unit disk (discrete), clear of a boundary band: a
 // pole p is stable only if Re p < −tol (continuous) or |p| < 1 − tol
@@ -291,6 +316,20 @@ func (sys *System) Poles() ([]complex128, error) {
 // resolve, return ErrDelayUnsupported; descriptor ones
 // ErrDescriptorUnsupported.
 func (sys *System) IsStable() (bool, error) {
+	return sys.isStable(false)
+}
+
+// poles is timeResponsePoles when legacy is set, else Poles.
+func (sys *System) poles(legacy bool) ([]complex128, error) {
+	if legacy {
+		return sys.timeResponsePoles()
+	}
+	return sys.Poles()
+}
+
+// isStable is IsStable, on timeResponsePoles when legacy is set. TunePID's
+// DC sign and Pidtune's zero-at-integrator test use the legacy eigenvalues.
+func (sys *System) isStable(legacy bool) (bool, error) {
 	if err := requireFiniteSystem("IsStable", sys); err != nil {
 		return false, err
 	}
@@ -308,7 +347,7 @@ func (sys *System) IsStable() (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	poles, err := sys.Poles()
+	poles, err := sys.poles(legacy)
 	if err != nil {
 		return false, err
 	}

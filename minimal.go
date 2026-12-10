@@ -620,7 +620,7 @@ func magnitudeGap(A *mat.Dense) ([]complex128, float64, bool) {
 	if n < 2 {
 		return nil, 0, false
 	}
-	var eig mat.Eigen
+	var eig storedEigen
 	if !eig.Factorize(A, mat.EigenNone) {
 		return nil, 0, false
 	}
