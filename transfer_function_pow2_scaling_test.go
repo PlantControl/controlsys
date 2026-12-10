@@ -64,6 +64,23 @@ func stiffRotatedPlant(t *testing.T) *System {
 	return sys
 }
 
+// stiffSlowModePlant is a non-normal 2-state model (census row
+// nse-twin/264, UMRY4E) with a slow mode near 1 under a fast one near
+// 3e15: time-scaled to its largest entry its transfer function verifies,
+// and only scaled to the slow mode is it refuted at DC.
+func stiffSlowModePlant(t *testing.T) *System {
+	t.Helper()
+	sys, err := New(
+		mat.NewDense(2, 2, []float64{0x1.0f596b8f03881p+00, -0x1.48e547c19268p-01, 0, 0x1.75e0ba1b6e18cp+51}),
+		mat.NewDense(2, 1, []float64{0x1.3a4edb2b2e539p+01, -0x1.5bdbc2d733e0dp+51}),
+		mat.NewDense(1, 2, []float64{0x1.70b01d62de2a4p-02, 0x1.177780b2289c7p-01}),
+		mat.NewDense(1, 1, []float64{-0x1.1879fd6fdcb33p+00}), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sys
+}
+
 // wellConditionedPlant is a small stable non-symmetric model.
 func wellConditionedPlant(t *testing.T) *System {
 	t.Helper()
@@ -109,6 +126,7 @@ func TestTransferFunctionPow2ScaledVerdict(t *testing.T) {
 		{"timeABC", base, -671, -671, -671, nil},
 		{"underflowIO", kalman, 0, -467, -606, nil},
 		{"underflowDen", wellConditionedPlant(t), -600, -450, -180, nil},
+		{"stiffSlowMode", stiffSlowModePlant(t), -555, -544, -11, nil},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
