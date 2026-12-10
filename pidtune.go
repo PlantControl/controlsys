@@ -138,7 +138,9 @@ const (
 // within the tolerance's absolute floor, or a plant response beyond
 // float64 range), the result is ErrAccuracyUnverified, not
 // ErrPIDTuningTargetUnattainable; like every Pidtune error it comes with
-// no controller.
+// no controller. So is it where the automatic crossover rests on the
+// frequency search's gain crossings rather than exact ones (descriptor
+// plants, or loops beyond AllMargin's exact scope).
 func Pidtune(plant *System, pidType PidtuneType, wc float64, opts *PidtuneOptions) (*PID, error) {
 	pid, err := pidtune(plant, pidType, wc, opts)
 	if errors.Is(err, ErrSingularTransform) && !errors.Is(err, ErrInvalidArgument) {
@@ -214,7 +216,7 @@ func pidtune(plant *System, pidType PidtuneType, wc float64, opts *PidtuneOption
 	if errors.Is(first, ErrPIDTuningTargetUnattainable) && screen.uncertified {
 		why := "a rejection rests on poles all within the stability tolerance or a response beyond float64 range"
 		if searched {
-			why = "the crossover rests on the plant's gain crossings outside AllMargin's exact scope"
+			why = "the crossover rests on the frequency search's gain crossings of the plant, not exact ones"
 		}
 		return nil, fmt.Errorf("Pidtune: %v; %s: %w", first, why, ErrAccuracyUnverified)
 	}
