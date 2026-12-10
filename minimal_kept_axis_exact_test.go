@@ -229,7 +229,7 @@ func TestReduceKeptAxisCertificateRefusals(t *testing.T) {
 			return mp
 		}, 1i, b, 1e-15, math.Sqrt(eps()), axisDenied, 0},
 	} {
-		radius, shared, why := tc.mp().certifyAxisWindow(tc.lr, tc.betaR, tc.rho0R, 2, tc.tol, false)
+		radius, shared, why := tc.mp().certifyAxisWindow(tc.lr, tc.betaR, tc.rho0R, 2, tc.tol, false, nil, 0)
 		if why != tc.want {
 			t.Errorf("%s: refusal %d, want %d", tc.name, why, tc.want)
 			continue
