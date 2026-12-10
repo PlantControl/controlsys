@@ -333,7 +333,6 @@
 {"version":1,"task_id":"KZAN2V","kind":"created","at":"2026-12-08T01:00:34.995264Z"}
 {"version":1,"task_id":"R6XLBU","kind":"created","at":"2026-12-08T03:08:18.72123Z"}
 {"version":1,"task_id":"VR7PLC","kind":"created","at":"2026-12-08T13:35:46.36625Z"}
-{"version":1,"task_id":"IHNWBO","kind":"claim","at":"2026-12-08T22:10:04.553282Z","agent":"coordinator@ihnwbo"}
 {"version":1,"task_id":"4EWCXI","kind":"created","at":"2026-12-08T23:22:21.708352Z"}
 {"version":1,"task_id":"RS2HVH","kind":"created","at":"2026-12-09T02:55:10.776533Z"}
 {"version":1,"task_id":"ES5LHX","kind":"created","at":"2026-12-09T04:17:28.215643Z"}
@@ -354,4 +353,3 @@
 {"version":1,"task_id":"GNKBT5","kind":"created","at":"2026-12-10T11:33:11.886799Z"}
 {"version":1,"task_id":"YJD55K","kind":"created","at":"2026-12-10T11:33:11.947514Z"}
 {"version":1,"task_id":"F5JYDX","kind":"created","at":"2026-12-10T11:33:12.066029Z"}
-{"version":1,"task_id":"IHNWBO","kind":"done","at":"2026-12-10T15:26:54.441125Z","agent":"coordinator@ihnwbo","text":"merged #615 (80ff691f)"}
