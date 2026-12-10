@@ -1180,6 +1180,68 @@ type modelPoles struct {
 	foot     []complex128
 	reach    []float64
 	hidden   []bool
+	exact    *axisExactPoles
+}
+
+// axisExactPoles certifies the exact eigenvalues of the model's stored A
+// for sharedPoleWindows' axis windows: their disks (zpkExactRoots, formed
+// on first use) and rho0Lo, a lower bound of ρ₀ under every diagonal
+// balancing of A (similarityNormFloor).
+type axisExactPoles struct {
+	a      *mat.Dense
+	rho0Lo float64
+	roots  zpkExactRoots
+	scale  []float64
+	evals  []complex128
+	tried  bool
+	ok     bool
+}
+
+// locate returns whether the disks of the exact eigenvalues are formed.
+func (x *axisExactPoles) locate() bool {
+	if x.tried {
+		return x.ok
+	}
+	x.tried = true
+	n, _ := x.a.Dims()
+	raw := x.a.RawMatrix()
+	a := make([]float64, n*n)
+	for i := range n {
+		copy(a[i*n:i*n+n], raw.Data[i*raw.Stride:i*raw.Stride+n])
+	}
+	_, x.scale = balance(a, n)
+	x.ok = x.roots.locate(x.a, x.scale, x.evals)
+	return x.ok
+}
+
+// similarityNormFloor returns a lower bound of ‖D⁻¹AD‖_F over every
+// nonsingular diagonal D: √(Σ a_ii² + 2·Σ_{i<j} |a_ij·a_ji|), since a_ii and
+// a_ij·a_ji are invariant under D and x² + y² ≥ 2|xy|, rounded down by the
+// rounding of its n² terms and of a computed Frobenius norm it is compared
+// with. The resolution ρ₀ = n·ε·‖Â‖_F of any balancing of A, whatever
+// weights its B and C take, is at least n·ε times it.
+func similarityNormFloor(A *mat.Dense) float64 {
+	n, _ := A.Dims()
+	raw := A.RawMatrix()
+	mx := 0.0
+	for i := range n {
+		for _, v := range raw.Data[i*raw.Stride : i*raw.Stride+n] {
+			mx = math.Max(mx, math.Abs(v))
+		}
+	}
+	if mx == 0 || !isFinite(mx) {
+		return 0
+	}
+	_, e := math.Frexp(mx)
+	at := func(i, j int) float64 { return math.Ldexp(raw.Data[i*raw.Stride+j], -e) }
+	sum := 0.0
+	for i := range n {
+		sum += at(i, i) * at(i, i)
+		for j := i + 1; j < n; j++ {
+			sum += 2 * math.Abs(at(i, j)*at(j, i))
+		}
+	}
+	return math.Ldexp(math.Sqrt(sum)*(1-float64(2*n*n+4)*eps()), e)
 }
 
 // axisProbes returns the deduplicated frequency-axis points the cut is
@@ -1210,6 +1272,7 @@ func axisProbes(sys *System, removed []*mat.Dense) ([]complex128, modelPoles, bo
 		norm = math.Hypot(norm, a)
 	}
 	mp.norm, mp.rho0 = norm, float64(n)*eps()*norm
+	mp.exact = &axisExactPoles{a: sys.A, rho0Lo: float64(n) * eps() * similarityNormFloor(sys.A), evals: evals}
 	resolved := true
 	for k, ev := range evals {
 		mp.resolved[k] = ev != 0 && beta[k] < cmplx.Abs(ev)
@@ -1396,6 +1459,7 @@ func sharedPoleWindows(mp modelPoles, red *System, tol float64) (poleWindows, bo
 		rho0R = math.Hypot(rho0R, a)
 	}
 	rho0R *= float64(nr) * eps()
+	rho0RLo := float64(nr) * eps() * similarityNormFloor(red.A)
 	var with []int
 	for i, lr := range evR {
 		shared, ok, rad, lim, axis := false, true, betaR[i], math.Inf(1), false
@@ -1425,16 +1489,106 @@ func sharedPoleWindows(mp modelPoles, red *System, tol float64) (poleWindows, bo
 				}
 			}
 		}
-		if ok && shared {
-			w.centre = append(w.centre, lr)
-			w.radius = append(w.radius, math.Min(math.Max(rad, axisRad)/tol, lim))
-			w.axisPole = append(w.axisPole, axis)
-			for _, j := range with {
-				w.axisShared[j] = true
+		if !ok || !shared {
+			continue
+		}
+		radius := math.Min(math.Max(rad, axisRad)/tol, lim)
+		if axis {
+			r, ax, certified := mp.certifyAxisWindow(lr, betaR[i], rho0RLo, nr, tol, red.Dt != 0)
+			if !certified {
+				continue
 			}
+			radius, with = math.Min(radius, r), ax
+		}
+		w.centre = append(w.centre, lr)
+		w.radius = append(w.radius, radius)
+		w.axisPole = append(w.axisPole, axis)
+		for _, j := range with {
+			w.axisShared[j] = true
 		}
 	}
 	return w, true
+}
+
+// certifyAxisWindow re-decides the axis window of cut pole lr on the exact
+// eigenvalues λ*_k of the model's stored A (axisExactPoles), under every
+// resolution any balancing of A or of the cut can give: ρ₀ ≥ rho0Lo (the
+// model's) and ρ₀R ≥ rho0RLo, with ρ_k = min(ρ₀, 2n·β_k) at most 2n·β_k for
+// a resolved pole and unbounded for one that is not, and ρ_R at most
+// 2n_r·β_R. The computed eigenvalues and one balancing are not enough: an
+// eigenvalue error beyond β, or a balancing with a smaller ‖Â‖, moves a
+// shared pole outside |λ_R − λ_G| ≤ β_R + β_G + ρ_G + ρ_R, or β_R above
+// ρ_G, and the window's exemption then hides a wrong cut (W2CJG5). Every
+// model pole that may share lr must share it at the least resolution, carry
+// it (β_R ≤ ρ_G) and be determined or a rounding-level zero there; the
+// window is an axis window only through a pole whose exact foot is within
+// β_G + β_R. Its radius uses the least distances, so it lies inside the
+// window every such resolution gives. axisShared are those poles. False,
+// and no window, when the disks are not formed or any test is undecided.
+func (mp modelPoles) certifyAxisWindow(lr complex128, betaR, rho0RLo float64, nr int, tol float64, discrete bool) (radius float64, axisShared []int, ok bool) {
+	x := mp.exact
+	if x == nil || !x.locate() {
+		return 0, nil, false
+	}
+	n := float64(len(mp.evals))
+	rRLo := math.Min(rho0RLo, 2*float64(nr)*betaR)
+	rRHi := 2 * float64(nr) * betaR
+	lo := make([]float64, len(mp.evals))
+	var shared []int
+	for k := range mp.evals {
+		var hi float64
+		lo[k], hi = x.roots.distance(lr, k)
+		bG := mp.beta[k]
+		rLo := math.Min(x.rho0Lo, 2*n*bG)
+		rHi := math.Inf(1)
+		if mp.resolved[k] {
+			rHi = 2 * n * bG
+		}
+		if !(lo[k] <= betaR+bG+rHi+rRHi) {
+			continue
+		}
+		if !(hi <= betaR+bG+rLo+rRLo) || !(betaR <= rLo) {
+			return 0, nil, false
+		}
+		absLo, absHi := x.roots.distance(0, k)
+		determined := bG <= tol*math.Max(absLo, rLo)
+		zero := absHi <= bG && bG <= rLo && cmplx.Abs(lr) <= bG
+		if !determined && !zero {
+			return 0, nil, false
+		}
+		shared = append(shared, k)
+	}
+	rad, axisRad := betaR, 0.0
+	nearest := math.Inf(1)
+	for _, k := range shared {
+		bG := mp.beta[k]
+		_, hi := x.roots.distance(lr, k)
+		nearest = math.Min(nearest, hi)
+		rad = math.Max(rad, bG)
+		if x.roots.footDistance(k, discrete) <= bG+betaR {
+			axisShared = append(axisShared, k)
+			axisRad = math.Max(axisRad, bG+betaR+math.Min(lo[k], bG+betaR))
+		}
+	}
+	if len(axisShared) == 0 {
+		return 0, nil, false
+	}
+	lim := math.Inf(1)
+	for k := range mp.evals {
+		if slices.Contains(shared, k) {
+			continue
+		}
+		if !(lo[k] > nearest) {
+			return 0, nil, false
+		}
+		lim = math.Min(lim, lo[k])
+	}
+	if len(shared) > 1 {
+		for _, k := range shared {
+			lim = math.Min(lim, lo[k])
+		}
+	}
+	return math.Min(math.Max(rad, axisRad)/tol, lim), axisShared, true
 }
 
 // eigenAxisProbes returns the axis points beside every eigenvalue, one set
