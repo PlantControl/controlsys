@@ -164,3 +164,76 @@ func TestReduceKeptAxisExemptionExactEigenvalue(t *testing.T) {
 		}
 	}
 }
+
+// TestReduceKeptAxisCertificateRefusals checks each test of
+// certifyAxisWindow (W2CJG5) on an oscillator whose exact eigenvalues
+// ±j and −2 the stored A carries exactly, and on a double integrator, with
+// β, the cut's resolution and tol set to put one test at a time on its
+// boundary.
+func TestReduceKeptAxisCertificateRefusals(t *testing.T) {
+	osc := func() modelPoles {
+		sys := newTestSystem(t,
+			mat.NewDense(3, 3, []float64{0, 2, 0, -0.5, 0, 0.3, 0, 0, -2}),
+			mat.NewDense(3, 1, []float64{1, 0.5, 0}),
+			mat.NewDense(1, 3, []float64{1, -1, 0.7}))
+		_, mp, ok := axisProbes(sys, nil)
+		if !ok || cmplx.Abs(mp.evals[0]-1i) != 0 {
+			t.Fatalf("oscillator poles %v", mp.evals)
+		}
+		return mp
+	}
+	b := osc().beta[0]
+	rLo := math.Min(osc().exact.rho0Lo, 6*b)
+	for _, tc := range []struct {
+		name   string
+		mp     func() modelPoles
+		lr     complex128
+		betaR  float64
+		rho0R  float64
+		tol    float64
+		want   axisRefusal
+		radius float64
+	}{
+		{"granted", osc, 1i, b, 1e-15, math.Sqrt(eps()), axisGranted, 0},
+		{"radius capped at the nearest other exact pole", osc, 1i, 5 * b, 1e-15, 2 * b, axisGranted, 2},
+		{"shared at the largest resolution only", osc, complex(-(2*b + rLo + 2*b), 1), b, 0, math.Sqrt(eps()), axisMaybeShared, 0},
+		{"β_R above the least ρ_G", osc, 1i, 1.5e-15, 1e-15, math.Sqrt(eps()), axisUncarried, 0},
+		{"undetermined at tol", osc, 1i, b, 1e-15, b / 10, axisUndetermined, 0},
+		{"shared pole off the axis", osc, -2, osc().beta[2], 1e-15, math.Sqrt(eps()), axisFootOff, 0},
+		{"unshared exact pole as near", func() modelPoles {
+			mp := osc()
+			mp.beta[0] = 1
+			return mp
+		}, 0, b, 1e-15, 2, axisNearerRoot, 0},
+		{"computed eigenvalue off its disk", func() modelPoles {
+			mp := osc()
+			mp.evals[0] += 1e-10
+			return mp
+		}, 1i, b, 1e-15, math.Sqrt(eps()), axisEigenRefuted, 0},
+		{"double integrator", func() modelPoles {
+			sys := newTestSystem(t,
+				mat.NewDense(3, 3, []float64{0, 1, 0, 0, 0, 0.5, 0, 0, -1}),
+				mat.NewDense(3, 1, []float64{0, 1, 1}),
+				mat.NewDense(1, 3, []float64{1, 0, 0}))
+			_, mp, _ := axisProbes(sys, nil)
+			return mp
+		}, 0, b, 1e-15, math.Sqrt(eps()), axisDiskOverlap, 0},
+		{"no exact polynomial", func() modelPoles {
+			mp := osc()
+			mp.exact = nil
+			return mp
+		}, 1i, b, 1e-15, math.Sqrt(eps()), axisDenied, 0},
+	} {
+		radius, shared, why := tc.mp().certifyAxisWindow(tc.lr, tc.betaR, tc.rho0R, 2, tc.tol, false)
+		if why != tc.want {
+			t.Errorf("%s: refusal %d, want %d", tc.name, why, tc.want)
+			continue
+		}
+		if why == axisGranted && (len(shared) != 1 || shared[0] != 0) {
+			t.Errorf("%s: axis-shared poles %v, want [0]", tc.name, shared)
+		}
+		if tc.radius > 0 && !(radius <= tc.radius && radius >= tc.radius*(1-1e-12)) {
+			t.Errorf("%s: radius %.17g, want %g", tc.name, radius, tc.radius)
+		}
+	}
+}
