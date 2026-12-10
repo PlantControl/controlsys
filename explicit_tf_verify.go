@@ -65,6 +65,16 @@ func explicitRouteJudgeWhy(sys *System, route tfRoute, tf *TransferFunc, c *penc
 // pencil judge took, −1 where it took every point.
 func explicitRouteJudge(sys *System, route tfRoute, tf *TransferFunc, c *pencilCache) (bool, []int, string, int) {
 	if route == tfRouteExplicit {
+		for _, fr := range [][2]bool{{false, false}, {true, false}, {false, true}, {true, true}} {
+			if ns, ntf, ok := pow2NormalizedTF(sys, tf, fr[0], fr[1]); ok {
+				if v, ref, why, np := explicitTFJudge(identityPencil(ns), ns, nil, ntf, nil, true); !v {
+					return false, ref, "unit scale: " + why, np
+				}
+				if ref, why := eigenAxisRefutes(ns, ntf); why != "" {
+					return false, ref, "unit scale: " + why, -1
+				}
+			}
+		}
 		return explicitTFJudge(identityPencil(sys), sys, nil, tf, nil, true)
 	}
 	ex, k, err := sys.explicitForm("TransferFunction")
