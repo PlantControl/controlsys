@@ -1543,10 +1543,6 @@ const (
 	axisNearerRoot               // an unshared exact eigenvalue may be the nearest to lr
 )
 
-// axisRefusalHook is a test-only seam, nil outside tests: it sees the
-// outcome of every certifyAxisWindow.
-var axisRefusalHook func(axisRefusal)
-
 // certifyAxisWindow re-decides the axis window of cut pole lr on the exact
 // eigenvalues λ*_k of the model's stored A (axisExactPoles), under every
 // resolution any balancing of A or of the cut can give: ρ₀ ≥ rho0Lo (the
@@ -1567,11 +1563,6 @@ var axisRefusalHook func(axisRefusal)
 // radius uses the least distances, so it lies inside the window every such
 // resolution gives. axisShared are those poles.
 func (mp modelPoles) certifyAxisWindow(lr complex128, betaR, rho0RLo float64, nr int, tol float64, discrete bool) (radius float64, axisShared []int, why axisRefusal) {
-	defer func() {
-		if axisRefusalHook != nil {
-			axisRefusalHook(why)
-		}
-	}()
 	x := mp.exact
 	if x == nil || !x.locate() {
 		return 0, nil, axisDenied
