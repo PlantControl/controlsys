@@ -1535,7 +1535,7 @@ const (
 	axisGranted      axisRefusal = iota
 	axisDenied                   // exact polynomial not formed (caps)
 	axisDiskOverlap              // two disks of exact eigenvalues meet
-	axisEigenRefuted             // a computed eigenvalue its disk refutes
+	axisEigenRefuted             // a computed eigenvalue that may share lr, refuted by its disk
 	axisMaybeShared              // a pole may share lr under some resolution, not under all
 	axisUncarried                // β_R above the least ρ_G of a shared pole
 	axisUndetermined             // a shared pole neither determined nor a rounding-level zero
@@ -1557,8 +1557,8 @@ var axisRefusalHook func(axisRefusal)
 // β, or a balancing with a smaller ‖Â‖, moves a shared pole outside
 // |λ_R − λ_G| ≤ β_R + β_G + ρ_G + ρ_R, or β_R above ρ_G, and the window's
 // exemption then hides a wrong cut (W2CJG5). The disks must be disjoint, so
-// each holds one exact eigenvalue, and each must hold its computed
-// eigenvalue within β_k + ρ_k: β_k is read from the computed
+// each holds one exact eigenvalue, and each that may share lr must hold its
+// computed eigenvalue within β_k + ρ_k: β_k is read from the computed
 // eigendecomposition, which one so far off does not describe. Every model
 // pole that may share lr must share it at the least resolution, carry it
 // (β_R ≤ ρ_G) and be determined or a rounding-level zero there, and the
@@ -1593,15 +1593,15 @@ func (mp modelPoles) certifyAxisWindow(lr complex128, betaR, rho0RLo float64, nr
 		var hi float64
 		lo[k], hi = x.roots.distance(lr, k)
 		bG := mp.beta[k]
-		if off, _ := x.roots.distance(ev, k); !(off <= bG+mp.rho[k]) {
-			return 0, nil, axisEigenRefuted
-		}
 		rLo, rHi := x.rho0Lo, math.Inf(1)
 		if mp.resolved[k] {
 			rLo, rHi = math.Min(rLo, 2*n*bG), 2*n*bG
 		}
 		if !(lo[k] <= betaR+bG+rHi+rRHi) {
 			continue
+		}
+		if off, _ := x.roots.distance(ev, k); !(off <= bG+mp.rho[k]) {
+			return 0, nil, axisEigenRefuted
 		}
 		if !(hi <= betaR+bG+rLo+rRLo) {
 			return 0, nil, axisMaybeShared
