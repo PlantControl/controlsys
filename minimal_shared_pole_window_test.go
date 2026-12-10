@@ -207,7 +207,11 @@ func TestReduceSharedPoleWindowKeyedPerPole(t *testing.T) {
 // ≈ −0.125 with β_R = 0.25 ≤ ρ₀ = 0.75, an uncapped radius of 1.7e7 that
 // would make −1's probes uninformative; capped at the distance to −1 it
 // leaves the corner 1j, where the cut is wrong by 3700·tol, to reject. The
-// result is the same on main. At Tol 1e-4 the spectral-gap split, which
+// result is the same on main. With the fast pole at −2⁵⁰ that window is no
+// longer granted (W2CJG5): under a resolution of the cut up to 2n_r·β_R = 1
+// the pole −1 may share the cut's integrator too, which forbids the window
+// in the exact gate, so the window cap is checked with the fast pole at
+// −2⁴⁸ (β_R = 1/16), where −1 cannot share it. At Tol 1e-4 the spectral-gap split, which
 // main accepted, folds the −1 coupling into the integrator and moves it to
 // 5e-5: against the stored model's exact integrator it is off by 0.98 of
 // the response at s = 1.1e-5j (1e4·Tol), below every probe the slow count
@@ -216,49 +220,59 @@ func TestReduceSharedPoleWindowKeyedPerPole(t *testing.T) {
 // wider than 2(β_G + β_R)/Tol, so 1.1e-5j stays judged (SSOTWL ruling (a)).
 func TestReduceWindowCapAtExactIntegrator(t *testing.T) {
 	const d = 1e-4
-	fast := math.Ldexp(1, 50)
-	sys := newTestSystem(t,
-		mat.NewDense(3, 3, []float64{0, 0.5, 0, 0, -1, 0, 0, 0, -fast}),
-		mat.NewDense(3, 1, []float64{1, d, fast}),
-		mat.NewDense(1, 3, []float64{1, 1, 1}))
-	Ar, Br, Cr := hadamardSimilarity(
-		mat.NewDense(2, 2, []float64{0, 0, 0, -fast}),
-		mat.NewDense(2, 1, []float64{1 + 0.5*d, fast}),
-		mat.NewDense(1, 2, []float64{1, 1}), 0, 1)
-	red := newTestSystem(t, Ar, Br, Cr)
+	model := func(fast float64) (*System, *System) {
+		sys := newTestSystem(t,
+			mat.NewDense(3, 3, []float64{0, 0.5, 0, 0, -1, 0, 0, 0, -fast}),
+			mat.NewDense(3, 1, []float64{1, d, fast}),
+			mat.NewDense(1, 3, []float64{1, 1, 1}))
+		Ar, Br, Cr := hadamardSimilarity(
+			mat.NewDense(2, 2, []float64{0, 0, 0, -fast}),
+			mat.NewDense(2, 1, []float64{1 + 0.5*d, fast}),
+			mat.NewDense(1, 2, []float64{1, 1}), 0, 1)
+		return sys, newTestSystem(t, Ar, Br, Cr)
+	}
 	tol := math.Sqrt(eps())
-	_, poles, ok := axisProbes(sys, nil)
-	if !ok {
-		t.Fatal("eigenvalues did not converge")
-	}
-	evR, betaR, ok := eigenRoundingBounds(red.A)
-	if !ok {
-		t.Fatal("eigenvalues of the cut did not converge")
-	}
-	win, _ := sharedPoleWindows(poles, red, tol)
-	found := false
-	for i, lr := range evR {
-		if cmplx.Abs(lr) > 0.5 {
-			continue
+	var sys, red *System
+	var poles modelPoles
+	for _, tc := range []struct {
+		exp    int
+		window bool
+	}{{48, true}, {50, false}} {
+		var ok bool
+		sys, red = model(math.Ldexp(1, tc.exp))
+		_, poles, ok = axisProbes(sys, nil)
+		if !ok {
+			t.Fatal("eigenvalues did not converge")
 		}
-		if !(betaR[i] <= poles.rho0 && betaR[i]/tol > 1) {
-			t.Fatalf("cut integrator %v: β_R %g, ρ₀ %g: uncapped window would not reach −1", lr, betaR[i], poles.rho0)
+		evR, betaR, ok := eigenRoundingBounds(red.A)
+		if !ok {
+			t.Fatal("eigenvalues of the cut did not converge")
 		}
-		for k, c := range win.centre {
-			if c != lr {
+		win, _ := sharedPoleWindows(poles, red, tol)
+		found := false
+		for i, lr := range evR {
+			if cmplx.Abs(lr) > 0.5 {
 				continue
 			}
-			found = true
-			if win.radius[k] > cmplx.Abs(lr+1) {
-				t.Errorf("window about %v, radius %g, reaches the pole −1", lr, win.radius[k])
+			if !(betaR[i] <= poles.rho0 && betaR[i]/tol > 1) {
+				t.Fatalf("2^%d: cut integrator %v: β_R %g, ρ₀ %g: uncapped window would not reach −1", tc.exp, lr, betaR[i], poles.rho0)
+			}
+			for k, c := range win.centre {
+				if c != lr {
+					continue
+				}
+				found = true
+				if win.radius[k] > cmplx.Abs(lr+1) {
+					t.Errorf("2^%d: window about %v, radius %g, reaches the pole −1", tc.exp, lr, win.radius[k])
+				}
 			}
 		}
-	}
-	if !found {
-		t.Fatalf("no window about the cut's integrator: cut poles %v, windows %v", evR, win.centre)
-	}
-	if win.contain(1i) {
-		t.Errorf("probe 1j inside a window: radii %v", win.radius)
+		if found != tc.window {
+			t.Errorf("2^%d: window about the cut's integrator %v, want %v: cut poles %v, windows %v", tc.exp, found, tc.window, evR, win.centre)
+		}
+		if win.contain(1i) {
+			t.Errorf("2^%d: probe 1j inside a window: radii %v", tc.exp, win.radius)
+		}
 	}
 	if frequencyAxisCutInBand(sys, red, nil, tol) {
 		t.Error("cut that drops the −1 mode accepted")
