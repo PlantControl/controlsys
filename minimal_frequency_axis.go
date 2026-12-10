@@ -1223,25 +1223,40 @@ func (x *axisExactPoles) locate() bool {
 func similarityNormFloor(A *mat.Dense) float64 {
 	n, _ := A.Dims()
 	raw := A.RawMatrix()
-	mx := 0.0
+	type term struct {
+		m float64
+		e int
+	}
+	var terms []term
+	top := math.MinInt
+	add := func(x, y float64, two bool) {
+		if x == 0 || y == 0 || !isFinite(x) || !isFinite(y) {
+			return
+		}
+		mx, ex := math.Frexp(math.Abs(x))
+		my, ey := math.Frexp(math.Abs(y))
+		m := mx * my
+		if two {
+			m *= 2
+		}
+		terms = append(terms, term{m, ex + ey})
+		top = max(top, ex+ey)
+	}
 	for i := range n {
-		for _, v := range raw.Data[i*raw.Stride : i*raw.Stride+n] {
-			mx = math.Max(mx, math.Abs(v))
+		add(raw.Data[i*raw.Stride+i], raw.Data[i*raw.Stride+i], false)
+		for j := i + 1; j < n; j++ {
+			add(raw.Data[i*raw.Stride+j], raw.Data[j*raw.Stride+i], true)
 		}
 	}
-	if mx == 0 || !isFinite(mx) {
+	if len(terms) == 0 {
 		return 0
 	}
-	_, e := math.Frexp(mx)
-	at := func(i, j int) float64 { return math.Ldexp(raw.Data[i*raw.Stride+j], -e) }
+	top += top & 1
 	sum := 0.0
-	for i := range n {
-		sum += at(i, i) * at(i, i)
-		for j := i + 1; j < n; j++ {
-			sum += 2 * math.Abs(at(i, j)*at(j, i))
-		}
+	for _, t := range terms {
+		sum += math.Ldexp(t.m, t.e-top)
 	}
-	return math.Ldexp(math.Sqrt(sum)*(1-float64(2*n*n+4)*eps()), e)
+	return math.Ldexp(math.Sqrt(sum)*(1-float64(2*n*n+4)*eps()), top/2)
 }
 
 // axisProbes returns the deduplicated frequency-axis points the cut is
