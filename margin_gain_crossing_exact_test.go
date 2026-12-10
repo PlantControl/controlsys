@@ -68,7 +68,7 @@ func TestAllMarginGainCrossingsOneUlpApart(t *testing.T) {
 		if _, err := AllMargin(c.system(t)); !errors.Is(err, ErrAccuracyUnverified) {
 			t.Errorf("%s: AllMargin err %v, want ErrAccuracyUnverified", c.name, err)
 		}
-		res, err := allMargin(c.system(t))
+		res, err := allMargin(c.system(t), true)
 		if !errors.Is(err, ErrAccuracyUnverified) || res == nil {
 			t.Errorf("%s: allMargin err %v, want ErrAccuracyUnverified with a result", c.name, err)
 			continue

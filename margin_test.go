@@ -2180,7 +2180,9 @@ func marginRandomLoop(tb testing.TB, n int, kind sweepModelKind, dt float64, des
 // bandwidth are checked against the delay-free twin, which has the same |L|
 // without a phase that winds 0.2·ω rad. A DC solve with κ̂ ≳ 1e13 above
 // order 16 is ErrAccuracyUnverified with its refined value (HUUZRO); that
-// value still sets the bandwidth checked against the grid.
+// value still sets the bandwidth checked against the grid. Above the exact
+// scope the search's crossings come with ErrAccuracyUnverified (QUK262) and
+// are checked all the same.
 func TestAllMargin_HighOrderMatchesDenseGrid(t *testing.T) {
 	orders := []int{20, 60, 100, 150}
 	if testing.Short() || raceEnabled {
@@ -2204,7 +2206,7 @@ func TestAllMargin_HighOrderMatchesDenseGrid(t *testing.T) {
 							}
 						}
 						all, err := AllMargin(sys)
-						if err != nil {
+						if outside := n > marginCountMaxOrder && errors.Is(err, errOutsideExact); err != nil && !outside {
 							t.Fatal(err)
 						}
 						bw, err := Bandwidth(sys, 0)
@@ -2296,14 +2298,14 @@ func BenchmarkMarginOrder(b *testing.B) {
 		sys := marginRandomLoop(b, n, sweepDense, 0, false, false)
 		b.Run(fmt.Sprintf("Margin/n=%d", n), func(b *testing.B) {
 			for b.Loop() {
-				if _, err := Margin(sys); err != nil {
+				if _, err := Margin(sys); err != nil && !errors.Is(err, errOutsideExact) {
 					b.Fatal(err)
 				}
 			}
 		})
 		b.Run(fmt.Sprintf("AllMargin/n=%d", n), func(b *testing.B) {
 			for b.Loop() {
-				if _, err := AllMargin(sys); err != nil {
+				if _, err := AllMargin(sys); err != nil && !errors.Is(err, errOutsideExact) {
 					b.Fatal(err)
 				}
 			}
@@ -2332,7 +2334,7 @@ func BenchmarkAllMarginDiscrete(b *testing.B) {
 		sys := marginRandomLoop(b, n, sweepDense, 0.05, false, false)
 		b.Run(fmt.Sprintf("n=%d", n), func(b *testing.B) {
 			for b.Loop() {
-				if _, err := AllMargin(sys); err != nil {
+				if _, err := AllMargin(sys); err != nil && !errors.Is(err, errOutsideExact) {
 					b.Fatal(err)
 				}
 			}
