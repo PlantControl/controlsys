@@ -1,6 +1,8 @@
 package controlsys
 
 import (
+	"errors"
+	"runtime"
 	"testing"
 
 	"plantcontrol.org/v1/gonum/mat"
@@ -39,8 +41,11 @@ func TestNyquistBeyondRangeStoredPoles(t *testing.T) {
 			t.Fatal(err)
 		}
 		res, err := sys.Nyquist(nil, 0)
+		if err != nil && runtime.GOARCH == "amd64" && errors.Is(err, ErrSingularTransform) {
+			t.Skipf("Nyquist: %v (amd64 mat.Eigen poles of this A)", err)
+		}
 		if err != nil {
-			t.Skipf("Nyquist: %v (this arch's mat.Eigen rounding)", err)
+			t.Fatalf("Nyquist: %v", err)
 		}
 		if res.RHPPoles != 0 || res.Encirclements != 1 {
 			t.Fatalf("Nyquist RHPPoles=%d Encirclements=%d, want 0 and 1 as the unscaled twin", res.RHPPoles, res.Encirclements)
