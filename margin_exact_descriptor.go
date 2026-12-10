@@ -2,13 +2,18 @@ package controlsys
 
 import "math/big"
 
+// descriptorBitBudget caps n times the widest scaled entry of E′ and A′,
+// which bounds the determinants' width: Bareiss's cost grows with it, about
+// 0.4 s at the cap for n = 24 (wide binary exponent spreads), seconds beyond.
+const descriptorBitBudget = 1 << 13
+
 // newDescriptorLoopPolys is newLoopPolys for the descriptor SISO loop
 // (e, a, b, c, d), E singular or not: with E′ = 2^ke·E, A′ = 2^ka·A and
 // t = 2^ka·s (z, discrete), M(t) = t·E′ − 2^ke·A′ = 2^(ke+ka)·(sE − A), so
 // D(t) = det M(t) and R(t) = det[M(t) B′; −C′ 0] = D(t)·C′M(t)⁻¹B′, both
 // integer polynomials of degree at most n, interpolated exactly from their
-// values at t = 0, …, n. A singular pencil, det(sE − A) ≡ 0, is outside the
-// scope (ok false).
+// values at t = 0, …, n. A singular pencil, det(sE − A) ≡ 0, or data
+// beyond descriptorBitBudget is outside the scope (ok false).
 func newDescriptorLoopPolys(n int, e, a, b, c []float64, d, dt float64) (*loopPolys, bool) {
 	if n == 0 || n > marginCountMaxOrder {
 		return nil, false
@@ -22,6 +27,13 @@ func newDescriptorLoopPolys(n int, e, a, b, c []float64, d, dt float64) (*loopPo
 	for i := range a {
 		E[i] = scaledInt(e[i], ke)
 		A[i] = scaledInt(a[i], ke+ka)
+	}
+	width := 0
+	for i := range a {
+		width = max(width, E[i].BitLen(), A[i].BitLen())
+	}
+	if n*width > descriptorBitBudget {
+		return nil, false
 	}
 	B, C := make([]*big.Int, n), make([]*big.Int, n)
 	for i := range n {

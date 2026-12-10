@@ -347,12 +347,45 @@ func BenchmarkAllMarginDescriptor(b *testing.B) {
 			exps[i] = i%5 - 2
 		}
 		sys := marginDescriptorTwin(b, ex, perm, exps)
-		b.Run(fmt.Sprintf("n=%d", n), func(b *testing.B) {
-			for b.Loop() {
-				if _, err := AllMargin(sys); err != nil && !errors.Is(err, ErrAccuracyUnverified) {
-					b.Fatal(err)
-				}
+		for _, c := range []struct {
+			name string
+			sys  *System
+		}{{"descriptor", sys}, {"explicit", ex}} {
+			if loopPolysOf(c.sys) == nil {
+				b.Fatalf("%s n=%d: outside the exact scope", c.name, n)
 			}
-		})
+			b.Run(fmt.Sprintf("%s/n=%d", c.name, n), func(b *testing.B) {
+				for b.Loop() {
+					if _, err := AllMargin(c.sys); errors.Is(err, errOutsideExact) || err != nil && !errors.Is(err, ErrAccuracyUnverified) {
+						b.Fatal(err)
+					}
+				}
+			})
+		}
+	}
+}
+
+// TestAllMarginDescriptorBitBudget: an order-24 descriptor whose binary
+// exponents spread past descriptorBitBudget leaves the exact scope instead
+// of seconds of Bareiss determinants; a narrower spread stays in (QUK262).
+func TestAllMarginDescriptorBitBudget(t *testing.T) {
+	n := 24
+	ex := marginRandomLoop(t, n, sweepDense, 0, false, false)
+	perm := make([]int, n)
+	for i := range n {
+		perm[i] = (i + 1) % n
+	}
+	for _, c := range []struct {
+		spread int
+		in     bool
+	}{{60, true}, {120, false}} {
+		exps := make([]int, n)
+		for i := range n {
+			exps[i] = -c.spread + 2*c.spread*i/(n-1)
+		}
+		sys := marginDescriptorTwin(t, ex, perm, exps)
+		if got := loopPolysOf(sys) != nil; got != c.in {
+			t.Errorf("spread ±%d: in exact scope %v, want %v", c.spread, got, c.in)
+		}
 	}
 }
