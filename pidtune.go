@@ -389,7 +389,7 @@ func pidtuneSlowestPole(plant *System, wc float64) float64 {
 	if err != nil {
 		return 0
 	}
-	poles, err := model.Poles()
+	poles, err := model.timeResponsePoles()
 	if err != nil {
 		return 0
 	}
@@ -676,7 +676,7 @@ func (r *pidtuneRun) check(pid *PID, wc float64, gated bool) error {
 func (r *pidtuneRun) openStable() bool {
 	if r.stable == 0 {
 		r.stable = -1
-		if ok, err := r.plant.IsStable(); err == nil && ok {
+		if ok, err := r.plant.isStable(true); err == nil && ok {
 			r.stable = 1
 		}
 	}
@@ -793,7 +793,7 @@ func pidtuneGainSign(plant *System, try func(float64) (complex128, bool), wc flo
 	if s := pidTuningDCSign(plant, try, wc); s != 0 {
 		return s, pidtuneSignFixed
 	}
-	stable, err := plant.IsStable()
+	stable, err := plant.isStable(true)
 	if err != nil {
 		return 1, pidtuneSignFixed
 	}
@@ -864,11 +864,11 @@ func pidtuneNearIntegrator(plant *System, wc float64) bool {
 	if err != nil {
 		return false
 	}
-	poles, err := model.Poles()
+	poles, err := model.timeResponsePoles()
 	if err != nil {
 		return false
 	}
-	zeros, _ := model.zerosValue()
+	zeros, _ := model.zerosValueOpt(true)
 	at, tol := pidtuneIntegratorTol(plant, poles, wc)
 	near := 0
 	for _, p := range poles {
@@ -1190,11 +1190,11 @@ func (g *pidtuneGate) rotates(c PID2) bool {
 		if err != nil {
 			return false
 		}
-		poles, err := model.Poles()
+		poles, err := model.timeResponsePoles()
 		if err != nil {
 			return false
 		}
-		zeros, err := model.zerosValue()
+		zeros, err := model.zerosValueOpt(true)
 		if err != nil {
 			return false
 		}
@@ -1575,7 +1575,7 @@ type pidtuneLoop struct {
 	lu                    mat.LU
 	b1e12, b1e12d2, block *mat.Dense
 	byOrder               map[int]*pidtuneLoopBuffers
-	eig                   storedEigen
+	eig                   mat.Eigen
 	poles                 []complex128
 }
 
@@ -1970,7 +1970,7 @@ func plantCrossoverChoice(plant *System) (float64, pidtuneCrossover, pidtuneAltC
 					wc, src, err := pidtuneNoCrossoverSource(plant)
 					return wc, src, err == nil && wc != w
 				}
-				poles, err := plant.Poles()
+				poles, err := plant.timeResponsePoles()
 				if err != nil {
 					return 0, pidtuneCrossGain, false
 				}
@@ -2009,7 +2009,7 @@ func pidtuneNoCrossoverSource(plant *System) (float64, pidtuneCrossover, error) 
 			return 0, pidtuneCrossGain, err
 		}
 		if bw > 0 && !math.IsInf(bw, 0) {
-			if stable, err := plant.IsStable(); err == nil && stable && !(plant.Dt == 0 && plant.HasDelay()) {
+			if stable, err := plant.isStable(true); err == nil && stable && !(plant.Dt == 0 && plant.HasDelay()) {
 				if wc, ok := pidtuneRolloffCrossover(plant, bw); ok {
 					return wc, pidtuneCrossRolloff, nil
 				}
@@ -2018,7 +2018,7 @@ func pidtuneNoCrossoverSource(plant *System) (float64, pidtuneCrossover, error) 
 		}
 	}
 
-	poles, err := plant.Poles()
+	poles, err := plant.timeResponsePoles()
 	if err != nil {
 		return 0, pidtuneCrossGain, err
 	}
@@ -2092,11 +2092,11 @@ func pidtuneFastestRoot(plant *System) float64 {
 	if err != nil {
 		return math.Inf(1)
 	}
-	poles, err := model.Poles()
+	poles, err := model.timeResponsePoles()
 	if err != nil {
 		return math.Inf(1)
 	}
-	zeros, err := model.zerosValue()
+	zeros, err := model.zerosValueOpt(true)
 	if err != nil {
 		return math.Inf(1)
 	}
@@ -2249,7 +2249,7 @@ func pidtuneRoundedIntegrator(plant *System) bool {
 	if err != nil {
 		return false
 	}
-	poles, err := model.Poles()
+	poles, err := model.timeResponsePoles()
 	if err != nil {
 		return false
 	}

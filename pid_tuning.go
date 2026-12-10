@@ -611,7 +611,7 @@ func (s *pidStabilityScreen) closedLoopPoles(c *PID2) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	poles, err := loop.Poles()
+	poles, err := loop.timeResponsePoles()
 	if err != nil {
 		return false, err
 	}
@@ -1749,7 +1749,7 @@ func tunePIDSystem(ctx context.Context, plant *System, family PidtuneType, opts 
 	// it, where the lead the D term supplies meets the margin. All its
 	// searches share one budget.
 	raise := func(wc0, gainSign, pm float64, res *PIDTuningResult, err error) (*PIDTuningResult, error) {
-		if stable, e := screen.model.IsStable(); e != nil || stable && !pidtuneZeroDC(screen.model) {
+		if stable, e := screen.model.isStable(true); e != nil || stable && !pidtuneZeroDC(screen.model) {
 			return res, err
 		}
 		budget, start := opts.MaxEvaluations, used
@@ -3223,7 +3223,7 @@ func pidTuningIdealRealizationFloat(model *System, c *PID2, lag int) (stable, de
 		return false, false
 	}
 	order, _ := am.Dims()
-	poles, err := descriptorPolicy{}.poles("", am, order)
+	poles, err := descriptorPolicy{}.polesEigen("", am, order, true)
 	if err != nil {
 		return false, false
 	}
@@ -3374,7 +3374,7 @@ func pidTuningIdealRealization(model *System, c *PID2, lag int) (a, abs *mat.Den
 // outside the exact test's boundary
 // (Re s < −1e-10, |z| < 1−1e-10; inside also within poleStabilityTolerance).
 func pidTuningEigenDiscVerdict(a *mat.Dense, continuous bool, eta float64) (stable, decided bool) {
-	var eig storedEigen
+	var eig mat.Eigen
 	if !eig.Factorize(a, mat.EigenBoth) {
 		return false, false
 	}
@@ -3691,11 +3691,11 @@ func dyadicPolyScale(a []dyadic, k dyadic) []dyadic {
 // none.
 func pidTuningDynamicsSpan(plant *System) (lo, hi float64) {
 	lo = math.Inf(1)
-	poles, err := plant.Poles()
+	poles, err := plant.timeResponsePoles()
 	if err != nil {
 		return lo, 0
 	}
-	zeros, err := plant.zerosValue()
+	zeros, err := plant.zerosValueOpt(true)
 	if err != nil {
 		zeros = nil
 	}
@@ -3997,10 +3997,10 @@ func pidTuningIntegralZero(plant *System, family PidtuneType) (float64, bool) {
 	if plant.Dt != 0 || plant.HasDelay() || plant.IsDescriptor() || plant.D.At(0, 0) != 0 {
 		return 0, false
 	}
-	if stable, err := plant.IsStable(); err != nil || !stable {
+	if stable, err := plant.isStable(true); err != nil || !stable {
 		return 0, false
 	}
-	zeros, err := plant.zerosValue()
+	zeros, err := plant.zerosValueOpt(true)
 	if err != nil {
 		return 0, false
 	}
@@ -4017,11 +4017,11 @@ func pidTuningIntegralZero(plant *System, family PidtuneType) (float64, bool) {
 // Better damped modes never cut its 1% step.
 func pidTuningModes(plant *System) []complex128 {
 	var modes []complex128
-	poles, err := plant.Poles()
+	poles, err := plant.timeResponsePoles()
 	if err != nil {
 		return nil
 	}
-	zeros, err := plant.zerosValue()
+	zeros, err := plant.zerosValueOpt(true)
 	if err != nil {
 		zeros = nil
 	}
@@ -4484,7 +4484,7 @@ func pidTuningDelayStability(plant *System, eval *sisoEval, wc float64, idealDer
 // zero within 1e-9·wc of the origin is taken as there; one further out
 // leaves a visible closed-loop root.
 func pidTuningLeastZero(plant *System) float64 {
-	zeros, err := plant.zerosValue()
+	zeros, err := plant.zerosValueOpt(true)
 	least := math.Inf(1)
 	if err != nil {
 		return least
