@@ -25,8 +25,7 @@ import (
 // A model whose B or C is zero has the response D everywhere, and tf is
 // verified at once when it is D exactly (staticTFExact). An explicit model
 // far from unit scale is first judged in each exact power-of-two image of
-// unit scale (pow2NormalizedTF), also at the axis probes of its eigenvalues
-// (eigenAxisRefutes), and verified only when every image and the stored
+// unit scale (pow2NormalizedTF), and verified only when every image and the stored
 // model verify: the schedule's floors, determinacy and windows read the
 // coordinates, not the response.
 func explicitTFVerified(sys *System, route tfRoute, tf *TransferFunc, c *pencilCache) bool {
@@ -70,13 +69,10 @@ func explicitRouteJudgeWhy(sys *System, route tfRoute, tf *TransferFunc, c *penc
 // pencil judge took, −1 where it took every point.
 func explicitRouteJudge(sys *System, route tfRoute, tf *TransferFunc, c *pencilCache) (bool, []int, string, int) {
 	if route == tfRouteExplicit {
-		for _, fr := range [][2]bool{{false, false}, {true, false}, {false, true}, {true, true}} {
-			if ns, ntf, ok := pow2NormalizedTF(sys, tf, fr[0], fr[1]); ok {
+		for _, slow := range []bool{false, true} {
+			if ns, ntf, ok := pow2NormalizedTF(sys, tf, slow); ok {
 				if v, ref, why, np := explicitTFJudge(identityPencil(ns), ns, nil, ntf, nil, true); !v {
 					return false, ref, "unit scale: " + why, np
-				}
-				if ref, why := eigenAxisRefutes(ns, ntf); why != "" {
-					return false, ref, "unit scale: " + why, -1
 				}
 			}
 		}

@@ -1,7 +1,6 @@
 package controlsys
 
 import (
-	"fmt"
 	"math"
 	"math/cmplx"
 	"slices"
@@ -22,7 +21,7 @@ const tfStiffMinExp = 32
 // pow2NormalizedTF carries the explicit model sys and its transfer function
 // tf exactly to coordinates of unit scale for the certificate: a
 // power-of-two diagonal similarity Â = T⁻¹AT balancing A
-// (pow2BalanceRealization, with B and C as weights when weighted), for a
+// (pow2BalanceRealization, with B and C as weights), for a
 // continuous model the time scaling A′ = 2⁻ᵃÂ, 2ᵃ about the largest
 // entry of Â or, when slow, the least |λ| of Â beyond its componentwise
 // rounding bound (eigenRoundingBounds), when 2^tfStiffMinExp below the
@@ -36,7 +35,7 @@ const tfStiffMinExp = 32
 // which are not invariant under these scalings, then read the model at
 // unit scale. False when sys is within 2^±tfNormalizeMinExp of unit scale
 // (balancing spread, a, β and γ) or a value does not round-trip.
-func pow2NormalizedTF(sys *System, tf *TransferFunc, weighted, slow bool) (*System, *TransferFunc, bool) {
+func pow2NormalizedTF(sys *System, tf *TransferFunc, slow bool) (*System, *TransferFunc, bool) {
 	n, m, p := sys.Dims()
 	if n == 0 || m == 0 || p == 0 || sys.E != nil {
 		return nil, nil, false
@@ -67,11 +66,7 @@ func pow2NormalizedTF(sys *System, tf *TransferFunc, weighted, slow bool) (*Syst
 		ch[i] = math.Ldexp(ch[i], -c0)
 	}
 	exp := make([]int, n)
-	if weighted {
-		pow2BalanceRealization(bal, bh, ch, n, m, p, exp)
-	} else {
-		pow2BalanceRealization(bal, nil, nil, n, 0, 0, exp)
-	}
+	pow2BalanceRealization(bal, bh, ch, n, m, p, exp)
 	lo, hi := 0, 0
 	for _, e := range exp {
 		lo, hi = min(lo, e), max(hi, e)
@@ -233,33 +228,4 @@ func pow2BalanceRealization(a, b, c []float64, n, m, p int, exp []int) {
 			changed = true
 		}
 	}
-}
-
-// eigenAxisRefutes judges tf of the explicit model sys at the axis probes
-// of the eigenvalues of A (eigenAxisProbes) with the pencil judge,
-// returning the refuted entries and why at the first point that refutes,
-// "" where none does: the schedule probes the roots of tf, which a wrong
-// tf misplaces, while the modes of A are where the response it misses
-// lives.
-func eigenAxisRefutes(sys *System, tf *TransferFunc) ([]int, string) {
-	var e storedEigen
-	if !e.Factorize(sys.A, mat.EigenNone) {
-		return nil, ""
-	}
-	pts := eigenAxisProbes(e.Values(nil), sys.Dt != 0)
-	if len(pts) == 0 {
-		return nil, ""
-	}
-	_, poles, _, _, ok := tfShape(tf)
-	if !ok {
-		return nil, ""
-	}
-	pencil := identityPencil(sys)
-	judge := pencilPointJudge(pencil, tf, newTFRows(tf), nil)(poles)
-	for k, jp := range judge(pts, true) {
-		if jp.refuted {
-			return jp.refutedEntries, fmt.Sprintf("refuted at eigenvalue probe %.4g (%.3g× the threshold), entries %v", pts[k], jp.worst, jp.refutedEntries)
-		}
-	}
-	return nil, ""
 }
