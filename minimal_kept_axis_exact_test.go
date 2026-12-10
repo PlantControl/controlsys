@@ -197,6 +197,11 @@ func TestReduceKeptAxisCertificateRefusals(t *testing.T) {
 		{"granted", osc, 1i, b, 1e-15, math.Sqrt(eps()), axisGranted, 0},
 		{"radius capped at the nearest other exact pole", osc, 1i, 5 * b, 1e-15, 2 * b, axisGranted, 2},
 		{"shared at the largest resolution only", osc, complex(-(2*b + rLo + 2*b), 1), b, 0, math.Sqrt(eps()), axisMaybeShared, 0},
+		{"resolved pole that may share at 2n·β_G", func() modelPoles {
+			mp := osc()
+			mp.beta[2] = 0.33
+			return mp
+		}, 1i, b, 1e-15, math.Sqrt(eps()), axisMaybeShared, 0},
 		{"β_R above the least ρ_G", osc, 1i, 1.5e-15, 1e-15, math.Sqrt(eps()), axisUncarried, 0},
 		{"undetermined at tol", osc, 1i, b, 1e-15, b / 10, axisUndetermined, 0},
 		{"shared pole off the axis", osc, -2, osc().beta[2], 1e-15, math.Sqrt(eps()), axisFootOff, 0},
