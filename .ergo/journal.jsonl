@@ -332,18 +332,15 @@
 {"version":1,"task_id":"L7ZGEM","kind":"created","at":"2026-12-07T23:47:17.133004Z"}
 {"version":1,"task_id":"6TZKKC","kind":"created","at":"2026-12-07T23:47:17.154419Z"}
 {"version":1,"task_id":"KZAN2V","kind":"created","at":"2026-12-08T01:00:34.995264Z"}
-{"version":1,"task_id":"W2CJG5","kind":"created","at":"2026-12-08T03:08:18.699873Z"}
 {"version":1,"task_id":"R6XLBU","kind":"created","at":"2026-12-08T03:08:18.72123Z"}
 {"version":1,"task_id":"VR7PLC","kind":"created","at":"2026-12-08T13:35:46.36625Z"}
 {"version":1,"task_id":"IHNWBO","kind":"claim","at":"2026-12-08T22:10:04.553282Z","agent":"coordinator@ihnwbo"}
 {"version":1,"task_id":"4EWCXI","kind":"created","at":"2026-12-08T23:22:21.708352Z"}
 {"version":1,"task_id":"RS2HVH","kind":"created","at":"2026-12-09T02:55:10.776533Z"}
 {"version":1,"task_id":"ES5LHX","kind":"created","at":"2026-12-09T04:17:28.215643Z"}
-{"version":1,"task_id":"QUK262","kind":"created","at":"2026-12-09T10:34:01.630134Z"}
 {"version":1,"task_id":"J6Y73S","kind":"created","at":"2026-12-09T14:30:43.370211Z"}
 {"version":1,"task_id":"H7XSSY","kind":"created","at":"2026-12-09T17:02:25.938264Z"}
 {"version":1,"task_id":"K5AVOU","kind":"created","at":"2026-12-09T17:02:25.959949Z"}
-{"version":1,"task_id":"QUK262","kind":"claim","at":"2026-12-09T20:18:35.14265Z","agent":"coordinator@quk262"}
 {"version":1,"task_id":"BAGNEY","kind":"created","at":"2026-12-10T01:47:31.624468Z"}
 {"version":1,"task_id":"7KZOJU","kind":"created","at":"2026-12-10T01:47:31.647933Z"}
 {"version":1,"task_id":"XEAS4P","kind":"created","at":"2026-12-10T01:47:31.671765Z"}
@@ -352,4 +349,3 @@
 {"version":1,"task_id":"Z3KXTP","kind":"created","at":"2026-12-10T01:47:31.739102Z"}
 {"version":1,"task_id":"AGXYSL","kind":"created","at":"2026-12-10T02:09:45.82986Z"}
 {"version":1,"task_id":"W2CJG5","kind":"claim","at":"2026-12-10T02:10:20.464922Z","agent":"coordinator@w2cjg5"}
-{"version":1,"task_id":"QUK262","kind":"done","at":"2026-12-10T03:39:15.925021Z","agent":"coordinator@quk262","text":"merged #613"}
