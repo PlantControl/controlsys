@@ -1452,11 +1452,13 @@ func (w poleWindows) strictlyJudged(s complex128) bool {
 // judged, at the edge first (axisWindowEdges), where a cut whose exact
 // pole lies further off deviates most.
 // The windows of the other shared poles, exempt before, are now judged.
-// The test reads the computed eigenvalues, whose error can exceed β, so it
-// can err either way: a window wrongly exempted is only left uncertified,
-// and one wrongly judged is checked against the stored model, which can
-// only refuse a cut, so neither error certifies a point where the cut is
-// wrong.
+// The test reads the computed eigenvalues, whose error can exceed β, and
+// one balancing's resolution, so it can err either way. A window it judges
+// wrongly is checked against the stored model, which can only refuse a
+// cut. An axis window it would exempt wrongly hides the cut's error there,
+// so an axis window is kept only when certifyAxisWindow decides it the same
+// on the exact eigenvalues under every balancing's resolution, and no
+// window is formed otherwise.
 // False when the eigenvalues of red do not converge.
 func sharedPoleWindows(mp modelPoles, red *System, tol float64) (poleWindows, bool) {
 	w := poleWindows{axisShared: make([]bool, len(mp.evals))}
