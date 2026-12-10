@@ -3,6 +3,7 @@ package controlsys
 import (
 	"math"
 	"math/cmplx"
+	"slices"
 	"testing"
 
 	"plantcontrol.org/v1/gonum/mat"
@@ -239,6 +240,96 @@ func TestReduceKeptAxisCertificateRefusals(t *testing.T) {
 		}
 		if tc.radius > 0 && !(radius <= tc.radius && radius >= tc.radius*(1-1e-12)) {
 			t.Errorf("%s: radius %.17g, want %g", tc.name, radius, tc.radius)
+		}
+	}
+}
+
+// TestReduceKeptAxisZeroOnExactCutPole checks the rounding-level zero test
+// of certifyAxisWindow on the exact eigenvalue of the cut's stored A
+// (KOOUZC): census axis-kept/40-unobs with A·2^473, the Equalize cut that
+// kept the model's pole at exact 4.2e-18 as a pole at exact 7.9e-16, above
+// β_G = 5.1e-16 (computed 4.6e-16 on arm64). The cut must get no axis window,
+// whose exemption hid its error of 4.1e7·tol beside s = 0, and Reduce must not
+// return a cut that holds such a window on a pole the exact test refuses.
+func TestReduceKeptAxisZeroOnExactCutPole(t *testing.T) {
+	tol := math.Sqrt(eps())
+	sys := newTestSystem(t,
+		mat.NewDense(4, 4, []float64{-0x1.0108b51d7c08ep+474, -0x1.7ae186c555db1p+471, -0x1.2ad14eb02214p+472, -0x1.9813b4907f417p+472, -0x1.b9ecedc2a2b6dp+471, 0x1.cd49b548720ap+470, -0x1.82f0d77537e66p+473, 0x1.a987d0cd960ffp+471, -0x1.b60128f11046ep+472, 0x1.fd3f8355f7304p+470, -0x1.132264e69399ep+474, 0x1.56623cf6da2cp+472, -0x1.76e0e9f84628dp+471, -0x1.3d51b627592cfp+470, 0x1.64e6a37d7f542p+472, -0x1.05403c41ef89fp+474}),
+		mat.NewDense(4, 1, []float64{-0x1.02612d943664ep-01, -0x1.22dd1a030177ep+00, 0x1.39377ef63ce18p-03, -0x1.54d2cb726b9c1p-01}),
+		mat.NewDense(1, 4, []float64{0x1.13b58d2f4a789p+00, -0x1.056a8fc3ac433p-01, 0x1.02c46620bd727p-01, 0x1.36cd8fefd4619p+00}))
+	wrong := newTestSystem(t,
+		mat.NewDense(3, 3, []float64{-0x1.51fa6dcf8d87ap+472, 0x1.a184e3950bc09p+472, -0x1.8217baa66a2eap+470, -0x1.4c6563f50c51dp+469, -0x1.0e961edd77526p+473, -0x1.0b4fbfadbaaf1p+473, -0x1.2dc95b76a785ep+419, -0x1.ac7ddf31b3184p+473, -0x1.7a0db4d8294ecp+473}),
+		mat.NewDense(3, 1, []float64{0x1.d3f2c521d757ep-07, 0x1.e9a46b409efe9p-01, 0x1.668561ba4e80dp-02}),
+		mat.NewDense(1, 3, []float64{-0x1.f41c390c15b08p-56, 0x1.1cd5145282c65p-55, -0x1.fba263d0b91efp+00}))
+	_, mp, ok := axisProbes(sys, nil)
+	if !ok {
+		t.Fatal("eigenvalues did not converge")
+	}
+	exactZero := func(red *System, c complex128) bool {
+		evR, _, _ := eigenRoundingBounds(red.A)
+		cut := &axisExactPoles{a: red.A, evals: evR}
+		k := slices.Index(evR, c)
+		j, d := -1, math.Inf(1)
+		for q, lg := range mp.evals {
+			if x := cmplx.Abs(c - lg); x < d {
+				j, d = q, x
+			}
+		}
+		return k >= 0 && cut.nearZero(k, mp.beta[j])
+	}
+	win, ok := sharedPoleWindows(mp, wrong, tol)
+	if !ok {
+		t.Fatal("cut eigenvalues did not converge")
+	}
+	for i, c := range win.centre {
+		if win.axisPole[i] {
+			t.Errorf("frozen cut: axis window at %v (exact cut pole within β_G: %v)", c, exactZero(wrong, c))
+		}
+	}
+	res, err := sys.Reduce(&ReduceOpts{Equalize: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Order == 4 {
+		return
+	}
+	win, _ = sharedPoleWindows(mp, res.Sys, tol)
+	for i, c := range win.centre {
+		if win.axisPole[i] && !exactZero(res.Sys, c) {
+			t.Errorf("Reduce cut (order %d): axis window at %v on a cut pole off β_G exactly", res.Order, c)
+		}
+	}
+}
+
+// TestAxisExactPolesNearZero checks the exact cut-pole test of
+// certifyAxisWindow (KOOUZC) on stored matrices whose eigenvalues are exact:
+// a simple zero is within any radius, 3·2^−53 is not within 2^−53, and a
+// double zero, whose disks overlap, certifies neither.
+func TestAxisExactPolesNearZero(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		a    *mat.Dense
+		r    float64
+		want bool
+	}{
+		{"simple zero", mat.NewDense(2, 2, []float64{0, 1, 0, -1}), 0x1p-1000, true},
+		{"off zero", mat.NewDense(2, 2, []float64{3 * 0x1p-53, 1, 0, -1}), 0x1p-53, false},
+		{"double zero", mat.NewDense(3, 3, []float64{0, 1, 0, 0, 0, 0.5, 0, 0, -1}), 1, false},
+	} {
+		var eig mat.Eigen
+		if !eig.Factorize(tc.a, mat.EigenNone) {
+			t.Fatalf("%s: eigenvalues did not converge", tc.name)
+		}
+		evals := eig.Values(nil)
+		k := 0
+		for q, ev := range evals {
+			if cmplx.Abs(ev) < cmplx.Abs(evals[k]) {
+				k = q
+			}
+		}
+		x := &axisExactPoles{a: tc.a, evals: evals}
+		if got := x.nearZero(k, tc.r); got != tc.want {
+			t.Errorf("%s: nearZero(%v, %g) = %v, want %v", tc.name, evals[k], tc.r, got, tc.want)
 		}
 	}
 }
