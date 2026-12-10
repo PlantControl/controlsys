@@ -14,7 +14,7 @@ import (
 // marginDescriptorTwin rewrites the explicit SISO sys as (T·A, T·B, C, D,
 // E = T), T a permutation times a power-of-two diagonal: every product is
 // exact, so the transfer function is the stored explicit model's exactly.
-func marginDescriptorTwin(t *testing.T, sys *System, perm []int, exps []int) *System {
+func marginDescriptorTwin(t testing.TB, sys *System, perm []int, exps []int) *System {
 	t.Helper()
 	n := sys.n()
 	T := mat.NewDense(n, n, nil)
@@ -332,5 +332,27 @@ func TestPidtuneDescriptorPlantKeepsSearchedCrossover(t *testing.T) {
 	wc, _, _, searched, err := plantCrossoverChoice(plant)
 	if err != nil || !searched || !(wc > 0 && wc < 1e10) {
 		t.Fatalf("plantCrossoverChoice: wc=%g searched=%v err=%v; want the search's crossover, searched", wc, searched, err)
+	}
+}
+
+// BenchmarkAllMarginDescriptor times AllMargin on descriptor loops, whose
+// crossings come from the exact polynomials of (E, A, B, C, D) (QUK262).
+func BenchmarkAllMarginDescriptor(b *testing.B) {
+	for _, n := range []int{8, 16, 24} {
+		ex := marginRandomLoop(b, n, sweepDense, 0, false, false)
+		perm := make([]int, n)
+		exps := make([]int, n)
+		for i := range n {
+			perm[i] = (i + 1) % n
+			exps[i] = i%5 - 2
+		}
+		sys := marginDescriptorTwin(b, ex, perm, exps)
+		b.Run(fmt.Sprintf("n=%d", n), func(b *testing.B) {
+			for b.Loop() {
+				if _, err := AllMargin(sys); err != nil && !errors.Is(err, ErrAccuracyUnverified) {
+					b.Fatal(err)
+				}
+			}
+		})
 	}
 }
