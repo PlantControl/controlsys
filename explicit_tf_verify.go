@@ -23,7 +23,12 @@ import (
 // (foldBound), and only where neither applies does every point go to the
 // pencil judge.
 // A model whose B or C is zero has the response D everywhere, and tf is
-// verified at once when it is D exactly (staticTFExact).
+// verified at once when it is D exactly (staticTFExact). An explicit model
+// far from unit scale is first judged in each exact power-of-two image of
+// unit scale (pow2NormalizedTF), also at the axis probes of its eigenvalues
+// (eigenAxisRefutes), and verified only when every image and the stored
+// model verify: the schedule's floors, determinacy and windows read the
+// coordinates, not the response.
 func explicitTFVerified(sys *System, route tfRoute, tf *TransferFunc, c *pencilCache) bool {
 	if n, m, p := sys.Dims(); n == 0 || m == 0 || p == 0 {
 		return true
