@@ -1186,7 +1186,8 @@ type modelPoles struct {
 // axisExactPoles certifies the exact eigenvalues of the model's stored A
 // for sharedPoleWindows' axis windows: their disks (zpkExactRoots, formed
 // on first use) and rho0Lo, a lower bound of ρ₀ under every diagonal
-// balancing of A (similarityNormFloor).
+// balancing of A (similarityNormFloor), which schurFloor raises once the
+// disks are disjoint.
 type axisExactPoles struct {
 	a      *mat.Dense
 	rho0Lo float64
@@ -1212,6 +1213,18 @@ func (x *axisExactPoles) locate() bool {
 	_, x.scale = balance(a, n)
 	x.ok = x.roots.locate(x.a, x.scale, x.evals)
 	return x.ok
+}
+
+// schurFloor is rho0Lo raised by Schur's bound ‖D⁻¹AD‖_F² ≥ Σ|λ_k|² on the
+// least moduli of the exact eigenvalues, one in each disjoint disk, rounded
+// down as similarityNormFloor is.
+func (x *axisExactPoles) schurFloor(n float64) float64 {
+	sum := 0.0
+	for k := range x.roots.disk {
+		lo, _ := x.roots.distance(0, k)
+		sum = math.Hypot(sum, lo)
+	}
+	return math.Max(x.rho0Lo, n*eps()*sum*(1-(2*n*n+4)*eps()))
 }
 
 // similarityNormFloor returns a lower bound of ‖D⁻¹AD‖_F over every
@@ -1549,8 +1562,8 @@ var axisRefusalHook func(axisRefusal)
 
 // certifyAxisWindow re-decides the axis window of cut pole lr on the exact
 // eigenvalues λ*_k of the model's stored A (axisExactPoles), under every
-// resolution any balancing of A or of the cut can give: ρ₀ ≥ rho0Lo (the
-// model's) and ρ₀R ≥ rho0RLo, so ρ_k = min(ρ₀, 2n·β_k) of a resolved pole
+// resolution any balancing of A or of the cut can give: ρ₀ ≥ schurFloor
+// (the model's) and ρ₀R ≥ rho0RLo, so ρ_k = min(ρ₀, 2n·β_k) of a resolved pole
 // lies in [min(rho0Lo, 2n·β_k), 2n·β_k], ρ_k = ρ₀ of one that is not in
 // [rho0Lo, ∞), and ρ_R in [min(rho0RLo, 2n_r·β_R), 2n_r·β_R]. The computed
 // eigenvalues and one balancing are not enough: an eigenvalue error beyond
@@ -1585,6 +1598,7 @@ func (mp modelPoles) certifyAxisWindow(lr complex128, betaR, rho0RLo float64, nr
 		}
 	}
 	n := float64(len(mp.evals))
+	rho0Lo := x.schurFloor(n)
 	rRLo := math.Min(rho0RLo, 2*float64(nr)*betaR)
 	rRHi := 2 * float64(nr) * betaR
 	lo := make([]float64, len(mp.evals))
@@ -1593,7 +1607,7 @@ func (mp modelPoles) certifyAxisWindow(lr complex128, betaR, rho0RLo float64, nr
 		var hi float64
 		lo[k], hi = x.roots.distance(lr, k)
 		bG := mp.beta[k]
-		rLo, rHi := x.rho0Lo, math.Inf(1)
+		rLo, rHi := rho0Lo, math.Inf(1)
 		if mp.resolved[k] {
 			rLo, rHi = math.Min(rLo, 2*n*bG), 2*n*bG
 		}
