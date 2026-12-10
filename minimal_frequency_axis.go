@@ -1513,9 +1513,9 @@ func sharedPoleWindows(mp modelPoles, red *System, tol float64) (poleWindows, bo
 // certifyAxisWindow re-decides the axis window of cut pole lr on the exact
 // eigenvalues λ*_k of the model's stored A (axisExactPoles), under every
 // resolution any balancing of A or of the cut can give: ρ₀ ≥ rho0Lo (the
-// model's) and ρ₀R ≥ rho0RLo, with ρ_k = min(ρ₀, 2n·β_k) at most 2n·β_k for
-// a resolved pole and unbounded for one that is not, and ρ_R at most
-// 2n_r·β_R. The computed eigenvalues and one balancing are not enough: an
+// model's) and ρ₀R ≥ rho0RLo, so ρ_k = min(ρ₀, 2n·β_k) of a resolved pole
+// lies in [min(rho0Lo, 2n·β_k), 2n·β_k], ρ_k = ρ₀ of one that is not in
+// [rho0Lo, ∞), and ρ_R in [min(rho0RLo, 2n_r·β_R), 2n_r·β_R]. The computed eigenvalues and one balancing are not enough: an
 // eigenvalue error beyond β, or a balancing with a smaller ‖Â‖, moves a
 // shared pole outside |λ_R − λ_G| ≤ β_R + β_G + ρ_G + ρ_R, or β_R above
 // ρ_G, and the window's exemption then hides a wrong cut (W2CJG5). Every
@@ -1539,10 +1539,9 @@ func (mp modelPoles) certifyAxisWindow(lr complex128, betaR, rho0RLo float64, nr
 		var hi float64
 		lo[k], hi = x.roots.distance(lr, k)
 		bG := mp.beta[k]
-		rLo := math.Min(x.rho0Lo, 2*n*bG)
-		rHi := math.Inf(1)
+		rLo, rHi := x.rho0Lo, math.Inf(1)
 		if mp.resolved[k] {
-			rHi = 2 * n * bG
+			rLo, rHi = math.Min(rLo, 2*n*bG), 2*n*bG
 		}
 		if !(lo[k] <= betaR+bG+rHi+rRHi) {
 			continue
