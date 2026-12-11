@@ -84,6 +84,9 @@ func (sys *System) Nyquist(omega []float64, nPoints int) (*NyquistResult, error)
 	}
 
 	bd := classifyNyquistBoundary(poles, func() []float64 { return nyquistPoleErrors(sys, poles) }, sys.IsContinuous(), sys.Dt)
+	if err := bd.dropUncovered(poles); err != nil {
+		return nil, fmt.Errorf("Nyquist: %w", err)
+	}
 	rhpPoles := 0
 	for i, pole := range poles {
 		if bd.cluster[i] < 0 && poleOutsideStabilityBoundary(pole, sys.IsContinuous(), 0) {
@@ -424,10 +427,8 @@ func (bd nyquistBoundary) center(w0 float64) complex128 {
 // and no other open-loop pole. As for the bands, an error is capped at
 // cbrt(eps)*max(1, max|p|): the first-order bound of a defective pole (a
 // double integrator) is meaningless, and its detour would swallow
-// closed-loop poles. A detour that would leave a member outside the
-// stability boundary uncovered, to keep clear of another pole, is
-// errNyquistIndent: the contour would enclose a pole counted as stable.
-func (bd nyquistBoundary) indentRadius(k int, base float64, poles []complex128) (float64, error) {
+// closed-loop poles.
+func (bd nyquistBoundary) indentRadius(k int, base float64, poles []complex128) float64 {
 	c := bd.clusters[k]
 	center := bd.center(c.w0)
 	r := max(base, 4*c.spread)
@@ -441,12 +442,63 @@ func (bd nyquistBoundary) indentRadius(k int, base float64, poles []complex128) 
 			r = min(r, cmplx.Abs(pole-center)/4)
 		}
 	}
-	for i, pole := range poles {
-		if bd.cluster[i] == k && poleOutsideStabilityBoundary(pole, bd.continuous, 0) && !(cmplx.Abs(pole-center) < r) {
-			return 0, errNyquistIndent
+	return r
+}
+
+// indentBase is the smallest indentation radius around cluster k.
+func (bd nyquistBoundary) indentBase(k int) float64 {
+	if bd.continuous {
+		return nyquistIndentBase * math.Max(1, bd.clusters[k].w0)
+	}
+	return nyquistIndentBase
+}
+
+// dropUncovered takes off the boundary every pole outside the stability
+// boundary that its cluster's indentation cannot cover without reaching
+// another pole, and that lies within its rounding error of the boundary:
+// either verdict holds for it, and counted outside it stays consistent with
+// the contour, which then encloses it. Such a pole beyond its rounding
+// error is errNyquistIndent.
+func (bd *nyquistBoundary) dropUncovered(poles []complex128) error {
+	for changed := true; changed; {
+		changed = false
+		bd.updateSpreads(poles)
+		for k := range bd.clusters {
+			r := bd.indentRadius(k, bd.indentBase(k), poles)
+			center := bd.center(bd.clusters[k].w0)
+			for i, p := range poles {
+				if bd.cluster[i] != k || !poleOutsideStabilityBoundary(p, bd.continuous, 0) || cmplx.Abs(foldUpper(p)-center) < r {
+					continue
+				}
+				d := math.Abs(real(p))
+				if !bd.continuous {
+					d = math.Abs(cmplx.Abs(p) - 1)
+				}
+				if bd.errs == nil || !(d <= bd.errs[i]) {
+					return errNyquistIndent
+				}
+				bd.cluster[i], changed = -1, true
+			}
 		}
 	}
-	return r, nil
+	rank := make([]int, len(bd.clusters))
+	for k := range rank {
+		rank[k] = -1
+	}
+	kept := bd.clusters[:0]
+	for k, c := range bd.clusters {
+		if slices.Contains(bd.cluster, k) {
+			rank[k] = len(kept)
+			kept = append(kept, c)
+		}
+	}
+	bd.clusters = kept
+	for i, k := range bd.cluster {
+		if k >= 0 {
+			bd.cluster[i] = rank[k]
+		}
+	}
+	return nil
 }
 
 func autoNyquistFreqs(sys *System, poles []complex128, bd nyquistBoundary, nPoints int) []float64 {
@@ -978,10 +1030,7 @@ func (p *nyquistPath) continuousHalf(poles []complex128, bd nyquistBoundary, clo
 	cur := 0.0
 	for k, c := range bd.clusters {
 		w0 := c.w0
-		r, err := bd.indentRadius(k, nyquistIndentBase*math.Max(1, w0), poles)
-		if err != nil {
-			return err
-		}
+		r := bd.indentRadius(k, bd.indentBase(k), poles)
 		if w0 == 0 {
 			if err := p.arc(0, r, 0, math.Pi/2, false); err != nil {
 				return err
@@ -1042,10 +1091,7 @@ func (p *nyquistPath) discreteHalf(poles []complex128, bd nyquistBoundary) error
 	for k, c := range bd.clusters {
 		theta := min(c.w0*dt, math.Pi)
 		center := bd.center(c.w0)
-		r, err := bd.indentRadius(k, nyquistIndentBase, poles)
-		if err != nil {
-			return err
-		}
+		r := bd.indentRadius(k, bd.indentBase(k), poles)
 		switch center {
 		case 1:
 			if err := p.arc(1, r, 0, math.Pi/2, true); err != nil {
