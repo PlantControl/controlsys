@@ -477,7 +477,8 @@ func (bd nyquistBoundary) indentBase(k int) float64 {
 // closedLoopInGrownIndent reports whether a closed-loop pole under unit
 // negative feedback may lie in the part of an indentation that grew to cover
 // pole rounding errors: such a pole is neither counted by the winding nor
-// exempt as within the base indentation.
+// exempt as within the base indentation. The eigenvalues are those of the
+// closed-loop matrix balanced first where it is graded beyond xGEEV's range.
 func (bd nyquistBoundary) closedLoopInGrownIndent(sys *System, poles []complex128) bool {
 	type annulus struct {
 		center complex128
@@ -500,7 +501,10 @@ func (bd nyquistBoundary) closedLoopInGrownIndent(sys *System, poles []complex12
 	acl := mat.NewDense(n, n, nil)
 	acl.Outer(-1/den, sys.B.ColView(0), sys.C.RowView(0))
 	acl.Add(acl, sys.A)
-	var eig mat.Eigen
+	if !allFiniteDense(acl) {
+		return true
+	}
+	var eig storedEigen
 	if !eig.Factorize(acl, mat.EigenNone) {
 		return true
 	}
