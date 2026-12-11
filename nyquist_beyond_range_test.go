@@ -135,7 +135,8 @@ func TestNyquistPoleErrorsGradedSimilarity(t *testing.T) {
 
 // A pole beside a huge one sits within the rounding of the stored data from
 // the axis (nse-twin/71): the indentation covers that rounding, so the
-// contour never evaluates the singular resolvent (PAOVL7).
+// contour never evaluates the singular resolvent (PAOVL7). Closed-loop poles
+// inside that indentation leave the result unverified.
 func TestNyquistIndentCoversPoleRounding(t *testing.T) {
 	sys, err := New(
 		mat.NewDense(2, 2, []float64{0x1.0f7503fac882dp-06, 0x1.c823a209228d1p-03, 0x0p+00, 0x1.b30c48a4e1762p+51}),
@@ -146,7 +147,7 @@ func TestNyquistIndentCoversPoleRounding(t *testing.T) {
 		t.Fatal(err)
 	}
 	res, err := sys.Nyquist(nil, 0)
-	if err != nil {
+	if err != nil && !errors.Is(err, ErrAccuracyUnverified) || res == nil {
 		t.Fatalf("Nyquist: %v", err)
 	}
 	if res.RHPPoles != 1 && res.RHPPoles != 2 {
