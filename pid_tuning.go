@@ -1366,16 +1366,55 @@ func pidTuningSignConsistent(c PID2, want float64) bool {
 // search evidence; invalid options return ErrInvalidArgument; a numerical
 // failure of a stability check aborts the search with its error. Every
 // error but ErrAccuracyUnverified comes with a nil result.
+// As Pidtune, a plant beyond xGEEV's unscaled range whose search returns
+// an error is searched again on its exactly balanced realization, within
+// what remains of MaxEvaluations; a nil result there is returned, with
+// both searches' evaluations, else the first result and error.
 func TunePID(ctx context.Context, plant *System, family PidtuneType, opts PIDTuningOptions) (*PIDTuningResult, error) {
-	res, err := tunePIDSystem(ctx, plant, family, opts)
-	var u pidTuningUnverified
-	if err == nil {
-		u.stability = res.Evidence.Stability == PIDStabilitySampledOnly
+	plant, err := tunePIDPlant(ctx, plant, opts)
+	if err != nil {
+		return nil, err
 	}
-	return pidTuningVerdict("TunePID", res, err, u)
+	tune := func(p *System, o PIDTuningOptions) (*PIDTuningResult, error) {
+		res, err := tunePIDSystem(ctx, p, family, o)
+		var u pidTuningUnverified
+		if err == nil {
+			u.stability = res.Evidence.Stability == PIDStabilitySampledOnly
+		}
+		return pidTuningVerdict("TunePID", res, err, u)
+	}
+	res, err := tune(plant, opts)
+	if err == nil {
+		return res, err
+	}
+	bal := pidTuningBalancedPlant(plant)
+	if bal == plant || ctx.Err() != nil {
+		return res, err
+	}
+	used := 0
+	if te, ok := errors.AsType[*PIDTuningError](err); ok {
+		used = te.Evidence.Evaluations
+	} else if res != nil {
+		used = res.Evidence.Evaluations
+	}
+	o := opts
+	if o.MaxEvaluations > 0 {
+		if o.MaxEvaluations <= used {
+			return res, err
+		}
+		o.MaxEvaluations -= used
+	}
+	r, e := tune(bal, o)
+	if e != nil {
+		return res, err
+	}
+	r.Evidence.Evaluations += used
+	return r, nil
 }
 
-func tunePIDSystem(ctx context.Context, plant *System, family PidtuneType, opts PIDTuningOptions) (*PIDTuningResult, error) {
+// tunePIDPlant validates TunePID's context, plant and options and returns
+// the explicit plant the search reads.
+func tunePIDPlant(ctx context.Context, plant *System, opts PIDTuningOptions) (*System, error) {
 	if ctx == nil {
 		return nil, fmt.Errorf("TunePID: nil context: %w", ErrInvalidArgument)
 	}
@@ -1388,10 +1427,15 @@ func tunePIDSystem(ctx context.Context, plant *System, family PidtuneType, opts 
 	if _, err := newSISOLoopModel(plant, "TunePID"); err != nil {
 		return nil, err
 	}
-	plant = pidTuningExplicitPlant(plant)
 	if opts.UnstablePoles != nil {
 		return nil, fmt.Errorf("TunePID: UnstablePoles applies only to TunePIDFRD: %w", ErrOptionUnsupported)
 	}
+	return pidTuningExplicitPlant(plant), nil
+}
+
+// tunePIDSystem is TunePID's search on the explicit plant, before the
+// certificate verdict.
+func tunePIDSystem(ctx context.Context, plant *System, family PidtuneType, opts PIDTuningOptions) (*PIDTuningResult, error) {
 	eval, err := newSISOEval(plant)
 	if err != nil {
 		return nil, fmt.Errorf("TunePID: %w", err)
