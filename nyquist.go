@@ -38,8 +38,10 @@ type NyquistResult struct {
 // contour (imaginary axis closed at infinity, or the unit circle), indented
 // around poles on the stability boundary so that those poles count as stable.
 // RHPPoles counts open-loop poles strictly outside the stability boundary and
-// RHPZerosCL = Encirclements + RHPPoles is the number of unstable closed-loop
-// poles under unit negative feedback. Relative to the largest pole magnitude,
+// RHPZerosCL = Encirclements + RHPPoles + enclosed is the number of unstable
+// closed-loop poles under unit negative feedback, where enclosed counts the
+// boundary poles outside the stability boundary that the indentation leaves
+// uncovered (usually zero; see below). Relative to the largest pole magnitude,
 // a pole is on the boundary within sqrt(eps), or within 10*cbrt(eps) for a
 // group of two or more poles (a computed repeated boundary pole); closed-loop
 // poles inside the indentation around a boundary pole are not resolved. The
@@ -48,8 +50,8 @@ type NyquistResult struct {
 // narrower contour (delay-free loops only); a closed-loop pole in that widened
 // part is not resolved either, and the result comes with
 // ErrAccuracyUnverified. A boundary pole outside the stability boundary that
-// the indentation leaves uncovered is enclosed by the contour, and RHPZerosCL
-// adds it to Encirclements + RHPPoles. The poles are those of Poles (A
+// the indentation cannot cover (another pole is too near) is enclosed by the
+// contour; it is not in RHPPoles (band verdict) but is in enclosed. The poles are those of Poles (A
 // balanced first where it exceeds the eigensolver's range); where even the
 // balanced A spans more than the eigensolver keeps, the result comes with
 // ErrAccuracyUnverified. As for IsStable, the counts hold within rounding:
