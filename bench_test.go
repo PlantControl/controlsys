@@ -2131,3 +2131,26 @@ func BenchmarkEvalFr_N4(b *testing.B) {
 		}
 	}
 }
+
+func BenchmarkNyquistBoundaryPole(b *testing.B) {
+	plants := []struct {
+		name     string
+		a, bm, c []float64
+		n        int
+		d        float64
+	}{
+		{"doubleIntegrator", []float64{0, 1, 0, 0, 0, 1, 0, 0, -1}, []float64{0, 0, 1}, []float64{0.01, 0, 0}, 3, 0},
+		{"roundingWidened", []float64{0x1.0f7503fac882dp-06, 0x1.c823a209228d1p-03, 0x0p+00, 0x1.b30c48a4e1762p+51}, []float64{0x1.840533c4b38d5p+00, -0x1.3b1a84e52f20ap+47}, []float64{-0x1.7097f43b5f832p-01, 0x1.f36e20e6cb3fp-01}, 2, 0x1.50bb26b15d0b5p-02},
+	}
+	for _, p := range plants {
+		sys, err := New(mat.NewDense(p.n, p.n, p.a), mat.NewDense(p.n, 1, p.bm), mat.NewDense(1, p.n, p.c), mat.NewDense(1, 1, []float64{p.d}), 0)
+		if err != nil {
+			b.Fatal(err)
+		}
+		b.Run(p.name, func(b *testing.B) {
+			for b.Loop() {
+				sys.Nyquist(nil, 500)
+			}
+		})
+	}
+}

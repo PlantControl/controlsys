@@ -260,8 +260,7 @@ func (sys *System) Poles() ([]complex128, error) {
 // timeResponsePoles is Poles with the eigenvalues of an explicit A taken
 // from mat.Eigen as stored, not balanced first as Poles does for a graded
 // A. Step, Impulse, Initial and Lsim size their horizon and grid from it,
-// Nyquist counts open-loop RHP poles and indents the contour with it, and
-// TunePID's DC and integrator signs and Pidtune's zero-at-integrator test
+// and TunePID's DC and integrator signs and Pidtune's zero-at-integrator test
 // and integrating-plant crossover read it, so their results do not depend
 // on the balance-first path.
 func (sys *System) timeResponsePoles() ([]complex128, error) {

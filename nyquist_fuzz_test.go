@@ -152,8 +152,8 @@ func fzFRCheckNyquist(t *testing.T, s *fzSpec, sys *System, ws []float64, fr *Fr
 			t.Fatalf("Nyquist ContourN[%d] = %v, want conj(Contour[%d]) = %v\n%s", k, res.ContourN[k], nc-1-k, cmplx.Conj(res.Contour[nc-1-k]), s)
 		}
 	}
-	if res.RHPZerosCL != res.Encirclements+res.RHPPoles {
-		t.Fatalf("Nyquist RHPZerosCL %d != Encirclements %d + RHPPoles %d\n%s", res.RHPZerosCL, res.Encirclements, res.RHPPoles, s)
+	if enclosed := fzNyqEnclosed(sys); res.RHPZerosCL != res.Encirclements+res.RHPPoles+enclosed {
+		t.Fatalf("Nyquist RHPZerosCL %d != Encirclements %d + RHPPoles %d + enclosed %d\n%s", res.RHPZerosCL, res.Encirclements, res.RHPPoles, enclosed, s)
 	}
 	auto, err := sys.Nyquist(nil, 0)
 	fzErr(t, s, "Nyquist(auto)", err)
@@ -194,6 +194,21 @@ func fzFRCheckNyquist(t *testing.T, s *fzSpec, sys *System, ws []float64, fr *Fr
 	if res.RHPZerosCL != z {
 		t.Fatalf("Nyquist RHPZerosCL %d (Encirclements %d, RHPPoles %d), exact closed-loop count %d\n%s", res.RHPZerosCL, res.Encirclements, res.RHPPoles, z, s)
 	}
+}
+
+// fzNyqEnclosed counts the uncovered boundary poles outside the stability
+// boundary that Nyquist encloses (PAOVL7), on the contour Nyquist settles on:
+// the widened indentation after a singular narrower contour.
+func fzNyqEnclosed(sys *System) int {
+	poles, _, err := nyquistPoles(sys)
+	if err != nil {
+		return 0
+	}
+	bd := classifyNyquistBoundary(poles, func() []float64 { return nyquistPoleErrors(sys, poles) }, sys.IsContinuous(), sys.Dt)
+	if _, err := nyquistEncirclements(sys, poles, bd); errors.Is(err, ErrSingularTransform) && !sys.HasDelay() {
+		bd.grow = true
+	}
+	return bd.uncoveredOutside(poles)
 }
 
 // fzNyqOnBoundary counts intended poles that Unstable counts as unstable
