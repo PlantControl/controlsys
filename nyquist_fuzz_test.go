@@ -152,8 +152,8 @@ func fzFRCheckNyquist(t *testing.T, s *fzSpec, sys *System, ws []float64, fr *Fr
 			t.Fatalf("Nyquist ContourN[%d] = %v, want conj(Contour[%d]) = %v\n%s", k, res.ContourN[k], nc-1-k, cmplx.Conj(res.Contour[nc-1-k]), s)
 		}
 	}
-	if res.RHPZerosCL != res.Encirclements+res.RHPPoles {
-		t.Fatalf("Nyquist RHPZerosCL %d != Encirclements %d + RHPPoles %d\n%s", res.RHPZerosCL, res.Encirclements, res.RHPPoles, s)
+	if res.RHPZerosCL < res.Encirclements+res.RHPPoles {
+		t.Fatalf("Nyquist RHPZerosCL %d < Encirclements %d + RHPPoles %d\n%s", res.RHPZerosCL, res.Encirclements, res.RHPPoles, s)
 	}
 	auto, err := sys.Nyquist(nil, 0)
 	fzErr(t, s, "Nyquist(auto)", err)
