@@ -40,26 +40,29 @@ type NyquistResult struct {
 // RHPPoles counts open-loop poles strictly outside the stability boundary and
 // RHPZerosCL = Encirclements + RHPPoles is the number of unstable closed-loop
 // poles under unit negative feedback. Relative to the largest pole magnitude,
-// a pole is on the boundary within sqrt(eps), or within 10*cbrt(eps) for a group
-// of two or more poles (a computed repeated boundary pole); closed-loop poles
-// inside the indentation around a boundary pole are not resolved. The
-// indentation also covers twice a boundary pole's first-order rounding
-// error (delay-free loops only), but never reaches another pole; a closed-loop
-// pole in that widened part is not resolved either, and the result comes
-// with ErrAccuracyUnverified. A boundary pole outside the stability
-// boundary that the indentation leaves uncovered is enclosed by the contour, and RHPZerosCL adds it to Encirclements + RHPPoles. The poles
-// are those of Poles (A balanced first where it exceeds the eigensolver's
-// range); where even the balanced A spans more than the eigensolver keeps,
-// the result comes with ErrAccuracyUnverified. As for IsStable, the counts
-// hold within rounding: they are the band verdict for the poles of some
-// matrix within K·ε·‖Â‖_F of A, K = 4(n+5) and Â the diagonally balanced A,
-// so a pole within that rounding of the boundary or of the band edge may be
-// counted on either side. The counts never depend on omega. When 1+L vanishes
-// on the contour (closed-loop poles on the stability boundary) the count is
-// undefined and Nyquist returns ErrSingularTransform. A delay loop whose winding needs more than 2^21
-// samples (|L| > 1 out to ω with ωτ in the millions), or where 1+L vanishes
-// within tolerance or float resolution of ω past ωτ = 1e5 (closed-loop roots
-// closer to the axis than the response resolves), returns ErrDelayUnsupported. A neutral delay loop, whose high-frequency gain may
+// a pole is on the boundary within sqrt(eps), or within 10*cbrt(eps) for a
+// group of two or more poles (a computed repeated boundary pole); closed-loop
+// poles inside the indentation around a boundary pole are not resolved. The
+// indentation is widened to twice a boundary pole's first-order rounding
+// error, short of any other pole, where the response is singular on the
+// narrower contour (delay-free loops only); a closed-loop pole in that widened
+// part is not resolved either, and the result comes with
+// ErrAccuracyUnverified. A boundary pole outside the stability boundary that
+// the indentation leaves uncovered is enclosed by the contour, and RHPZerosCL
+// adds it to Encirclements + RHPPoles. The poles are those of Poles (A
+// balanced first where it exceeds the eigensolver's range); where even the
+// balanced A spans more than the eigensolver keeps, the result comes with
+// ErrAccuracyUnverified. As for IsStable, the counts hold within rounding:
+// they are the band verdict for the poles of some matrix within K·ε·‖Â‖_F of
+// A, K = 4(n+5) and Â the diagonally balanced A, so a pole within that
+// rounding of the boundary or of the band edge may be counted on either side.
+// The counts never depend on omega. When 1+L vanishes on the contour
+// (closed-loop poles on the stability boundary) the count is undefined and
+// Nyquist returns ErrSingularTransform. A delay loop whose winding needs more
+// than 2^21 samples (|L| > 1 out to ω with ωτ in the millions), or where 1+L
+// vanishes within tolerance or float resolution of ω past ωτ = 1e5
+// (closed-loop roots closer to the axis than the response resolves), returns
+// ErrDelayUnsupported. A neutral delay loop, whose high-frequency gain may
 // reach 1, is counted by the closed-loop delay Nyquist test when its
 // difference operator 1 + L∞ is certified free of zeros in Re s >= 0
 // (d1·e^{−s} + d2·e^{−2s} with 1 + d1·z + d2·z² nonzero on |z| <= 1), and
@@ -88,7 +91,6 @@ func (sys *System) Nyquist(omega []float64, nPoints int) (*NyquistResult, error)
 	}
 
 	bd := classifyNyquistBoundary(poles, func() []float64 { return nyquistPoleErrors(sys, poles) }, sys.IsContinuous(), sys.Dt)
-	bd.grow = !sys.HasDelay()
 	rhpPoles := 0
 	for i, pole := range poles {
 		if bd.cluster[i] < 0 && poleOutsideStabilityBoundary(pole, sys.IsContinuous(), 0) {
@@ -120,20 +122,30 @@ func (sys *System) Nyquist(omega []float64, nPoints int) (*NyquistResult, error)
 		contourN[k] = cmplx.Conj(contour[len(contour)-1-k])
 	}
 
-	enclosed := bd.uncoveredOutside(poles)
-	enc, err := nyquistEncirclements(sys, poles, bd)
-	if errors.Is(err, errNeutralDelayTail) {
-		if z, zerr := neutralLoopRoots(sys); zerr == nil {
-			enc, err = z-rhpPoles-enclosed, nil
-		} else if !errors.Is(zerr, errNeutralDelayTail) {
-			err = zerr
+	winding := func(bd nyquistBoundary) (enc, enclosed int, err error) {
+		enclosed = bd.uncoveredOutside(poles)
+		enc, err = nyquistEncirclements(sys, poles, bd)
+		if errors.Is(err, errNeutralDelayTail) {
+			if z, zerr := neutralLoopRoots(sys); zerr == nil {
+				enc, err = z-rhpPoles-enclosed, nil
+			} else if !errors.Is(zerr, errNeutralDelayTail) {
+				err = zerr
+			}
+		}
+		return enc, enclosed, err
+	}
+	enc, enclosed, err := winding(bd)
+	if errors.Is(err, ErrSingularTransform) && !sys.HasDelay() {
+		bd.grow = true
+		if genc, gencl, gerr := winding(bd); gerr == nil {
+			enc, enclosed, err = genc, gencl, nil
+			if bd.closedLoopInGrownIndent(sys, poles) {
+				unverified = cmp.Or(unverified, fmt.Errorf("Nyquist: a closed-loop pole may lie inside an indentation widened to the rounding of a boundary pole: %w", ErrAccuracyUnverified))
+			}
 		}
 	}
 	if err != nil {
 		return nil, fmt.Errorf("Nyquist: %w", err)
-	}
-	if bd.grow && bd.closedLoopInGrownIndent(sys, poles) {
-		unverified = cmp.Or(unverified, fmt.Errorf("Nyquist: a closed-loop pole may lie inside an indentation widened to the rounding of a boundary pole: %w", ErrAccuracyUnverified))
 	}
 
 	return &NyquistResult{
