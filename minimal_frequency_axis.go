@@ -1214,6 +1214,30 @@ func (x *axisExactPoles) locate() bool {
 	return x.ok
 }
 
+// disjoint reports whether the disks (locate) are pairwise disjoint, so that
+// each holds exactly one exact eigenvalue.
+func (x *axisExactPoles) disjoint() bool {
+	d := x.roots.disk
+	for k := range d {
+		for j := k + 1; j < len(d); j++ {
+			if lo, _ := x.roots.distance(d[j].z, k); !(lo > (d[j].r+eps()*cmplx.Abs(d[j].z))*(1+4*eps())) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// nearZero reports whether the exact eigenvalue of disk k lies within r of
+// zero; false when the disks are not formed or not disjoint.
+func (x *axisExactPoles) nearZero(k int, r float64) bool {
+	if x == nil || !x.locate() || !x.disjoint() {
+		return false
+	}
+	_, hi := x.roots.distance(0, k)
+	return hi <= r
+}
+
 // similarityNormFloor returns a lower bound of ‖D⁻¹AD‖_F over every
 // nonsingular diagonal D: √(Σ a_ii² + 2·Σ_{i<j} |a_ij·a_ji|), since a_ii and
 // a_ij·a_ji are invariant under D and x² + y² ≥ 2|xy|, rounded down by the
@@ -1478,6 +1502,7 @@ func sharedPoleWindows(mp modelPoles, red *System, tol float64) (poleWindows, bo
 	rho0R *= float64(nr) * eps()
 	rho0RLo := float64(nr) * eps() * similarityNormFloor(red.A)
 	var with []int
+	var cut *axisExactPoles
 	for i, lr := range evR {
 		shared, ok, rad, lim, axis := false, true, betaR[i], math.Inf(1), false
 		axisRad := 0.0
@@ -1511,7 +1536,10 @@ func sharedPoleWindows(mp modelPoles, red *System, tol float64) (poleWindows, bo
 		}
 		radius := math.Min(math.Max(rad, axisRad)/tol, lim)
 		if axis {
-			r, ax, why := mp.certifyAxisWindow(lr, betaR[i], rho0RLo, nr, tol, red.Dt != 0)
+			if cut == nil {
+				cut = &axisExactPoles{a: red.A, evals: evR}
+			}
+			r, ax, why := mp.certifyAxisWindow(lr, betaR[i], rho0RLo, nr, tol, red.Dt != 0, cut, i)
 			if why != axisGranted {
 				continue
 			}
@@ -1558,22 +1586,22 @@ const (
 // eigendecomposition, which one so far off does not describe. Every model
 // pole that may share lr must share it at the least resolution, carry it
 // (β_R ≤ ρ_G) and be determined or a rounding-level zero there, and the
-// exact eigenvalue nearest lr must be a shared one; the window is an axis
+// exact eigenvalue nearest lr must be a shared one. A rounding-level zero
+// needs the cut's pole within β_G of zero too, on the computed lr and on the
+// exact eigenvalue of the cut's stored A in disk i of cut (KOOUZC): a
+// computed lr can pass where the exact one does not (A·2^473 on 40-unobs:
+// lr ≈ 4.6e-16, exact 7.9e-16, β_G 5.1e-16), and the window then exempts a
+// cut that moved the model's pole at 4.2e-18; the window is an axis
 // window only through a pole whose exact foot is within β_G + β_R. Its
 // radius uses the least distances, so it lies inside the window every such
 // resolution gives. axisShared are those poles.
-func (mp modelPoles) certifyAxisWindow(lr complex128, betaR, rho0RLo float64, nr int, tol float64, discrete bool) (radius float64, axisShared []int, why axisRefusal) {
+func (mp modelPoles) certifyAxisWindow(lr complex128, betaR, rho0RLo float64, nr int, tol float64, discrete bool, cut *axisExactPoles, i int) (radius float64, axisShared []int, why axisRefusal) {
 	x := mp.exact
 	if x == nil || !x.locate() {
 		return 0, nil, axisDenied
 	}
-	d := x.roots.disk
-	for k := range d {
-		for j := k + 1; j < len(d); j++ {
-			if lo, _ := x.roots.distance(d[j].z, k); !(lo > (d[j].r+eps()*cmplx.Abs(d[j].z))*(1+4*eps())) {
-				return 0, nil, axisDiskOverlap
-			}
-		}
+	if !x.disjoint() {
+		return 0, nil, axisDiskOverlap
 	}
 	n := float64(len(mp.evals))
 	rRLo := math.Min(rho0RLo, 2*float64(nr)*betaR)
@@ -1602,7 +1630,7 @@ func (mp modelPoles) certifyAxisWindow(lr complex128, betaR, rho0RLo float64, nr
 		}
 		absLo, absHi := x.roots.distance(0, k)
 		determined := bG <= tol*math.Max(absLo, rLo)
-		zero := absHi <= bG && bG <= rLo && cmplx.Abs(lr) <= bG
+		zero := absHi <= bG && bG <= rLo && cmplx.Abs(lr) <= bG && cut.nearZero(i, bG)
 		if !determined && !zero {
 			return 0, nil, axisUndetermined
 		}
