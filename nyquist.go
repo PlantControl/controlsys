@@ -44,9 +44,10 @@ type NyquistResult struct {
 // of two or more poles (a computed repeated boundary pole); closed-loop poles
 // inside the indentation around a boundary pole are not resolved. The
 // indentation also covers twice a boundary pole's first-order rounding
-// error, but never reaches another pole; a boundary pole outside the
-// stability boundary that it then leaves uncovered is enclosed by the
-// contour, and RHPZerosCL adds it to Encirclements + RHPPoles. The poles
+// error (delay-free loops only), but never reaches another pole; a closed-loop
+// pole in that widened part is not resolved either, and the result comes
+// with ErrAccuracyUnverified. A boundary pole outside the stability
+// boundary that the indentation leaves uncovered is enclosed by the contour, and RHPZerosCL adds it to Encirclements + RHPPoles. The poles
 // are those of Poles (A balanced first where it exceeds the eigensolver's
 // range); where even the balanced A spans more than the eigensolver keeps,
 // the result comes with ErrAccuracyUnverified. As for IsStable, the counts
@@ -87,6 +88,7 @@ func (sys *System) Nyquist(omega []float64, nPoints int) (*NyquistResult, error)
 	}
 
 	bd := classifyNyquistBoundary(poles, func() []float64 { return nyquistPoleErrors(sys, poles) }, sys.IsContinuous(), sys.Dt)
+	bd.grow = !sys.HasDelay()
 	rhpPoles := 0
 	for i, pole := range poles {
 		if bd.cluster[i] < 0 && poleOutsideStabilityBoundary(pole, sys.IsContinuous(), 0) {
@@ -130,6 +132,9 @@ func (sys *System) Nyquist(omega []float64, nPoints int) (*NyquistResult, error)
 	if err != nil {
 		return nil, fmt.Errorf("Nyquist: %w", err)
 	}
+	if bd.grow && bd.closedLoopInGrownIndent(sys, poles) {
+		unverified = cmp.Or(unverified, fmt.Errorf("Nyquist: a closed-loop pole may lie inside an indentation widened to the rounding of a boundary pole: %w", ErrAccuracyUnverified))
+	}
 
 	return &NyquistResult{
 		Omega:         append([]float64(nil), omega...),
@@ -164,6 +169,7 @@ type nyquistBoundary struct {
 	cluster    []int     // per pole: index into clusters, or -1
 	errs       []float64 // per pole: nyquistPoleErrors, nil if not computed
 	errCap     float64   // cap on errs in the indent radius, the loose band
+	grow       bool      // indent radii cover the pole errors
 }
 
 type boundaryCluster struct {
@@ -429,21 +435,23 @@ func (bd nyquistBoundary) center(w0 float64) complex128 {
 // cbrt(eps)*max(1, max|p|): the first-order bound of a defective pole (a
 // double integrator) is meaningless, and its detour would swallow
 // closed-loop poles.
-func (bd nyquistBoundary) indentRadius(k int, base float64, poles []complex128) float64 {
+func (bd nyquistBoundary) indentRadius(k int, poles []complex128) (r, r0 float64) {
 	c := bd.clusters[k]
 	center := bd.center(c.w0)
-	r := max(base, 4*c.spread)
+	r0 = max(bd.indentBase(k), 4*c.spread)
+	r = r0
 	for i := range poles {
-		if bd.cluster[i] == k && bd.errs != nil {
+		if bd.grow && bd.cluster[i] == k && bd.errs != nil {
 			r = max(r, 2*min(bd.errs[i], bd.errCap))
 		}
 	}
 	for i, pole := range poles {
 		if bd.cluster[i] != k {
-			r = min(r, cmplx.Abs(pole-center)/4)
+			lim := cmplx.Abs(pole-center) / 4
+			r, r0 = min(r, lim), min(r0, lim)
 		}
 	}
-	return r
+	return r, r0
 }
 
 // indentBase is the smallest indentation radius around cluster k.
@@ -454,6 +462,46 @@ func (bd nyquistBoundary) indentBase(k int) float64 {
 	return nyquistIndentBase
 }
 
+// closedLoopInGrownIndent reports whether a closed-loop pole under unit
+// negative feedback may lie in the part of an indentation that grew to cover
+// pole rounding errors: such a pole is neither counted by the winding nor
+// exempt as within the base indentation.
+func (bd nyquistBoundary) closedLoopInGrownIndent(sys *System, poles []complex128) bool {
+	type annulus struct {
+		center complex128
+		r, r0  float64
+	}
+	var grown []annulus
+	for k, c := range bd.clusters {
+		if r, r0 := bd.indentRadius(k, poles); r > r0 {
+			grown = append(grown, annulus{bd.center(c.w0), r, r0})
+		}
+	}
+	if len(grown) == 0 {
+		return false
+	}
+	den := 1 + sys.D.At(0, 0)
+	if den == 0 {
+		return true
+	}
+	n, _, _ := sys.Dims()
+	acl := mat.NewDense(n, n, nil)
+	acl.Outer(-1/den, sys.B.ColView(0), sys.C.RowView(0))
+	acl.Add(acl, sys.A)
+	var eig mat.Eigen
+	if !eig.Factorize(acl, mat.EigenNone) {
+		return true
+	}
+	for _, z := range eig.Values(nil) {
+		for _, g := range grown {
+			if d := cmplx.Abs(foldUpper(z) - g.center); d >= g.r0*(1-1e-6) && d <= g.r*(1+1e-6) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // uncoveredOutside counts the boundary poles outside the stability boundary
 // that their cluster's indentation cannot cover without reaching another
 // pole: the contour encloses them, so the argument principle counts them
@@ -461,7 +509,7 @@ func (bd nyquistBoundary) indentBase(k int) float64 {
 func (bd nyquistBoundary) uncoveredOutside(poles []complex128) int {
 	n := 0
 	for k, c := range bd.clusters {
-		r := bd.indentRadius(k, bd.indentBase(k), poles)
+		r, _ := bd.indentRadius(k, poles)
 		center := bd.center(c.w0)
 		for i, p := range poles {
 			if bd.cluster[i] == k && poleOutsideStabilityBoundary(p, bd.continuous, 0) && !(cmplx.Abs(foldUpper(p)-center) < r) {
@@ -1001,7 +1049,7 @@ func (p *nyquistPath) continuousHalf(poles []complex128, bd nyquistBoundary, clo
 	cur := 0.0
 	for k, c := range bd.clusters {
 		w0 := c.w0
-		r := bd.indentRadius(k, bd.indentBase(k), poles)
+		r, _ := bd.indentRadius(k, poles)
 		if w0 == 0 {
 			if err := p.arc(0, r, 0, math.Pi/2, false); err != nil {
 				return err
@@ -1062,7 +1110,7 @@ func (p *nyquistPath) discreteHalf(poles []complex128, bd nyquistBoundary) error
 	for k, c := range bd.clusters {
 		theta := min(c.w0*dt, math.Pi)
 		center := bd.center(c.w0)
-		r := bd.indentRadius(k, bd.indentBase(k), poles)
+		r, _ := bd.indentRadius(k, poles)
 		switch center {
 		case 1:
 			if err := p.arc(1, r, 0, math.Pi/2, true); err != nil {
