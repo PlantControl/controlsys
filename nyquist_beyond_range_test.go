@@ -265,3 +265,26 @@ func TestNyquistClosedLoopGrownIndentGraded(t *testing.T) {
 		t.Fatal("closed-loop pole near 1.162 inside the widened ring not reported")
 	}
 }
+
+// A time-scaled loop (axis-hid/85-unobs timeABC, PAOVL7) whose B·C reaches
+// 2^1119: the closed-loop check scales A − BC/(1+D) by a power of two
+// instead of giving up on the overflow, and no exact closed-loop pole
+// (-5.2e152, the rest near 1e168) lies in the widened ring, so the count
+// comes back verified.
+func TestNyquistClosedLoopCheckScalesOverflow(t *testing.T) {
+	sys, err := New(
+		mat.NewDense(6, 6, []float64{-0x1.1883c545f5306p+561, 0x1.9e7771098bca7p+559, 0x1.b436f286371b1p+558, -0x1.a34e72dd0b0d7p+559, 0x1.f6e5c201fd5ffp+558, 0x1.6b2386afa266fp+559, 0x1.745dee26f4e39p+556, -0x1.a8674e9a7b27ap+557, -0x1.41b11bce36f17p+556, -0x1.cc37e501c788fp+557, -0x1.2712b5a3567a7p+559, -0x1.97a89ab1d387fp+555, -0x1.cfebcde6d93ep+558, -0x1.7d78113e0b4c3p+557, -0x1.400989ab83544p+560, 0x1.52636f7f0c8f8p+561, 0x1.959bb25925feap+559, 0x1.54a9510758423p+560, -0x1.b1683b133ddb8p+559, 0x1.aac162c06266p+554, 0x1.2bfcb88d05b6p+555, -0x1.3d2133e98347ap+557, -0x1.047450b8cbfbep+558, -0x1.8f3ae3a83150bp+558, 0x1.d2224350b56ffp+558, 0x1.4299c5d36c0f1p+558, 0x1.50a65663ca607p+556, -0x1.ea35d5eec77ebp+559, -0x1.6f600fa15b6f5p+560, -0x1.f89175c288d81p+558, 0x1.7c9f05589ab93p+557, 0x1.fc7ec9b72fdb5p+558, 0x1.e03b4cd93d6f7p+556, -0x1.ebf4a1eba21efp+558, -0x1.61f68e8381ad7p+560, -0x1.07aaf3b5dc76ep+561}),
+		mat.NewDense(6, 1, []float64{0x1.0151fe028d5c2p+559, 0x1.f5cdd10f77b7ap+558, 0x1.37385f83154fep+559, 0x1.2890286685662p+560, 0x1.820f2d011bb3cp+560, 0x1.05863a6159c9dp+560}),
+		mat.NewDense(1, 6, []float64{0x1.eed0afc1a9d34p+559, 0x1.3e498bb801fb9p+559, 0x1.6f2ba23227958p+558, -0x1.832cccf42bf5ep+560, -0x1.3d34c5d95870fp+560, -0x1.4991074145a6ep+553}),
+		mat.NewDense(1, 1, []float64{0x0p+00}), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := sys.Nyquist(nil, 0)
+	if err != nil {
+		t.Fatalf("Nyquist: %v", err)
+	}
+	if res.RHPPoles != 0 || res.RHPZerosCL != 1 {
+		t.Fatalf("Nyquist RHPPoles=%d RHPZerosCL=%d, want 0 and 1", res.RHPPoles, res.RHPZerosCL)
+	}
+}

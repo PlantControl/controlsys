@@ -493,7 +493,8 @@ func (bd nyquistBoundary) indentBase(k int) float64 {
 // balanced matrix lies in the ring between the base and widened radius by
 // more than its first-order rounding error. One within that error of the
 // ring's edge lies within rounding of the base indentation or of the
-// contour, and either verdict holds for it.
+// contour, and either verdict holds for it. A closed loop whose entries
+// exceed the floating-point range is scaled by a power of two first.
 func (bd nyquistBoundary) closedLoopInGrownIndent(sys *System, poles []complex128) bool {
 	type annulus struct {
 		center complex128
@@ -513,9 +514,23 @@ func (bd nyquistBoundary) closedLoopInGrownIndent(sys *System, poles []complex12
 		return true
 	}
 	n, _, _ := sys.Dims()
+	b, c := sys.B.ColView(0), sys.C.RowView(0)
+	bmax, cmax := mat.Norm(b, math.Inf(1)), mat.Norm(c, math.Inf(1))
+	if bmax == 0 || cmax == 0 {
+		bmax, cmax = 1, 1
+	}
+	top := max(math.Logb(maxAbsEntry(sys.A)), math.Logb(bmax)+math.Logb(cmax)-math.Logb(math.Abs(den)))
+	k := max(0, int(top)-900)
+	scale := math.Ldexp(1, -k)
 	acl := mat.NewDense(n, n, nil)
-	acl.Outer(-1/den, sys.B.ColView(0), sys.C.RowView(0))
-	acl.Add(acl, sys.A)
+	acl.Outer(-scale/den, b, c)
+	if !allFiniteDense(acl) {
+		acl.Outer(-1/den, b, c)
+		acl.Scale(scale, acl)
+	}
+	sa := mat.DenseCopyOf(sys.A)
+	sa.Scale(scale, sa)
+	acl.Add(acl, sa)
 	if !allFiniteDense(acl) {
 		return true
 	}
@@ -525,7 +540,8 @@ func (bd nyquistBoundary) closedLoopInGrownIndent(sys *System, poles []complex12
 	}
 	for i, z := range vals {
 		for _, g := range grown {
-			if d := cmplx.Abs(foldUpper(z) - g.center); d > g.r0+errs[i] && d < g.r-errs[i] {
+			ctr, r0, r := g.center*complex(scale, 0), g.r0*scale, g.r*scale
+			if d := cmplx.Abs(foldUpper(z) - ctr); d > r0+errs[i] && d < r-errs[i] {
 				return true
 			}
 		}
