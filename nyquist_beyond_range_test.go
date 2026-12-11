@@ -288,3 +288,26 @@ func TestNyquistClosedLoopCheckScalesOverflow(t *testing.T) {
 		t.Fatalf("Nyquist RHPPoles=%d RHPZerosCL=%d, want 0 and 1", res.RHPPoles, res.RHPZerosCL)
 	}
 }
+
+// A pole beside one near -2.6e15 (nse-twin/1752, PAOVL7) makes the
+// narrow contour singular, and the widened indentation [2.3, 27.2] around
+// the boundary cluster holds two exact closed-loop poles (at 2.8 and 7.0
+// from its centre) beyond their rounding: the closed-loop count is not
+// resolved, so the result comes with ErrAccuracyUnverified.
+func TestNyquistClosedLoopInGrownIndentUnverified(t *testing.T) {
+	sys, err := New(
+		mat.NewDense(4, 4, []float64{-0x1.273583958f4afp-01, -0x1.17b4b76439ad3p+00, -0x1.8c60d0d58e53p-02, 0x1.2965809cda12fp-01, 0x0p+00, 0x1.58a60419358dep-03, 0x1.069ef85ca36bep-02, 0x1.674fd1e37caa2p+01, 0x0p+00, 0x0p+00, -0x1.844ac047a2a3dp-06, -0x1.621ce1ab80da4p+01, 0x0p+00, 0x0p+00, 0x0p+00, -0x1.25ef231eaf941p+51}),
+		mat.NewDense(4, 1, []float64{-0x1.dd9c365e7192ap-01, 0x1.49ef4692cd4f7p+02, -0x1.425236c9eead8p-01, 0x1.420efea6aae1ap+51}),
+		mat.NewDense(1, 4, []float64{0x1.84082848c55ebp+00, 0x1.f9e8a5e7e5a26p-03, -0x1.90d936b86272cp-04, -0x1.2aad3682222e9p+00}),
+		mat.NewDense(1, 1, []float64{0x1.9b3cd050c991bp-01}), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := sys.Nyquist(nil, 0)
+	if !errors.Is(err, ErrAccuracyUnverified) || res == nil {
+		t.Fatalf("Nyquist: %v, want result with ErrAccuracyUnverified", err)
+	}
+	if res.RHPPoles != 0 {
+		t.Fatalf("Nyquist RHPPoles = %d, want 0", res.RHPPoles)
+	}
+}
