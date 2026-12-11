@@ -48,8 +48,9 @@ type NyquistResult struct {
 // indentation is widened to twice a boundary pole's first-order rounding
 // error, short of any other pole, where the response is singular on the
 // narrower contour (delay-free loops only); a closed-loop pole in that widened
-// part is not resolved either, and the result comes with
-// ErrAccuracyUnverified. A boundary pole outside the stability boundary that
+// part by more than its own first-order rounding error is not resolved
+// either, and the result comes with ErrAccuracyUnverified (one within its
+// rounding of the part's edge may be counted on either side). A boundary pole outside the stability boundary that
 // the indentation cannot cover (another pole is too near) is enclosed by the
 // contour; it is not in RHPPoles (band verdict) but is in enclosed. The poles are those of Poles (A
 // balanced first where it exceeds the eigensolver's range); where even the
@@ -59,8 +60,9 @@ type NyquistResult struct {
 // A, K = 4(n+5) and Â the diagonally balanced A, so a pole within that
 // rounding of the boundary or of the band edge may be counted on either side.
 // The counts never depend on omega. When 1+L vanishes on the contour
-// (closed-loop poles on the stability boundary) the count is undefined and
-// Nyquist returns ErrSingularTransform. A delay loop whose winding needs more
+// (closed-loop poles on the stability boundary), or a closed-loop pole within
+// rounding of it turns the winding into a negative closed-loop count, the
+// count is undefined and Nyquist returns ErrSingularTransform. A delay loop whose winding needs more
 // than 2^21 samples (|L| > 1 out to ω with ωτ in the millions), or where 1+L
 // vanishes within tolerance or float resolution of ω past ωτ = 1e5
 // (closed-loop roots closer to the axis than the response resolves), returns
@@ -133,6 +135,9 @@ func (sys *System) Nyquist(omega []float64, nPoints int) (*NyquistResult, error)
 			} else if !errors.Is(zerr, errNeutralDelayTail) {
 				err = zerr
 			}
+		}
+		if err == nil && enc+rhpPoles+enclosed < 0 {
+			err = fmt.Errorf("closed loop has poles within rounding of the stability boundary (negative winding count): %w", ErrSingularTransform)
 		}
 		return enc, enclosed, err
 	}

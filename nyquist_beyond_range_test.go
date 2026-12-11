@@ -311,3 +311,28 @@ func TestNyquistClosedLoopInGrownIndentUnverified(t *testing.T) {
 		t.Fatalf("Nyquist RHPPoles = %d, want 0", res.RHPPoles)
 	}
 }
+
+// A closed-loop pole within rounding of the axis (nse-rot/1460 ovf, PAOVL7;
+// exact closed loop −4.6 against a stored-data rounding near 2^49) makes the
+// winding come out as −1 with no RHP pole: a negative closed-loop count is
+// never a count of anything, so Nyquist must not return it.
+func TestNyquistNegativeClosedLoopCountRefused(t *testing.T) {
+	sys, err := New(
+		mat.NewDense(2, 2, []float64{-0x1.e1c574543f309p+46, -0x1.cde649301d76dp+48, -0x1.cde649301d767p+48, -0x1.bad8f2fe5297p+50}),
+		mat.NewDense(2, 1, []float64{-0x1.bdf1727d5e49bp+600, -0x1.ab8c9956b0138p+602}),
+		mat.NewDense(1, 2, []float64{-0x1.e06d3a0b9a666p+391, 0x1.85b19382abe6ep+391}),
+		mat.NewDense(1, 1, []float64{-0x1.205b039087018p+942}), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := sys.Nyquist(nil, 0)
+	if err != nil {
+		if !errors.Is(err, ErrSingularTransform) && !errors.Is(err, ErrAccuracyUnverified) {
+			t.Fatalf("Nyquist: %v, want ErrSingularTransform", err)
+		}
+		return
+	}
+	if res.RHPZerosCL < 0 {
+		t.Fatalf("Nyquist RHPZerosCL = %d (Encirclements %d, RHPPoles %d) with nil error", res.RHPZerosCL, res.Encirclements, res.RHPPoles)
+	}
+}
