@@ -197,3 +197,26 @@ func TestNyquistLossyBalancedPolesUnverified(t *testing.T) {
 		t.Fatal("Nyquist returned no result with ErrAccuracyUnverified")
 	}
 }
+
+// TestNyquistUncoveredBandPolesClosedLoop (PAOVL7, fz/1335): a lightly
+// unstable pair at 2.6e-6±0.0314j joins the boundary band of a stiff
+// model, and the indentation around it cannot widen past the pole at
+// -2.2e-5. The contour encloses the pair, so the closed loop, with two
+// poles near 4.5e-5±0.0314j, must still count them.
+func TestNyquistUncoveredBandPolesClosedLoop(t *testing.T) {
+	a := mat.NewDense(5, 5, []float64{-0x1.d6327ac6b6d8ap+05, -0x1.1bd580d5e5672p+05, 0x1.21410e168a9a1p+05, 0x1.a9a84156083f6p+09, 0x1.4b94217755b8bp+10, -0x1.04d6a34299ec5p+06, -0x1.3adcb6de7e4f8p+05, 0x1.41508bd7f1da9p+05, 0x1.245c0ec8d7792p+10, 0x1.c6c2450f3935ap+10, 0x1.ef986d9d2da97p+03, 0x1.2a024daf23518p+03, -0x1.30afc5ce68332p+03, -0x1.0f34d1a9cc46dp+06, -0x1.ae981b9b46fep+06, 0x1.ec4c57395fe0ap+08, 0x1.290ea1d505faap+08, -0x1.2ef7e16aab6fap+08, -0x1.5f1f62c2dd766p+13, -0x1.10b072a5f29acp+14, 0x1.69f320e8c21dp+09, 0x1.b4ceb3302359cp+08, -0x1.bd7fdac9118e3p+08, -0x1.014b95d2369adp+14, -0x1.8fa6200709de8p+14})
+	b := mat.NewDense(5, 1, []float64{0x1.9f53469d01552p-01, -0x1.62cedcf6b771dp-02, -0x1.fe3c6ce22a5dfp-01, -0x1.7e48c2871ad4p-03, 0x1.cb1b122dc7a8cp-01})
+	c := mat.NewDense(1, 5, []float64{0x1.0ac1c79f0c403p-13, -0x1.4c1495033ec88p-16, -0x1.dfd5b8185e5dbp-14, 0x1.894573980f2adp-14, 0x1.c31b8f3772cadp-15})
+	d := mat.NewDense(1, 1, []float64{-0x1.1366d80dddd6ap+01})
+	sys, err := New(a, b, c, d, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := sys.Nyquist(nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.RHPPoles != 0 || res.RHPZerosCL != 2 {
+		t.Fatalf("RHPPoles=%d RHPZerosCL=%d, want 0 and 2", res.RHPPoles, res.RHPZerosCL)
+	}
+}
