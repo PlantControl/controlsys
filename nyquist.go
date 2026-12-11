@@ -84,7 +84,6 @@ func (sys *System) Nyquist(omega []float64, nPoints int) (*NyquistResult, error)
 	}
 
 	bd := classifyNyquistBoundary(poles, func() []float64 { return nyquistPoleErrors(sys, poles) }, sys.IsContinuous(), sys.Dt)
-	bd.grow = !sys.HasDelay()
 	rhpPoles := 0
 	for i, pole := range poles {
 		if bd.cluster[i] < 0 && poleOutsideStabilityBoundary(pole, sys.IsContinuous(), 0) {
@@ -116,7 +115,7 @@ func (sys *System) Nyquist(omega []float64, nPoints int) (*NyquistResult, error)
 		contourN[k] = cmplx.Conj(contour[len(contour)-1-k])
 	}
 
-	enc, unresolved, err := nyquistEncirclements(sys, poles, bd)
+	enc, err := nyquistEncirclements(sys, poles, bd)
 	if errors.Is(err, errNeutralDelayTail) {
 		if z, zerr := neutralLoopRoots(sys); zerr == nil {
 			enc, err = z-rhpPoles, nil
@@ -126,9 +125,6 @@ func (sys *System) Nyquist(omega []float64, nPoints int) (*NyquistResult, error)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("Nyquist: %w", err)
-	}
-	if unresolved {
-		unverified = cmp.Or(unverified, fmt.Errorf("Nyquist: closed-loop poles inside an indentation sized to the rounding of a boundary pole are not resolved: %w", ErrAccuracyUnverified))
 	}
 
 	return &NyquistResult{
@@ -164,7 +160,6 @@ type nyquistBoundary struct {
 	cluster    []int     // per pole: index into clusters, or -1
 	errs       []float64 // per pole: nyquistPoleErrors, nil if not computed
 	errCap     float64   // cap on errs in the indent radius, the loose band
-	grow       bool      // indent radii cover the pole errors (delay-free loops)
 }
 
 type boundaryCluster struct {
@@ -424,34 +419,34 @@ func (bd nyquistBoundary) center(w0 float64) complex128 {
 }
 
 // indentRadius sizes the detour around cluster k so it covers the cluster's
-// split poles and no other open-loop pole. For a delay-free loop (grow) it
-// also covers twice their rounding errors: the poles of the stored model may
-// lie anywhere within those, and the response is singular there. As for the
-// bands, an error is capped at cbrt(eps)*max(1, max|p|): the first-order
-// bound of a defective pole (a double integrator) is meaningless. grown
-// reports a radius enlarged by the errors, inside which closed-loop poles
-// are not resolved (see circleZeros). A radius that cannot cover the
-// cluster's poles without reaching another pole is errNyquistIndent.
-func (bd nyquistBoundary) indentRadius(k int, base float64, poles []complex128) (r float64, grown bool, err error) {
+// split poles and twice their rounding errors (the poles of the stored
+// model may lie anywhere within those, and the response is singular there),
+// and no other open-loop pole. As for the bands, an error is capped at
+// cbrt(eps)*max(1, max|p|): the first-order bound of a defective pole (a
+// double integrator) is meaningless, and its detour would swallow
+// closed-loop poles. A detour that would leave a member outside the
+// stability boundary uncovered, to keep clear of another pole, is
+// errNyquistIndent: the contour would enclose a pole counted as stable.
+func (bd nyquistBoundary) indentRadius(k int, base float64, poles []complex128) (float64, error) {
 	c := bd.clusters[k]
 	center := bd.center(c.w0)
-	r0 := max(base, 4*c.spread)
-	r = r0
+	r := max(base, 4*c.spread)
 	for i := range poles {
-		if bd.grow && bd.cluster[i] == k && bd.errs != nil {
+		if bd.cluster[i] == k && bd.errs != nil {
 			r = max(r, 2*min(bd.errs[i], bd.errCap))
 		}
 	}
 	for i, pole := range poles {
 		if bd.cluster[i] != k {
-			lim := cmplx.Abs(pole-center) / 4
-			r, r0 = min(r, lim), min(r0, lim)
+			r = min(r, cmplx.Abs(pole-center)/4)
 		}
 	}
-	if !(r > c.spread) {
-		return 0, false, errNyquistIndent
+	for i, pole := range poles {
+		if bd.cluster[i] == k && poleOutsideStabilityBoundary(pole, bd.continuous, 0) && !(cmplx.Abs(pole-center) < r) {
+			return 0, errNyquistIndent
+		}
 	}
-	return r, r > r0, nil
+	return r, nil
 }
 
 func autoNyquistFreqs(sys *System, poles []complex128, bd nyquistBoundary, nPoints int) []float64 {
@@ -587,30 +582,6 @@ type nyquistPath struct {
 	// within nyquistOnContourTol of -1 or bisection could not resolve arg(1+L) at nyquistMaxDepth.
 	onContour bool
 	contourW  float64 // smallest |ω| where onContour was set
-	// grown lists the indentations enlarged to cover pole rounding errors.
-	grown []nyquistDisk
-}
-
-// nyquistDisk is the indentation disk of radius r about a boundary point.
-type nyquistDisk struct {
-	center complex128
-	r      float64
-}
-
-// circleZeros counts the closed-loop poles (zeros of 1+L) inside the disk d
-// by the argument principle on its full circle, Z = N + P with P the
-// open-loop poles inside. ok is false where the circle cannot be resolved.
-func (p *nyquistPath) circleZeros(d nyquistDisk, poles []complex128, discrete bool) (z int, ok bool) {
-	q := &nyquistPath{sys: p.sys, eval: p.eval, buf: make([]complex128, 1), ioDelay: p.ioDelay}
-	if err := q.arc(d.center, d.r, 0, 2*math.Pi, discrete); err != nil || q.onContour {
-		return 0, false
-	}
-	for _, pole := range poles {
-		if cmplx.Abs(pole-d.center) < d.r {
-			z++
-		}
-	}
-	return z + windingNumber(q.vals, -1), true
 }
 
 // seedResonances adds contour parameters (ω, or θ = ωdt for discrete models)
@@ -913,14 +884,10 @@ func neutralLoopRoots(sys *System) (int, error) {
 	return res.roots, nil
 }
 
-// nyquistEncirclements returns the clockwise winding of L around -1 along
-// the indented Nyquist contour. unresolved reports closed-loop poles inside
-// (or not resolvable on) an indentation enlarged to cover pole rounding
-// errors, which the winding does not place on either side.
-func nyquistEncirclements(sys *System, poles []complex128, bd nyquistBoundary) (enc int, unresolved bool, err error) {
+func nyquistEncirclements(sys *System, poles []complex128, bd nyquistBoundary) (int, error) {
 	e, err := validFrequencyEvaluator(sys, "Nyquist")
 	if err != nil {
-		return 0, false, err
+		return 0, err
 	}
 	path := &nyquistPath{sys: sys, eval: e.pointEval(), buf: make([]complex128, 1), ioDelay: effectiveIODelayMatrix(sys, 1, 1, true)}
 	path.seedResonances(poles, sys.IsContinuous())
@@ -948,13 +915,13 @@ func nyquistEncirclements(sys *System, poles []complex128, bd nyquistBoundary) (
 		err = path.discreteHalf(poles, bd)
 	}
 	if err != nil {
-		return 0, false, err
+		return 0, err
 	}
 	if path.onContour && path.tau > 0 && path.contourW*path.tau > nyquistDelayResolution {
-		return 0, false, fmt.Errorf("delay loop closed-loop roots within resolution of the axis at ωτ = %.3g: %w", path.contourW*path.tau, errDelayLoopUnsupported)
+		return 0, fmt.Errorf("delay loop closed-loop roots within resolution of the axis at ωτ = %.3g: %w", path.contourW*path.tau, errDelayLoopUnsupported)
 	}
 	if path.onContour {
-		return 0, false, fmt.Errorf("closed loop has poles on the stability boundary (1+L = 0 on the contour): %w", ErrSingularTransform)
+		return 0, fmt.Errorf("closed loop has poles on the stability boundary (1+L = 0 on the contour): %w", ErrSingularTransform)
 	}
 
 	half := path.vals
@@ -966,13 +933,7 @@ func nyquistEncirclements(sys *System, poles []complex128, bd nyquistBoundary) (
 	if sys.IsContinuous() {
 		full = append(full, closure)
 	}
-	for _, d := range path.grown {
-		if z, ok := path.circleZeros(d, poles, !sys.IsContinuous()); !ok || z != 0 {
-			unresolved = true
-			break
-		}
-	}
-	return -windingNumber(full, -1), unresolved, nil
+	return -windingNumber(full, -1), nil
 }
 
 func (p *nyquistPath) continuousHalf(poles []complex128, bd nyquistBoundary, closure complex128) error {
@@ -1017,12 +978,9 @@ func (p *nyquistPath) continuousHalf(poles []complex128, bd nyquistBoundary, clo
 	cur := 0.0
 	for k, c := range bd.clusters {
 		w0 := c.w0
-		r, grown, err := bd.indentRadius(k, nyquistIndentBase*math.Max(1, w0), poles)
+		r, err := bd.indentRadius(k, nyquistIndentBase*math.Max(1, w0), poles)
 		if err != nil {
 			return err
-		}
-		if grown {
-			p.grown = append(p.grown, nyquistDisk{bd.center(w0), r})
 		}
 		if w0 == 0 {
 			if err := p.arc(0, r, 0, math.Pi/2, false); err != nil {
@@ -1084,12 +1042,9 @@ func (p *nyquistPath) discreteHalf(poles []complex128, bd nyquistBoundary) error
 	for k, c := range bd.clusters {
 		theta := min(c.w0*dt, math.Pi)
 		center := bd.center(c.w0)
-		r, grown, err := bd.indentRadius(k, nyquistIndentBase, poles)
+		r, err := bd.indentRadius(k, nyquistIndentBase, poles)
 		if err != nil {
 			return err
-		}
-		if grown {
-			p.grown = append(p.grown, nyquistDisk{center, r})
 		}
 		switch center {
 		case 1:
