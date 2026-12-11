@@ -353,29 +353,9 @@ func nyquistPoleErrors(sys *System, poles []complex128) []float64 {
 	if r, _ := a.Dims(); r != n {
 		return nil
 	}
-	bal := mat.DenseCopyOf(a)
-	raw := bal.RawMatrix()
-	ilo, ihi := gonum.Implementation{}.Dgebal(lapack.PermuteScale, n, raw.Data, raw.Stride, make([]float64, n))
-	if balancedLossy(raw, n, ilo, ihi, true) {
+	vals, band, ok := balancedEigenErrors(a)
+	if !ok {
 		return nil
-	}
-	a = bal
-	var eig mat.Eigen
-	if !eig.Factorize(bal, mat.EigenBoth) {
-		return nil
-	}
-	vals := eig.Values(nil)
-	var vr, vl mat.CDense
-	eig.VectorsTo(&vr)
-	eig.LeftVectorsTo(&vl)
-	u := 2 * float64(n) * eps() * mat.Norm(a, 2)
-	band := make([]float64, n)
-	for k := range n {
-		var dot complex128
-		for r := range n {
-			dot += cmplx.Conj(vl.At(r, k)) * vr.At(r, k)
-		}
-		band[k] = u / cmplx.Abs(dot)
 	}
 	errs := make([]float64, n)
 	for i, p := range poles {
@@ -388,6 +368,38 @@ func nyquistPoleErrors(sys *System, poles []complex128) []float64 {
 		errs[i] = band[k] + d
 	}
 	return errs
+}
+
+// balancedEigenErrors returns the eigenvalues of the balanced a (DGEBAL
+// permutation and power-of-two scaling) and their first-order error bounds
+// u·‖Â‖_F·κᵢ, u = 2n·eps; ok is false when the balanced matrix still spans
+// more than xGEEV keeps or the factorization fails.
+func balancedEigenErrors(a *mat.Dense) (vals []complex128, errs []float64, ok bool) {
+	n, _ := a.Dims()
+	bal := mat.DenseCopyOf(a)
+	raw := bal.RawMatrix()
+	ilo, ihi := gonum.Implementation{}.Dgebal(lapack.PermuteScale, n, raw.Data, raw.Stride, make([]float64, n))
+	if balancedLossy(raw, n, ilo, ihi, true) {
+		return nil, nil, false
+	}
+	var eig mat.Eigen
+	if !eig.Factorize(bal, mat.EigenBoth) {
+		return nil, nil, false
+	}
+	vals = eig.Values(nil)
+	var vr, vl mat.CDense
+	eig.VectorsTo(&vr)
+	eig.LeftVectorsTo(&vl)
+	u := 2 * float64(n) * eps() * mat.Norm(bal, 2)
+	errs = make([]float64, n)
+	for k := range n {
+		var dot complex128
+		for r := range n {
+			dot += cmplx.Conj(vl.At(r, k)) * vr.At(r, k)
+		}
+		errs[k] = u / cmplx.Abs(dot)
+	}
+	return vals, errs, true
 }
 
 // assign puts pole i in the cluster at w0, merging within tol (in angle).
@@ -477,8 +489,11 @@ func (bd nyquistBoundary) indentBase(k int) float64 {
 // closedLoopInGrownIndent reports whether a closed-loop pole under unit
 // negative feedback may lie in the part of an indentation that grew to cover
 // pole rounding errors: such a pole is neither counted by the winding nor
-// exempt as within the base indentation. The eigenvalues are those of the
-// closed-loop matrix balanced first where it is graded beyond xGEEV's range.
+// exempt as within the base indentation: a closed-loop eigenvalue of the
+// balanced matrix lies in the ring between the base and widened radius by
+// more than its first-order rounding error. One within that error of the
+// ring's edge lies within rounding of the base indentation or of the
+// contour, and either verdict holds for it.
 func (bd nyquistBoundary) closedLoopInGrownIndent(sys *System, poles []complex128) bool {
 	type annulus struct {
 		center complex128
@@ -504,13 +519,13 @@ func (bd nyquistBoundary) closedLoopInGrownIndent(sys *System, poles []complex12
 	if !allFiniteDense(acl) {
 		return true
 	}
-	var eig storedEigen
-	if !eig.Factorize(acl, mat.EigenNone) {
+	vals, errs, ok := balancedEigenErrors(acl)
+	if !ok {
 		return true
 	}
-	for _, z := range eig.Values(nil) {
+	for i, z := range vals {
 		for _, g := range grown {
-			if d := cmplx.Abs(foldUpper(z) - g.center); d >= g.r0*(1-1e-6) && d <= g.r*(1+1e-6) {
+			if d := cmplx.Abs(foldUpper(z) - g.center); d > g.r0+errs[i] && d < g.r-errs[i] {
 				return true
 			}
 		}

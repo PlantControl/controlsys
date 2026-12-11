@@ -135,8 +135,9 @@ func TestNyquistPoleErrorsGradedSimilarity(t *testing.T) {
 
 // A pole beside a huge one sits within the rounding of the stored data from
 // the axis (nse-twin/71): the indentation covers that rounding, so the
-// contour never evaluates the singular resolvent (PAOVL7). A closed-loop pole
-// lies in the widened part of that indentation, so the result is unverified.
+// contour never evaluates the singular resolvent (PAOVL7). The closed-loop
+// pole near 0.81 lies in the widened part only within its own rounding
+// (about 3.5), so the result is not flagged.
 func TestNyquistIndentCoversPoleRounding(t *testing.T) {
 	sys, err := New(
 		mat.NewDense(2, 2, []float64{0x1.0f7503fac882dp-06, 0x1.c823a209228d1p-03, 0x0p+00, 0x1.b30c48a4e1762p+51}),
@@ -147,11 +148,11 @@ func TestNyquistIndentCoversPoleRounding(t *testing.T) {
 		t.Fatal(err)
 	}
 	res, err := sys.Nyquist(nil, 0)
-	if !errors.Is(err, ErrAccuracyUnverified) || res == nil {
-		t.Fatalf("Nyquist: %v, want result with ErrAccuracyUnverified", err)
+	if err != nil {
+		t.Fatalf("Nyquist: %v", err)
 	}
-	if res.RHPPoles != 1 {
-		t.Fatalf("Nyquist RHPPoles = %d, want 1 (small pole on the boundary within rounding)", res.RHPPoles)
+	if res.RHPPoles != 1 || res.RHPZerosCL != 1 {
+		t.Fatalf("Nyquist RHPPoles=%d RHPZerosCL=%d, want 1 and 1", res.RHPPoles, res.RHPZerosCL)
 	}
 }
 
@@ -233,32 +234,34 @@ func TestNyquistUncoveredBandPolesClosedLoop(t *testing.T) {
 }
 
 // The closed-loop check on a widened indent takes the eigenvalues of a
-// graded A − BC/(1+D) balanced first (PAOVL7): nse-twin/71 under the
-// similarity diag(1, 2^800) has a closed-loop pole at 1, which xGEEV on the
-// stored matrix puts near 0.84, outside an indentation ring [0.96, 1.2].
+// graded A − BC/(1+D) balanced first (PAOVL7): [[1, 2^800], [2^-800, -5]]
+// is similar to [[1, 1], [1, -5]], with eigenvalues -2±√10, but xGEEV on
+// the stored matrix flushes 2^-800 and returns 1 and -5. The pole near
+// 1.162 lies in the ring [1.1, 1.29] by far more than its rounding; 1 does
+// not.
 func TestNyquistClosedLoopGrownIndentGraded(t *testing.T) {
 	s := math.Ldexp(1, 800)
 	sys, err := New(
-		mat.NewDense(2, 2, []float64{0x1.0f7503fac882dp-06, 0x1.c823a209228d1p-03 * s, 0, 0x1.b30c48a4e1762p+51}),
-		mat.NewDense(2, 1, []float64{0x1.840533c4b38d5p+00, -0x1.3b1a84e52f20ap+47 / s}),
-		mat.NewDense(1, 2, []float64{-0x1.7097f43b5f832p-01, 0x1.f36e20e6cb3fp-01 * s}),
-		mat.NewDense(1, 1, []float64{0x1.50bb26b15d0b5p-02}), 0)
+		mat.NewDense(2, 2, []float64{1, s, 1 / s, -5}),
+		mat.NewDense(2, 1, nil),
+		mat.NewDense(1, 2, nil),
+		mat.NewDense(1, 1, nil), 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	poles := []complex128{0, 0x1.b30c48a4e1762p+51}
+	poles := []complex128{0, complex(-2-math.Sqrt(10), 0)}
 	bd := nyquistBoundary{
 		continuous: true,
-		clusters:   []boundaryCluster{{w0: 0, spread: 0.24}},
+		clusters:   []boundaryCluster{{w0: 0, spread: 0.275}},
 		cluster:    []int{0, -1},
-		errs:       []float64{0.6, 0},
+		errs:       []float64{0.65, 0},
 		errCap:     1,
 		grow:       true,
 	}
-	if r, r0 := bd.indentRadius(0, poles); !(r0 < 1 && 1 < r && r0 > 0.9) {
-		t.Fatalf("ring [%g, %g] does not isolate the closed-loop pole at 1", r0, r)
+	if r, r0 := bd.indentRadius(0, poles); !(r0 > 1.05 && r0 < 1.15 && r > 1.25 && r < 1.3) {
+		t.Fatalf("ring [%g, %g], want about [1.1, 1.29]", r0, r)
 	}
 	if !bd.closedLoopInGrownIndent(sys, poles) {
-		t.Fatal("closed-loop pole at 1 inside the widened ring not reported")
+		t.Fatal("closed-loop pole near 1.162 inside the widened ring not reported")
 	}
 }
