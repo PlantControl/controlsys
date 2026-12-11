@@ -155,10 +155,10 @@ func TestNyquistIndentCoversPoleRounding(t *testing.T) {
 	}
 }
 
-// The indentation around a double integrator keeps the band radius: the
-// first-order error of a defective pole is capped, so the detour does not
-// swallow the closed-loop pair near ±0.1j of 0.01/(s²(s+1)), whose
-// s³ + s² + 0.01 has two RHP roots.
+// The indentation around a double integrator keeps the band radius, even
+// widened: the first-order error of a defective pole is capped, so the
+// detour does not swallow the closed-loop pair near ±0.1j of
+// 0.01/(s²(s+1)), whose s³ + s² + 0.01 has two RHP roots.
 func TestNyquistDoubleIntegratorIndent(t *testing.T) {
 	sys, err := New(
 		mat.NewDense(3, 3, []float64{0, 1, 0, 0, 0, 1, 0, 0, -1}),
@@ -174,6 +174,17 @@ func TestNyquistDoubleIntegratorIndent(t *testing.T) {
 	}
 	if res.RHPPoles != 0 || res.RHPZerosCL != 2 {
 		t.Fatalf("Nyquist RHPPoles=%d RHPZerosCL=%d, want 0 and 2", res.RHPPoles, res.RHPZerosCL)
+	}
+	poles, _, err := nyquistPoles(sys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bd := classifyNyquistBoundary(poles, func() []float64 { return nyquistPoleErrors(sys, poles) }, true, 0)
+	bd.grow = true
+	for k := range bd.clusters {
+		if r, _ := bd.indentRadius(k, poles); !(r < 0.05) {
+			t.Fatalf("widened indent radius %g reaches the closed-loop pair near ±0.1j", r)
+		}
 	}
 }
 
