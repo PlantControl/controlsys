@@ -1,16 +1,17 @@
 package controlsys
 
 import (
-	"errors"
-	"runtime"
+	"math"
 	"testing"
 
 	"plantcontrol.org/v1/gonum/mat"
 )
 
-// Nyquist counts RHP poles and indents its contour from the eigenvalues of A
-// as stored (timeResponsePoles), not the balance-first Poles (IHNWBO).
+// Nyquist counts RHP poles and indents its contour from the balance-first
+// poles, so a graded A gets the count and winding of its unscaled twin
+// (IHNWBO, PAOVL7).
 func TestNyquistBeyondRangeStoredPoles(t *testing.T) {
+	// nse-rot/921 gradR: errored on main; exact RHP count 1, twin winding 0.
 	t.Run("graded-2x2-no-wrong-count", func(t *testing.T) {
 		sys, err := New(
 			mat.NewDense(2, 2, []float64{-0x1.24e376a134affp+48, -0x1.7bcbd64bf3379p+864, -0x1.7bcbd64bf337dp-774, -0x1.ec7de30c3dd5p+42}),
@@ -21,8 +22,11 @@ func TestNyquistBeyondRangeStoredPoles(t *testing.T) {
 			t.Fatal(err)
 		}
 		res, err := sys.Nyquist(nil, 0)
-		if err == nil && res.RHPPoles != 1 {
-			t.Fatalf("Nyquist RHPPoles = %d with nil error, exact count 1", res.RHPPoles)
+		if err != nil {
+			t.Fatalf("Nyquist: %v", err)
+		}
+		if res.RHPPoles != 1 || res.Encirclements != 0 {
+			t.Fatalf("Nyquist RHPPoles=%d Encirclements=%d, want 1 and 0 as the unscaled twin", res.RHPPoles, res.Encirclements)
 		}
 	})
 	t.Run("time-scaled-5x5-kept", func(t *testing.T) {
@@ -41,9 +45,6 @@ func TestNyquistBeyondRangeStoredPoles(t *testing.T) {
 			t.Fatal(err)
 		}
 		res, err := sys.Nyquist(nil, 0)
-		if err != nil && runtime.GOARCH == "amd64" && errors.Is(err, ErrSingularTransform) {
-			t.Skipf("Nyquist: %v (amd64 mat.Eigen poles of this A)", err)
-		}
 		if err != nil {
 			t.Fatalf("Nyquist: %v", err)
 		}
@@ -51,4 +52,103 @@ func TestNyquistBeyondRangeStoredPoles(t *testing.T) {
 			t.Fatalf("Nyquist RHPPoles=%d Encirclements=%d, want 0 and 1 as the unscaled twin", res.RHPPoles, res.Encirclements)
 		}
 	})
+}
+
+// A graded A (diagonal similarity 2^r of fz/28) has the RHP count of its
+// unscaled twin, exactly 2; mat.Eigen on the stored A flushed entries and
+// counted 3 (PAOVL7).
+func TestNyquistGradedRHPPoles(t *testing.T) {
+	twin, err := New(
+		mat.NewDense(3, 3, []float64{0x1.cfd1babcb7c4bp+07, -0x1.a97be88f5e5b5p+07, 0x1.476cd77fb89bbp+10, -0x1.ca1dfeb34b70fp+07, 0x1.5ea1d6b6f4c2fp+08, -0x1.b65e362bd4c1fp+10, 0x1.5f34527a04ff3p+10, -0x1.b98114b42b123p+10, 0x1.2823308a9771dp+13}),
+		mat.NewDense(3, 1, []float64{0x1.ce9320c1682dap-01, -0x1.5ef303e7c559ap-03, -0x1.fd8394208b984p-01}),
+		mat.NewDense(1, 3, []float64{-0x1.a9a87bdca5ca6p-08, -0x1.93ebc084621e5p-13, 0x1.b1d1d18776258p-08}),
+		mat.NewDense(1, 1, []float64{-0x1.aa69ccb76d4f2p+00}), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	graded, err := New(
+		mat.NewDense(3, 3, []float64{0x1.cfd1babcb7c4bp+07, -0x1.a97be88f5e5b5p-13, 0x1.476cd77fb89bbp-816, -0x1.ca1dfeb34b70fp+27, 0x1.5ea1d6b6f4c2fp+08, -0x1.b65e362bd4c1fp-796, 0x1.5f34527a04ff3p+836, -0x1.b98114b42b123p+816, 0x1.2823308a9771dp+13}),
+		mat.NewDense(3, 1, []float64{0x1.ce9320c1682dap-461, -0x1.5ef303e7c559ap-443, -0x1.fd8394208b984p+365}),
+		mat.NewDense(1, 3, []float64{-0x1.a9a87bdca5ca6p+576, -0x1.93ebc084621e5p+551, 0x1.b1d1d18776258p-250}),
+		mat.NewDense(1, 1, []float64{-0x1.aa69ccb76d4f2p+124}), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, sys := range map[string]*System{"twin": twin, "graded": graded} {
+		res, err := sys.Nyquist(nil, 0)
+		if err != nil {
+			t.Fatalf("%s: Nyquist: %v", name, err)
+		}
+		if res.RHPPoles != 2 || res.Encirclements != 0 {
+			t.Errorf("%s: Nyquist RHPPoles=%d Encirclements=%d, want 2 and 0", name, res.RHPPoles, res.Encirclements)
+		}
+	}
+}
+
+// nyquistPoleErrors is invariant under an exact diagonal similarity: the
+// graded A gets its balanced form's bounds, not ε times its largest entry.
+func TestNyquistPoleErrorsGradedSimilarity(t *testing.T) {
+	a := []float64{
+		-1, 2, 0.5,
+		0.3, -4, 1,
+		2, -1, 0.001,
+	}
+	r := []int{0, 300, -500}
+	g := make([]float64, 9)
+	for i := range 3 {
+		for j := range 3 {
+			g[i*3+j] = math.Ldexp(a[i*3+j], r[i]-r[j])
+		}
+	}
+	b := mat.NewDense(3, 1, []float64{1, 1, 1})
+	c := mat.NewDense(1, 3, []float64{1, 1, 1})
+	d := mat.NewDense(1, 1, nil)
+	twin, err := New(mat.NewDense(3, 3, a), b, c, d, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	graded, err := New(mat.NewDense(3, 3, g), b, c, d, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tp, _, err := nyquistPoles(twin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gp, _, err := nyquistPoles(graded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	te, ge := nyquistPoleErrors(twin, tp), nyquistPoleErrors(graded, gp)
+	if te == nil || ge == nil {
+		t.Fatalf("nyquistPoleErrors nil: twin %v graded %v", te, ge)
+	}
+	tmax, gmax := 0.0, 0.0
+	for i := range te {
+		tmax, gmax = max(tmax, te[i]), max(gmax, ge[i])
+	}
+	if !(gmax <= 16*tmax) {
+		t.Fatalf("graded pole error bound %g, twin %g", gmax, tmax)
+	}
+}
+
+// A pole beside a huge one sits within the rounding of the stored data from
+// the axis (nse-twin/71): the indentation covers that rounding, so the
+// contour never evaluates the singular resolvent (PAOVL7).
+func TestNyquistIndentCoversPoleRounding(t *testing.T) {
+	sys, err := New(
+		mat.NewDense(2, 2, []float64{0x1.0f7503fac882dp-06, 0x1.c823a209228d1p-03, 0x0p+00, 0x1.b30c48a4e1762p+51}),
+		mat.NewDense(2, 1, []float64{0x1.840533c4b38d5p+00, -0x1.3b1a84e52f20ap+47}),
+		mat.NewDense(1, 2, []float64{-0x1.7097f43b5f832p-01, 0x1.f36e20e6cb3fp-01}),
+		mat.NewDense(1, 1, []float64{0x1.50bb26b15d0b5p-02}), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := sys.Nyquist(nil, 0)
+	if err != nil {
+		t.Fatalf("Nyquist: %v", err)
+	}
+	if res.RHPPoles != 1 {
+		t.Fatalf("Nyquist RHPPoles = %d, want 1", res.RHPPoles)
+	}
 }
