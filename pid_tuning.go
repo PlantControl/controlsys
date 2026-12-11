@@ -658,13 +658,16 @@ const (
 // then built from the realizations in exact integer arithmetic, and its
 // characteristic polynomial must have every root at |z| < 1−1e-10, or
 // Re s < −1e-10, as poleStabilityTolerance asks of a pole with |p| <= 1.
+// A descriptor plant's loop takes the exact test whenever the float test
+// accepts it: QZ, unlike the balanced eigensolver, can misplace the finite
+// poles of a badly scaled pencil far beyond that error estimate (BAGNEY).
 // Loops outside the exact test's scope keep the float verdict.
 func pidTuningPolesStable(poles []complex128, a *mat.Dense, plant, c *System) bool {
 	if len(poles) == 0 {
 		return true
 	}
 	stable, decided := pidTuningFloatVerdict(poles, plant.Dt == 0, mat.Norm(a, math.Inf(1)))
-	if decided {
+	if decided && !(stable && plant.IsDescriptor()) {
 		return stable
 	}
 	exact, ok := pidTuningExactStable(plant, c)
@@ -733,7 +736,7 @@ func pidTuningPoleUncertain(poles []complex128, i int, e, eta float64) bool {
 // pidTuningExactStable is pidTuningPolesStable's exact test; ok is false
 // when the loop is outside its scope.
 func pidTuningExactStable(plant, c *System) (stable, ok bool) {
-	if plant.IsDescriptor() || c.IsDescriptor() || plant.HasDelay() || c.HasDelay() || c.Dt != plant.Dt {
+	if c.IsDescriptor() || plant.HasDelay() || c.HasDelay() || c.Dt != plant.Dt {
 		return false, false
 	}
 	n1, m1, p1 := plant.Dims()
@@ -746,11 +749,197 @@ func pidTuningExactStable(plant, c *System) (stable, ok bool) {
 			return false, false
 		}
 	}
+	if plant.IsDescriptor() {
+		return pidTuningExactPencilStable(plant, c, n1, n2)
+	}
 	m, ln, ld := pidTuningExactClosedLoop(plant, c, n1, n2)
 	if m == nil {
 		return false, false
 	}
 	return pidTuningExactRootsStable(intCharPoly(m), ln, ld, plant.Dt == 0), true
+}
+
+// pidTuningExactPencilStable is pidTuningExactStable for a descriptor
+// plant, aware of E's rank floor as Step's descriptor contract (VD7USZ;
+// BAGNEY ruling 2026-12-10): the loop passes when the exact closed-loop
+// pencil has every root in the band of pidTuningExactRootsStable, or, for
+// σ_min(E) ≤ n·ulp(σ₁(E)) (decided exactly), when the witness plant
+// (A, E + t·u·vᵀ, B, C, D) does. (u, v) is E's computed least singular
+// pair and t the value that drops the pencil's degree, moving the loop's
+// root along E's near-null direction to infinity: it stands for the
+// E-singular model within the floor. ok is false outside the exact test's
+// scope.
+func pidTuningExactPencilStable(plant, c *System, n1, n2 int) (stable, ok bool) {
+	ent, delta := pidTuningExactLoopEntries(plant, c, n1, n2)
+	if ent == nil {
+		return false, false
+	}
+	continuous := plant.Dt == 0
+	one := big.NewInt(1)
+	p0, _ := pidTuningExactPencilPolys(ent, delta, plant.E, nil, n1, n2)
+	if p0 == nil {
+		return false, false
+	}
+	if pidTuningExactRootsStable(p0, one, one, continuous) {
+		return true, true
+	}
+	var svd mat.SVD
+	if !svd.Factorize(plant.E, mat.SVDThin) {
+		return false, true
+	}
+	sv := svd.Values(nil)
+	floor := float64(n1) * (math.Nextafter(sv[0], math.Inf(1)) - sv[0])
+	if !pidTuningWithinRankFloor(plant.E, floor) {
+		return false, true
+	}
+	var U, V mat.Dense
+	svd.UTo(&U)
+	svd.VTo(&V)
+	k := n1 - 1
+	P := mat.NewDense(n1, n1, nil)
+	nu, nv := 0.0, 0.0
+	for i := range n1 {
+		nu = math.Hypot(nu, U.At(i, k))
+		nv = math.Hypot(nv, V.At(i, k))
+		for j := range n1 {
+			P.Set(i, j, U.At(i, k)*V.At(j, k))
+		}
+	}
+	// χ(t) = p0 + t·(p1 − p0) for the witness E1 + t·P, affine in t
+	// as P has rank one; t* zeroes χ's leading coefficient.
+	p0, p1 := pidTuningExactPencilPolys(ent, delta, plant.E, P, n1, n2)
+	if p0 == nil || len(p1) != len(p0) {
+		return false, true
+	}
+	h := make([]*big.Int, len(p1))
+	for i := range p1 {
+		h[i] = new(big.Int).Sub(p1[i], p0[i])
+	}
+	if h[0].Sign() == 0 {
+		return false, true
+	}
+	// The computed pair is exact only to rounding, which moves t* off
+	// σ_min by up to about one floor.
+	t, _ := new(big.Rat).SetFrac(new(big.Int).Abs(p0[0]), new(big.Int).Abs(h[0])).Float64()
+	if !(t*nu*nv <= 2*floor) {
+		return false, true
+	}
+	// h[0]·p0 − p0[0]·h is h[0] times χ(t*).
+	w := make([]*big.Int, len(p0))
+	for i := range p0 {
+		w[i] = new(big.Int).Mul(h[0], p0[i])
+		w[i].Sub(w[i], new(big.Int).Mul(p0[0], h[i]))
+	}
+	for len(w) > 1 && w[0].Sign() == 0 {
+		w = w[1:]
+	}
+	return w[0].Sign() != 0 && pidTuningExactRootsStable(w, one, one, continuous), true
+}
+
+// pidTuningWithinRankFloor reports whether σ_min(E) ≤ floor exactly:
+// whether EᵀE − floor²·I, built in big.Rat from the stored entries, fails
+// to be positive definite (a nonpositive pivot of its elimination).
+func pidTuningWithinRankFloor(E *mat.Dense, floor float64) bool {
+	n, _ := E.Dims()
+	f := new(big.Rat).SetFloat64(floor)
+	f.Mul(f, f)
+	e := make([]*big.Rat, n*n)
+	for i := range e {
+		e[i] = new(big.Rat).SetFloat64(E.At(i/n, i%n))
+	}
+	g := make([][]*big.Rat, n)
+	var t big.Rat
+	for i := range n {
+		g[i] = make([]*big.Rat, n)
+		for j := range n {
+			v := new(big.Rat)
+			for r := range n {
+				v.Add(v, t.Mul(e[r*n+i], e[r*n+j]))
+			}
+			if i == j {
+				v.Sub(v, f)
+			}
+			g[i][j] = v
+		}
+	}
+	for k := range n {
+		if g[k][k].Sign() <= 0 {
+			return true
+		}
+		for i := k + 1; i < n; i++ {
+			m := new(big.Rat).Quo(g[i][k], g[k][k])
+			for j := k; j < n; j++ {
+				g[i][j].Sub(g[i][j], t.Mul(m, g[k][j]))
+			}
+		}
+	}
+	return false
+}
+
+// pidTuningExactPencilPolys returns det(s·E − A), leading coefficient
+// first and trimmed of exactly zero leading coefficients, for the
+// closed-loop pencil (E, A) of a descriptor plant with E1 and an explicit
+// controller, E = δ·diag(E1, I) and δA of pidTuningExactLoopEntries, both
+// times one power of two; with P non-nil, also that of E1 + P (P's entries
+// exact as stored), under the same power. Nil for a singular pencil
+// (det ≡ 0) or integers past exactPencilBitBudget.
+func pidTuningExactPencilPolys(ent [][]dyadic, delta dyadic, E1, P *mat.Dense, n1, n2 int) (p0, p1 []*big.Int) {
+	n := n1 + n2
+	e0, e1 := make([]dyadic, n*n), make([]dyadic, n*n)
+	lo := delta.e
+	for i := range n {
+		for j := range n {
+			e := newDyadic(0)
+			if i < n1 && j < n1 {
+				e = newDyadic(E1.At(i, j))
+			} else if i == j {
+				e = newDyadic(1)
+			}
+			e0[i*n+j] = delta.mul(e)
+			lo = min(lo, e0[i*n+j].e, ent[i][j].e)
+			if P != nil {
+				if i < n1 && j < n1 {
+					e = e.add(newDyadic(P.At(i, j)))
+				}
+				e1[i*n+j] = delta.mul(e)
+				lo = min(lo, e1[i*n+j].e)
+			}
+		}
+	}
+	scaled := func(v dyadic) *big.Int { return new(big.Int).Lsh(v.m, uint(v.e-lo)) }
+	M := make([]*big.Int, n*n)
+	bits := 0
+	for i := range n {
+		for j := range n {
+			M[i*n+j] = scaled(ent[i][j])
+			bits = max(bits, M[i*n+j].BitLen())
+		}
+	}
+	det := func(e []dyadic) []*big.Int {
+		L := make([]*big.Int, n*n)
+		b := bits
+		for i, v := range e {
+			L[i] = scaled(v)
+			b = max(b, L[i].BitLen())
+		}
+		if n*(b+64) > exactPencilBitBudget {
+			return nil
+		}
+		asc := exactDetPoly(L, M, n, n)
+		if len(asc) == 0 {
+			return nil
+		}
+		p := make([]*big.Int, len(asc))
+		for i, r := range asc {
+			p[len(asc)-1-i] = new(big.Int).Set(r.Num())
+		}
+		return p
+	}
+	p0 = det(e0)
+	if P != nil && p0 != nil {
+		p1 = det(e1)
+	}
+	return p0, p1
 }
 
 // pidTuningExactRootsStable reports whether every root of p·ln/ld, p
@@ -808,17 +997,15 @@ func (d dyadic) sub(o dyadic) dyadic {
 	return dyadic{t.Sub(t, o.m), o.e}
 }
 
-// pidTuningExactClosedLoop returns an integer matrix m and positive integers
-// ln, ld such that the A of Feedback(plant, c, −1) is m·ld/ln exactly, or a
-// nil m for an algebraic loop. With δ = 1+D1D2, δ·A is
-// [δA1−D2B1C1, −B1C2; B2C1, δA2−D1B2C2], whose entries are dyadic.
-func pidTuningExactClosedLoop(plant, c *System, n1, n2 int) (m [][]*big.Int, ln, ld *big.Int) {
+// pidTuningExactLoopEntries returns δ = 1+D1D2 and the dyadic entries of
+// δ·A of Feedback(plant, c, −1), or nil entries for an algebraic loop.
+func pidTuningExactLoopEntries(plant, c *System, n1, n2 int) ([][]dyadic, dyadic) {
 	at := func(a *mat.Dense, i, j int) dyadic { return newDyadic(a.At(i, j)) }
 	d1, d2 := at(plant.D, 0, 0), at(c.D, 0, 0)
 	zero := newDyadic(0)
 	delta := newDyadic(1).sub(zero.sub(d1.mul(d2)))
 	if delta.m.Sign() == 0 {
-		return nil, nil, nil
+		return nil, delta
 	}
 	n := n1 + n2
 	ent := make([][]dyadic, n)
@@ -843,6 +1030,19 @@ func pidTuningExactClosedLoop(plant, c *System, n1, n2 int) (m [][]*big.Int, ln,
 			ent[n1+i][n1+j] = delta.mul(at(c.A, i, j)).sub(d1.mul(b2).mul(at(c.C, 0, j)))
 		}
 	}
+	return ent, delta
+}
+
+// pidTuningExactClosedLoop returns an integer matrix m and positive integers
+// ln, ld such that the A of Feedback(plant, c, −1) is m·ld/ln exactly, or a
+// nil m for an algebraic loop. With δ = 1+D1D2, δ·A is
+// [δA1−D2B1C1, −B1C2; B2C1, δA2−D1B2C2], whose entries are dyadic.
+func pidTuningExactClosedLoop(plant, c *System, n1, n2 int) (m [][]*big.Int, ln, ld *big.Int) {
+	ent, delta := pidTuningExactLoopEntries(plant, c, n1, n2)
+	if ent == nil {
+		return nil, nil, nil
+	}
+	n := n1 + n2
 	emin := delta.e
 	for _, row := range ent {
 		for _, v := range row {

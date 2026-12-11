@@ -119,7 +119,8 @@ func TestTunePIDDescriptorPlant(t *testing.T) {
 }
 
 // dss(A, B, C, D, eye(n)) is ss(A, B, C, D): the exact closed-loop test and
-// the integral-zero detection take it.
+// the integral-zero detection take it. A descriptor with E ≠ I takes the
+// exact closed-loop pencil test (BAGNEY).
 func TestPIDTuningIdentityDescriptorScope(t *testing.T) {
 	plant := makePlant(t, Poly{1, 1e-10}, Poly{1, 2, 1})
 	id := plant.Copy()
@@ -137,7 +138,14 @@ func TestPIDTuningIdentityDescriptorScope(t *testing.T) {
 		t.Errorf("E=I: exact test %v,%v, want true,true", stable, ok)
 	}
 	nonId := pidDescriptorOf(t, makePlant(t, Poly{1}, Poly{1, 3, 3, 1}), mat.NewDense(3, 3, []float64{2, 1, 0, 0, 1, 0, 0, 0, 1}))
-	if _, ok := pidTuningExactStable(nonId, cs); ok {
-		t.Error("E≠I: exact test claims scope")
+	if stable, ok := pidTuningExactStable(nonId, cs); !stable || !ok {
+		t.Errorf("E≠I: exact pencil test %v,%v, want true,true", stable, ok)
+	}
+	over, err := (&PID{Kp: 8 + 1e-6}).System()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stable, ok := pidTuningExactStable(nonId, over); stable || !ok {
+		t.Errorf("E≠I: exact pencil test past the critical gain %v,%v, want false,true", stable, ok)
 	}
 }
