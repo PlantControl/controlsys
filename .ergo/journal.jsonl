@@ -350,11 +350,8 @@
 {"version":1,"task_id":"F5JYDX","kind":"created","at":"2026-12-10T11:33:12.066029Z"}
 {"version":1,"task_id":"274LZQ","kind":"created","at":"2026-12-10T19:23:35.687309Z"}
 {"version":1,"task_id":"IIT274","kind":"created","at":"2026-12-10T19:23:35.742026Z"}
-{"version":1,"task_id":"PC5MJF","kind":"created","at":"2026-12-10T23:53:17.840958Z"}
 {"version":1,"task_id":"SXOBT6","kind":"created","at":"2026-12-10T23:53:17.884064Z"}
-{"version":1,"task_id":"PAOVL7","kind":"claim","at":"2026-12-11T02:11:30.72419Z","agent":"coordinator@paovl7"}
 {"version":1,"task_id":"ONK6ZI","kind":"created","at":"2026-12-11T12:36:27.883871Z"}
 {"version":1,"task_id":"HXM6WD","kind":"created","at":"2026-12-11T12:36:32.58947Z"}
 {"version":1,"task_id":"OLZ753","kind":"claim","at":"2026-12-11T12:36:38.240798Z","agent":"coordinator@olz753"}
 {"version":1,"task_id":"PC5MJF","kind":"claim","at":"2026-12-11T15:58:57.158892Z","agent":"coordinator@pc5mjf"}
-{"version":1,"task_id":"PAOVL7","kind":"done","at":"2026-12-11T17:13:53.67989Z","agent":"coordinator@paovl7","text":"Merged #619: Nyquist band-verdict counts from balanced poles; widened indent retry"}
