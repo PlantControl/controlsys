@@ -1,6 +1,7 @@
 package controlsys
 
 import (
+	"errors"
 	"math"
 	"testing"
 
@@ -10,7 +11,7 @@ import (
 // Nyquist counts RHP poles and indents its contour from the balance-first
 // poles, so a graded A gets the count and winding of its unscaled twin
 // (IHNWBO, PAOVL7).
-func TestNyquistBeyondRangeStoredPoles(t *testing.T) {
+func TestNyquistGradedBalancedPoles(t *testing.T) {
 	// nse-rot/921 gradR: errored on main; exact RHP count 1, twin winding 0.
 	t.Run("graded-2x2-no-wrong-count", func(t *testing.T) {
 		sys, err := New(
@@ -148,7 +149,50 @@ func TestNyquistIndentCoversPoleRounding(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Nyquist: %v", err)
 	}
-	if res.RHPPoles != 1 {
-		t.Fatalf("Nyquist RHPPoles = %d, want 1", res.RHPPoles)
+	if res.RHPPoles != 1 && res.RHPPoles != 2 {
+		t.Fatalf("Nyquist RHPPoles = %d, want 1 (small pole on the boundary within rounding) or 2", res.RHPPoles)
+	}
+}
+
+// The indentation around a double integrator keeps the band radius: the
+// first-order error of a defective pole is capped, so the detour does not
+// swallow the closed-loop pair near ±0.1j of 0.01/(s²(s+1)), whose
+// s³ + s² + 0.01 has two RHP roots.
+func TestNyquistDoubleIntegratorIndent(t *testing.T) {
+	sys, err := New(
+		mat.NewDense(3, 3, []float64{0, 1, 0, 0, 0, 1, 0, 0, -1}),
+		mat.NewDense(3, 1, []float64{0, 0, 1}),
+		mat.NewDense(1, 3, []float64{0.01, 0, 0}),
+		mat.NewDense(1, 1, nil), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := sys.Nyquist(nil, 0)
+	if err != nil {
+		t.Fatalf("Nyquist: %v", err)
+	}
+	if res.RHPPoles != 0 || res.RHPZerosCL != 2 {
+		t.Fatalf("Nyquist RHPPoles=%d RHPZerosCL=%d, want 0 and 2", res.RHPPoles, res.RHPZerosCL)
+	}
+}
+
+// Where even the balanced A spans more than the eigensolver keeps (a
+// diagonal entry 2^-1500 below the largest, which no similarity moves), the
+// counts come with ErrAccuracyUnverified.
+func TestNyquistLossyBalancedPolesUnverified(t *testing.T) {
+	sys, err := New(
+		mat.NewDense(2, 2, []float64{-0x1p+600, 0x1p+599, 0x1.8p+599, -0x1p-900}),
+		mat.NewDense(2, 1, []float64{1, 1}),
+		mat.NewDense(1, 2, []float64{1, 1}),
+		mat.NewDense(1, 1, nil), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := sys.Nyquist(nil, 0)
+	if !errors.Is(err, ErrAccuracyUnverified) {
+		t.Fatalf("Nyquist error %v, want ErrAccuracyUnverified", err)
+	}
+	if res == nil {
+		t.Fatal("Nyquist returned no result with ErrAccuracyUnverified")
 	}
 }

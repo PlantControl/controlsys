@@ -159,6 +159,7 @@ type nyquistBoundary struct {
 	clusters   []boundaryCluster
 	cluster    []int     // per pole: index into clusters, or -1
 	errs       []float64 // per pole: nyquistPoleErrors, nil if not computed
+	errCap     float64   // cap on errs in the indent radius, the loose band
 }
 
 type boundaryCluster struct {
@@ -231,7 +232,7 @@ func classifyNyquistBoundary(poles []complex128, poleErrors func() []float64, co
 	if !computed && slices.Contains(on, true) {
 		errs = poleErrors()
 	}
-	bd.errs = errs
+	bd.errs, bd.errCap = errs, loose
 
 	scale := 1.0
 	if !continuous {
@@ -420,14 +421,17 @@ func (bd nyquistBoundary) center(w0 float64) complex128 {
 // indentRadius sizes the detour around cluster k so it covers the cluster's
 // split poles and twice their rounding errors (the poles of the stored
 // model may lie anywhere within those, and the response is singular there),
-// and no other open-loop pole.
+// and no other open-loop pole. As for the bands, an error is capped at
+// cbrt(eps)*max(1, max|p|): the first-order bound of a defective pole (a
+// double integrator) is meaningless, and its detour would swallow
+// closed-loop poles.
 func (bd nyquistBoundary) indentRadius(k int, base float64, poles []complex128) float64 {
 	c := bd.clusters[k]
 	center := bd.center(c.w0)
 	r := max(base, 4*c.spread)
 	for i := range poles {
 		if bd.cluster[i] == k && bd.errs != nil {
-			r = max(r, 2*bd.errs[i])
+			r = max(r, 2*min(bd.errs[i], bd.errCap))
 		}
 	}
 	for i, pole := range poles {
