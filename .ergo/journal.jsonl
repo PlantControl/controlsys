@@ -357,3 +357,4 @@
 {"version":1,"task_id":"HXM6WD","kind":"created","at":"2026-12-11T12:36:32.58947Z"}
 {"version":1,"task_id":"OLZ753","kind":"claim","at":"2026-12-11T12:36:38.240798Z","agent":"coordinator@olz753"}
 {"version":1,"task_id":"PC5MJF","kind":"claim","at":"2026-12-11T15:58:57.158892Z","agent":"coordinator@pc5mjf"}
+{"version":1,"task_id":"PAOVL7","kind":"done","at":"2026-12-11T17:13:53.67989Z","agent":"coordinator@paovl7","text":"Merged #619: Nyquist band-verdict counts from balanced poles; widened indent retry"}
