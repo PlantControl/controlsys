@@ -3154,19 +3154,21 @@ func Step(sys *System, tFinal float64) (*TimeResponse, error) {
 	if err := requireTimeResponse("Step", sys, tFinal); err != nil {
 		return nil, err
 	}
-	rg := sys.chainRegime()
-	if rg.kind == regimeExact && rg.v.polyDeg > 0 {
-		return nil, fmt.Errorf("Step: descriptor has a polynomial part of degree %d: %w", rg.v.polyDeg, ErrImproperModel)
-	}
-	resp, err := step(sys, autoHorizon(sys, tFinal))
-	resp, err = boundedTimeResponse("Step", resp, err)
-	if rg.kind == regimeExact && errors.Is(err, ErrImproperModel) {
-		return nil, fmt.Errorf("Step: float reduction disagrees with the certified proper model: %w", ErrDescriptorSingular)
-	}
-	if err == nil && sys.reductionUnverified() {
-		err = fmt.Errorf("Step: descriptor reduction: %w", ErrAccuracyUnverified)
-	}
-	return resp, err
+	return gradedRun("Step", sys, nil, tFinal, true, func(sys *System, _ *mat.VecDense, tFinal float64) (*TimeResponse, error) {
+		rg := sys.chainRegime()
+		if rg.kind == regimeExact && rg.v.polyDeg > 0 {
+			return nil, fmt.Errorf("Step: descriptor has a polynomial part of degree %d: %w", rg.v.polyDeg, ErrImproperModel)
+		}
+		resp, err := step(sys, autoHorizon(sys, tFinal))
+		resp, err = boundedTimeResponse("Step", resp, err)
+		if rg.kind == regimeExact && errors.Is(err, ErrImproperModel) {
+			return nil, fmt.Errorf("Step: float reduction disagrees with the certified proper model: %w", ErrDescriptorSingular)
+		}
+		if err == nil && sys.reductionUnverified() {
+			err = fmt.Errorf("Step: descriptor reduction: %w", ErrAccuracyUnverified)
+		}
+		return resp, err
+	})
 }
 
 func step(sys *System, tFinal float64) (*TimeResponse, error) {
@@ -3268,12 +3270,14 @@ func partsHoldVerdict(sys, sim *System) foldVerdict {
 // wrapping ErrAccuracyUnverified) and a response beyond float64 range are
 // handled as in Step.
 func Impulse(sys *System, tFinal float64) (*TimeResponse, error) {
-	resp, err := impulse(sys, tFinal)
-	resp, err = boundedTimeResponse("Impulse", resp, err)
-	if err == nil && sys.reductionUnverified() {
-		err = fmt.Errorf("Impulse: descriptor reduction: %w", ErrAccuracyUnverified)
-	}
-	return resp, err
+	return gradedRun("Impulse", sys, nil, tFinal, true, func(sys *System, _ *mat.VecDense, tFinal float64) (*TimeResponse, error) {
+		resp, err := impulse(sys, tFinal)
+		resp, err = boundedTimeResponse("Impulse", resp, err)
+		if err == nil && sys.reductionUnverified() {
+			err = fmt.Errorf("Impulse: descriptor reduction: %w", ErrAccuracyUnverified)
+		}
+		return resp, err
+	})
 }
 
 func impulse(sys *System, tFinal float64) (*TimeResponse, error) {
@@ -3845,8 +3849,10 @@ func delayChainAuto(sys *System, tFinal float64, kind standardInputResponse) (*T
 // without outputs returns ErrDimensionMismatch; one without inputs is
 // valid.
 func Initial(sys *System, x0 *mat.VecDense, tFinal float64) (*TimeResponse, error) {
-	resp, err := initial(sys, x0, tFinal)
-	return boundedTimeResponse("Initial", resp, err)
+	return gradedRun("Initial", sys, x0, tFinal, false, func(sys *System, x0 *mat.VecDense, tFinal float64) (*TimeResponse, error) {
+		resp, err := initial(sys, x0, tFinal)
+		return boundedTimeResponse("Initial", resp, err)
+	})
 }
 
 func initial(sys *System, x0 *mat.VecDense, tFinal float64) (*TimeResponse, error) {
@@ -4249,12 +4255,14 @@ func (sys *System) continuousFreeSamples(x0 *mat.VecDense, steps int, dt float64
 // with an error wrapping ErrAccuracyUnverified, and one beyond float64
 // range ErrOverflow and no response.
 func Lsim(sys *System, u *mat.Dense, t []float64, x0 *mat.VecDense) (*TimeResponse, error) {
-	resp, err := lsim(sys, u, t, x0)
-	resp, err = boundedTimeResponse("Lsim", resp, err)
-	if err == nil && sys.reductionUnverified() {
-		err = fmt.Errorf("Lsim: descriptor reduction: %w", ErrAccuracyUnverified)
-	}
-	return resp, err
+	return gradedRun("Lsim", sys, x0, 0, true, func(sys *System, x0 *mat.VecDense, _ float64) (*TimeResponse, error) {
+		resp, err := lsim(sys, u, t, x0)
+		resp, err = boundedTimeResponse("Lsim", resp, err)
+		if err == nil && sys.reductionUnverified() {
+			err = fmt.Errorf("Lsim: descriptor reduction: %w", ErrAccuracyUnverified)
+		}
+		return resp, err
+	})
 }
 
 func lsim(sys *System, u *mat.Dense, t []float64, x0 *mat.VecDense) (*TimeResponse, error) {
