@@ -77,7 +77,15 @@ type NyquistResult struct {
 // non-nil omega must be non-empty, finite, non-negative and, for discrete
 // models, at most π/dt. Negative nPoints or an invalid omega returns
 // ErrInvalidArgument. Where FreqResponse leaves a point of omega unverified,
-// the result is returned in full with its ErrAccuracyUnverified.
+// or a descriptor contour point used for the counts is left unverified, the
+// result is returned in full with its ErrAccuracyUnverified. Where Poles
+// returns unverified descriptor poles, Nyquist counts and indents those
+// poles and returns ErrAccuracyUnverified alongside, as it does when a
+// cluster of descriptor poles whose error bounds overlap (a near-defective
+// pole split by rounding, where first-order bounds fail) has counted poles
+// on both sides of the stability boundary, or when a counted descriptor
+// pole's error bound reaches the boundary and QZ of the whole pencil,
+// stored or balanced, finds more finite eigenvalues than there are poles.
 func (sys *System) Nyquist(omega []float64, nPoints int) (*NyquistResult, error) {
 	if err := requireFiniteSystem("Nyquist", sys); err != nil {
 		return nil, err
@@ -95,6 +103,12 @@ func (sys *System) Nyquist(omega []float64, nPoints int) (*NyquistResult, error)
 	}
 
 	bd := classifyNyquistBoundary(poles, func() []float64 { return nyquistPoleErrors(sys, poles) }, sys.IsContinuous(), sys.Dt)
+	if unverified == nil && descriptorClusterStraddles(sys, poles, bd) {
+		unverified = fmt.Errorf("Nyquist: a cluster of open-loop poles with overlapping error bounds straddles the stability boundary: %w", ErrAccuracyUnverified)
+	}
+	if unverified == nil && descriptorBoundReachRankDrop(sys, poles, bd) {
+		unverified = fmt.Errorf("Nyquist: an open-loop pole's error bound reaches the stability boundary and QZ of the whole pencil finds finite eigenvalues the pole set drops: %w", ErrAccuracyUnverified)
+	}
 	rhpPoles := 0
 	for i, pole := range poles {
 		if bd.cluster[i] < 0 && poleOutsideStabilityBoundary(pole, sys.IsContinuous(), 0) {
@@ -126,9 +140,10 @@ func (sys *System) Nyquist(omega []float64, nPoints int) (*NyquistResult, error)
 		contourN[k] = cmplx.Conj(contour[len(contour)-1-k])
 	}
 
+	var ptUnverified error
 	winding := func(bd nyquistBoundary) (enc, enclosed int, err error) {
 		enclosed = bd.uncoveredOutside(poles)
-		enc, err = nyquistEncirclements(sys, poles, bd)
+		enc, ptUnverified, err = nyquistEncirclements(sys, poles, bd)
 		if errors.Is(err, errNeutralDelayTail) {
 			if z, zerr := neutralLoopRoots(sys); zerr == nil {
 				enc, err = z-rhpPoles-enclosed, nil
@@ -154,6 +169,7 @@ func (sys *System) Nyquist(omega []float64, nPoints int) (*NyquistResult, error)
 	if err != nil {
 		return nil, fmt.Errorf("Nyquist: %w", err)
 	}
+	unverified = cmp.Or(unverified, ptUnverified)
 
 	return &NyquistResult{
 		Omega:         append([]float64(nil), omega...),
@@ -169,8 +185,12 @@ func (sys *System) Nyquist(omega []float64, nPoints int) (*NyquistResult, error)
 // around: those of Poles, balanced first where A exceeds xGEEV's range. Where
 // even the balanced A spans more than xGEEV keeps, it falls back to the
 // eigenvalues of A as stored and returns ErrAccuracyUnverified alongside.
+// Unverified descriptor poles of Poles are kept, with ErrAccuracyUnverified.
 func nyquistPoles(sys *System) (poles []complex128, unverified, err error) {
 	poles, err = sys.Poles()
+	if errors.Is(err, ErrAccuracyUnverified) && poles != nil {
+		return poles, err, nil
+	}
 	if errors.Is(err, ErrAccuracyUnverified) {
 		if poles, err = sys.timeResponsePoles(); err == nil {
 			unverified = fmt.Errorf("Nyquist: open-loop poles of A beyond the eigensolver's range after balancing: %w", ErrAccuracyUnverified)
@@ -341,13 +361,21 @@ func classifyNyquistBoundary(poles []complex128, poleErrors func() []float64, co
 // multipleRoots), plus the distance from the pole to the matched eigenvalue
 // of the vector factorization. A small pole beside a huge one is thus
 // resolved to its own error, not to sqrt(eps) of the spectral radius, and a
-// graded A to the error of its balanced form, not of its largest entry. It
-// returns nil for descriptor models (QZ poles), when the balanced A still
-// spans more than xGEEV keeps, and when the factorization fails.
+// graded A to the error of its balanced form, not of its largest entry. For
+// a descriptor model the bound is descriptorPoleErrors, widened over split
+// clusters by widenClusterErrors. It returns nil for
+// descriptor models with internal delays, when the balanced A still spans
+// more than xGEEV keeps, and when the factorization fails.
 func nyquistPoleErrors(sys *System, poles []complex128) []float64 {
 	n := len(poles)
-	if n == 0 || sys.IsDescriptor() {
+	if n == 0 {
 		return nil
+	}
+	if sys.IsDescriptor() {
+		if sys.LFT != nil {
+			return nil
+		}
+		return widenClusterErrors(poles, descriptorPoleErrors(sys.A, sys.E, poles))
 	}
 	a := sys.A
 	if sys.LFT != nil {
@@ -375,6 +403,291 @@ func nyquistPoleErrors(sys *System, poles []complex128) []float64 {
 		errs[i] = band[k] + d
 	}
 	return errs
+}
+
+// descriptorClusterStraddles reports whether, for a delay-free descriptor
+// model, the poles counted off the boundary (bd.cluster < 0) contain a
+// cluster with members on both sides of the stability boundary. Poles i and
+// j share a cluster (transitively) when |pᵢ − pⱼ| ≤ 2·min(errᵢ, errⱼ), errs
+// from nyquistPoleErrors (so widened by widenClusterErrors): each lies
+// within the other's error bound, the split of a near-defective pole, whose
+// members' sides first-order bounds do not decide.
+func descriptorClusterStraddles(sys *System, poles []complex128, bd nyquistBoundary) bool {
+	if !sys.IsDescriptor() || sys.LFT != nil {
+		return false
+	}
+	continuous := sys.IsContinuous()
+	outside := make([]bool, len(poles))
+	var in, out bool
+	for i, p := range poles {
+		if bd.cluster[i] >= 0 {
+			continue
+		}
+		outside[i] = poleOutsideStabilityBoundary(p, continuous, 0)
+		in, out = in || !outside[i], out || outside[i]
+	}
+	if !in || !out {
+		return false
+	}
+	errs := bd.errs
+	if errs == nil {
+		errs = nyquistPoleErrors(sys, poles)
+	}
+	root := make([]int, len(poles))
+	for i := range root {
+		root[i] = i
+	}
+	find := func(i int) int {
+		for root[i] != i {
+			root[i] = root[root[i]]
+			i = root[i]
+		}
+		return i
+	}
+	for i := range poles {
+		for j := i + 1; j < len(poles); j++ {
+			if bd.cluster[i] < 0 && bd.cluster[j] < 0 && cmplx.Abs(poles[i]-poles[j]) <= 2*min(errs[i], errs[j]) {
+				root[find(i)] = find(j)
+			}
+		}
+	}
+	side := make(map[int]bool)
+	for i := range poles {
+		if bd.cluster[i] >= 0 {
+			continue
+		}
+		r := find(i)
+		if s, ok := side[r]; ok && s != outside[i] {
+			return true
+		}
+		side[r] = outside[i]
+	}
+	return false
+}
+
+// descriptorBoundReachRankDrop reports whether, for a delay-free
+// descriptor model, a pole has an error bound (nyquistPoleErrors) reaching
+// the stability boundary while QZ
+// of the whole pencil, stored or DGGBAL-balanced (backward stable, no rank
+// decision on E), finds more finite eigenvalues than there are poles: the
+// rank decision on E dropped finite eigenvalues, and the side of the
+// uncertain pole rests on nothing the bounds or QZ certify. It is false
+// when QZ fails.
+func descriptorBoundReachRankDrop(sys *System, poles []complex128, bd nyquistBoundary) bool {
+	if !sys.IsDescriptor() || sys.LFT != nil {
+		return false
+	}
+	errs := bd.errs
+	if errs == nil {
+		errs = nyquistPoleErrors(sys, poles)
+	}
+	continuous := sys.IsContinuous()
+	reach := false
+	for i, p := range poles {
+		d := math.Abs(cmplx.Abs(p) - 1)
+		if continuous {
+			d = math.Abs(real(p))
+		}
+		if errs[i] >= d {
+			reach = true
+			break
+		}
+	}
+	if !reach {
+		return false
+	}
+	n, _ := sys.A.Dims()
+	pencils := [][2]*mat.Dense{{sys.A, sys.E}}
+	if bp, ok := newBalancedPencil(sys.A, sys.E, n); ok && !bp.lossy {
+		pencils = append(pencils, [2]*mat.Dense{bp.a, bp.e})
+	}
+	for _, pe := range pencils {
+		ar, er := pe[0].RawMatrix(), pe[1].RawMatrix()
+		alphar, alphai, beta, ok := qzEigenvalues(n, ar.Data, ar.Stride, er.Data, er.Stride)
+		if !ok {
+			continue
+		}
+		fp := finitePoles(alphar, alphai, beta, qzInfiniteTol(100*float64(n)*eps(), mat.Norm(pe[0], 2), mat.Norm(pe[1], 2)))
+		if len(fp) > len(poles) {
+			return true
+		}
+	}
+	return false
+}
+
+// widenClusterErrors widens first-order pole bounds over split clusters,
+// where they fail: poles i and j with |pᵢ − pⱼ| ≤ 2·min(errᵢ, errⱼ) form a
+// cluster (transitively); a pole within min(errⱼ, d) of a member j, d the
+// cluster's diameter, joins it, its own bound notwithstanding (a member
+// whose computed eigenvector misses the split). Each pole of a cluster of
+// two or more gets at least its largest distance to another member.
+func widenClusterErrors(poles []complex128, errs []float64) []float64 {
+	n := len(poles)
+	root := make([]int, n)
+	for i := range root {
+		root[i] = i
+	}
+	find := func(i int) int {
+		for root[i] != i {
+			root[i] = root[root[i]]
+			i = root[i]
+		}
+		return i
+	}
+	for i := range n {
+		for j := i + 1; j < n; j++ {
+			if cmplx.Abs(poles[i]-poles[j]) <= 2*min(errs[i], errs[j]) {
+				root[find(i)] = find(j)
+			}
+		}
+	}
+	clusters := make(map[int][]int)
+	for i := range n {
+		clusters[find(i)] = append(clusters[find(i)], i)
+	}
+	wide := slices.Clone(errs)
+	for _, members := range clusters {
+		if len(members) < 2 {
+			continue
+		}
+		d := 0.0
+		for _, i := range members {
+			for _, j := range members {
+				d = max(d, cmplx.Abs(poles[i]-poles[j]))
+			}
+		}
+		all := slices.Clone(members)
+		for i := range n {
+			if find(i) == find(members[0]) {
+				continue
+			}
+			for _, j := range members {
+				if cmplx.Abs(poles[i]-poles[j]) <= min(errs[j], d) {
+					all = append(all, i)
+					break
+				}
+			}
+		}
+		for _, i := range all {
+			for _, j := range all {
+				wide[i] = max(wide[i], cmplx.Abs(poles[i]-poles[j]))
+			}
+		}
+	}
+	return wide
+}
+
+// descriptorPoleErrors returns, per finite pole λ of the pencil (A, E), the
+// first-order bound u·(‖Â‖_F + |λ|·‖Ê‖_F)·κ on its error, with (Â, Ê) the
+// power-of-two DGGBAL-balanced pencil (balancedPencil; the stored one when
+// unscaled or lossy), κ = ‖x‖‖y‖/|yᴴÊx| from right and left null vectors of
+// λÊ − Â (three steps of inverse iteration, an exactly zero pivot replaced
+// by eps·(‖Â‖_F + |λ|·‖Ê‖_F)) and u = 64(n+5)·eps, the normwise backward
+// error Poles accepts for a descriptor pole. A pole where the iteration
+// overflows or yᴴÊx vanishes gets +Inf.
+func descriptorPoleErrors(A, E *mat.Dense, poles []complex128) []float64 {
+	n, _ := A.Dims()
+	a, e := A, E
+	if bp, ok := newBalancedPencil(A, E, n); ok && !bp.lossy {
+		a, e = bp.a, bp.e
+	}
+	na, ne := mat.Norm(a, 2), mat.Norm(e, 2)
+	u := 64 * float64(n+5) * eps()
+	lu, luh := make([]complex128, n*n), make([]complex128, n*n)
+	piv, pivh := make([]int, n), make([]int, n)
+	x, y := make([]complex128, n), make([]complex128, n)
+	ar, er := a.RawMatrix(), e.RawMatrix()
+	errs := make([]float64, len(poles))
+	for k, lam := range poles {
+		errs[k] = math.Inf(1)
+		for i := range n {
+			for j := range n {
+				v := lam*complex(er.Data[i*er.Stride+j], 0) - complex(ar.Data[i*ar.Stride+j], 0)
+				lu[i*n+j], luh[j*n+i] = v, cmplx.Conj(v)
+			}
+		}
+		tiny := eps() * (na + cmplx.Abs(lam)*ne)
+		if tiny == 0 {
+			continue
+		}
+		cLUFactorFloor(lu, piv, n, tiny)
+		cLUFactorFloor(luh, pivh, n, tiny)
+		ok := true
+		for _, f := range [2]struct {
+			lu  []complex128
+			piv []int
+			v   []complex128
+		}{{lu, piv, x}, {luh, pivh, y}} {
+			for i := range f.v {
+				f.v[i] = complex(1+float64(i)/float64(n), 0)
+			}
+			for range 3 {
+				cLUSolve(f.lu, f.piv, f.v, n, 1)
+				s := 0.0
+				for _, v := range f.v {
+					s = math.Max(s, cmplx.Abs(v))
+				}
+				if math.IsInf(s, 0) || math.IsNaN(s) || s == 0 {
+					ok = false
+					break
+				}
+				for i := range f.v {
+					f.v[i] /= complex(s, 0)
+				}
+			}
+		}
+		if !ok {
+			continue
+		}
+		var yex complex128
+		var nx, ny float64
+		for i := range n {
+			var ex complex128
+			for j := range n {
+				ex += complex(er.Data[i*er.Stride+j], 0) * x[j]
+			}
+			yex += cmplx.Conj(y[i]) * ex
+			nx, ny = math.Hypot(nx, cmplx.Abs(x[i])), math.Hypot(ny, cmplx.Abs(y[i]))
+		}
+		if yex != 0 {
+			errs[k] = u * (na + cmplx.Abs(lam)*ne) * nx * ny / cmplx.Abs(yex)
+		}
+	}
+	return errs
+}
+
+// cLUFactorFloor is cLUFactor with an exactly zero pivot replaced by tiny,
+// for inverse iteration at a computed eigenvalue.
+func cLUFactorFloor(lu []complex128, piv []int, n int, tiny float64) {
+	for k := range n {
+		p, best := k, cabs1(lu[k*n+k])
+		for i := k + 1; i < n; i++ {
+			if v := cabs1(lu[i*n+k]); v > best {
+				p, best = i, v
+			}
+		}
+		piv[k] = p
+		if p != k {
+			rk, rp := lu[k*n:(k+1)*n], lu[p*n:(p+1)*n]
+			for j := range rk {
+				rk[j], rp[j] = rp[j], rk[j]
+			}
+		}
+		if best == 0 {
+			lu[k*n+k] = complex(tiny, 0)
+		}
+		ik := crecip(lu[k*n+k])
+		for i := k + 1; i < n; i++ {
+			f := lu[i*n+k] * ik
+			lu[i*n+k] = f
+			if f == 0 {
+				continue
+			}
+			for j := k + 1; j < n; j++ {
+				lu[i*n+j] -= f * lu[k*n+j]
+			}
+		}
+	}
 }
 
 // balancedEigenErrors returns the eigenvalues of the balanced a (DGEBAL
@@ -707,6 +1020,8 @@ type nyquistPath struct {
 	// within nyquistOnContourTol of -1 or bisection could not resolve arg(1+L) at nyquistMaxDepth.
 	onContour bool
 	contourW  float64 // smallest |ω| where onContour was set
+	// unverified is the first contour point whose value is not certified.
+	unverified error
 }
 
 // seedResonances adds contour parameters (ω, or θ = ωdt for discrete models)
@@ -1009,12 +1324,13 @@ func neutralLoopRoots(sys *System) (int, error) {
 	return res.roots, nil
 }
 
-func nyquistEncirclements(sys *System, poles []complex128, bd nyquistBoundary) (int, error) {
-	e, err := validFrequencyEvaluator(sys, "Nyquist")
-	if err != nil {
-		return 0, err
+func nyquistEncirclements(sys *System, poles []complex128, bd nyquistBoundary) (enc int, unverified, err error) {
+	e, verr := validFrequencyEvaluator(sys, "Nyquist")
+	if verr != nil {
+		return 0, nil, verr
 	}
-	path := &nyquistPath{sys: sys, eval: e.pointEval(), buf: make([]complex128, 1), ioDelay: effectiveIODelayMatrix(sys, 1, 1, true)}
+	path := &nyquistPath{sys: sys, buf: make([]complex128, 1), ioDelay: effectiveIODelayMatrix(sys, 1, 1, true)}
+	path.eval = nyquistPointEval(e, &path.unverified)
 	path.seedResonances(poles, sys.IsContinuous())
 
 	var closure complex128
@@ -1040,13 +1356,13 @@ func nyquistEncirclements(sys *System, poles []complex128, bd nyquistBoundary) (
 		err = path.discreteHalf(poles, bd)
 	}
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	if path.onContour && path.tau > 0 && path.contourW*path.tau > nyquistDelayResolution {
-		return 0, fmt.Errorf("delay loop closed-loop roots within resolution of the axis at ωτ = %.3g: %w", path.contourW*path.tau, errDelayLoopUnsupported)
+		return 0, nil, fmt.Errorf("delay loop closed-loop roots within resolution of the axis at ωτ = %.3g: %w", path.contourW*path.tau, errDelayLoopUnsupported)
 	}
 	if path.onContour {
-		return 0, fmt.Errorf("closed loop has poles on the stability boundary (1+L = 0 on the contour): %w", ErrSingularTransform)
+		return 0, nil, fmt.Errorf("closed loop has poles on the stability boundary (1+L = 0 on the contour): %w", ErrSingularTransform)
 	}
 
 	half := path.vals
@@ -1058,7 +1374,33 @@ func nyquistEncirclements(sys *System, poles []complex128, bd nyquistBoundary) (
 	if sys.IsContinuous() {
 		full = append(full, closure)
 	}
-	return -windingNumber(full, -1), nil
+	return -windingNumber(full, -1), path.unverified, nil
+}
+
+// nyquistPointEval is the contour's point evaluator: pointEval, which for a
+// delay-free descriptor falls back to the closed-pencil evaluation of
+// FreqResponse (descriptorPoint) where its dense solve finds the pencil
+// singular. That dense test is normwise, so on a graded pencil it can fail
+// at points well clear of every pole.
+// A fallback point left unverified keeps its value and sets *unverified.
+func nyquistPointEval(e frequencyEvaluator, unverified *error) func(frequencyPoint, []complex128) error {
+	eval := e.pointEval()
+	if !e.sys.IsDescriptor() || e.sys.HasInternalDelay() {
+		return eval
+	}
+	var dp descriptorPoint
+	return func(pt frequencyPoint, dst []complex128) error {
+		err := eval(pt, dst)
+		if !errors.Is(err, errSingularPencil) {
+			return err
+		}
+		err = dp.into(e, pt, dst)
+		if errors.Is(err, ErrAccuracyUnverified) {
+			*unverified = cmp.Or(*unverified, fmt.Errorf("Nyquist: contour point s = %v: %w", pt.value(), err))
+			return nil
+		}
+		return err
+	}
 }
 
 func (p *nyquistPath) continuousHalf(poles []complex128, bd nyquistBoundary, closure complex128) error {

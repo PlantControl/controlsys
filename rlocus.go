@@ -144,7 +144,7 @@ func RootLocus(sys *System, gains []float64) (*RootLocusResult, error) {
 	}
 	d := sys.D.At(0, 0)
 
-	poles, err := sys.Poles()
+	poles, err := sys.storedPencilPoles()
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", op, err)
 	}

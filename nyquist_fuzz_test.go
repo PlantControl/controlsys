@@ -205,7 +205,7 @@ func fzNyqEnclosed(sys *System) int {
 		return 0
 	}
 	bd := classifyNyquistBoundary(poles, func() []float64 { return nyquistPoleErrors(sys, poles) }, sys.IsContinuous(), sys.Dt)
-	if _, err := nyquistEncirclements(sys, poles, bd); errors.Is(err, ErrSingularTransform) && !sys.HasDelay() {
+	if _, _, err := nyquistEncirclements(sys, poles, bd); errors.Is(err, ErrSingularTransform) && !sys.HasDelay() {
 		bd.grow = true
 	}
 	return bd.uncoveredOutside(poles)

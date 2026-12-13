@@ -104,7 +104,7 @@ func delayLoopFromSystem(sys *System, context string) (*delayLoop, error) {
 	if err != nil {
 		return nil, err
 	}
-	poles, err := sys.Poles()
+	poles, err := sys.storedPencilPoles()
 	if err != nil {
 		return nil, err
 	}

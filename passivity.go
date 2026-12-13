@@ -75,7 +75,7 @@ func SampledPassive(sys *System, opts *PassivityOptions) (*PassivityResult, erro
 	if sys.HasDelay() {
 		return nil, fmt.Errorf("SampledPassive: delayed systems are not supported: %w", ErrDelayUnsupported)
 	}
-	stable, err := sys.IsStable()
+	stable, err := sys.isStable(polesStoredPencil)
 	if err != nil {
 		return nil, fmt.Errorf("SampledPassive: %w", err)
 	}

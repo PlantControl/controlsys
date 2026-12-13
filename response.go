@@ -159,7 +159,7 @@ func autoHorizon(sys *System, tFinal float64) float64 {
 		return tFinal
 	}
 	if sys.HasInternalDelay() {
-		if stable, err := sys.IsStable(); err != nil || stable {
+		if stable, err := sys.isStable(polesStoredPencil); err != nil || stable {
 			return tFinal
 		}
 	}
@@ -3040,7 +3040,7 @@ func Damp(sys *System) ([]DampInfo, error) {
 	if err := requireFiniteSystem("Damp", sys); err != nil {
 		return nil, err
 	}
-	poles, err := sys.Poles()
+	poles, err := sys.storedPencilPoles()
 	if err != nil {
 		return nil, fmt.Errorf("Damp: %w", err)
 	}

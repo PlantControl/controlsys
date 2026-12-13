@@ -509,7 +509,7 @@ func HinfNorm(sys *System) (norm float64, omega float64, err error) {
 		return sv, w, nil
 	}
 
-	poles, err := sys.Poles()
+	poles, err := sys.storedPencilPoles()
 	if err != nil {
 		return 0, 0, fmt.Errorf("HinfNorm: %w", err)
 	}
@@ -552,7 +552,7 @@ func linfNorm(sys *System) (norm float64, omega float64, err error) {
 		}
 		return sv, w, nil
 	}
-	poles, err := sys.Poles()
+	poles, err := sys.storedPencilPoles()
 	if err != nil {
 		return 0, 0, fmt.Errorf("Norm: %w", err)
 	}

@@ -50,12 +50,27 @@ func (p descriptorPolicy) validate(n int) error {
 // entries are rejected first: LAPACK balancing (Dgebal) never terminates on
 // NaN.
 func (p descriptorPolicy) poles(op string, A *mat.Dense, n int) ([]complex128, error) {
-	return p.polesEigen(op, A, n, false)
+	return p.polesEigen(op, A, n, polesBalanced)
 }
 
-// polesEigen is poles; legacy takes the eigenvalues of an explicit A from
-// mat.Eigen as stored, as the time responses do (see timeResponsePoles).
-func (p descriptorPolicy) polesEigen(op string, A *mat.Dense, n int, legacy bool) ([]complex128, error) {
+// poleSource selects how polesEigen computes the eigenvalues.
+type poleSource int
+
+const (
+	// polesBalanced is Poles: A balanced first where graded, a pencil
+	// balanced where that certifies its QZ poles (generalizedPoles).
+	polesBalanced poleSource = iota
+	// polesStoredPencil is polesBalanced with a pencil's QZ poles taken in
+	// the stored scaling (storedGeneralizedPoles).
+	polesStoredPencil
+	// polesLegacy takes an explicit A's eigenvalues from mat.Eigen and a
+	// pencil's from QZ, both as stored, as the time responses do (see
+	// timeResponsePoles).
+	polesLegacy
+)
+
+// polesEigen is poles with the eigenvalues taken as src selects.
+func (p descriptorPolicy) polesEigen(op string, A *mat.Dense, n int, src poleSource) ([]complex128, error) {
 	if err := requireFiniteDense(op, "A", A); err != nil {
 		return nil, err
 	}
@@ -63,13 +78,17 @@ func (p descriptorPolicy) polesEigen(op string, A *mat.Dense, n int, legacy bool
 		if err := requireFiniteDense(op, "E", p.E); err != nil {
 			return nil, err
 		}
-		poles, err := generalizedPoles(A, p.E, n)
+		gp := generalizedPoles
+		if src != polesBalanced {
+			gp = storedGeneralizedPoles
+		}
+		poles, err := gp(A, p.E, n)
 		if err != nil {
-			return nil, fmt.Errorf("%s: %w", op, err)
+			return poles, fmt.Errorf("%s: %w", op, err)
 		}
 		return poles, nil
 	}
-	if legacy {
+	if src == polesLegacy {
 		var eig mat.Eigen
 		if !eig.Factorize(A, mat.EigenNone) {
 			return nil, fmt.Errorf("%s: eigenvalue decomposition failed to converge: %w", op, ErrSchurFailed)
@@ -253,7 +272,174 @@ func isIdentityDescriptor(E *mat.Dense) bool {
 // infinite, and a large remaining pole is dropped as well when
 // certifyFiniteRetained proves it one of the n − rank(E) infinite
 // eigenvalues of an index-1 pencil; one it cannot classify is kept.
+//
+// QZ is backward stable only in norm, so a pencil graded over many decades
+// can have its small poles misplaced by ε·‖A‖. Unless DGGBAL leaves the
+// pencil unscaled, the poles must be backward stable (backwardError) in
+// both the stored and the power-of-two balanced coordinates (an exact
+// equivalence, balancedPencil); otherwise the classification is repeated on
+// the balanced pencil, whose poles replace the stored ones when they are
+// backward stable and as many. When neither set is, the one of least
+// backward error is returned with ErrAccuracyUnverified (agreement of two
+// uncertified sets certifies neither), as is the stored set when the
+// balanced pencil yields a different number of poles (its classification
+// fails or counts other infinite eigenvalues) or the balancing cannot be
+// applied exactly.
 func generalizedPoles(A, E *mat.Dense, n int) ([]complex128, error) {
+	poles, err := storedGeneralizedPoles(A, E, n)
+	if err != nil {
+		return nil, err
+	}
+	bp, ok := newBalancedPencil(A, E, n)
+	if !ok {
+		return poles, nil
+	}
+	if bp.lossy {
+		return poles, fmt.Errorf("pencil spans more than the floating-point range after balancing: %w", ErrAccuracyUnverified)
+	}
+	eta := bp.backwardError(poles)
+	if eta <= bp.tol {
+		return poles, nil
+	}
+	bal, err := storedGeneralizedPoles(bp.a, bp.e, n)
+	if err != nil || len(bal) != len(poles) {
+		return poles, fmt.Errorf("pencil poles not backward stable and the balanced pencil yields no comparable set: %w", ErrAccuracyUnverified)
+	}
+	beta := bp.backwardError(bal)
+	switch {
+	case beta <= bp.tol:
+		return bal, nil
+	case beta < eta:
+		poles = bal
+	}
+	return poles, fmt.Errorf("pencil poles differ between the stored and balanced scaling: %w", ErrAccuracyUnverified)
+}
+
+// balancedPencil is (Â, Ê) = (Dl·A·Dr, Dl·E·Dr) with Dl = 2^lk, Dr = 2^rk the
+// DGGBAL scaling (job 'S') rounded to powers of two, an exact equivalence
+// that keeps the generalized eigenvalues; lossy is set when a scaled entry
+// is not exact (overflow or underflow).
+type balancedPencil struct {
+	A, E, a, e *mat.Dense
+	lossy      bool
+	tol        float64
+}
+
+// newBalancedPencil returns the balanced pencil of (A, E), ok false when
+// every scale factor is 1.
+func newBalancedPencil(A, E *mat.Dense, n int) (*balancedPencil, bool) {
+	if n < 2 {
+		return nil, false
+	}
+	a, e := mat.DenseCopyOf(A), mat.DenseCopyOf(E)
+	ad, ed := a.RawMatrix(), e.RawMatrix()
+	ls, rs := make([]float64, n), make([]float64, n)
+	impl.Dggbal(lapack.Scale, n, ad.Data, ad.Stride, ed.Data, ed.Stride, ls, rs, make([]float64, 6*n))
+	lk, rk := make([]int, n), make([]int, n)
+	scaled := false
+	for i := range n {
+		lk[i] = int(math.Round(math.Log2(ls[i])))
+		rk[i] = int(math.Round(math.Log2(rs[i])))
+		scaled = scaled || lk[i] != 0 || rk[i] != 0
+	}
+	if !scaled {
+		return nil, false
+	}
+	bp := &balancedPencil{A: A, E: E, a: a, e: e, tol: 64 * float64(n+5) * eps()}
+	ar, er := A.RawMatrix(), E.RawMatrix()
+	for i := range n {
+		for j := range n {
+			k := lk[i] + rk[j]
+			for _, m := range [2]struct{ dst, src []float64 }{{ad.Data[i*ad.Stride:], ar.Data[i*ar.Stride:]}, {ed.Data[i*ed.Stride:], er.Data[i*er.Stride:]}} {
+				v := m.src[j]
+				w := math.Ldexp(v, k)
+				m.dst[j] = w
+				if v != 0 && math.Ldexp(w, -k) != v {
+					bp.lossy = true
+				}
+			}
+		}
+	}
+	return bp, true
+}
+
+// backwardError returns the largest over poles λ of the normwise backward
+// error ‖(λE − A)x‖/((‖A‖F + |λ|‖E‖F)‖x‖) in the stored and in the balanced
+// coordinates, an upper bound for any x (minResidual).
+func (bp *balancedPencil) backwardError(poles []complex128) float64 {
+	n, _ := bp.A.Dims()
+	ws := newMinResidualWork(n)
+	normA, normE := mat.Norm(bp.A, 2), mat.Norm(bp.E, 2)
+	norma, norme := mat.Norm(bp.a, 2), mat.Norm(bp.e, 2)
+	worst := 0.0
+	for _, lam := range poles {
+		worst = math.Max(worst, ws.minResidual(bp.a, bp.e, lam)/(norma+cmplx.Abs(lam)*norme))
+		worst = math.Max(worst, ws.minResidual(bp.A, bp.E, lam)/(normA+cmplx.Abs(lam)*normE))
+	}
+	return worst
+}
+
+type minResidualWork struct {
+	m, lu, luh, x []complex128
+	piv, pivh     []int
+}
+
+func newMinResidualWork(n int) *minResidualWork {
+	return &minResidualWork{m: make([]complex128, n*n), lu: make([]complex128, n*n), luh: make([]complex128, n*n),
+		x: make([]complex128, n), piv: make([]int, n), pivh: make([]int, n)}
+}
+
+// minResidual returns ‖Mx‖₂/‖x‖₂ for M = λE − A and x three steps of
+// inverse iteration on MᴴM, an upper bound for σmin(M) near it; 0 when M
+// has an exactly zero pivot or the iteration overflows (M singular in
+// floating point).
+func (w *minResidualWork) minResidual(A, E *mat.Dense, lam complex128) float64 {
+	n := len(w.x)
+	ar, er := A.RawMatrix(), E.RawMatrix()
+	for i := range n {
+		for j := range n {
+			v := lam*complex(er.Data[i*er.Stride+j], 0) - complex(ar.Data[i*ar.Stride+j], 0)
+			w.m[i*n+j], w.lu[i*n+j], w.luh[j*n+i] = v, v, cmplx.Conj(v)
+		}
+	}
+	if !cLUFactor(w.lu, w.piv, n) || !cLUFactor(w.luh, w.pivh, n) {
+		return 0
+	}
+	x := w.x
+	for i := range x {
+		x[i] = complex(1+float64(i)/float64(n), 0)
+	}
+	for range 3 {
+		for _, f := range [2]struct {
+			lu  []complex128
+			piv []int
+		}{{w.luh, w.pivh}, {w.lu, w.piv}} {
+			cLUSolve(f.lu, f.piv, x, n, 1)
+			s := 0.0
+			for _, v := range x {
+				s = math.Max(s, cmplx.Abs(v))
+			}
+			if math.IsInf(s, 0) || math.IsNaN(s) || s == 0 {
+				return 0
+			}
+			for i := range x {
+				x[i] /= complex(s, 0)
+			}
+		}
+	}
+	var r, nx float64
+	for i := range n {
+		var v complex128
+		for j := range n {
+			v += w.m[i*n+j] * x[j]
+		}
+		r = math.Hypot(r, cmplx.Abs(v))
+		nx = math.Hypot(nx, cmplx.Abs(x[i]))
+	}
+	return r / nx
+}
+
+func storedGeneralizedPoles(A, E *mat.Dense, n int) ([]complex128, error) {
 	aRaw, eRaw := A.RawMatrix(), E.RawMatrix()
 	alphar, alphai, beta, ok := qzEigenvalues(n, aRaw.Data, aRaw.Stride, eRaw.Data, eRaw.Stride)
 	if !ok {

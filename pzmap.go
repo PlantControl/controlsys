@@ -20,7 +20,7 @@ func Pzmap(sys *System) (*PzmapResult, error) {
 	if err := requireFiniteSystem("Pzmap", sys); err != nil {
 		return nil, err
 	}
-	poles, err := sys.Poles()
+	poles, err := sys.storedPencilPoles()
 	if err != nil {
 		return nil, fmt.Errorf("Pzmap: %w", err)
 	}

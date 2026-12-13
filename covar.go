@@ -87,7 +87,7 @@ func covarTiered(sys *System, W *mat.Dense) (*mat.Dense, covarInfo, error) {
 	}
 	n, m, p := sys.Dims()
 
-	stable, err := sys.IsStable()
+	stable, err := sys.isStable(polesStoredPencil)
 	if err != nil {
 		return nil, info, err
 	}

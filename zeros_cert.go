@@ -406,7 +406,7 @@ func zerosCertProbes(sys *System, zeros []complex128, discrete bool) ([]complex1
 	ns := len(out)
 	n, _, _ := sys.Dims()
 	add(zpkFillProbes(zerosCertBandAnchors(sys, discrete), zeros, discrete, 2*(n+1))...)
-	evals, _ := sys.Poles()
+	evals, _ := sys.storedPencilPoles()
 	add(zpkFillProbes(evals, zeros, discrete, 2*(n+1))...)
 	return out, ns
 }
@@ -418,7 +418,7 @@ func zerosCertProbes(sys *System, zeros []complex128, discrete bool) ([]complex1
 func zerosCertBandAnchors(sys *System, discrete bool) []complex128 {
 	ev, beta, ok := eigenRoundingBounds(sys.A)
 	if !ok {
-		evals, _ := sys.Poles()
+		evals, _ := sys.storedPencilPoles()
 		return evals
 	}
 	ref := complex(0, 0)

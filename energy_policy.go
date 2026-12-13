@@ -26,7 +26,7 @@ func (p energyAnalysisPolicy) requireStandard(context string) error {
 }
 
 func (p energyAnalysisPolicy) requireStable(errUnstable error) error {
-	stable, err := p.sys.IsStable()
+	stable, err := p.sys.isStable(polesStoredPencil)
 	if err != nil {
 		return err
 	}
