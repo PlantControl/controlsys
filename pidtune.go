@@ -141,6 +141,14 @@ const (
 // no controller. So is it where the automatic crossover rests on the
 // frequency search's gain crossings rather than exact ones (descriptor
 // plants, or loops beyond AllMargin's exact scope).
+// The design reads the eigenvalues of A as stored, which xGEEV computes
+// wrongly where A's entries span beyond its unscaled range (2⁴⁵⁹), as on a
+// graded realization. Where that design fails, a plant whose power-of-two
+// balancing (DGEBAL) is exact in every entry is designed again on the
+// balanced realization, the same transfer function; its design is
+// returned if it passes, else the first error, unless that was the
+// zero-at-integrator refusal the balanced realization does not repeat,
+// whose error is then the balanced attempt's.
 func Pidtune(plant *System, pidType PidtuneType, wc float64, opts *PidtuneOptions) (*PID, error) {
 	pid, err := pidtune(plant, pidType, wc, opts)
 	if errors.Is(err, ErrSingularTransform) && !errors.Is(err, ErrInvalidArgument) {
@@ -174,10 +182,36 @@ func pidtune(plant *System, pidType PidtuneType, wc float64, opts *PidtuneOption
 	default:
 		return nil, fmt.Errorf("Pidtune: unsupported type %q: %w", pidType, ErrInvalidArgument)
 	}
+	pid, err := pidtuneExplicit(plant, pidType, wc, pm, explicit)
+	if err == nil {
+		return pid, nil
+	}
+	if bal := pidTuningBalancedPlant(plant); bal != plant {
+		p, e := pidtuneExplicit(bal, pidType, wc, pm, explicit)
+		if e == nil {
+			return p, nil
+		}
+		if errors.As(err, new(pidtuneIntegratorZeroError)) && !errors.As(e, new(pidtuneIntegratorZeroError)) {
+			return p, e
+		}
+	}
+	return pid, err
+}
 
+// pidtuneIntegratorZeroError marks Pidtune's refusal of an integral term
+// on a plant with a zero at the integrator, which the balanced attempt
+// overrides where its own zeros show none.
+type pidtuneIntegratorZeroError struct{}
+
+func (pidtuneIntegratorZeroError) Error() string { return ErrPIDTuningTargetUnattainable.Error() }
+func (pidtuneIntegratorZeroError) Unwrap() error { return ErrPIDTuningTargetUnattainable }
+
+// pidtuneExplicit is Pidtune's design on the explicit plant with validated
+// wc, phase margin pm (explicit when set by the options) and pidType.
+func pidtuneExplicit(plant *System, pidType PidtuneType, wc, pm float64, explicit bool) (*PID, error) {
 	_, hasI, _, _, _ := pidTuningTerms(pidType)
 	if hasI && pidtuneZeroAtIntegrator(plant) {
-		return nil, fmt.Errorf("Pidtune: %s: a plant zero at the integrator cancels the integral term, leaving a closed-loop pole on the stability boundary: %w", pidType, ErrPIDTuningTargetUnattainable)
+		return nil, fmt.Errorf("Pidtune: %s: a plant zero at the integrator cancels the integral term, leaving a closed-loop pole on the stability boundary: %w", pidType, pidtuneIntegratorZeroError{})
 	}
 	auto := wc == 0
 	wc, src, alt, searched, err := autoCrossoverChoice(plant, wc, pm)
