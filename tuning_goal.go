@@ -633,7 +633,7 @@ func (g TuningGoal) evaluateSystem(sys *System) (TuningGoalResult, error) {
 // frequencyGrid returns the focus band grid, or the response's default grid.
 func (g TuningGoal) frequencyGrid(sys *System) ([]float64, error) {
 	if g.focus[1] == 0 {
-		poles, err := sys.Poles()
+		poles, err := sys.storedPencilPoles()
 		if err != nil {
 			return nil, err
 		}
@@ -823,7 +823,7 @@ func (g TuningGoal) evaluateMargins(loop *System) (TuningGoalResult, error) {
 }
 
 func (g TuningGoal) evaluatePoles(sys *System) (TuningGoalResult, error) {
-	poles, err := sys.Poles()
+	poles, err := sys.storedPencilPoles()
 	if err != nil {
 		return TuningGoalResult{}, err
 	}

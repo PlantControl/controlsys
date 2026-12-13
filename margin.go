@@ -413,7 +413,7 @@ func extendMarginRange(w, factor float64, logMag func(float64) float64) float64 
 }
 
 func marginGrid(sys *System, eval *sisoEval) ([]float64, []complex128, error) {
-	poles, err := sys.Poles()
+	poles, err := sys.storedPencilPoles()
 	if err != nil {
 		return nil, nil, err
 	}

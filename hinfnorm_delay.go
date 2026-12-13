@@ -95,7 +95,7 @@ func newDelayLFT(sys *System) (*delayLFT, error) {
 		}
 		e.h22sys = h22sys
 		e.h22 = newFrequencyEvaluator(h22sys).pointSolver(math.MaxInt).evalInto
-		poles, err := h22sys.Poles()
+		poles, err := h22sys.storedPencilPoles()
 		if err != nil {
 			return nil, err
 		}

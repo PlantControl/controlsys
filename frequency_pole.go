@@ -1206,7 +1206,7 @@ func poleSpacing(sys *System, s complex128) (poleGeometry, error) {
 	var poles []complex128
 	if n > 0 {
 		var err error
-		if poles, err = newDescriptorPolicy(sys).polesEigen("pole limit", sys.A, n, true); err != nil {
+		if poles, err = newDescriptorPolicy(sys).polesEigen("pole limit", sys.A, n, polesLegacy); err != nil {
 			return poleGeometry{}, err
 		}
 	}

@@ -753,7 +753,7 @@ func (sys *System) DefaultFrequencyGrid(nPoints int) ([]float64, error) {
 	if nPoints <= 0 {
 		nPoints = 200
 	}
-	poles, err := sys.Poles()
+	poles, err := sys.storedPencilPoles()
 	if err != nil {
 		return nil, err
 	}

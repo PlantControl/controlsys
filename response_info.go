@@ -102,7 +102,7 @@ func StepInfoForSystem(sys *System, tFinal float64, opts *StepInfoOptions) (*Ste
 	if err := requireFiniteSystem("StepInfoForSystem", sys); err != nil {
 		return nil, err
 	}
-	stable, err := sys.IsStable()
+	stable, err := sys.isStable(polesStoredPencil)
 	switch {
 	case errors.Is(err, ErrDelayUnsupported):
 	case err != nil:

@@ -336,7 +336,7 @@ func ioFitOrder(ctx context.Context, u, y, vu, vy []float64, dt float64, order i
 		return fail(fmt.Errorf("state-space realization: %w", e))
 	}
 	candidate.Numerator, candidate.Denominator, candidate.System = num, den, realized.Sys
-	candidate.Stable, e = candidate.System.IsStable()
+	candidate.Stable, e = candidate.System.isStable(polesStoredPencil)
 	if e != nil {
 		return fail(fmt.Errorf("stability analysis: %w", e))
 	}

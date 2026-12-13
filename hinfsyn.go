@@ -150,7 +150,7 @@ func HinfSyn(P *System, nmeas, ncont int) (*HinfSynResult, error) {
 	}
 	if first.numericalFailure() {
 		if res, perr := hinfSyn(gp, P, nmeas, ncont, &hinfRiccatiMode{pencil: true}); perr == nil || res != nil && errors.Is(perr, ErrAccuracyUnverified) {
-			if ok, serr := res.CL.IsStable(); serr == nil && ok && res.Gamma <= res.GammaOpt {
+			if ok, serr := res.CL.isStable(polesStoredPencil); serr == nil && ok && res.Gamma <= res.GammaOpt {
 				res.accuracy = 1
 				return res, fmt.Errorf("%s: controller from the extended-pencil Riccati repeat, its certificate the float64 closed loop: %w", gp.op, ErrAccuracyUnverified)
 			}
@@ -362,7 +362,7 @@ func (res *HinfSynResult) measure(op string, P *System, nmeas, ncont int) error 
 	if math.IsInf(norm, 1) || math.IsNaN(norm) {
 		return fmt.Errorf("%s: controller for γ = %g gives ‖T_zw‖∞ = %g: %w", op, res.GammaOpt, norm, ErrGammaNotAchievable)
 	}
-	poles, err := cl.Poles()
+	poles, err := cl.storedPencilPoles()
 	if err != nil {
 		return fmt.Errorf("%s: closed-loop poles: %w", op, err)
 	}

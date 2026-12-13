@@ -234,7 +234,7 @@ func continuousNonStablePoleCount(sys *System, integrators int) (int, error) {
 		poles = schurEigenvaluesRaw(data, n)
 	} else {
 		var err error
-		if poles, err = sys.Poles(); err != nil {
+		if poles, err = sys.storedPencilPoles(); err != nil {
 			return 0, err
 		}
 	}

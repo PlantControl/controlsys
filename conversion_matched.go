@@ -123,7 +123,7 @@ func matchedD2CModel(dz, dp []complex128, k float64, artificial int, dt float64,
 // only when the transfer function cancelled roots it should not have,
 // fitting worse than 1e-6 where the pencil roots fit to 1e-9.
 func matchedD2CPencilRoots(sys *System, numerator []float64, cz, cp []complex128, k float64, artificial int) (zeros, poles []complex128, gain float64, ok bool) {
-	poles, err := sys.Poles()
+	poles, err := sys.storedPencilPoles()
 	if err != nil || len(poles) == 0 || len(poles) < len(cp) {
 		return nil, nil, 0, false
 	}
@@ -468,7 +468,7 @@ func matchedDiscreteRoots(cz, cp []complex128, k, dt float64) (dz, dp []complex1
 // roots cz, cp with gain k (so the order and relative degree stay), and fit
 // the response at a probe point no worse than those do.
 func matchedPencilRoots(sys *System, cz, cp []complex128, k float64) (zeros, poles []complex128, gain float64, ok bool) {
-	poles, err := sys.Poles()
+	poles, err := sys.storedPencilPoles()
 	if err != nil || len(poles) == 0 || len(poles) != len(cp) {
 		return nil, nil, 0, false
 	}

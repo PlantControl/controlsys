@@ -1,6 +1,7 @@
 package controlsys
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 
@@ -240,6 +241,18 @@ func nonEmptyDense(m *mat.Dense) *mat.Dense {
 // See also PolesDetail, which returns ErrAccuracyUnverified when the number
 // of poles is not certified.
 func (sys *System) Poles() ([]complex128, error) {
+	return sys.polesFrom(polesBalanced)
+}
+
+// storedPencilPoles is Poles with a descriptor pencil's QZ poles taken in
+// the stored scaling, not balanced (see generalizedPoles). The consumers of
+// Poles other than IsStable and Nyquist read it, so their results do not
+// depend on the pencil balancing.
+func (sys *System) storedPencilPoles() ([]complex128, error) {
+	return sys.polesFrom(polesStoredPencil)
+}
+
+func (sys *System) polesFrom(src poleSource) ([]complex128, error) {
 	n, _, _ := sys.Dims()
 	if n == 0 {
 		return nil, nil
@@ -254,31 +267,17 @@ func (sys *System) Poles() ([]complex128, error) {
 		}
 		sys = zd
 	}
-	return newDescriptorPolicy(sys).poles("Poles", sys.A, n)
+	return newDescriptorPolicy(sys).polesEigen("Poles", sys.A, n, src)
 }
 
 // timeResponsePoles is Poles with the eigenvalues of an explicit A taken
-// from mat.Eigen as stored, not balanced first as Poles does for a graded
-// A. Step, Impulse, Initial and Lsim size their horizon and grid from it,
+// from mat.Eigen, and those of a pencil from QZ, as stored, not balanced
+// first as Poles does for a graded A or pencil. Step, Impulse, Initial and Lsim size their horizon and grid from it,
 // and TunePID's DC and integrator signs and Pidtune's zero-at-integrator test
 // and integrating-plant crossover read it, so their results do not depend
 // on the balance-first path.
 func (sys *System) timeResponsePoles() ([]complex128, error) {
-	n, _, _ := sys.Dims()
-	if n == 0 {
-		return nil, nil
-	}
-	if err := finiteSystemMatrices("Poles", sys, ErrInvalidArgument); err != nil {
-		return nil, err
-	}
-	if sys.LFT != nil {
-		zd, err := sys.zeroDelayApprox()
-		if err != nil {
-			return nil, fmt.Errorf("Poles: %w", err)
-		}
-		sys = zd
-	}
-	return newDescriptorPolicy(sys).polesEigen("Poles", sys.A, n, true)
+	return sys.polesFrom(polesLegacy)
 }
 
 // IsStable reports whether every pole lies in the open left half-plane
@@ -300,7 +299,8 @@ func (sys *System) timeResponsePoles() ([]complex128, error) {
 // poles, which moves by about (K·ε)^(1/k)·‖A‖_F. Beyond that rounding the
 // verdict is exact. IsStabilizable, IsDetectable and Stabsep use the same
 // band and rounding. Descriptor poles are those of
-// Poles: eigenvalues from the null space of an E rank deficient by MATLAB's
+// Poles, and where Poles returns ErrAccuracyUnverified IsStable returns its
+// verdict on those poles with it: eigenvalues from the null space of an E rank deficient by MATLAB's
 // rank tolerance are infinite and do not count. Input, output and I/O delays do not
 // affect stability. Discrete internal delays are absorbed exactly into
 // shift-register states before the pole test. A continuous model with
@@ -315,20 +315,13 @@ func (sys *System) timeResponsePoles() ([]complex128, error) {
 // resolve, return ErrDelayUnsupported; descriptor ones
 // ErrDescriptorUnsupported.
 func (sys *System) IsStable() (bool, error) {
-	return sys.isStable(false)
+	return sys.isStable(polesBalanced)
 }
 
-// poles is timeResponsePoles when legacy is set, else Poles.
-func (sys *System) poles(legacy bool) ([]complex128, error) {
-	if legacy {
-		return sys.timeResponsePoles()
-	}
-	return sys.Poles()
-}
-
-// isStable is IsStable, on timeResponsePoles when legacy is set. TunePID's
-// DC sign and Pidtune's zero-at-integrator test use the legacy eigenvalues.
-func (sys *System) isStable(legacy bool) (bool, error) {
+// isStable is IsStable on the poles src selects. TunePID's DC sign and
+// Pidtune's zero-at-integrator test use polesLegacy (see timeResponsePoles),
+// the other internal callers polesStoredPencil (see storedPencilPoles).
+func (sys *System) isStable(src poleSource) (bool, error) {
 	if err := requireFiniteSystem("IsStable", sys); err != nil {
 		return false, err
 	}
@@ -346,16 +339,16 @@ func (sys *System) isStable(legacy bool) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	poles, err := sys.poles(legacy)
-	if err != nil {
+	poles, err := sys.polesFrom(src)
+	if err != nil && !(errors.Is(err, ErrAccuracyUnverified) && poles != nil) {
 		return false, err
 	}
 	for _, p := range poles {
 		if poleOnOrOutsideStabilityBoundary(p, sys.IsContinuous(), poleStabilityTolerance(p)) {
-			return false, nil
+			return false, err
 		}
 	}
-	return true, nil
+	return true, err
 }
 
 // nonStablePoleCount is the number of poles that IsStable classifies as not
@@ -370,7 +363,7 @@ func (sys *System) nonStablePoleCount() (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	poles, err := sys.Poles()
+	poles, err := sys.storedPencilPoles()
 	if err != nil {
 		return 0, err
 	}

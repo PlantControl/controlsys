@@ -676,7 +676,7 @@ func (r *pidtuneRun) check(pid *PID, wc float64, gated bool) error {
 func (r *pidtuneRun) openStable() bool {
 	if r.stable == 0 {
 		r.stable = -1
-		if ok, err := r.plant.isStable(true); err == nil && ok {
+		if ok, err := r.plant.isStable(polesLegacy); err == nil && ok {
 			r.stable = 1
 		}
 	}
@@ -793,7 +793,7 @@ func pidtuneGainSign(plant *System, try func(float64) (complex128, bool), wc flo
 	if s := pidTuningDCSign(plant, try, wc); s != 0 {
 		return s, pidtuneSignFixed
 	}
-	stable, err := plant.isStable(true)
+	stable, err := plant.isStable(polesLegacy)
 	if err != nil {
 		return 1, pidtuneSignFixed
 	}
@@ -2009,7 +2009,7 @@ func pidtuneNoCrossoverSource(plant *System) (float64, pidtuneCrossover, error) 
 			return 0, pidtuneCrossGain, err
 		}
 		if bw > 0 && !math.IsInf(bw, 0) {
-			if stable, err := plant.isStable(true); err == nil && stable && !(plant.Dt == 0 && plant.HasDelay()) {
+			if stable, err := plant.isStable(polesLegacy); err == nil && stable && !(plant.Dt == 0 && plant.HasDelay()) {
 				if wc, ok := pidtuneRolloffCrossover(plant, bw); ok {
 					return wc, pidtuneCrossRolloff, nil
 				}

@@ -229,7 +229,7 @@ func (sys *System) zpkPencilRow(z *ZPK, i, deg int, ref *System, w *zpkPencilWor
 			return nil
 		}
 		row = red.Sys
-		if poles, err = row.Poles(); err != nil {
+		if poles, err = row.storedPencilPoles(); err != nil {
 			return nil
 		}
 		if poles, ok = matchedConjugateClosed(poles); !ok {
@@ -240,7 +240,7 @@ func (sys *System) zpkPencilRow(z *ZPK, i, deg int, ref *System, w *zpkPencilWor
 		}
 	} else if nr == n {
 		if w.full == nil {
-			all, err := sys.Poles()
+			all, err := sys.storedPencilPoles()
 			if err != nil {
 				return nil
 			}
@@ -252,7 +252,7 @@ func (sys *System) zpkPencilRow(z *ZPK, i, deg int, ref *System, w *zpkPencilWor
 		poles = w.full
 	} else {
 		var err error
-		if poles, err = ref.Poles(); err != nil {
+		if poles, err = ref.storedPencilPoles(); err != nil {
 			return nil
 		}
 		if poles, ok = matchedConjugateClosed(poles); !ok {
@@ -555,7 +555,7 @@ func zpkReducedStabilityKept(ref *System, poles []complex128, tf [][]complex128,
 			return false
 		}
 	}
-	all, err := ref.Poles()
+	all, err := ref.storedPencilPoles()
 	return err == nil && u <= unstableModalCount(all, dt)
 }
 

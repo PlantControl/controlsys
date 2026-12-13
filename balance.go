@@ -162,7 +162,7 @@ func similarityCorrected(op string, sys *System, br *BalrealResult, cert *balanc
 // confirmBalancedStable returns br, with ErrAccuracyUnverified when IsStable
 // does not confirm br.Sys.
 func confirmBalancedStable(op string, br *BalrealResult) (*BalrealResult, error) {
-	st, err := br.Sys.IsStable()
+	st, err := br.Sys.isStable(polesStoredPencil)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", op, err)
 	}
@@ -202,7 +202,7 @@ func balanceResolved(sys *System) (br *BalrealResult, unresolved bool, err error
 		return nil, false, fmt.Errorf("Balreal: system has no states: %w", ErrDimensionMismatch)
 	}
 
-	stable, err := sys.IsStable()
+	stable, err := sys.isStable(polesStoredPencil)
 	if err != nil {
 		return nil, false, fmt.Errorf("Balreal: %w", err)
 	}
@@ -514,7 +514,7 @@ func residualizedBlockSingular(src *System, order, n int) bool {
 // the caller keeping the model, and one of the certified head of a
 // numerically non-minimal model ErrSingularTransform.
 func reductionStability(red *System, order int, hsv []float64, head bool) error {
-	st, err := red.IsStable()
+	st, err := red.isStable(polesStoredPencil)
 	if err != nil {
 		return fmt.Errorf("Balred: %w", err)
 	}

@@ -1,6 +1,7 @@
 package controlsys
 
 import (
+	"errors"
 	"fmt"
 
 	"plantcontrol.org/v1/gonum/mat"
@@ -23,7 +24,8 @@ import (
 // PolesDetail then returns the poles of Poles, non-nil, with an error
 // wrapping ErrAccuracyUnverified, whether or not Poles returns the count of
 // the exact pencil. A nil error on a descriptor thus means a robustly
-// nonsingular E. Other errors are those of Poles, with nil poles. An
+// nonsingular E. Other errors are those of Poles, with nil poles, except
+// that ErrAccuracyUnverified from Poles comes with its poles. An
 // explicit model costs the same as Poles; a descriptor one adds the
 // singular values of E.
 func (sys *System) PolesDetail() ([]complex128, error) {
@@ -43,6 +45,9 @@ func (sys *System) PolesDetail() ([]complex128, error) {
 	}
 	policy := newDescriptorPolicy(sys)
 	poles, err := policy.poles("PolesDetail", sys.A, n)
+	if errors.Is(err, ErrAccuracyUnverified) && poles != nil {
+		return poles, err
+	}
 	if err != nil {
 		return nil, err
 	}
