@@ -8,8 +8,9 @@ import (
 )
 
 // Second tier of the descriptor TF certificate (judgeDescriptorPoints): a
-// scheduled point whose float GEPP breaks down or whose η_fact ≥ 1 is
-// judged against the contract's own determinacy
+// scheduled point whose float GEPP breaks down or whose η_fact ≥ 1, or
+// whose float bounds leave an entry open, is judged against the
+// contract's own determinacy
 //
 //	η_d = ε·max_i Σ_l |R_il|·m_l,  R = (sE − A)⁻¹,  m = (|s||E| + |A|)·1,
 //
