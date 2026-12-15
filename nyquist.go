@@ -232,13 +232,24 @@ func nyquistCount(sys *System, poles []complex128, bd nyquistBoundary, rhpPoles 
 	}
 	flag := fmt.Errorf("Nyquist: a closed-loop pole may lie inside the indentation around a boundary pole: %w", ErrAccuracyUnverified)
 	if cb.cut {
-		enc, enclosed, final, unverified, err = nyquistCountOn(sys, poles, cut, rhpPoles, cl)
-		if err == nil {
+		cEnc, cEnclosed, cFinal, cUnverified, cErr := nyquistCountOn(sys, poles, cut, rhpPoles, cl)
+		accept := func() (int, int, nyquistBoundary, error, error) {
 			if cb.uncleared {
-				enc, unverified = enc+cb.hiddenUncleared, cmp.Or(unverified, flag)
+				cEnc, cUnverified = cEnc+cb.hiddenUncleared, cmp.Or(cUnverified, flag)
 			}
-			return enc, enclosed, final, unverified, nil
+			return cEnc, cEnclosed, cFinal, cUnverified, nil
 		}
+		if cErr == nil && !cb.ring {
+			return accept()
+		}
+		enc, enclosed, final, unverified, err = nyquistCountOn(sys, poles, bd, rhpPoles, cl)
+		if err != nil {
+			return enc, enclosed, final, unverified, err
+		}
+		if gap := cEnc + cEnclosed - enc - enclosed; cErr == nil && gap >= cb.ringLo && gap <= cb.ringHi {
+			return accept()
+		}
+		return enc + cb.hidden, enclosed, final, cmp.Or(unverified, flag), nil
 	}
 	enc, enclosed, final, unverified, err = nyquistCountOn(sys, poles, bd, rhpPoles, cl)
 	if err != nil {
@@ -1093,6 +1104,11 @@ type baseClearance struct {
 	// outside the stability boundary, both by more than their rounding;
 	// hiddenUncleared those of indentations left uncut.
 	hidden, hiddenUncleared int
+	// ring, when set, bounds the closed-loop poles the cut indentations
+	// uncover: hidden ones at least, every disk that reached them at most.
+	ring   bool
+	ringLo int
+	ringHi int
 }
 
 // clearBase cuts each base indentation (bd.cut) below the first-order
@@ -1125,7 +1141,7 @@ func (bd *nyquistBoundary) clearBase(cl closedLoopEigenvalues, poles []complex12
 		_, r0 := g.indentRadius(k, poles)
 		ctr := bd.center(c.w0) * complex(sc, 0)
 		r0s := r0 * sc
-		reach, hidden := false, 0
+		reach, hidden, reached := false, 0, 0
 		m := math.Inf(1)
 		for i, z := range cl.vals {
 			e := cl.errs[i]
@@ -1137,7 +1153,7 @@ func (bd *nyquistBoundary) clearBase(cl closedLoopEigenvalues, poles []complex12
 			if side < -e || !(d-e < r0s) {
 				continue
 			}
-			reach, m = true, min(m, d-e)
+			reach, m, reached = true, min(m, d-e), reached+1
 			if side > e && d+e < r0s {
 				hidden++
 			}
@@ -1152,7 +1168,9 @@ func (bd *nyquistBoundary) clearBase(cl closedLoopEigenvalues, poles []complex12
 			continue
 		}
 		cut[k], cb.cut = r, true
+		cb.ringLo, cb.ringHi = cb.ringLo+hidden, cb.ringHi+reached
 	}
+	cb.ring = cb.cut
 	if cb.cut {
 		bd.cut = cut
 	}

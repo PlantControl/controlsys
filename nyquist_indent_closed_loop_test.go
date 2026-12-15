@@ -474,3 +474,28 @@ func TestNyquistClearBaseCyclicDelay(t *testing.T) {
 		t.Fatalf("cyclic delay network: %+v, want uncleared", cb)
 	}
 }
+
+// A time-scaled loop (census fz/12945 time, K5S6VG) whose three closed-loop
+// poles (1.76e-129 and a pair 3e-136 ± 1.475e-134j) sit in the base
+// indentation, each within 1e-8 relative of an open-loop pole. The cut
+// radius passes between the pair and its open-loop twin, and the cut walk
+// steps over that dipole (1 instead of 3); the base walk does not
+// corroborate the 3 uncovered poles, so the base count plus them comes back
+// flagged.
+func TestNyquistIndentCutWalkUncorroborated(t *testing.T) {
+	sys, err := New(
+		mat.NewDense(3, 3, []float64{0x1.3f9ed6d24ac99p-428, -0x1.097c048e9d6acp-428, -0x1.36345b21518dbp-430, -0x1.ea38414226117p-432, 0x1.97290a329a9e2p-432, 0x1.dbf9995bbb581p-434, 0x1.0c74a9589dc1cp-429, -0x1.bdfb3c69053b0p-430, -0x1.048b03a3e6c34p-431}),
+		mat.NewDense(3, 1, []float64{0x1.a7d64eaa69781p-335, -0x1.46ca6205c70abp-336, -0x1.ff40d3a3d00e7p-335}),
+		mat.NewDense(1, 3, []float64{-0x1.1b31412937b39p-133, 0x1.2007b81870bf3p-136, 0x1.03e9c1e265504p-133}),
+		mat.NewDense(1, 1, []float64{0x1.e61aee1592eb9p-15}), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := sys.Nyquist(nil, 0)
+	if !errors.Is(err, ErrAccuracyUnverified) {
+		t.Fatalf("Nyquist error %v, want ErrAccuracyUnverified", err)
+	}
+	if res.RHPZerosCL != 3 {
+		t.Fatalf("RHPZerosCL = %d, want 3", res.RHPZerosCL)
+	}
+}
