@@ -31,9 +31,9 @@ func legacyAutoHorizon(t *testing.T, A *mat.Dense) float64 {
 	return math.Min(tf, autoMaxHorizon)
 }
 
-// Ruling 2 on IHNWBO: the time responses keep their horizon on mat.Eigen of
-// the stored A, not on the balance-first eigenvalues of Poles, so their
-// output does not move with the eigenvalue fix (RS2HVH owns them).
+// Ruling 2 on IHNWBO: autoTimeScales reads mat.Eigen of the A it is given,
+// not the balance-first eigenvalues of Poles. Since RS2HVH a graded model's
+// time response gives it the power-of-two balanced A (gradedTimeResponse).
 func TestStepGradedHorizonFromStoredEigenvalues(t *testing.T) {
 	sys := reduceGradedAxisPairSystem(t)
 	want := legacyAutoHorizon(t, sys.A)
