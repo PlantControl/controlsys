@@ -346,9 +346,6 @@ func dropNearInfinite(poles []complex128, qz pencilQZ, n int, budget float64) []
 	slices.SortStableFunc(bl, func(a, b blk) int { return cmp.Compare(a.cost, b.cost) })
 	used := make([]bool, len(poles))
 	take := func(j int) bool {
-		if qz.beta[j] == 0 {
-			return false
-		}
 		v := complex(qz.alphar[j]/qz.beta[j], qz.alphai[j]/qz.beta[j])
 		for k, p := range poles {
 			if !used[k] && p == v {
