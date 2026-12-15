@@ -374,3 +374,5 @@
 {"type":"snapshot_dependency","from_id":"IP4PC3","to_id":"ELT76F"}
 {"type":"snapshot_dependency","from_id":"SJHCSB","to_id":"XBDPRF"}
 {"type":"transaction","version":1,"events":[{"type":"claim","ts":"2026-12-15T16:55:50.679737Z","data":{"id":"3IZ57O","agent_id":"coordinator@fixer","ts":"2026-12-15T16:55:50.679737Z"}},{"type":"state","ts":"2026-12-15T16:55:50.679737Z","data":{"id":"3IZ57O","state":"doing","ts":"2026-12-15T16:55:50.679737Z"}}]}
+{"type":"transaction","version":1,"events":[{"type":"unclaim","ts":"2026-12-15T16:55:57.024888Z","data":{"id":"3IZ57O","ts":"2026-12-15T16:55:57.024888Z"}},{"type":"state","ts":"2026-12-15T16:55:57.024888Z","data":{"id":"3IZ57O","state":"todo","ts":"2026-12-15T16:55:57.024888Z"}}]}
+{"type":"transaction","version":1,"events":[{"type":"claim","ts":"2026-12-15T16:55:57.045851Z","data":{"id":"3IZ57O","agent_id":"coordinator@fixer","ts":"2026-12-15T16:55:57.045851Z"}},{"type":"state","ts":"2026-12-15T16:55:57.045851Z","data":{"id":"3IZ57O","state":"doing","ts":"2026-12-15T16:55:57.045851Z"}}]}
