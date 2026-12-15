@@ -373,3 +373,4 @@
 {"version":1,"task_id":"BI5VWI","kind":"created","at":"2026-12-14T14:30:56.356418Z"}
 {"version":1,"task_id":"N6OMBN","kind":"created","at":"2026-12-14T14:58:35.947821Z"}
 {"version":1,"task_id":"K5S6VG","kind":"created","at":"2026-12-14T14:58:35.995869Z"}
+{"version":1,"task_id":"RS2HVH","kind":"done","at":"2026-12-15T15:58:08.248335Z","agent":"coordinator@rs2hvh","text":"PR #622 merged 76b27a07; CI green, benchcmp clean (+1 alloc x2). Follow-ups N47BJM, WO5FLH."}
