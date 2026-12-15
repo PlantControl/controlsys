@@ -376,3 +376,5 @@
 {"version":1,"task_id":"3IZ57O","kind":"claim","at":"2026-12-15T16:55:57.045851Z","agent":"coordinator@fixer"}
 {"version":1,"task_id":"MV6EDX","kind":"created","at":"2026-12-15T19:49:14.967267Z"}
 {"version":1,"task_id":"3IZ57O","kind":"done","at":"2026-12-15T20:25:12.316056Z","agent":"coordinator@fixer","text":"Resolved by user ruling 2026-12-15 (balanced normwise bar): premise cell correct, set-cert branch not merged (0 changes, 1.4–4.5×). Graded dropped poles → MV6EDX."}
+{"version":1,"task_id":"274LZQ","kind":"done","at":"2026-12-15T21:22:18.492984Z","agent":"coordinator@274lzq","text":"PR #624 merged 16af2d54; CI green; benchcmp desc/184 cold +11-13% (tier2 refute, profiled), no waiver needed."}
+{"version":1,"task_id":"M5CQHN","kind":"created","at":"2026-12-15T21:22:18.516532Z"}
