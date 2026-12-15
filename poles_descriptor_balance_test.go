@@ -254,7 +254,7 @@ func TestNyquistDescriptorGradedPencilContour(t *testing.T) {
 		t.Fatal(err)
 	}
 	r, err := sys.Nyquist(nil, 0)
-	if err != nil && !errors.Is(err, ErrAccuracyUnverified) {
+	if !errors.Is(err, ErrAccuracyUnverified) {
 		t.Fatalf("Nyquist error = %v", err)
 	}
 	if r.RHPPoles != 0 {

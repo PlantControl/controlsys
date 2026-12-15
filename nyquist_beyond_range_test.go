@@ -149,7 +149,7 @@ func TestNyquistIndentCoversPoleRounding(t *testing.T) {
 		t.Fatal(err)
 	}
 	res, err := sys.Nyquist(nil, 0)
-	if err != nil && !errors.Is(err, ErrAccuracyUnverified) {
+	if !errors.Is(err, ErrAccuracyUnverified) {
 		t.Fatalf("Nyquist: %v", err)
 	}
 	if res.RHPPoles != 1 || res.RHPZerosCL != 1 {
@@ -283,7 +283,7 @@ func TestNyquistClosedLoopCheckScalesOverflow(t *testing.T) {
 		t.Fatal(err)
 	}
 	res, err := sys.Nyquist(nil, 0)
-	if err != nil && !errors.Is(err, ErrAccuracyUnverified) {
+	if !errors.Is(err, ErrAccuracyUnverified) {
 		t.Fatalf("Nyquist: %v", err)
 	}
 	if res.RHPPoles != 0 || res.RHPZerosCL != 1 {
