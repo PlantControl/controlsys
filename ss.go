@@ -232,9 +232,11 @@ func nonEmptyDense(m *mat.Dense) *mat.Dense {
 // poles; an ill-posed zero-delay loop returns ErrAlgebraicLoop. Discrete delay
 // poles at z = 0 appear only after AbsorbDelay. Input/output delays add no
 // poles. NaN or Inf entries in A or E return ErrInvalidArgument. When E is
-// rank deficient by MATLAB's rank tolerance, the eigenvalues from its null
-// space are infinite and not reported, as in MATLAB pole, even where a
-// perturbed pencil would place them at a large finite value. With E of full
+// rank deficient by MATLAB's rank tolerance, in the stored and in the
+// balanced scaling below, the eigenvalues from its null space are infinite
+// and not reported, as in MATLAB pole, even where a perturbed pencil would
+// place them at a large finite value; unlike MATLAB, a stored E within the
+// tolerance whose balanced copy is not keeps them. With E of full
 // MATLAB rank every eigenvalue is a pole: a stiff one that QZ returns with
 // β = 0 is reported at its value in the explicit model of ToExplicit. See
 // https://www.mathworks.com/help/control/ref/dynamicsystem.pole.html.
