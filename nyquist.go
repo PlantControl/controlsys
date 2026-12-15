@@ -50,7 +50,21 @@ type NyquistResult struct {
 // narrower contour (delay-free loops only); a closed-loop pole in that widened
 // part by more than its own first-order rounding error is not resolved
 // either, and the result comes with ErrAccuracyUnverified (one within its
-// rounding of the part's edge may be counted on either side). A boundary pole outside the stability boundary that
+// rounding of the part's edge may be counted on either side). Where the
+// narrower contour is not singular but leaves a boundary pole's rounding
+// uncovered (the stored pole may lie outside the indentation), the widened
+// contour is walked too, its radius moved past any closed-loop pole's
+// first-order rounding disk it would cut. The widened contour leaves out the
+// closed-loop poles in its widened part; those outside the stability
+// boundary, from the closed-loop eigenvalues, are added back to its count,
+// which then holds for the narrower indentation (one within its rounding of
+// the stability boundary or of the narrower indentation may be counted on
+// either side). The narrower count stands where it matches; the widened one
+// replaces it unflagged only where it is higher with none added back (the
+// narrower contour enclosed the boundary pole). Any other count, a pole that
+// stays within its rounding of the widened part's outer edge (another
+// open-loop pole is too near), or a widened walk that fails (the narrower
+// count is returned) comes with ErrAccuracyUnverified. A boundary pole outside the stability boundary that
 // the indentation cannot cover (another pole is too near) is enclosed by the
 // contour; it is not in RHPPoles (band verdict) but is in enclosed. The poles are those of Poles (A
 // balanced first where it exceeds the eigensolver's range); where even the
@@ -140,8 +154,43 @@ func (sys *System) Nyquist(omega []float64, nPoints int) (*NyquistResult, error)
 		contourN[k] = cmplx.Conj(contour[len(contour)-1-k])
 	}
 
-	var ptUnverified error
-	winding := func(bd nyquistBoundary) (enc, enclosed int, err error) {
+	enc, enclosed, _, cntUnverified, err := nyquistCount(sys, poles, bd, rhpPoles)
+	if err != nil {
+		return nil, fmt.Errorf("Nyquist: %w", err)
+	}
+	unverified = cmp.Or(unverified, cntUnverified)
+
+	return &NyquistResult{
+		Omega:         append([]float64(nil), omega...),
+		Contour:       contour,
+		ContourN:      contourN,
+		Encirclements: enc,
+		RHPPoles:      rhpPoles,
+		RHPZerosCL:    enc + rhpPoles + enclosed,
+	}, unverified
+}
+
+// nyquistCount returns the winding and the enclosed count of the closed
+// contour Nyquist settles on, and its boundary. The contour is first walked
+// with the base indentation. A delay-free loop where that walk is singular
+// is walked again with each indentation widened to cover its poles'
+// rounding (bd.grow); a closed-loop pole in the widened part by more than its
+// own rounding flags the result. Where the base walk succeeds but leaves a
+// boundary pole's rounding uncovered, the walk around the stored pole can
+// wind either way (the pole may lie on either side of the narrow
+// indentation), so the widened contour is walked too, its radius cleared of
+// the closed-loop rounding disks (clearClosedLoop). The widened contour
+// leaves out the closed-loop poles in its widened part, so its count plus
+// those outside the stability boundary (closedLoopRing: lo certain, up to
+// hi with those that may count either way) is the count for the base
+// indentation: a base count in that range stands, otherwise the widened
+// count plus lo replaces it (on the widened boundary when lo is 0), flagged
+// unless it is the widened count above the base one (widenedVerdict). A
+// pole left within its rounding of a ring's outer edge flags the result, as
+// does a widened walk that fails; closed-loop eigenvalues that are not
+// available keep an agreeing base count and flag a differing widened one.
+func nyquistCount(sys *System, poles []complex128, bd nyquistBoundary, rhpPoles int) (enc, enclosed int, final nyquistBoundary, unverified, err error) {
+	winding := func(bd nyquistBoundary) (enc, enclosed int, ptUnverified, err error) {
 		enclosed = bd.uncoveredOutside(poles)
 		enc, ptUnverified, err = nyquistEncirclements(sys, poles, bd)
 		if errors.Is(err, errNeutralDelayTail) {
@@ -154,31 +203,78 @@ func (sys *System) Nyquist(omega []float64, nPoints int) (*NyquistResult, error)
 		if err == nil && enc+rhpPoles+enclosed < 0 {
 			err = fmt.Errorf("closed loop has poles within rounding of the stability boundary (negative winding count): %w", ErrSingularTransform)
 		}
-		return enc, enclosed, err
+		return enc, enclosed, ptUnverified, err
 	}
-	enc, enclosed, err := winding(bd)
-	if errors.Is(err, ErrSingularTransform) && !sys.HasDelay() {
-		bd.grow = true
-		if genc, gencl, gerr := winding(bd); gerr == nil {
-			enc, enclosed, err = genc, gencl, nil
-			if bd.closedLoopInGrownIndent(sys, poles) {
-				unverified = cmp.Or(unverified, fmt.Errorf("Nyquist: a closed-loop pole may lie inside an indentation widened to the rounding of a boundary pole: %w", ErrAccuracyUnverified))
-			}
+	enc, enclosed, unverified, err = winding(bd)
+	if sys.HasDelay() {
+		return enc, enclosed, bd, unverified, err
+	}
+	grown := bd
+	grown.grow = true
+	switch {
+	case errors.Is(err, ErrSingularTransform):
+		genc, gencl, gUnverified, gerr := winding(grown)
+		if gerr != nil {
+			return 0, 0, bd, nil, err
 		}
+		if grown.closedLoopInGrownIndent(sys, poles) {
+			gUnverified = cmp.Or(gUnverified, fmt.Errorf("Nyquist: a closed-loop pole may lie inside an indentation widened to the rounding of a boundary pole: %w", ErrAccuracyUnverified))
+		}
+		return genc, gencl, grown, gUnverified, nil
+	case err == nil && grown.widens(poles):
+		cl := newClosedLoopEigenvalues(sys)
+		grown.clearClosedLoop(cl, poles)
+		genc, gencl, gUnverified, gerr := winding(grown)
+		if gerr != nil {
+			return enc, enclosed, bd, cmp.Or(unverified, fmt.Errorf("Nyquist: the contour widened to the rounding of a boundary pole fails (%v), so the count on the narrower contour is not certified: %w", gerr, ErrAccuracyUnverified)), nil
+		}
+		zb, zg := enc+enclosed, genc+gencl
+		cr := grown.closedLoopRing(cl, poles)
+		pick, flagged := widenedVerdict(zb, zg, cr)
+		if flagged {
+			flag := fmt.Errorf("Nyquist: the count on an indentation widened to the rounding of a boundary pole is not corroborated by the narrower contour: %w", ErrAccuracyUnverified)
+			unverified, gUnverified = cmp.Or(unverified, flag), cmp.Or(gUnverified, unverified, flag)
+		}
+		switch pick {
+		case keepBase:
+			return enc, enclosed, bd, unverified, nil
+		case takeWidened:
+			return genc, gencl, grown, gUnverified, nil
+		}
+		return zg + cr.lo - enclosed, enclosed, bd, cmp.Or(gUnverified, unverified), nil
 	}
-	if err != nil {
-		return nil, fmt.Errorf("Nyquist: %w", err)
-	}
-	unverified = cmp.Or(unverified, ptUnverified)
+	return enc, enclosed, bd, unverified, err
+}
 
-	return &NyquistResult{
-		Omega:         append([]float64(nil), omega...),
-		Contour:       contour,
-		ContourN:      contourN,
-		Encirclements: enc,
-		RHPPoles:      rhpPoles,
-		RHPZerosCL:    enc + rhpPoles + enclosed,
-	}, unverified
+const (
+	keepBase = iota
+	takeWidened
+	addBack
+)
+
+// widenedVerdict decides between the base count zb and the widened count
+// zg (see nyquistCount): keepBase, takeWidened, or addBack (zg + cr.lo on
+// the base boundary), and whether the result is flagged. A count stands
+// unflagged only where the two walks corroborate it: they agree with no
+// pole added back, the base count lies in the added-back range, or the base
+// count is below the widened one with none added back, which only an
+// open-loop pole enclosed by the narrower contour explains. Otherwise the
+// count rests on the first-order disks alone and is flagged.
+func widenedVerdict(zb, zg int, cr closedLoopRing) (pick int, flagged bool) {
+	switch {
+	case zb == zg && cr.lo == 0:
+		return keepBase, false
+	case cr.failed || cr.outerAmb:
+		if zb == zg {
+			return keepBase, true
+		}
+		return takeWidened, true
+	case zb >= zg+cr.lo && zb <= zg+cr.hi:
+		return keepBase, false
+	case cr.lo == 0:
+		return takeWidened, zb > zg
+	}
+	return addBack, true
 }
 
 // nyquistPoles returns the open-loop poles that Nyquist counts and indents
@@ -209,6 +305,7 @@ type nyquistBoundary struct {
 	errs       []float64 // per pole: nyquistPoleErrors, nil if not computed
 	errCap     float64   // cap on errs in the indent radius, the loose band
 	grow       bool      // indent radii cover the pole errors
+	widen      []float64 // per cluster: grown radius floor clearing closed-loop rounding disks, nil if none
 }
 
 type boundaryCluster struct {
@@ -781,7 +878,6 @@ func (bd nyquistBoundary) center(w0 float64) complex128 {
 // closed-loop poles.
 func (bd nyquistBoundary) indentRadius(k int, poles []complex128) (r, r0 float64) {
 	c := bd.clusters[k]
-	center := bd.center(c.w0)
 	r0 = max(bd.indentBase(k), 4*c.spread)
 	r = r0
 	for i := range poles {
@@ -789,13 +885,24 @@ func (bd nyquistBoundary) indentRadius(k int, poles []complex128) (r, r0 float64
 			r = max(r, 2*min(bd.errs[i], bd.errCap))
 		}
 	}
+	if bd.grow && bd.widen != nil && r > r0 {
+		r = max(r, bd.widen[k])
+	}
+	lim := bd.indentLimit(k, poles)
+	return min(r, lim), min(r0, lim)
+}
+
+// indentLimit is a quarter of the distance from cluster k's center to the
+// nearest pole outside it, the most an indentation may reach.
+func (bd nyquistBoundary) indentLimit(k int, poles []complex128) float64 {
+	center := bd.center(bd.clusters[k].w0)
+	lim := math.Inf(1)
 	for i, pole := range poles {
 		if bd.cluster[i] != k {
-			lim := cmplx.Abs(pole-center) / 4
-			r, r0 = min(r, lim), min(r0, lim)
+			lim = min(lim, cmplx.Abs(pole-center)/4)
 		}
 	}
-	return r, r0
+	return lim
 }
 
 // indentBase is the smallest indentation radius around cluster k.
@@ -806,6 +913,17 @@ func (bd nyquistBoundary) indentBase(k int) float64 {
 	return nyquistIndentBase
 }
 
+// widens reports whether bd.grow widens some indentation past its base.
+func (bd nyquistBoundary) widens(poles []complex128) bool {
+	bd.grow = true
+	for k := range bd.clusters {
+		if r, r0 := bd.indentRadius(k, poles); r > r0 {
+			return true
+		}
+	}
+	return false
+}
+
 // closedLoopInGrownIndent reports whether a closed-loop pole under unit
 // negative feedback may lie in the part of an indentation that grew to cover
 // pole rounding errors: such a pole is neither counted by the winding nor
@@ -813,25 +931,46 @@ func (bd nyquistBoundary) indentBase(k int) float64 {
 // balanced matrix lies in the ring between the base and widened radius by
 // more than its first-order rounding error. One within that error of the
 // ring's edge lies within rounding of the base indentation or of the
-// contour, and either verdict holds for it. A closed loop whose entries
-// exceed the floating-point range is scaled by a power of two first.
+// contour, and either verdict holds for it.
 func (bd nyquistBoundary) closedLoopInGrownIndent(sys *System, poles []complex128) bool {
-	type annulus struct {
-		center complex128
-		r, r0  float64
-	}
-	var grown []annulus
-	for k, c := range bd.clusters {
-		if r, r0 := bd.indentRadius(k, poles); r > r0 {
-			grown = append(grown, annulus{bd.center(c.w0), r, r0})
-		}
-	}
-	if len(grown) == 0 {
-		return false
-	}
+	cr := bd.closedLoopRing(newClosedLoopEigenvalues(sys), poles)
+	return cr.failed || cr.inside
+}
+
+// closedLoopRing places the closed-loop poles against the widened parts of
+// the indentations (rings between base and widened radius). Counts are of
+// poles outside the stability boundary, which the base contour counts and
+// the widened one leaves out.
+type closedLoopRing struct {
+	failed bool // the closed-loop eigenvalues are not available
+	inside bool // an eigenvalue lies in a ring by more than its rounding
+	// lo counts eigenvalues in a ring and outside the stability boundary,
+	// both by more than their rounding; hi adds those that may be counted
+	// either way: within their rounding of the boundary, or of the base
+	// indentation, whose poles are not resolved.
+	lo, hi int
+	// outerAmb reports an eigenvalue that may lie outside the boundary
+	// within its rounding of a ring's outer edge: the widened walk may or
+	// may not have left it out.
+	outerAmb bool
+}
+
+// closedLoopEigenvalues are the eigenvalues of the balanced A − BC/(1+D)
+// with their first-order rounding errors (balancedEigenErrors), all
+// multiplied by scale: a closed loop whose entries exceed the floating-point
+// range is scaled by a power of two first. ok is false when they are not
+// available.
+type closedLoopEigenvalues struct {
+	vals  []complex128
+	errs  []float64
+	scale float64
+	ok    bool
+}
+
+func newClosedLoopEigenvalues(sys *System) closedLoopEigenvalues {
 	den := 1 + sys.D.At(0, 0)
 	if den == 0 {
-		return true
+		return closedLoopEigenvalues{}
 	}
 	n, _, _ := sys.Dims()
 	b, c := sys.B.ColView(0), sys.C.RowView(0)
@@ -852,21 +991,101 @@ func (bd nyquistBoundary) closedLoopInGrownIndent(sys *System, poles []complex12
 	sa.Scale(scale, sa)
 	acl.Add(acl, sa)
 	if !allFiniteDense(acl) {
-		return true
+		return closedLoopEigenvalues{}
 	}
 	vals, errs, ok := balancedEigenErrors(acl)
-	if !ok {
-		return true
+	return closedLoopEigenvalues{vals, errs, scale, ok}
+}
+
+// clearClosedLoop sets bd.widen so that each grown radius lies clear of the
+// rounding disks of closed-loop poles that may lie outside the stability
+// boundary (it grows past a disk it would cut); the poles it then leaves out
+// are counted from the eigenvalues. A disk it cannot pass short of the other
+// open-loop poles (indentLimit) leaves the radius where it is.
+func (bd *nyquistBoundary) clearClosedLoop(cl closedLoopEigenvalues, poles []complex128) {
+	if !cl.ok {
+		return
 	}
-	for i, z := range vals {
+	g := *bd
+	g.grow, g.widen = true, nil
+	bd.widen = make([]float64, len(bd.clusters))
+	for k, c := range bd.clusters {
+		r, r0 := g.indentRadius(k, poles)
+		if !(r > r0) {
+			continue
+		}
+		ctr := bd.center(c.w0) * complex(cl.scale, 0)
+		r, lim := r*cl.scale, bd.indentLimit(k, poles)*cl.scale
+		for range len(cl.vals) + 1 {
+			moved := false
+			for i, z := range cl.vals {
+				d, e := cmplx.Abs(foldUpper(z)-ctr), cl.errs[i]
+				side := real(z)
+				if !bd.continuous {
+					side = cmplx.Abs(z) - cl.scale
+				}
+				if next := (d + e) * (1 + 4*eps()); side >= -e && math.Abs(d-r) <= e && next < lim {
+					r, moved = next, true
+				}
+			}
+			if !moved {
+				break
+			}
+		}
+		bd.widen[k] = r / cl.scale
+	}
+}
+
+// closedLoopRing places the closed-loop eigenvalues against bd's rings.
+func (bd nyquistBoundary) closedLoopRing(cl closedLoopEigenvalues, poles []complex128) closedLoopRing {
+	type annulus struct {
+		center complex128
+		r, r0  float64
+	}
+	var grown []annulus
+	for k, c := range bd.clusters {
+		if r, r0 := bd.indentRadius(k, poles); r > r0 {
+			grown = append(grown, annulus{bd.center(c.w0), r, r0})
+		}
+	}
+	if len(grown) == 0 {
+		return closedLoopRing{}
+	}
+	if !cl.ok {
+		return closedLoopRing{failed: true}
+	}
+	scale := cl.scale
+	var cr closedLoopRing
+	for i, z := range cl.vals {
+		e := cl.errs[i]
+		side := real(z)
+		if !bd.continuous {
+			side = cmplx.Abs(z) - scale
+		}
 		for _, g := range grown {
 			ctr, r0, r := g.center*complex(scale, 0), g.r0*scale, g.r*scale
-			if d := cmplx.Abs(foldUpper(z) - ctr); d > r0+errs[i] && d < r-errs[i] {
-				return true
+			d := cmplx.Abs(foldUpper(z) - ctr)
+			if !(d > r0-e && d < r+e) || side < -e {
+				if d > r0+e && d < r-e {
+					cr.inside = true
+				}
+				continue
+			}
+			switch {
+			case math.Abs(d-r) <= e:
+				cr.outerAmb = true
+			case d > r0+e && side > e:
+				cr.lo++
+				cr.hi++
+			default:
+				cr.hi++
+			}
+			if d > r0+e && d < r-e {
+				cr.inside = true
 			}
 		}
 	}
-	return false
+	return cr
 }
 
 // uncoveredOutside counts the boundary poles outside the stability boundary

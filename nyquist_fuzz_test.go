@@ -197,18 +197,23 @@ func fzFRCheckNyquist(t *testing.T, s *fzSpec, sys *System, ws []float64, fr *Fr
 }
 
 // fzNyqEnclosed counts the uncovered boundary poles outside the stability
-// boundary that Nyquist encloses (PAOVL7), on the contour Nyquist settles on:
-// the widened indentation after a singular narrower contour.
+// boundary that Nyquist encloses (PAOVL7), on the contour Nyquist settles on
+// (nyquistCount): the widened indentation after a singular narrower contour
+// or where the widened count differs.
 func fzNyqEnclosed(sys *System) int {
 	poles, _, err := nyquistPoles(sys)
 	if err != nil {
 		return 0
 	}
 	bd := classifyNyquistBoundary(poles, func() []float64 { return nyquistPoleErrors(sys, poles) }, sys.IsContinuous(), sys.Dt)
-	if _, _, err := nyquistEncirclements(sys, poles, bd); errors.Is(err, ErrSingularTransform) && !sys.HasDelay() {
-		bd.grow = true
+	rhp := 0
+	for i, p := range poles {
+		if bd.cluster[i] < 0 && poleOutsideStabilityBoundary(p, sys.IsContinuous(), 0) {
+			rhp++
+		}
 	}
-	return bd.uncoveredOutside(poles)
+	_, _, final, _, _ := nyquistCount(sys, poles, bd, rhp)
+	return final.uncoveredOutside(poles)
 }
 
 // fzNyqOnBoundary counts intended poles that Unstable counts as unstable
