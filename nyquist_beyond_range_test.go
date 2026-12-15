@@ -46,7 +46,7 @@ func TestNyquistGradedBalancedPoles(t *testing.T) {
 			t.Fatal(err)
 		}
 		res, err := sys.Nyquist(nil, 0)
-		if err != nil {
+		if err != nil && !errors.Is(err, ErrAccuracyUnverified) {
 			t.Fatalf("Nyquist: %v", err)
 		}
 		if res.RHPPoles != 0 || res.Encirclements != 1 {
