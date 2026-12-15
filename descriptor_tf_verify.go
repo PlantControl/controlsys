@@ -717,7 +717,13 @@ func (w tfWindows) guards(s complex128, i, j int) bool {
 // A point the float bounds skip (a zero pivot or η ≥ 1) goes to the second
 // tier (pencilTier2At) when exact evaluation is allowed: it may refute, or
 // set blocked where an order above tier2ExactMaxOrder leaves it undecided,
-// and is never determined nor verified.
+// and is never determined nor verified. So does, refute-only, a determined
+// point with an entry left neither verified nor refuted whose |Ĝ − tf| + δ
+// exceeds tol·max(scale, T)/2: δ_data scaled by 1/(1 − η) and inflated by
+// the error of the float R̂ and L̂ can exceed the change rounding of the
+// data can make by orders of magnitude where η nears 1 (a fast mode
+// rotated over slow ones), and the tier's δ_data, from R and U accurate to
+// double-double or exact, is the contract's resolution.
 type descriptorTFPoint struct {
 	determined, verified, refuted, open, blocked bool
 	worst                                        float64
@@ -1017,6 +1023,7 @@ func judgeDescriptorPoints(sys *System, rows descriptorRows, pts []complex128, f
 		jp := descriptorTFPoint{determined: true, verified: true}
 		var ur, ui [][]*big.Rat
 		tried := !exact
+		second := false
 		for i := range p {
 			if !rows.at(i, s, r, mag) {
 				jp.verified = false
@@ -1070,6 +1077,13 @@ func judgeDescriptorPoints(sys *System, rows descriptorRows, pts []complex128, f
 					}
 					jp.open = jp.open || !ver && !ref
 				}
+				if exact && !ver && !ref && !in {
+					Tlo := T
+					if ur == nil {
+						Tlo = math.Max(0, T-dT)
+					}
+					second = second || diff+delta > tol*math.Max(scale, Tlo)/2
+				}
 				if !ver {
 					jp.verified = false
 				}
@@ -1080,6 +1094,11 @@ func judgeDescriptorPoints(sys *System, rows descriptorRows, pts []complex128, f
 					}
 					jp.worst = math.Max(jp.worst, (diff-delta)/thr)
 				}
+			}
+		}
+		if second && !jp.refuted {
+			if t2 := judgeTier2(rows, s, c.tier2(sys, s), win, p, m, r, mag); t2.refuted {
+				jp.verified, jp.refuted, jp.refutedEntries, jp.worst = false, true, t2.refutedEntries, t2.worst
 			}
 		}
 		out[k] = jp
