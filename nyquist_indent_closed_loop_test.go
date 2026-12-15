@@ -499,3 +499,28 @@ func TestNyquistIndentCutWalkUncorroborated(t *testing.T) {
 		t.Fatalf("RHPZerosCL = %d, want 3", res.RHPZerosCL)
 	}
 }
+
+// A graded loop (census axis-kept/249-unobs grad, K5S6VG) whose exact
+// closed-loop pole 2.1e-7 lies inside the base indentation around the
+// boundary pole. Formed from the stored A, scaling A − BC into range pushed
+// A's entry 2^-1006 into the subnormal range, and the computed closed-loop
+// pole came out at 0.0089 with a bound of 6e-8, so the indentation looked
+// clear and the count was 0 with nil. Formed in A's balancing coordinates,
+// the closed-loop pole is resolved and the cut indentation counts it.
+func TestNyquistIndentClosedLoopSubnormalFormation(t *testing.T) {
+	sys, err := New(
+		mat.NewDense(3, 3, []float64{-0x1.1d2bdebf918c2p+0, 0x1.8d11eab00d839p-314, 0x1.65ea2911fadb1p+689, 0x1.65fad76eaf3a7p+310, -0x1.8b226d057edafp+1, 0x1.4639acb71c732p+1000, 0x1.9fe122ab0d260p-690, -0x1.a1f95272f8918p-1006, -0x1.1a81a8e7e47dap+0}),
+		mat.NewDense(3, 1, []float64{0x1.35324154f1836p+20, 0x1.300fa0f7a58d2p+333, 0x1.56da13a0c8514p-672}),
+		mat.NewDense(1, 3, []float64{-0x1.fab8e8cc4a0dap-44, -0x1.137e5ffce2bf0p-355, -0x1.2104fdda57185p+646}),
+		mat.NewDense(1, 1, []float64{0}), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := sys.Nyquist(nil, 0)
+	if err != nil {
+		t.Fatalf("Nyquist: %v", err)
+	}
+	if res.RHPZerosCL != 1 {
+		t.Fatalf("RHPZerosCL = %d, want 1", res.RHPZerosCL)
+	}
+}

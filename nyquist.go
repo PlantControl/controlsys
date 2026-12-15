@@ -1074,8 +1074,10 @@ type closedLoopRing struct {
 // closedLoopEigenvalues are the eigenvalues of the balanced A − BC/(1+D)
 // with their first-order rounding errors (balancedEigenErrors, including
 // the rounding of forming A − BC/(1+D), which BC may make far larger than
-// the closed loop itself), all multiplied by scale: a closed loop whose
-// entries exceed the floating-point range is scaled by a power of two
+// the closed loop itself), all multiplied by scale. The loop is formed in
+// the coordinates that balance A (DGEBAL scaling, exact powers of two), so
+// a graded A does not push entries out of range, and a closed loop whose
+// entries still exceed the floating-point range is scaled by a power of two
 // first. ok is false when they are not available.
 type closedLoopEigenvalues struct {
 	vals  []complex128
@@ -1090,12 +1092,23 @@ func newClosedLoopEigenvalues(sys *System) closedLoopEigenvalues {
 		return closedLoopEigenvalues{}
 	}
 	n, _, _ := sys.Dims()
-	b, c := sys.B.ColView(0), sys.C.RowView(0)
+	a := mat.DenseCopyOf(sys.A)
+	ar := a.RawMatrix()
+	d := make([]float64, n)
+	gonum.Implementation{}.Dgebal(lapack.Scale, n, ar.Data, ar.Stride, d)
+	b, c := mat.NewVecDense(n, nil), mat.NewVecDense(n, nil)
+	for i := range n {
+		b.SetVec(i, sys.B.At(i, 0)/d[i])
+		c.SetVec(i, sys.C.At(0, i)*d[i])
+	}
 	bmax, cmax := mat.Norm(b, math.Inf(1)), mat.Norm(c, math.Inf(1))
+	if math.IsInf(bmax, 0) || math.IsInf(cmax, 0) {
+		return closedLoopEigenvalues{}
+	}
 	if bmax == 0 || cmax == 0 {
 		bmax, cmax = 1, 1
 	}
-	top := max(math.Logb(maxAbsEntry(sys.A)), math.Logb(bmax)+math.Logb(cmax)-math.Logb(math.Abs(den)))
+	top := max(math.Logb(maxAbsEntry(a)), math.Logb(bmax)+math.Logb(cmax)-math.Logb(math.Abs(den)))
 	k := max(0, int(top)-900)
 	scale := math.Ldexp(1, -k)
 	acl := mat.NewDense(n, n, nil)
@@ -1104,33 +1117,37 @@ func newClosedLoopEigenvalues(sys *System) closedLoopEigenvalues {
 		acl.Outer(-1/den, b, c)
 		acl.Scale(scale, acl)
 	}
-	sa := mat.DenseCopyOf(sys.A)
+	sa := mat.DenseCopyOf(a)
 	sa.Scale(scale, sa)
 	acl.Add(acl, sa)
 	if !allFiniteDense(acl) {
 		return closedLoopEigenvalues{}
 	}
-	vals, errs, ok := balancedEigenErrors(acl, closedLoopFormationBound(sys, scale, den))
+	vals, errs, ok := balancedEigenErrors(acl, closedLoopFormationBound(a, b, c, scale, den))
 	return closedLoopEigenvalues{vals, errs, scale, ok}
 }
 
-// closedLoopFormationBound returns scale·(|A| + |B||C|/|den|) entrywise,
-// the size of the terms whose rounding forms scale·(A − BC/den).
-func closedLoopFormationBound(sys *System, scale, den float64) *mat.Dense {
-	n, _, _ := sys.Dims()
+// closedLoopFormationBound returns scale·(|A| + (|b|+η)(|c|+η)ᵀ/|den|) + η
+// entrywise, η = 2⁻¹⁰⁷⁴: the size of the terms whose rounding forms
+// scale·(A − bcᵀ/den), plus the absolute rounding of an entry scaled or
+// multiplied into the subnormal range, which balancing can magnify far
+// beyond the closed loop's own norm.
+func closedLoopFormationBound(a *mat.Dense, b, c *mat.VecDense, scale, den float64) *mat.Dense {
+	const eta = 0x1p-1074
+	n, _ := a.Dims()
 	f := mat.NewDense(n, n, nil)
 	raw := f.RawMatrix()
-	ar := sys.A.RawMatrix()
+	ar := a.RawMatrix()
 	s := scale / math.Abs(den)
 	for i := range n {
-		bi := math.Abs(sys.B.At(i, 0))
+		bi := math.Abs(b.AtVec(i)) + eta
 		for j := range n {
-			cj := math.Abs(sys.C.At(0, j))
+			cj := math.Abs(c.AtVec(j)) + eta
 			bc := bi * s * cj
 			if math.IsInf(bc, 0) {
 				bc = bi / math.Abs(den) * cj * scale
 			}
-			raw.Data[i*raw.Stride+j] = math.Abs(ar.Data[i*ar.Stride+j])*scale + bc
+			raw.Data[i*raw.Stride+j] = math.Abs(ar.Data[i*ar.Stride+j])*scale + bc + eta
 		}
 	}
 	return f
