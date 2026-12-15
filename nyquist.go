@@ -1096,8 +1096,10 @@ type baseClearance struct {
 }
 
 // clearBase cuts each base indentation (bd.cut) below the first-order
-// rounding disks of the closed-loop eigenvalues that reach into it on the
-// unstable side: the base contour would leave those poles out of the count.
+// rounding disks of the closed-loop eigenvalues that reach into it and lie
+// outside the stability boundary by more than their rounding: the base
+// contour would leave those poles out of the count. A disk within its
+// rounding of the boundary may be counted on either side and is left alone.
 // The cut radius (cutRadius) stays clear of the rounding of the cluster's
 // open-loop poles: it covers those whose rounding reaches the stability
 // boundary, and passes the others outside their rounding, so a member left
@@ -1133,11 +1135,11 @@ func (bd *nyquistBoundary) clearBase(cl closedLoopEigenvalues, poles []complex12
 				side = cmplx.Abs(z) - sc
 			}
 			d := cmplx.Abs(foldUpper(z) - ctr)
-			if side < -e || !(d-e < r0s) {
+			if !(side > e) || !(d-e < r0s) {
 				continue
 			}
 			reach, m = true, min(m, d-e)
-			if side > e && d+e < r0s {
+			if d+e < r0s {
 				hidden++
 			}
 		}

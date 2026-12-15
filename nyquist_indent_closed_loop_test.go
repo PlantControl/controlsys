@@ -245,11 +245,17 @@ func TestNyquistClearBaseGates(t *testing.T) {
 			t.Fatalf("%s: %+v, want the indent kept", c.name, cb)
 		}
 	}
-	if cb, bd := clearBaseCase(t, []complex128{complex(1e-6, 5e-5), -20}, []float64{2e-6, 1e-6}, 1e-6); !cb.cut || cb.hidden != 0 || !(bd.cut[0] < 5e-5-2e-6) {
-		t.Fatalf("disk straddling the axis: %+v cut %v, want a cut below it, none certainly hidden", cb, bd.cut)
-	}
-	if cb, _ := clearBaseCase(t, []complex128{5e-5, -20}, []float64{6e-5, 1e-6}, 1e-6); !cb.uncleared || cb.hiddenUncleared != 0 {
-		t.Fatalf("disk over the boundary pole: %+v, want uncleared", cb)
+	for _, c := range []struct {
+		name string
+		val  complex128
+		e    float64
+	}{
+		{"disk straddling the axis", complex(1e-6, 5e-5), 2e-6},
+		{"disk over the boundary pole", 5e-5, 6e-5},
+	} {
+		if cb, bd := clearBaseCase(t, []complex128{c.val, -20}, []float64{c.e, 1e-6}, 1e-6); cb.reached || bd.cut != nil {
+			t.Fatalf("%s: %+v, want the indent kept (within rounding of the boundary)", c.name, cb)
+		}
 	}
 	if cb, bd := clearBaseCase(t, []complex128{5e-5, -20}, []float64{1e-6, 1e-6}, 3e-5); !cb.uncleared || cb.cut || bd.cut != nil || cb.hiddenUncleared != 1 {
 		t.Fatalf("within open-loop rounding: %+v, want uncleared", cb)
@@ -369,6 +375,19 @@ func TestNyquistClearBaseByModulus(t *testing.T) {
 	}
 	if !rbd.halfDiskClear(hpath, 0, 0, 1e-4, rp) {
 		t.Fatal("half disk around a right-side open-loop pole: closed-loop pole −3e-5 reported inside")
+	}
+	// The stored pole +2e-5 is computed at −2e-5 within its rounding 5e-5:
+	// the half disk may hold it, so the closed-loop pole 5e-5 is not
+	// cancelled out of the count.
+	s2 := nyquistLoop(t, []float64{2e-5}, []float64{1}, []float64{-3e-5}, 0, 0)
+	s2.InputDelay = []float64{1}
+	p2, err := newNyquistPath(s2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wbd := nyquistBoundary{continuous: true, clusters: []boundaryCluster{{w0: 0, spread: 2e-5}}, cluster: []int{0}, errs: []float64{5e-5}, errCap: 1e3}
+	if wbd.halfDiskClear(p2, 0, 0, 1e-4, []complex128{-2e-5}) {
+		t.Fatal("pole computed on the wrong side within its rounding: half disk reported clear")
 	}
 }
 

@@ -235,7 +235,10 @@ func TestPolesDescriptorLossyBalancing(t *testing.T) {
 // A graded pencil (PC5MJF census grd/dsc/rotfast/3) whose dense contour
 // solve finds sE − A singular at s = j by its normwise pivot test, far from
 // every pole (−0.706, −1.131, −1.739, −6.99e14). Nyquist counts it through
-// the closed-pencil evaluation instead of failing.
+// the closed-pencil evaluation instead of failing. The poles near the axis
+// lie within their rounding (150–370) of it, so whether a closed-loop pole
+// hides in their indentation is not decided: value + ErrAccuracyUnverified
+// (K5S6VG).
 func TestNyquistDescriptorGradedPencilContour(t *testing.T) {
 	A := denseFromHex(t, 4, []string{
 		"-0x1.a4dbf316930d2p+66", "0x1.03b04feccb6a9p+49", "-0x1.06d176d9dcdd3p+52", "0x1.0a1d3bc966669p+74",
@@ -251,7 +254,7 @@ func TestNyquistDescriptorGradedPencilContour(t *testing.T) {
 		t.Fatal(err)
 	}
 	r, err := sys.Nyquist(nil, 0)
-	if err != nil {
+	if err != nil && !errors.Is(err, ErrAccuracyUnverified) {
 		t.Fatalf("Nyquist error = %v", err)
 	}
 	if r.RHPPoles != 0 {
