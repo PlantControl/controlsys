@@ -372,3 +372,4 @@
 {"version":1,"task_id":"BI5VWI","kind":"created","at":"2026-12-14T14:30:56.356418Z"}
 {"version":1,"task_id":"N6OMBN","kind":"created","at":"2026-12-14T14:58:35.947821Z"}
 {"version":1,"task_id":"K5S6VG","kind":"created","at":"2026-12-14T14:58:35.995869Z"}
+{"version":1,"task_id":"ONK6ZI","kind":"done","at":"2026-12-15T16:55:40.39938Z","agent":"coordinator@onk6zi","text":"PR #623 merged 095cc4a5; CI green; benchcmp: Pidtune +3% allocs (calls Nyquist), others noise. 35-unc X → K5S6VG CRITICAL; pre-existing unwitnessed → N6OMBN; costs → BI5VWI."}
