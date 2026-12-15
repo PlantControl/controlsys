@@ -121,3 +121,23 @@ func TestPolesGradedSingularDescriptorKeepsFinitePoles(t *testing.T) {
 	}
 	requirePolesMatch(t, got, exact, 1e-6)
 }
+
+// pencilPoles marks the poles of a staircase-deflated block as not those of
+// the whole-pencil QZ, so dropNearInfinite leaves them: an index-2 chain
+// beside a finite pole at 2 takes the deflated path.
+func TestPencilPolesDeflatedNotWhole(t *testing.T) {
+	A := mat.NewDense(3, 3, []float64{1, 0, 0, 0, 1, 0, 0, 0, 2})
+	E := mat.NewDense(3, 3, []float64{0, 1, 0, 0, 0, 0, 0, 0, 1})
+	poles, qz, err := pencilPoles(A, E, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if qz.whole || len(poles) != 1 || poles[0] != 2 {
+		t.Errorf("poles %v whole %v, want [2] from the deflated block", poles, qz.whole)
+	}
+	A2 := mat.NewDense(2, 2, []float64{1, 0, 0, 2})
+	E2 := mat.NewDense(2, 2, []float64{1, 0, 0, 1})
+	if _, qz, err := pencilPoles(A2, E2, 2); err != nil || !qz.whole {
+		t.Errorf("identity E: whole %v, %v, want true", qz.whole, err)
+	}
+}
