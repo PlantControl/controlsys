@@ -556,7 +556,7 @@ func nyquistPoleErrors(sys *System, poles []complex128) []float64 {
 	if r, _ := a.Dims(); r != n {
 		return nil
 	}
-	vals, band, ok := balancedEigenErrors(a)
+	vals, band, ok := balancedEigenErrors(a, nil)
 	if !ok {
 		return nil
 	}
@@ -861,13 +861,16 @@ func cLUFactorFloor(lu []complex128, piv []int, n int, tiny float64) {
 
 // balancedEigenErrors returns the eigenvalues of the balanced a (DGEBAL
 // permutation and power-of-two scaling) and their first-order error bounds
-// u·‖Â‖_F·κᵢ, u = 2n·eps; ok is false when the balanced matrix still spans
-// more than xGEEV keeps or the factorization fails.
-func balancedEigenErrors(a *mat.Dense) (vals []complex128, errs []float64, ok bool) {
+// u·(‖Â‖₂ + ‖F̂‖_F)·κᵢ, u = 2n·eps, where F̂ is the entrywise rounding
+// bound f of a's own formation (nil for none) carried through the same
+// balancing; ok is false when the balanced matrix still spans more than
+// xGEEV keeps or the factorization fails.
+func balancedEigenErrors(a, f *mat.Dense) (vals []complex128, errs []float64, ok bool) {
 	n, _ := a.Dims()
 	bal := mat.DenseCopyOf(a)
 	raw := bal.RawMatrix()
-	ilo, ihi := gonum.Implementation{}.Dgebal(lapack.PermuteScale, n, raw.Data, raw.Stride, make([]float64, n))
+	scale := make([]float64, n)
+	ilo, ihi := gonum.Implementation{}.Dgebal(lapack.PermuteScale, n, raw.Data, raw.Stride, scale)
 	if balancedLossy(raw, n, ilo, ihi, true) {
 		return nil, nil, false
 	}
@@ -879,7 +882,7 @@ func balancedEigenErrors(a *mat.Dense) (vals []complex128, errs []float64, ok bo
 	var vr, vl mat.CDense
 	eig.VectorsTo(&vr)
 	eig.LeftVectorsTo(&vl)
-	u := 2 * float64(n) * eps() * mat.Norm(bal, 2)
+	u := 2 * float64(n) * eps() * (mat.Norm(bal, 2) + formationNorm(f, scale, ilo, ihi))
 	errs = make([]float64, n)
 	for k := range n {
 		var dot complex128
@@ -889,6 +892,42 @@ func balancedEigenErrors(a *mat.Dense) (vals []complex128, errs []float64, ok bo
 		errs[k] = u / cmplx.Abs(dot)
 	}
 	return vals, errs, true
+}
+
+// formationNorm returns ‖D⁻¹PᵀfPD‖_F for the DGEBAL permutation P and
+// scaling D recorded in scale, ilo and ihi; 0 for a nil f.
+func formationNorm(f *mat.Dense, scale []float64, ilo, ihi int) float64 {
+	if f == nil {
+		return 0
+	}
+	n := len(scale)
+	perm := make([]int, n)
+	for i := range perm {
+		perm[i] = i
+	}
+	for j := n - 1; j > ihi; j-- {
+		k := int(scale[j])
+		perm[j], perm[k] = perm[k], perm[j]
+	}
+	for j := range ilo {
+		k := int(scale[j])
+		perm[j], perm[k] = perm[k], perm[j]
+	}
+	d := func(i int) float64 {
+		if i < ilo || i > ihi {
+			return 1
+		}
+		return scale[i]
+	}
+	raw := f.RawMatrix()
+	var sum float64
+	for i := range n {
+		for j := range n {
+			v := raw.Data[perm[i]*raw.Stride+perm[j]] * d(j) / d(i)
+			sum = math.FMA(v, v, sum)
+		}
+	}
+	return math.Sqrt(sum)
 }
 
 // assign puts pole i in the cluster at w0, merging within tol (in angle).
@@ -1033,10 +1072,11 @@ type closedLoopRing struct {
 }
 
 // closedLoopEigenvalues are the eigenvalues of the balanced A − BC/(1+D)
-// with their first-order rounding errors (balancedEigenErrors), all
-// multiplied by scale: a closed loop whose entries exceed the floating-point
-// range is scaled by a power of two first. ok is false when they are not
-// available.
+// with their first-order rounding errors (balancedEigenErrors, including
+// the rounding of forming A − BC/(1+D), which BC may make far larger than
+// the closed loop itself), all multiplied by scale: a closed loop whose
+// entries exceed the floating-point range is scaled by a power of two
+// first. ok is false when they are not available.
 type closedLoopEigenvalues struct {
 	vals  []complex128
 	errs  []float64
@@ -1070,8 +1110,30 @@ func newClosedLoopEigenvalues(sys *System) closedLoopEigenvalues {
 	if !allFiniteDense(acl) {
 		return closedLoopEigenvalues{}
 	}
-	vals, errs, ok := balancedEigenErrors(acl)
+	vals, errs, ok := balancedEigenErrors(acl, closedLoopFormationBound(sys, scale, den))
 	return closedLoopEigenvalues{vals, errs, scale, ok}
+}
+
+// closedLoopFormationBound returns scale·(|A| + |B||C|/|den|) entrywise,
+// the size of the terms whose rounding forms scale·(A − BC/den).
+func closedLoopFormationBound(sys *System, scale, den float64) *mat.Dense {
+	n, _, _ := sys.Dims()
+	f := mat.NewDense(n, n, nil)
+	raw := f.RawMatrix()
+	ar := sys.A.RawMatrix()
+	s := scale / math.Abs(den)
+	for i := range n {
+		bi := math.Abs(sys.B.At(i, 0))
+		for j := range n {
+			cj := math.Abs(sys.C.At(0, j))
+			bc := bi * s * cj
+			if math.IsInf(bc, 0) {
+				bc = bi / math.Abs(den) * cj * scale
+			}
+			raw.Data[i*raw.Stride+j] = math.Abs(ar.Data[i*ar.Stride+j])*scale + bc
+		}
+	}
+	return f
 }
 
 // nyquistClosedLoop returns the closed-loop eigenvalues of a delay-free
