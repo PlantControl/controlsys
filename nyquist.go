@@ -1096,16 +1096,19 @@ type baseClearance struct {
 }
 
 // clearBase cuts each base indentation (bd.cut) below the first-order
-// rounding disks of the closed-loop eigenvalues that may lie both inside it
-// and outside the stability boundary: the base contour would leave those
-// poles out of the count. The cut radius lies halfway between the nearest
-// such disk and the cluster's open-loop rounding (4·spread and twice each
-// member's capped error, as indentRadius grows), so it still covers the
-// poles of the stored model. An indentation whose disks reach that rounding,
-// whose poles have no error bounds, or whose cut radius the contour cannot
-// resolve is left uncut. Unavailable eigenvalues leave every indentation
-// uncut. The radius depends only on the disks and the rounding, never on an
-// absolute scale, so the count is invariant under power-of-two time scaling.
+// rounding disks of the closed-loop eigenvalues that lie inside it and
+// outside the stability boundary, both by more than their rounding: the base
+// contour would leave those poles out of the count. A disk within its
+// rounding of the boundary may be counted on either side and is left alone.
+// The cut radius (cutRadius) stays clear of the rounding of the cluster's
+// open-loop poles: it covers those whose rounding reaches the stability
+// boundary, and passes the others outside their rounding, so a member left
+// outside on the unstable side is enclosed (uncoveredOutside). An
+// indentation where no such radius lies below the nearest disk, whose poles
+// have no error bounds, or whose cut radius the contour cannot resolve is
+// left uncut. Unavailable eigenvalues leave every indentation uncut. The
+// radius depends only on the disks and the rounding, never on an absolute
+// scale, so the count is invariant under power-of-two time scaling.
 func (bd *nyquistBoundary) clearBase(cl closedLoopEigenvalues, poles []complex128) baseClearance {
 	var cb baseClearance
 	if len(bd.clusters) == 0 {
@@ -1144,14 +1147,12 @@ func (bd *nyquistBoundary) clearBase(cl closedLoopEigenvalues, poles []complex12
 			continue
 		}
 		cb.reached, cb.hidden = true, cb.hidden+hidden
-		floor, known := bd.baseFloor(k)
-		floor *= sc
-		r := (floor + m) / 2
-		if !known || !(floor < m) || !(r > bd.minCutRadius(bd.center(c.w0))*sc) {
+		r, ok := bd.cutRadius(k, poles, m/sc)
+		if !ok {
 			cb.uncleared, cb.hiddenUncleared = true, cb.hiddenUncleared+hidden
 			continue
 		}
-		cut[k], cb.cut = r/sc, true
+		cut[k], cb.cut = r, true
 	}
 	if cb.cut {
 		bd.cut = cut
@@ -1159,20 +1160,81 @@ func (bd *nyquistBoundary) clearBase(cl closedLoopEigenvalues, poles []complex12
 	return cb
 }
 
-// baseFloor is the open-loop rounding an indentation around cluster k must
-// cover: 4·spread and twice each member's capped error, as indentRadius
-// grows; known is false when the poles have no error bounds.
-func (bd nyquistBoundary) baseFloor(k int) (floor float64, known bool) {
-	floor = 4 * bd.clusters[k].spread
+// cutLimits returns what a cut indentation around cluster k must respect
+// of its members' rounding (errors capped at errCap): lo, the radius it
+// must exceed to cover the members whose rounding disks reach the
+// stability boundary (twice their distance from the center plus rounding),
+// and the annuli of the others (distance ± twice the rounding) it must not
+// cut. known is false when the poles have no error bounds.
+func (bd nyquistBoundary) cutLimits(k int, poles []complex128) (lo float64, bands [][2]float64, known bool) {
 	if bd.errs == nil {
-		return floor, false
+		return 0, nil, false
 	}
-	for i, c := range bd.cluster {
-		if c == k {
-			floor = max(floor, 2*min(bd.errs[i], bd.errCap))
+	ctr := bd.center(bd.clusters[k].w0)
+	for i, p := range poles {
+		if bd.cluster[i] != k {
+			continue
+		}
+		e := min(bd.errs[i], bd.errCap)
+		d := cmplx.Abs(foldUpper(p) - ctr)
+		side := real(p)
+		if !bd.continuous {
+			side = cmplx.Abs(p) - 1
+		}
+		if math.Abs(side) <= e {
+			lo = max(lo, 2*(d+e))
+			continue
+		}
+		bands = append(bands, [2]float64{d - 2*e, d + 2*e})
+	}
+	return lo, bands, true
+}
+
+// cutRadius returns the cut radius for cluster k below m: the midpoint of
+// the highest interval of (lo, m) clear of the members' annuli
+// (cutLimits), or ok false where there is none the contour resolves.
+func (bd nyquistBoundary) cutRadius(k int, poles []complex128, m float64) (r float64, ok bool) {
+	lo, bands, known := bd.cutLimits(k, poles)
+	if !known {
+		return 0, false
+	}
+	hi := m
+	for moved := true; moved; {
+		moved = false
+		for _, b := range bands {
+			if b[0] < hi && b[1] >= hi {
+				hi, moved = b[0], true
+			}
 		}
 	}
-	return floor, true
+	a := lo
+	for _, b := range bands {
+		if b[1] < hi && b[1] > a {
+			a = b[1]
+		}
+	}
+	r = (a + hi) / 2
+	minR := bd.minCutRadius(bd.center(bd.clusters[k].w0))
+	if !(a < hi) || !(r > minR) {
+		return 0, false
+	}
+	return r, true
+}
+
+// radiusClear reports whether a disk of radius rho around cluster k's
+// center covers the members whose rounding reaches the stability boundary
+// and cuts no other member's rounding (cutLimits).
+func (bd nyquistBoundary) radiusClear(k int, poles []complex128, rho float64) bool {
+	lo, bands, known := bd.cutLimits(k, poles)
+	if !known || !(rho > lo) || !(rho > bd.minCutRadius(bd.center(bd.clusters[k].w0))) {
+		return false
+	}
+	for _, b := range bands {
+		if rho > b[0] && rho < b[1] {
+			return false
+		}
+	}
+	return true
 }
 
 // minCutRadius is the smallest indentation radius around center the
@@ -1200,7 +1262,7 @@ const (
 // indentLimit); a pole that L cancels makes the winding larger and fails
 // the test. The base disk is tested first and is kept where it passes.
 // Otherwise smaller disks are tested, down to the cluster's open-loop
-// rounding (baseFloor), and the first that passes is the cut radius; the
+// rounding (radiusClear), and the first that passes is the cut radius; the
 // walk then counts the closed-loop poles between it and the base radius. A
 // loop with internal delays whose delay network is not acyclic, whose
 // response may have poles other than the open-loop poles counted, is left
@@ -1242,8 +1304,8 @@ func (bd *nyquistBoundary) clearBaseByModulus(sys *System, poles []complex128) b
 			continue
 		}
 		cb.reached = true
-		floor, known := bd.baseFloor(k)
-		lo := max(floor, bd.minCutRadius(ctr))
+		lo, _, _ := bd.cutLimits(k, poles)
+		lo = max(lo, bd.minCutRadius(ctr))
 		rho := r0
 		cleared := false
 		for range 64 {
@@ -1255,12 +1317,16 @@ func (bd *nyquistBoundary) clearBaseByModulus(sys *System, poles []complex128) b
 			if rho = rho * max(step, 0x1p-60); !(rho > lo) {
 				break
 			}
+			if !bd.radiusClear(k, poles, rho) {
+				minAbs = 0
+				continue
+			}
 			if minAbs, pass = clear(rho); pass {
 				cleared = true
 				break
 			}
 		}
-		if !known || !cleared {
+		if !cleared {
 			cb.uncleared = true
 			continue
 		}
