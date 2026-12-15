@@ -261,7 +261,7 @@ func TestNyquistClosedLoopGrownIndentGraded(t *testing.T) {
 	if r, r0 := bd.indentRadius(0, poles); !(r0 > 1.05 && r0 < 1.15 && r > 1.25 && r < 1.3) {
 		t.Fatalf("ring [%g, %g], want about [1.1, 1.29]", r0, r)
 	}
-	if !bd.closedLoopInGrownIndent(sys, poles) {
+	if !bd.closedLoopInGrownIndent(newClosedLoopEigenvalues(sys), poles) {
 		t.Fatal("closed-loop pole near 1.162 inside the widened ring not reported")
 	}
 }

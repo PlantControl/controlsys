@@ -234,7 +234,7 @@ func TestNyquistClosedLoopRingEdge(t *testing.T) {
 	if cr := bd.closedLoopRing(newClosedLoopEigenvalues(sys), poles); cr.failed || cr.inside || !cr.outerAmb || cr.lo != 0 {
 		t.Fatalf("closedLoopRing %+v, want an outer-edge pole only", cr)
 	}
-	if bd.closedLoopInGrownIndent(sys, poles) {
+	if bd.closedLoopInGrownIndent(newClosedLoopEigenvalues(sys), poles) {
 		t.Fatal("closed-loop pole within its rounding of the ring edge reported inside the ring")
 	}
 }
