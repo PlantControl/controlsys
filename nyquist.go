@@ -43,13 +43,33 @@ type NyquistResult struct {
 // boundary poles outside the stability boundary that the indentation leaves
 // uncovered (usually zero; see below). Relative to the largest pole magnitude,
 // a pole is on the boundary within sqrt(eps), or within 10*cbrt(eps) for a
-// group of two or more poles (a computed repeated boundary pole); closed-loop
-// poles inside the indentation around a boundary pole are not resolved. The
-// indentation is widened to twice a boundary pole's first-order rounding
-// error, short of any other pole, where the response is singular on the
-// narrower contour (delay-free loops only); a closed-loop pole in that widened
-// part by more than its own first-order rounding error is not resolved
-// either, and the result comes with ErrAccuracyUnverified (one within its
+// group of two or more poles (a computed repeated boundary pole). The
+// indentation around a boundary pole exempts no closed-loop pole: where the
+// first-order rounding disk of a closed-loop eigenvalue (of the balanced
+// A − BC/(1+D)) outside the stability boundary by more than its rounding
+// reaches into the indentation, its radius is cut halfway between the
+// nearest such disk and the boundary poles' own rounding (four times their
+// spread, twice their first-order errors), so the contour counts that pole;
+// the cut depends only on those disks and errors, so the counts are
+// invariant under power-of-two time scaling. Where the closed-loop
+// eigenvalues are not available (descriptor models, LFTs, continuous delay
+// loops; discrete delay loops use those of the loop with its delays
+// absorbed), the indentation is kept where 1 + L has no zeros in its half
+// on the unstable side (argument principle along its edge, the boundary
+// poles there taken on their computed side), or where L has no zeros in the
+// whole disk and |L| > 2 on its circle (then |L| > 1 inside), and is
+// otherwise cut to the largest of a halving sequence of radii, down to the
+// poles' rounding, that passes either test. A delay loop with a cyclic
+// internal delay network is not tested. Where no radius clears the
+// closed-loop poles, or the cut contour fails where the uncut one does not,
+// the count on the uncut indentation plus the closed-loop eigenvalues
+// inside it and outside the stability boundary is returned with
+// ErrAccuracyUnverified. The indentation is widened to twice a boundary
+// pole's first-order rounding error, short of any other pole, where the
+// response is singular on the narrower contour (delay-free loops only); a
+// closed-loop pole in that widened part by more than its own first-order
+// rounding error is not resolved, and the result comes with
+// ErrAccuracyUnverified (one within its
 // rounding of the part's edge may be counted on either side). Where the
 // narrower contour is not singular but leaves a boundary pole's rounding
 // uncovered (the stored pole may lie outside the indentation), the widened
@@ -171,7 +191,13 @@ func (sys *System) Nyquist(omega []float64, nPoints int) (*NyquistResult, error)
 }
 
 // nyquistCount returns the winding and the enclosed count of the closed
-// contour Nyquist settles on, and its boundary. The contour is first walked
+// contour Nyquist settles on, and its boundary. Each base indentation is
+// first cleared of the closed-loop poles it may hide (clearBase, or
+// clearBaseByModulus without closed-loop eigenvalues): a cut indentation is
+// walked as the base one below, falling back to the uncut one if that walk
+// fails; an indentation that cannot be cleared flags the count, which then
+// adds the closed-loop eigenvalues certainly hidden in it. The contour (on
+// nyquistCountOn) is first walked
 // with the base indentation. A delay-free loop where that walk is singular
 // is walked again with each indentation widened to cover its poles'
 // rounding (bd.grow); a closed-loop pole in the widened part by more than its
@@ -739,6 +765,7 @@ func descriptorPoleErrors(A, E *mat.Dense, poles []complex128) []float64 {
 		}
 		tiny := eps() * (na + cmplx.Abs(lam)*ne)
 		if tiny == 0 {
+			errs[k] = 0
 			continue
 		}
 		cLUFactorFloor(lu, piv, n, tiny)
@@ -963,12 +990,13 @@ func (bd nyquistBoundary) widens(poles []complex128) bool {
 
 // closedLoopInGrownIndent reports whether a closed-loop pole under unit
 // negative feedback may lie in the part of an indentation that grew to cover
-// pole rounding errors: such a pole is neither counted by the winding nor
-// exempt as within the base indentation: a closed-loop eigenvalue of the
-// balanced matrix lies in the ring between the base and widened radius by
-// more than its first-order rounding error. One within that error of the
-// ring's edge lies within rounding of the base indentation or of the
-// contour, and either verdict holds for it.
+// pole rounding errors, where the winding does not count it: a closed-loop
+// eigenvalue of the balanced matrix lies in the ring between the base and
+// widened radius by more than its first-order rounding error. One within
+// that error of the ring's edge lies within rounding of the contour, and
+// either verdict holds for it; clearBase has already cut the base radius
+// clear of those outside the stability boundary by more than their
+// rounding.
 func (bd nyquistBoundary) closedLoopInGrownIndent(cl closedLoopEigenvalues, poles []complex128) bool {
 	cr := bd.closedLoopRing(cl, poles)
 	return cr.failed || cr.inside
@@ -984,7 +1012,8 @@ type closedLoopRing struct {
 	// lo counts eigenvalues in a ring and outside the stability boundary,
 	// both by more than their rounding; hi adds those that may be counted
 	// either way: within their rounding of the boundary, or of the base
-	// indentation, whose poles are not resolved.
+	// indentation (clearBase leaves none there outside the boundary by more
+	// than its rounding unless it flags the count).
 	lo, hi int
 	// outerAmb reports an eigenvalue that may lie outside the boundary
 	// within its rounding of a ring's outer edge: the widened walk may or
@@ -1161,20 +1190,21 @@ const (
 
 // clearBaseByModulus is clearBase where the closed-loop eigenvalues are not
 // available (descriptor models, LFTs, continuous delay loops). A disk around
-// a cluster's center holds no closed-loop pole when the loop response L has
-// no zeros in it and |L| > 1 on its circle: then 1/L is analytic in the
-// disk and, by the maximum modulus principle, |L| > 1 inside, so 1 + L does
-// not vanish. L has no zeros in the disk when its winding about 0 along the
-// circle is minus the number of open-loop poles inside, those of the
-// cluster (no other pole lies within indentLimit); a pole that L cancels
-// makes the winding larger and fails the test. The base disk is tested
-// first and is kept where it passes. Otherwise smaller disks are tested,
-// down to the cluster's open-loop rounding (baseFloor), and the first that
-// passes is the cut radius; the walk then counts the closed-loop poles
-// between it and the base radius. A loop with internal delays whose delay
-// network is not acyclic, whose response may have poles other than the
-// open-loop poles counted, is left uncut, as is a disk where no radius
-// passes.
+// a cluster's center hides no closed-loop pole when 1 + L has no zeros in
+// its half on the unstable side (halfDiskClear, continuous loops), or when L
+// has no zeros in the whole disk and |L| > 2 on its circle (modulusDisk):
+// then 1/L is analytic in the disk and, by the maximum modulus principle,
+// |L| > 1 inside, so 1 + L does not vanish. L has no zeros in the disk when
+// its winding about 0 along the circle is minus the number of open-loop
+// poles inside, those of the cluster (no other pole lies within
+// indentLimit); a pole that L cancels makes the winding larger and fails
+// the test. The base disk is tested first and is kept where it passes.
+// Otherwise smaller disks are tested, down to the cluster's open-loop
+// rounding (baseFloor), and the first that passes is the cut radius; the
+// walk then counts the closed-loop poles between it and the base radius. A
+// loop with internal delays whose delay network is not acyclic, whose
+// response may have poles other than the open-loop poles counted, is left
+// uncut, as is a disk where no radius passes.
 func (bd *nyquistBoundary) clearBaseByModulus(sys *System, poles []complex128) baseClearance {
 	var cb baseClearance
 	if n, _, _ := sys.Dims(); sys.HasInternalDelay() && !lftDelayLoopAcyclic(sys, n) {

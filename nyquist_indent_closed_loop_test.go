@@ -1,0 +1,337 @@
+package controlsys
+
+import (
+	"errors"
+	"math"
+	"math/cmplx"
+	"testing"
+
+	"plantcontrol.org/v1/gonum/mat"
+)
+
+func nyquistLoop(t *testing.T, a, b, c []float64, d float64, dt float64) *System {
+	t.Helper()
+	n := len(b)
+	sys, err := New(mat.NewDense(n, n, a), mat.NewDense(n, 1, b), mat.NewDense(1, n, c), mat.NewDense(1, 1, []float64{d}), dt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sys
+}
+
+func wantClosedLoopCount(t *testing.T, name string, sys *System, want int, wantUnverified bool) {
+	t.Helper()
+	res, err := sys.Nyquist(nil, 0)
+	if err != nil && !errors.Is(err, ErrAccuracyUnverified) {
+		t.Fatalf("%s: Nyquist: %v", name, err)
+	}
+	if res.RHPZerosCL != want || errors.Is(err, ErrAccuracyUnverified) != wantUnverified {
+		t.Fatalf("%s: RHPZerosCL=%d err=%v, want %d (unverified %v)", name, res.RHPZerosCL, err, want, wantUnverified)
+	}
+	if res.RHPZerosCL != res.Encirclements+res.RHPPoles {
+		t.Fatalf("%s: RHPZerosCL %d != N %d + P %d", name, res.RHPZerosCL, res.Encirclements, res.RHPPoles)
+	}
+}
+
+// L = −1e-5/s closes the loop at +1e-5, inside the absolute 1e-4
+// indentation around the integrator (K5S6VG): main counted 0 with nil.
+func TestNyquistIndentClosedLoopPoleNearIntegrator(t *testing.T) {
+	wantClosedLoopCount(t, "-1e-5/s", nyquistLoop(t, []float64{0}, []float64{1}, []float64{-1e-5}, 0, 0), 1, false)
+	wantClosedLoopCount(t, "+1e-5/s", nyquistLoop(t, []float64{0}, []float64{1}, []float64{1e-5}, 0, 0), 0, false)
+}
+
+// The counts of a loop and of its time scalings by 2^k agree (K5S6VG):
+// L = −2^k·1e-5/s, and L = −0.1a²/(s(s+a)) with a = 2^k (closed-loop pole
+// +0.0916a; main counted 0 below a ≈ 1e-3). Below a ≈ 2^-17 the pole −a
+// joins the boundary band of the integrator (relative to max(1, |p|)), so
+// the closed-loop pole lies within the cluster's rounding and the count
+// comes unverified.
+func TestNyquistIndentTimeScalingInvariance(t *testing.T) {
+	for k := -60; k <= 60; k += 2 {
+		g := math.Ldexp(1, k)
+		wantClosedLoopCount(t, "integrator", nyquistLoop(t, []float64{0}, []float64{g}, []float64{-1e-5}, 0, 0), 1, false)
+	}
+	for k := -40; k <= 40; k++ {
+		a := math.Ldexp(1, k)
+		sys := nyquistLoop(t, []float64{0, a, 0, -a}, []float64{0, a}, []float64{-0.1, 0}, 0, 0)
+		wantClosedLoopCount(t, "lag", sys, 1, k < -17)
+	}
+	for _, a := range []float64{1, 1e-2, 1e-3, 1e-4} {
+		sys := nyquistLoop(t, []float64{0, 1, 0, -a}, []float64{0, 1}, []float64{-0.1 * a * a, 0}, 0, 0)
+		wantClosedLoopCount(t, "lag decimal", sys, 1, false)
+	}
+}
+
+// The discrete analogue: L = −1e-5/(z−1) closes the loop at 1 + 1e-5,
+// inside the indentation around z = 1.
+func TestNyquistIndentClosedLoopPoleDiscrete(t *testing.T) {
+	wantClosedLoopCount(t, "-1e-5/(z-1)", nyquistLoop(t, []float64{1}, []float64{1}, []float64{-1e-5}, 0, 0.1), 1, false)
+	wantClosedLoopCount(t, "+1e-5/(z-1)", nyquistLoop(t, []float64{1}, []float64{1}, []float64{1e-5}, 0, 0.1), 0, false)
+	sys := nyquistLoop(t, []float64{1}, []float64{1}, []float64{-1e-5}, 0, 0.1)
+	sys.InputDelay = []float64{2}
+	wantClosedLoopCount(t, "-1e-5z^-2/(z-1)", sys, 1, false)
+}
+
+// A descriptor loop and a continuous delay loop have no closed-loop
+// eigenvalues to test; their indentation is cleared by the argument
+// principle on its half disk (clearBaseByModulus). −1e-5·e^{−s}/s closes
+// the loop near +1e-5, and e^{−s}/s, 2e^{−s}/s keep the indentation.
+func TestNyquistIndentClosedLoopPoleDescriptorAndDelay(t *testing.T) {
+	desc, err := NewDescriptor(mat.NewDense(1, 1, []float64{0}), mat.NewDense(1, 1, []float64{3}), mat.NewDense(1, 1, []float64{-1e-5}), mat.NewDense(1, 1, nil), mat.NewDense(1, 1, []float64{3}), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantClosedLoopCount(t, "descriptor -1e-5/s", desc, 1, false)
+	for _, c := range []struct {
+		k    float64
+		want int
+	}{{-1e-5, 1}, {1e-5, 0}, {1, 0}, {2, 2}} {
+		sys := nyquistLoop(t, []float64{0}, []float64{1}, []float64{c.k}, 0, 0)
+		sys.InputDelay = []float64{1}
+		wantClosedLoopCount(t, "delay", sys, c.want, false)
+	}
+}
+
+// indentClosedLoop returns a loop with open-loop poles ol (upper triangular
+// A, B all ones) and closed-loop poles cl (conjugate pairs together), and
+// the boundary Nyquist would build with ol[0] the boundary pole computed as
+// 0 with rounding err0: base indent 1e-4.
+func indentClosedLoop(t *testing.T, ol []float64, cl []complex128, err0 float64) (*System, []complex128, nyquistBoundary) {
+	t.Helper()
+	n := len(ol)
+	a := mat.NewDense(n, n, nil)
+	for i := range n {
+		a.Set(i, i, ol[i])
+		for j := i + 1; j < n; j++ {
+			a.Set(i, j, float64(1+i+2*j))
+		}
+	}
+	b := mat.NewDense(n, 1, nil)
+	for i := range n {
+		b.Set(i, 0, 1)
+	}
+	m := mat.NewDense(n, n, nil)
+	rhs := mat.NewVecDense(n, nil)
+	for k := range n {
+		s := float64(k+1) * 1e-3
+		si := mat.NewDense(n, n, nil)
+		for i := range n {
+			si.Set(i, i, s)
+		}
+		si.Sub(si, a)
+		det := mat.Det(si)
+		var x mat.VecDense
+		if err := x.SolveVec(si, b.ColView(0)); err != nil {
+			t.Fatal(err)
+		}
+		for j := range n {
+			m.Set(k, j, det*x.AtVec(j))
+		}
+		want := complex(1, 0)
+		for _, z := range cl {
+			want *= complex(s, 0) - z
+		}
+		rhs.SetVec(k, real(want)-det)
+	}
+	var c mat.VecDense
+	if err := c.SolveVec(m, rhs); err != nil {
+		t.Fatal(err)
+	}
+	sys, err := New(a, b, mat.NewDense(1, n, c.RawVector().Data), mat.NewDense(1, 1, nil), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	poles := make([]complex128, n)
+	bd := nyquistBoundary{
+		continuous: true,
+		clusters:   []boundaryCluster{{w0: 0}},
+		cluster:    make([]int, n),
+		errs:       make([]float64, n),
+		errCap:     1e3,
+	}
+	for i := range n {
+		bd.cluster[i], bd.errs[i] = -1, 1e-14
+		if i > 0 {
+			poles[i] = complex(ol[i], 0)
+		}
+	}
+	bd.cluster[0], bd.errs[0] = 0, err0
+	return sys, poles, bd
+}
+
+func checkIndentCount(t *testing.T, name string, ol []float64, cl []complex128, err0 float64, want int, wantUnverified bool) {
+	t.Helper()
+	sys, poles, bd := indentClosedLoop(t, ol, cl, err0)
+	enc, enclosed, _, unverified, err := nyquistCount(sys, poles, bd, 0)
+	if err != nil {
+		t.Fatalf("%s: nyquistCount: %v", name, err)
+	}
+	if enc+enclosed != want || errors.Is(unverified, ErrAccuracyUnverified) != wantUnverified {
+		t.Fatalf("%s: count %d, unverified %v; want %d (unverified %v)", name, enc+enclosed, unverified, want, wantUnverified)
+	}
+}
+
+// nyquistCount on placed loops with the boundary pole 0 computed with
+// rounding err0 (K5S6VG gates).
+func TestNyquistCountIndentClosedLoop(t *testing.T) {
+	ol := []float64{0, -10, -30}
+	// Closed-loop pole 5e-5 inside the base indent: the radius is cut
+	// below it and the walk counts it.
+	checkIndentCount(t, "hidden pole", ol, []complex128{5e-5, -1, -20}, 1e-14, 1, false)
+	// A stable closed-loop pole inside the indent is not on the contour's
+	// side and needs no cut.
+	checkIndentCount(t, "stable pole", ol, []complex128{-5e-5, -1, -20}, 1e-14, 0, false)
+	// The boundary pole's rounding 1e-4 reaches past the closed-loop pole
+	// 5e-5: no cut covers it, so the count adds the hidden pole and is
+	// flagged.
+	checkIndentCount(t, "within rounding", ol, []complex128{5e-5, -1, -20}, 1e-4, 1, true)
+	// The cut contour runs along the axis through the closed-loop pair
+	// ±4e-5j, where 1+L vanishes: the uncut count plus the hidden pole 1e-5
+	// is returned flagged.
+	checkIndentCount(t, "cut walk fails", ol, []complex128{1e-5, 4e-5i, -4e-5i}, 1e-14, 1, true)
+}
+
+func clearBaseCase(t *testing.T, vals []complex128, errs []float64, err0 float64) (baseClearance, nyquistBoundary) {
+	t.Helper()
+	poles := []complex128{0, -10}
+	bd := nyquistBoundary{
+		continuous: true,
+		clusters:   []boundaryCluster{{w0: 0}},
+		cluster:    []int{0, -1},
+		errs:       []float64{err0, 1e-14},
+		errCap:     1e3,
+	}
+	cb := bd.clearBase(closedLoopEigenvalues{vals: vals, errs: errs, scale: 1, ok: true}, poles)
+	return cb, bd
+}
+
+// clearBase's gates on injected closed-loop eigenvalues.
+func TestNyquistClearBaseGates(t *testing.T) {
+	cb, bd := clearBaseCase(t, []complex128{5e-5, -20}, []float64{1e-6, 1e-6}, 1e-6)
+	e0, d0 := 1e-6, 5e-5
+	if want := (2*e0 + (d0 - e0)) / 2; !cb.reached || !cb.cut || cb.uncleared || cb.hidden != 1 || bd.cut[0] != want {
+		t.Fatalf("hidden pole: %+v cut %v, want cut at %g", cb, bd.cut, want)
+	}
+	if _, r0 := bd.indentRadius(0, []complex128{0, -10}); r0 != bd.cut[0] {
+		t.Fatalf("indentRadius r0 %g, want the cut %g", r0, bd.cut[0])
+	}
+	if cb, _ := clearBaseCase(t, []complex128{9.95e-5, -20}, []float64{1e-6, 1e-6}, 1e-6); !cb.cut || cb.hidden != 0 {
+		t.Fatalf("disk across the indent edge: %+v, want a cut and none certainly hidden", cb)
+	}
+	for _, c := range []struct {
+		name string
+		val  complex128
+		e    float64
+	}{
+		{"stable", -5e-5, 1e-6},
+		{"within rounding of the axis", 5e-5, 6e-5},
+		{"outside the indent", 1.02e-4, 1e-6},
+	} {
+		if cb, bd := clearBaseCase(t, []complex128{c.val, -20}, []float64{c.e, 1e-6}, 1e-6); cb.reached || bd.cut != nil {
+			t.Fatalf("%s: %+v, want the indent kept", c.name, cb)
+		}
+	}
+	if cb, bd := clearBaseCase(t, []complex128{5e-5, -20}, []float64{1e-6, 1e-6}, 3e-5); !cb.uncleared || cb.cut || bd.cut != nil || cb.hiddenUncleared != 1 {
+		t.Fatalf("within open-loop rounding: %+v, want uncleared", cb)
+	}
+	poles := []complex128{0, -10}
+	bd = nyquistBoundary{continuous: true, clusters: []boundaryCluster{{w0: 0}}, cluster: []int{0, -1}, errCap: 1e3}
+	if cb := bd.clearBase(closedLoopEigenvalues{vals: []complex128{5e-5}, errs: []float64{1e-6}, scale: 1, ok: true}, poles); !cb.uncleared {
+		t.Fatalf("no pole errors: %+v, want uncleared", cb)
+	}
+	if cb, _ := clearBaseCase(t, []complex128{0x1p-1010, -20}, []float64{0, 1e-6}, 0); !cb.uncleared {
+		t.Fatalf("cut below the contour's resolution: %+v, want uncleared", cb)
+	}
+	bd = nyquistBoundary{continuous: true, clusters: []boundaryCluster{{w0: 0, spread: 1e-5}}, cluster: []int{0, -1}, errs: []float64{0, 0}, errCap: 1e3}
+	if cb := bd.clearBase(closedLoopEigenvalues{vals: []complex128{3e-5}, errs: []float64{1e-7}, scale: 1, ok: true}, poles); !cb.uncleared {
+		t.Fatalf("within 4·spread: %+v, want uncleared", cb)
+	}
+	e1, e2 := 1e-5, 1e-7
+	bd = nyquistBoundary{continuous: true, clusters: []boundaryCluster{{w0: 0}}, cluster: []int{0, -1}, errs: []float64{1, 0}, errCap: e1}
+	if cb := bd.clearBase(closedLoopEigenvalues{vals: []complex128{5e-5}, errs: []float64{1e-7}, scale: 1, ok: true}, poles); !cb.cut || bd.cut[0] != (2*e1+(d0-e2))/2 {
+		t.Fatalf("error capped at errCap: %+v cut %v", cb, bd.cut)
+	}
+	zu := complex(1+5e-5, 0)
+	dm := cmplx.Abs(zu-1) - 1e-9
+	dbd := nyquistBoundary{dt: 0.1, clusters: []boundaryCluster{{w0: 0}}, cluster: []int{0}, errs: []float64{0}, errCap: 1e3}
+	if cb := dbd.clearBase(closedLoopEigenvalues{vals: []complex128{zu, 1 - 5e-5}, errs: []float64{1e-9, 1e-9}, scale: 1, ok: true}, []complex128{1}); !cb.cut || cb.hidden != 1 || dbd.cut[0] != dm/2 {
+		t.Fatalf("discrete: %+v cut %v", cb, dbd.cut)
+	}
+}
+
+// Without closed-loop eigenvalues the indentation is kept only where a
+// disk test passes; the modulus test cuts it to clear a closed-loop pole.
+func TestNyquistClearBaseByModulus(t *testing.T) {
+	sys := nyquistLoop(t, []float64{0}, []float64{1}, []float64{-1e-5}, 0, 0)
+	sys.InputDelay = []float64{1}
+	poles := []complex128{0}
+	bd := classifyNyquistBoundary(poles, func() []float64 { return nyquistPoleErrors(sys, poles) }, true, 0)
+	if nyquistClosedLoop(sys).ok {
+		t.Fatal("closed-loop eigenvalues of a continuous delay loop")
+	}
+	cb := bd.clearBaseByModulus(sys, poles)
+	if !cb.reached || !cb.cut || cb.uncleared || !(bd.cut[0] < 1e-5) {
+		t.Fatalf("%+v cut %v, want a cut below the closed-loop pole 1e-5", cb, bd.cut)
+	}
+	path, err := newNyquistPath(sys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, pass := path.modulusDisk(0, 1e-4, false, 1); pass {
+		t.Fatal("modulus test passes around a closed-loop pole")
+	}
+	if _, pass := path.modulusDisk(0, 1e-6, false, 1); !pass {
+		t.Fatal("modulus test fails where |L| ≈ 10")
+	}
+	if _, pass := path.modulusDisk(0, 1e-6, false, 0); pass {
+		t.Fatal("modulus test passes with the pole uncounted")
+	}
+	if _, ok := path.halfDiskZeros(0, 1e-4, 0); ok {
+		t.Fatal("half-disk walk through the integrator succeeds")
+	}
+	stable := nyquistLoop(t, []float64{0}, []float64{1}, []float64{1e-5}, 0, 0)
+	stable.InputDelay = []float64{1}
+	sp, err := newNyquistPath(stable)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, pass := sp.modulusDisk(0, 1e-4, false, 1); pass {
+		t.Fatal("modulus test passes with a closed-loop pole at -1e-5 in the disk")
+	}
+	if z, ok := sp.halfDiskZeros(complex(0, 1), 1e-4, 1); !ok || z != 1 {
+		t.Fatalf("half-disk count does not add the poles inside: %d", z)
+	}
+	// L = k·e^{−s}/(s + 2e-5): the axis passes the pole −2e-5 by its
+	// distance, and k = −3e-5 closes the loop near +1e-5, k = 3e-5 near
+	// −5e-5.
+	hp := []complex128{-2e-5}
+	hbd := nyquistBoundary{continuous: true, clusters: []boundaryCluster{{w0: 0, spread: 2e-5}}, cluster: []int{0}, errs: []float64{1e-20}, errCap: 1e3}
+	for _, c := range []struct {
+		k     float64
+		zeros int
+	}{{-3e-5, 1}, {3e-5, 0}} {
+		h := nyquistLoop(t, []float64{-2e-5}, []float64{1}, []float64{c.k}, 0, 0)
+		h.InputDelay = []float64{1}
+		hpath, err := newNyquistPath(h)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if z, ok := hpath.halfDiskZeros(0, 1e-4, 0); !ok || z != c.zeros {
+			t.Fatalf("k=%g: half-disk zeros %d (%v), want %d", c.k, z, ok, c.zeros)
+		}
+		if hbd.halfDiskClear(hpath, 0, 0, 1e-4, hp) != (c.zeros == 0) {
+			t.Fatalf("k=%g: halfDiskClear disagrees with %d zeros", c.k, c.zeros)
+		}
+	}
+	rp := []complex128{2e-5}
+	rbd := nyquistBoundary{continuous: true, clusters: []boundaryCluster{{w0: 0, spread: 2e-5}}, cluster: []int{0}, errs: []float64{1e-20}, errCap: 1e3}
+	h := nyquistLoop(t, []float64{2e-5}, []float64{1}, []float64{5e-5}, 0, 0)
+	h.InputDelay = []float64{1}
+	hpath, err := newNyquistPath(h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !rbd.halfDiskClear(hpath, 0, 0, 1e-4, rp) {
+		t.Fatal("half disk around a right-side open-loop pole: closed-loop pole −3e-5 reported inside")
+	}
+}
