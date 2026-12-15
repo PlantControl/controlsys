@@ -685,10 +685,10 @@ func TestPolesDescriptorUnverifiedKeepsValue(t *testing.T) {
 // A graded copy (2^±24 diagonal scaling) of a pencil with exact poles
 // 0.782, −0.236, −1.720 and one in-floor infinite eigenvalue (PC5MJF census
 // grd/nsd/13). QZ in the stored scaling returns two misplaced poles that are
-// not backward stable; the balanced pencil classifies a different number of
-// infinite eigenvalues, so neither set is certified: Poles returns the
-// stored set with ErrAccuracyUnverified, not nil.
-func TestPolesDescriptorUncomparableBalancingUnverified(t *testing.T) {
+// not backward stable; the balanced pencil, its rank floor measured there,
+// finds the three exact poles backward stable, and Poles returns them with
+// nil (MV6EDX: a balanced set of another count is not refused).
+func TestPolesDescriptorGradedBalancedCountReplacesStored(t *testing.T) {
 	A := denseFromHex(t, 4, []string{
 		"-0x1.738db350a331ep+27", "-0x1.146eb14b2a97ep-08", "0x1.1963da788605dp+15", "-0x1.bd06324c48e6bp+14",
 		"-0x1.bce52a0ab2f6cp-01", "-0x1.f02c9e9cc45b3p-30", "0x1.a3eef3a5aa8abp-10", "-0x1.f27413189f967p-16",
@@ -706,9 +706,10 @@ func TestPolesDescriptorUncomparableBalancingUnverified(t *testing.T) {
 		t.Fatal(err)
 	}
 	p, err := sys.Poles()
-	if !errors.Is(err, ErrAccuracyUnverified) || len(p) == 0 {
-		t.Errorf("Poles = %v, %v, want value + ErrAccuracyUnverified", p, err)
+	if err != nil {
+		t.Fatalf("Poles = %v, %v, want nil error", p, err)
 	}
+	requirePolesMatch(t, p, []complex128{0.7823228917797787, -0.23629375202783787, -1.7200908719174939}, 1e-9)
 }
 
 // A discrete graded descriptor plant (PC5MJF census
@@ -793,10 +794,10 @@ func TestNyquistDescriptorCountsUnverifiedPoles(t *testing.T) {
 // (PC5MJF census grd/dsc/matched-hid/2-unobs-true): its eight finite
 // exact poles lie inside the unit circle, but the rank decision on E keeps
 // one pole, 1.0089, whose error bound (4.6) reaches far past the circle
-// while QZ of the whole pencil finds eight finite eigenvalues. Nyquist must
-// not count it with nil (no pencil within the rounding of the data has one
-// pole outside).
-func TestNyquistDescriptorBoundReachRankDropUnverified(t *testing.T) {
+// while QZ of the whole pencil finds eight finite eigenvalues. The balanced
+// pencil, its rank floor measured there, has the eight poles backward
+// stable (MV6EDX), so Nyquist counts none outside with nil.
+func TestNyquistDescriptorBoundReachRankDropCounted(t *testing.T) {
 	A := denseFromHex(t, 8, []string{
 		"-0x1.eb6e60fad80f7p+43", "0x1.7e43bd35a352ap+32", "0x1.af3f79de4b8fbp+37", "-0x1.3141750562116p+11", "0x1.0a8892593336ap+54", "-0x1.cdbc6160e230dp+18", "0x1.aeb0bf19ab897p+23", "0x1.4966a13a8ca37p+14",
 		"-0x1.c1b0a6023f74ap+22", "0x1.477ad59a795e9p+11", "0x1.54feae5fae5fdp+17", "-0x1.751c7ad10b512p-12", "0x1.dfd6e6141cb42p+32", "-0x1.2cc8a3e69c6f3p-02", "0x1.6b8b640f49f39p+02", "0x1.9e7233e2203aep-07",
@@ -823,9 +824,13 @@ func TestNyquistDescriptorBoundReachRankDropUnverified(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	p, err := sys.Poles()
+	if err != nil || len(p) != 8 {
+		t.Fatalf("Poles = %v, %v, want 8 poles, nil", p, err)
+	}
 	r, err := sys.Nyquist(nil, 0)
-	if r == nil || !errors.Is(err, ErrAccuracyUnverified) {
-		t.Errorf("Nyquist = %+v, %v, want result + ErrAccuracyUnverified", r, err)
+	if err != nil || r.RHPPoles != 0 {
+		t.Errorf("Nyquist RHPPoles %d, %v, want 0, nil", r.RHPPoles, err)
 	}
 }
 
@@ -833,9 +838,11 @@ func TestNyquistDescriptorBoundReachRankDropUnverified(t *testing.T) {
 // 2^93) with exact poles −1.49, −2.07 and −5.2e15: the rank decision on E
 // drops the huge one and keeps −0.81 and −2.22, whose bounds reach the
 // imaginary axis; QZ of the whole pencil finds three finite eigenvalues.
-// The pole set QZ does not confirm leaves the count unverified, though it
-// is right here.
-func TestNyquistDescriptorBoundReachExtraFiniteUnverified(t *testing.T) {
+// The balanced pencil has three poles backward stable (MV6EDX); its two
+// slow ones, -0.90 and -2.18, are those of a pencil within the rounding of
+// the balanced data (census set witness at 0.05 of the bar), and Nyquist
+// counts none unstable with nil.
+func TestNyquistDescriptorBoundReachExtraFiniteCounted(t *testing.T) {
 	A := denseFromHex(t, 3, []string{
 		"-0x1.4be566c8e99b1p+93", "-0x1.e8d9360fe5b0ep+71", "-0x1.99ed0380fe209p+57",
 		"-0x1.99ed0380fe209p+78", "-0x1.2de39b467dfap+57", "-0x1.fa4cf3403bdcdp+42",
@@ -853,17 +860,30 @@ func TestNyquistDescriptorBoundReachExtraFiniteUnverified(t *testing.T) {
 		t.Fatal(err)
 	}
 	r, err := sys.Nyquist(nil, 0)
-	if r == nil || r.RHPPoles != 0 || !errors.Is(err, ErrAccuracyUnverified) {
-		t.Errorf("Nyquist = %+v, %v, want RHPPoles 0 + ErrAccuracyUnverified", r, err)
+	if err != nil || r.RHPPoles != 0 {
+		t.Errorf("Nyquist RHPPoles %d, %v, want 0, nil", r.RHPPoles, err)
+	}
+	p, err := sys.Poles()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p) != 3 {
+		t.Fatalf("Poles = %v, want three", p)
+	}
+	for _, v := range p {
+		if !(real(v) < 0) {
+			t.Errorf("pole %v not stable", v)
+		}
 	}
 }
 
 // A graded discrete descriptor plant (PC5MJF census grd/nsdz/71) whose huge
-// pole, about -2^49, has an error bound past its distance to the circle, but
-// QZ of the whole pencil finds no finite eigenvalue beyond the two poles: no
-// pencil near the data has fewer than one pole outside, and Nyquist keeps
-// the count with nil.
-func TestNyquistDescriptorBoundReachFullRankKeepsCount(t *testing.T) {
+// pole, about -2^49, sits on a QZ block of the balanced pencil whose T is
+// within 64(n+5)ε·‖Ê‖F: clearing it is a pencil within the rounding of the
+// balanced data with that pole infinite (MV6EDX), so Poles drops it and
+// Nyquist counts none outside with nil (the band verdict of some pencil
+// within K·ε of the balanced data, PAOVL7).
+func TestNyquistDescriptorBoundReachNearInfiniteDropped(t *testing.T) {
 	A := denseFromHex(t, 2, []string{
 		"0x1.dff0e83ebec81p-31", "0x1.c660a1052aa37p+01",
 		"0x1.4b80387480449p-06", "-0x1.b819650e5f83fp+25",
@@ -878,8 +898,12 @@ func TestNyquistDescriptorBoundReachFullRankKeepsCount(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	p, err := sys.Poles()
+	if err != nil || len(p) != 1 {
+		t.Fatalf("Poles = %v, %v, want one pole, nil", p, err)
+	}
 	r, err := sys.Nyquist(nil, 0)
-	if err != nil || r.RHPPoles != 1 {
-		t.Errorf("Nyquist = %+v, %v, want RHPPoles 1, nil", r, err)
+	if err != nil || r.RHPPoles != 0 {
+		t.Errorf("Nyquist RHPPoles %d, %v, want 0, nil", r.RHPPoles, err)
 	}
 }

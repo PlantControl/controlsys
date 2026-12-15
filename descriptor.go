@@ -274,50 +274,61 @@ func isIdentityDescriptor(E *mat.Dense) bool {
 // eigenvalues of an index-1 pencil; one it cannot classify is kept.
 //
 // QZ is backward stable only in norm, so a pencil graded over many decades
-// can have its small poles misplaced by ε·‖A‖, and the stored rank floor of
-// E can drop O(1) poles as infinite. Unless DGGBAL leaves the pencil
-// unscaled, the poles are those of the power-of-two balanced pencil (an
-// exact equivalence, balancedPencil), its rank floor deciding which are
-// infinite. A finite pole whose QZ block of T is within the rounding of
-// the balanced E (dropNearInfinite) is infinite as well. The set is
-// returned with nil when every pole is backward stable (backwardError) in
-// both the stored and the balanced coordinates; otherwise, or when the
-// balancing cannot be applied exactly or the balanced QZ fails, it comes
-// with ErrAccuracyUnverified.
+// can have its small poles misplaced by ε·‖A‖, and the rank floor of a
+// stored E graded so can drop O(1) poles as infinite. Unless DGGBAL leaves
+// the pencil unscaled, the classification is repeated on the power-of-two
+// balanced pencil (an exact equivalence, balancedPencil), its rank floor
+// measured there, and a finite pole whose QZ block of T is within the
+// rounding of the balanced E (dropNearInfinite) is infinite as well. The
+// stored set is returned with nil when its poles are backward stable
+// (backwardError) in both the stored and the balanced coordinates and it
+// has at least as many as the balanced set; otherwise the balanced set is,
+// when its poles are backward stable. When neither set is, the one of least
+// backward error is returned with ErrAccuracyUnverified (agreement of two
+// uncertified sets certifies neither), as is the stored set when the
+// balancing cannot be applied exactly.
 func generalizedPoles(A, E *mat.Dense, n int) ([]complex128, error) {
+	poles, err := storedGeneralizedPoles(A, E, n)
+	if err != nil {
+		return nil, err
+	}
 	bp, ok := newBalancedPencil(A, E, n)
 	if !ok {
-		return storedGeneralizedPoles(A, E, n)
+		return poles, nil
 	}
 	if bp.lossy {
-		poles, err := storedGeneralizedPoles(A, E, n)
-		if err != nil {
-			return nil, err
-		}
 		return poles, fmt.Errorf("pencil spans more than the floating-point range after balancing: %w", ErrAccuracyUnverified)
 	}
-	bal, qz, err := pencilPoles(bp.a, bp.e, n)
-	if err != nil {
-		poles, serr := storedGeneralizedPoles(A, E, n)
-		if serr != nil {
-			return nil, serr
-		}
-		return poles, fmt.Errorf("balanced pencil: %v: %w", err, ErrAccuracyUnverified)
-	}
-	if qz.whole {
+	bal, qz, berr := pencilPoles(bp.a, bp.e, n)
+	if berr == nil {
 		bal = dropNearInfinite(bal, qz, n, bp.tol*mat.Norm(bp.e, 2))
 	}
-	if bp.backwardError(bal) <= bp.tol {
-		return bal, nil
+	eta := bp.backwardError(poles)
+	if eta <= bp.tol && (berr != nil || len(poles) >= len(bal)) {
+		return poles, nil
 	}
-	return bal, fmt.Errorf("balanced pencil poles not backward stable: %w", ErrAccuracyUnverified)
+	if berr != nil {
+		return poles, fmt.Errorf("pencil poles not backward stable and the balanced pencil yields no set: %w", ErrAccuracyUnverified)
+	}
+	beta := bp.backwardError(bal)
+	switch {
+	case beta <= bp.tol:
+		return bal, nil
+	case beta < eta:
+		poles = bal
+	}
+	return poles, fmt.Errorf("pencil poles not certified in the stored or the balanced scaling: %w", ErrAccuracyUnverified)
 }
 
 // dropNearInfinite removes from poles those equal to the eigenvalue of a
 // diagonal block of the QZ triangular factor T whose Frobenius norm,
 // cumulated in increasing order, stays within budget: clearing those blocks
 // makes them infinite at that cost to E. A complex pair goes as one block.
+// Poles of a deflated block (qz.whole false) are kept.
 func dropNearInfinite(poles []complex128, qz pencilQZ, n int, budget float64) []complex128 {
+	if !qz.whole {
+		return poles
+	}
 	type blk struct {
 		i, sz int
 		cost  float64

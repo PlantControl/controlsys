@@ -1,0 +1,123 @@
+package controlsys
+
+import (
+	"plantcontrol.org/v1/gonum/mat"
+
+	"slices"
+	"testing"
+)
+
+// nearInfiniteQZ is a hand-built QZ: a 1×1 block of cost 1 at 0.5, a pair
+// ±i·0.25 + 2 of cost hypot(pair), 1×1 blocks at 3 and 4 of costs c3, c4,
+// and a β = 0 block.
+func nearInfiniteQZ(pair, c3, c4 float64) (pencilQZ, []complex128) {
+	n := 6
+	qz := pencilQZ{
+		alphar: []float64{0.5, 2 * pair, 2 * pair, 3 * c3, 4 * c4, 1},
+		alphai: []float64{0, 0.25 * pair, -0.25 * pair, 0, 0, 0},
+		beta:   []float64{1, pair, pair, c3, c4, 0},
+		t:      make([]float64, n*n),
+		whole:  true,
+	}
+	for i, v := range []float64{1, pair, pair, c3, c4, 0} {
+		qz.t[i*n+i] = v
+	}
+	return qz, finitePoles(qz.alphar, qz.alphai, qz.beta, 0)
+}
+
+func TestDropNearInfiniteClearsCheapBlocks(t *testing.T) {
+	qz, poles := nearInfiniteQZ(1e-20, 3e-11, 4e-11)
+	if len(poles) != 5 {
+		t.Fatalf("setup: %d finite poles, want 5", len(poles))
+	}
+	pick := func(idx ...int) []complex128 {
+		out := []complex128{}
+		for _, i := range idx {
+			out = append(out, poles[i])
+		}
+		return out
+	}
+	for _, tc := range []struct {
+		budget float64
+		want   []complex128
+	}{
+		{1e-21, poles},
+		{1e-11, pick(0, 3, 4)},
+		{4.5e-11, pick(0, 4)},
+		{5.1e-11, pick(0)},
+		{2, pick()},
+	} {
+		got := dropNearInfinite(slices.Clone(poles), qz, 6, tc.budget)
+		if got == nil || !slices.Equal(got, tc.want) {
+			t.Errorf("budget %g: got %v, want %v", tc.budget, got, tc.want)
+		}
+	}
+}
+
+func TestDropNearInfiniteKeepsUnmatchedPoles(t *testing.T) {
+	qz, poles := nearInfiniteQZ(1e-20, 3e-11, 4e-11)
+	lone := slices.DeleteFunc(slices.Clone(poles), func(p complex128) bool { return imag(p) < 0 })
+	if got := dropNearInfinite(slices.Clone(lone), qz, 6, 1e-11); !slices.Equal(got, lone) {
+		t.Errorf("half pair: got %v, want the pair kept", got)
+	}
+	fold := append(slices.Clone(poles), 7)
+	if got := dropNearInfinite(fold, qz, 6, 0.5); !slices.Equal(got, []complex128{poles[0], 7}) {
+		t.Errorf("fold value: got %v, want [%v 7]", got, poles[0])
+	}
+	qz.whole = false
+	if got := dropNearInfinite(slices.Clone(poles), qz, 6, 1); !slices.Equal(got, poles) {
+		t.Errorf("deflated: got %v, want all kept", got)
+	}
+}
+
+// A graded singular descriptor (census grd/sing/matched/1, arm64 literals):
+// E spans 2^±11 with two zero rows. The stored rank floor of E drops two O(1)
+// poles near 1 as infinite and returns 5 of the 7 finite exact poles with
+// nil, two of them misplaced; the balanced pencil, its rank floor measured there, keeps all 7
+// (MV6EDX). exact holds the census oracle roots (Aberth, 256+ bits).
+func TestPolesGradedSingularDescriptorKeepsFinitePoles(t *testing.T) {
+	A := denseFromHex(t, 9, []string{
+		"0x1.ffae27f155284p-12", "0x1.340abd913f3bp+25", "0x1.ff811fb8fa027p+16", "-0x1.7f013ad2f5aefp-20", "0x1p-06", "0x0p+00", "0x0p+00", "0x0p+00", "0x0p+00",
+		"0x0p+00", "0x1.ff023f71f404ep+10", "0x1.a8ad4582a5bcap+02", "-0x0p+00", "0x0p+00", "0x0p+00", "0x0p+00", "0x0p+00", "0x0p+00",
+		"0x0p+00", "-0x1.a8ad4582a5bcap-26", "0x1.ff023f71f404ep-16", "-0x1.7f013ad2f5aefp-50", "0x1p-36", "0x0p+00", "0x0p+00", "0x0p+00", "0x0p+00",
+		"0x0p+00", "0x0p+00", "0x0p+00", "0x1.ff2cab9ab7afap-24", "0x1.42a5ea81b98f3p-23", "0x0p+00", "0x0p+00", "0x0p+00", "0x0p+00",
+		"0x0p+00", "0x0p+00", "0x0p+00", "-0x1.42a5ea81b98f3p-44", "0x1.ff2cab9ab7afap-25", "0x1.01de064c488a8p-22", "0x1.ffec0c4a76d2ep+10", "0x0p+00", "0x0p+00",
+		"0x0p+00", "0x0p+00", "0x0p+00", "0x0p+00", "0x0p+00", "0x1.ffd81894eda5bp-04", "0x1.fc2323ba296fdp+29", "0x0p+00", "0x0p+00",
+		"0x0p+00", "0x0p+00", "0x0p+00", "0x0p+00", "0x0p+00", "-0x1.fc2323ba296fdp-12", "0x1.ffd81894eda5bp+39", "0x0p+00", "0x0p+00",
+		"0x0p+00", "0x0p+00", "0x0p+00", "0x0p+00", "0x0p+00", "0x0p+00", "0x0p+00", "0x1p+19", "0x0p+00",
+		"0x0p+00", "0x0p+00", "0x0p+00", "0x0p+00", "0x0p+00", "0x0p+00", "0x0p+00", "0x0p+00", "0x1p-14",
+	})
+	E := denseFromHex(t, 9, []string{
+		"0x1p-11", "0x0p+00", "0x0p+00", "0x0p+00", "0x0p+00", "0x0p+00", "0x0p+00", "0x0p+00", "0x0p+00",
+		"0x0p+00", "0x1p+11", "0x0p+00", "0x0p+00", "0x0p+00", "0x0p+00", "0x0p+00", "0x0p+00", "0x0p+00",
+		"0x0p+00", "0x0p+00", "0x1p-15", "0x0p+00", "0x0p+00", "0x0p+00", "0x0p+00", "0x0p+00", "0x0p+00",
+		"0x0p+00", "0x0p+00", "0x0p+00", "0x1p-23", "0x0p+00", "0x0p+00", "0x0p+00", "0x0p+00", "0x0p+00",
+		"0x0p+00", "0x0p+00", "0x0p+00", "0x0p+00", "0x1p-24", "0x0p+00", "0x0p+00", "0x0p+00", "0x0p+00",
+		"0x0p+00", "0x0p+00", "0x0p+00", "0x0p+00", "0x0p+00", "0x1p-03", "0x0p+00", "0x0p+00", "0x0p+00",
+		"0x0p+00", "0x0p+00", "0x0p+00", "0x0p+00", "0x0p+00", "0x0p+00", "0x1p+40", "0x0p+00", "0x0p+00",
+		"0x0p+00", "0x0p+00", "0x0p+00", "0x0p+00", "0x0p+00", "0x0p+00", "0x0p+00", "0x0p+00", "0x1p-06",
+		"0x0p+00", "0x0p+00", "0x0p+00", "0x0p+00", "0x0p+00", "0x0p+00", "0x0p+00", "0x0p+00", "0x0p+00",
+	})
+	sys, err := NewDescriptor(A, mat.NewDense(9, 1, nil), mat.NewDense(1, 9, nil), mat.NewDense(1, 1, nil), E, 0.1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored, err := storedGeneralizedPoles(A, E, 9)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(stored) != 5 {
+		t.Fatalf("setup: %d stored poles, want 5", len(stored))
+	}
+	exact := []complex128{
+		complex(0.9983876825679936, 0.0012308048612169025), complex(0.9983876825679936, -0.0012308048612169025),
+		complex(0.9980640246012713, 0.0016200135875459203), complex(0.9980640246012713, -0.0016200135875459203),
+		complex(0.9996955568120244, 0.0019383898311757235), complex(0.9996955568120244, -0.0019383898311757235),
+		0.9993755800338282,
+	}
+	got, err := sys.Poles()
+	if err != nil {
+		t.Fatal(err)
+	}
+	requirePolesMatch(t, got, exact, 1e-6)
+}
