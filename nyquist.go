@@ -194,11 +194,14 @@ func (sys *System) Nyquist(omega []float64, nPoints int) (*NyquistResult, error)
 // contour Nyquist settles on, and its boundary. Each base indentation is
 // first cleared of the closed-loop poles it may hide (clearBase, or
 // clearBaseByModulus without closed-loop eigenvalues): a cut indentation is
-// walked as the base one below, falling back to the uncut one if that walk
-// fails; an indentation that cannot be cleared flags the count, which then
-// adds the closed-loop eigenvalues certainly hidden in it. The contour (on
-// nyquistCountOn) is first walked
-// with the base indentation. A delay-free loop where that walk is singular
+// walked as the base one below. A cut placed by the eigenvalue disks stands
+// only where the uncut walk corroborates it, the cut count exceeding the
+// uncut one by at least the poles certainly uncovered and at most every
+// disk that reached the cut indentations; otherwise, or if the cut walk
+// fails, the uncut count is flagged and adds the closed-loop eigenvalues
+// certainly hidden. An indentation that cannot be cleared flags the count
+// too. The contour (on nyquistCountOn) is first walked with the base
+// indentation. A delay-free loop where that walk is singular
 // is walked again with each indentation widened to cover its poles'
 // rounding (bd.grow); a closed-loop pole in the widened part by more than its
 // own rounding flags the result. Where the base walk succeeds but leaves a
@@ -249,10 +252,7 @@ func nyquistCount(sys *System, poles []complex128, bd nyquistBoundary, rhpPoles 
 		if gap := cEnc + cEnclosed - enc - enclosed; cErr == nil && gap >= cb.ringLo && gap <= cb.ringHi {
 			return accept()
 		}
-		return enc + cb.hidden, enclosed, final, cmp.Or(unverified, flag), nil
-	}
-	enc, enclosed, final, unverified, err = nyquistCountOn(sys, poles, bd, rhpPoles, cl)
-	if err != nil {
+	} else if enc, enclosed, final, unverified, err = nyquistCountOn(sys, poles, bd, rhpPoles, cl); err != nil {
 		return enc, enclosed, final, unverified, err
 	}
 	return enc + cb.hidden, enclosed, final, cmp.Or(unverified, flag), nil
