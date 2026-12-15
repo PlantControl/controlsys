@@ -796,9 +796,11 @@ func TestNyquistDescriptorCountsUnverifiedPoles(t *testing.T) {
 // one pole, 1.0089, whose error bound (4.6) reaches far past the circle
 // while QZ of the whole pencil finds eight finite eigenvalues. The balanced
 // pencil, its rank floor measured there, has the eight poles backward
-// stable (MV6EDX). Nyquist counts none outside with nil, or, where the
-// rounding (a -race build) leaves the cluster error bounds straddling the
-// circle, returns its counts with ErrAccuracyUnverified.
+// stable (MV6EDX). The cluster near 1 is near defective, so its computed
+// poles depend on the rounding of the build: a -race build (whose results
+// differ in the last bits on main too) puts two just outside the circle,
+// with overlapping error bounds. Nyquist counts none outside with nil, or
+// returns its counts with ErrAccuracyUnverified when the bounds straddle.
 func TestNyquistDescriptorBoundReachRankDropCounted(t *testing.T) {
 	A := denseFromHex(t, 8, []string{
 		"-0x1.eb6e60fad80f7p+43", "0x1.7e43bd35a352ap+32", "0x1.af3f79de4b8fbp+37", "-0x1.3141750562116p+11", "0x1.0a8892593336ap+54", "-0x1.cdbc6160e230dp+18", "0x1.aeb0bf19ab897p+23", "0x1.4966a13a8ca37p+14",
