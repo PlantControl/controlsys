@@ -238,12 +238,18 @@ func TestNyquistClearBaseGates(t *testing.T) {
 		e    float64
 	}{
 		{"stable", -5e-5, 1e-6},
-		{"within rounding of the axis", 5e-5, 6e-5},
+		{"stable beyond its rounding near the axis", complex(-3e-6, 5e-5), 2e-6},
 		{"outside the indent", 1.02e-4, 1e-6},
 	} {
 		if cb, bd := clearBaseCase(t, []complex128{c.val, -20}, []float64{c.e, 1e-6}, 1e-6); cb.reached || bd.cut != nil {
 			t.Fatalf("%s: %+v, want the indent kept", c.name, cb)
 		}
+	}
+	if cb, bd := clearBaseCase(t, []complex128{complex(1e-6, 5e-5), -20}, []float64{2e-6, 1e-6}, 1e-6); !cb.cut || cb.hidden != 0 || !(bd.cut[0] < 5e-5-2e-6) {
+		t.Fatalf("disk straddling the axis: %+v cut %v, want a cut below it, none certainly hidden", cb, bd.cut)
+	}
+	if cb, _ := clearBaseCase(t, []complex128{5e-5, -20}, []float64{6e-5, 1e-6}, 1e-6); !cb.uncleared || cb.hiddenUncleared != 0 {
+		t.Fatalf("disk over the boundary pole: %+v, want uncleared", cb)
 	}
 	if cb, bd := clearBaseCase(t, []complex128{5e-5, -20}, []float64{1e-6, 1e-6}, 3e-5); !cb.uncleared || cb.cut || bd.cut != nil || cb.hiddenUncleared != 1 {
 		t.Fatalf("within open-loop rounding: %+v, want uncleared", cb)

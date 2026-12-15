@@ -1096,10 +1096,8 @@ type baseClearance struct {
 }
 
 // clearBase cuts each base indentation (bd.cut) below the first-order
-// rounding disks of the closed-loop eigenvalues that lie inside it and
-// outside the stability boundary, both by more than their rounding: the base
-// contour would leave those poles out of the count. A disk within its
-// rounding of the boundary may be counted on either side and is left alone.
+// rounding disks of the closed-loop eigenvalues that reach into it on the
+// unstable side: the base contour would leave those poles out of the count.
 // The cut radius (cutRadius) stays clear of the rounding of the cluster's
 // open-loop poles: it covers those whose rounding reaches the stability
 // boundary, and passes the others outside their rounding, so a member left
@@ -1135,11 +1133,11 @@ func (bd *nyquistBoundary) clearBase(cl closedLoopEigenvalues, poles []complex12
 				side = cmplx.Abs(z) - sc
 			}
 			d := cmplx.Abs(foldUpper(z) - ctr)
-			if !(side > e) || !(d-e < r0s) {
+			if side < -e || !(d-e < r0s) {
 				continue
 			}
 			reach, m = true, min(m, d-e)
-			if d+e < r0s {
+			if side > e && d+e < r0s {
 				hidden++
 			}
 		}
@@ -1339,16 +1337,17 @@ func (bd *nyquistBoundary) clearBaseByModulus(sys *System, poles []complex128) b
 }
 
 // halfDiskClear reports, for a continuous loop, that 1 + L has no zeros in
-// the half-disk of radius r around ctr on the unstable side
-// (halfDiskZeros), the open-loop poles inside being the members of cluster
-// k on that side (the band verdict).
+// the half-disk of radius r around ctr on the unstable side: the winding of
+// 1 + L along its edge plus the most open-loop poles it may hold (members
+// of cluster k computed on that side or within their rounding of the axis)
+// is 0 (halfDiskZeros), and the zero count, never negative, is at most that.
 func (bd nyquistBoundary) halfDiskClear(path *nyquistPath, k int, ctr complex128, r float64, poles []complex128) bool {
-	if !bd.continuous {
+	if !bd.continuous || bd.errs == nil {
 		return false
 	}
 	right := 0
 	for i, p := range poles {
-		if bd.cluster[i] == k && real(p) > 0 && cmplx.Abs(p-ctr) < r {
+		if bd.cluster[i] == k && real(p) >= -min(bd.errs[i], bd.errCap) && cmplx.Abs(p-ctr) < r {
 			right++
 		}
 	}
