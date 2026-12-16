@@ -563,14 +563,15 @@ func TestNyquistClearBaseByModulusRadius(t *testing.T) {
 	if cb := bd.clearBaseByModulus(delayIntegratorLoop(t, -1e-5), poles); !cb.uncleared || cb.cut || bd.cut != nil {
 		t.Fatalf("closed-loop pole below the covered rounding: %+v cut %v, want uncleared", cb, bd.cut)
 	}
-	// L = −1e-11·e^{−s}/(s(s+3e-6)): the stable member −3e-6 with rounding
-	// 1e-6 forbids radii in [1e-6, 5e-6], so the closed-loop pole near 2e-6
-	// is cleared below that band.
-	two := nyquistLoop(t, []float64{0, 1, 0, -3e-6}, []float64{0, 1}, []float64{-1e-11, 0}, 0, 0)
+	// L = −8.8e-11·e^{−s}/(s(s+3e-6)), closed-loop poles near 8e-6 and
+	// −1.1e-5: the modulus test passes at 4.7e-6, the radius its first step
+	// reaches, but the stable member −3e-6 with rounding 1e-6 forbids radii
+	// in [1e-6, 5e-6], so the cut lies below that band.
+	two := nyquistLoop(t, []float64{0, 1, 0, -3e-6}, []float64{0, 1}, []float64{-8.8e-11, 0}, 0, 0)
 	two.InputDelay = []float64{1}
 	tp := []complex128{0, -3e-6}
 	tbd := nyquistBoundary{continuous: true, clusters: []boundaryCluster{{w0: 0, spread: 3e-6}}, cluster: []int{0, 0}, errs: []float64{1e-12, 1e-6}, errCap: 1e3}
-	if cb := tbd.clearBaseByModulus(two, tp); !cb.cut || !(tbd.cut[0] < 1e-6) {
+	if cb := tbd.clearBaseByModulus(two, tp); !cb.cut || !(tbd.cut[0] < 1e-6 || tbd.cut[0] > 5e-6) {
 		t.Fatalf("cut %v inside the member's rounding annulus [1e-6, 5e-6]", tbd.cut)
 	}
 	// Unavailable closed-loop eigenvalues leave an indentation uncleared.
@@ -619,5 +620,36 @@ func TestNyquistFormationNormPermuted(t *testing.T) {
 	}
 	if got, want := formationNorm(f, scale, 0, 1), math.Sqrt(sum); math.Abs(got-want) > 1e-12*want {
 		t.Fatalf("formationNorm %g, want %g", got, want)
+	}
+}
+
+// A member whose rounding reaches the stability boundary off the center
+// (3e-5j with rounding 1e-5) must stay covered: the cut radius exceeds
+// twice its distance plus rounding, with no annulus left to pass.
+func TestNyquistCutLimitsTouchingMember(t *testing.T) {
+	bd := nyquistBoundary{continuous: true, clusters: []boundaryCluster{{w0: 0}}, cluster: []int{0}, errs: []float64{1e-5}, errCap: 1e3}
+	lo, bands, known := bd.cutLimits(0, []complex128{3e-5i})
+	if !known || len(bands) != 0 || lo != 2*(3e-5+1e-5) {
+		t.Fatalf("cutLimits lo %g bands %v known %v, want lo 8e-5 and no bands", lo, bands, known)
+	}
+}
+
+// A descriptor double integrator (E = 2I) closes the loop at ±4e-5j, on
+// the axis inside the base indentation. Without closed-loop eigenvalues the
+// modulus test cuts the radius below 2.8e-5, where the cut contour runs
+// through the closed-loop poles and fails: the uncut count is flagged.
+func TestNyquistIndentDescriptorCutWalkFails(t *testing.T) {
+	sys, err := NewDescriptor(
+		mat.NewDense(2, 2, []float64{0, 2, 0, 0}),
+		mat.NewDense(2, 1, []float64{0, 1}),
+		mat.NewDense(1, 2, []float64{4 * 0x1.b7cdfd9d7bdbbp-30, 0}),
+		mat.NewDense(1, 1, []float64{0}),
+		mat.NewDense(2, 2, []float64{2, 0, 0, 2}), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = sys.Nyquist(nil, 0)
+	if !errors.Is(err, ErrAccuracyUnverified) {
+		t.Fatalf("Nyquist error %v, want ErrAccuracyUnverified", err)
 	}
 }
