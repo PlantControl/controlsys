@@ -6,6 +6,7 @@ import (
 	"math/big"
 	"math/cmplx"
 	"math/rand/v2"
+	"runtime"
 	"slices"
 	"strconv"
 	"testing"
@@ -802,7 +803,8 @@ func TestNyquistDescriptorCountsUnverifiedPoles(t *testing.T) {
 // build's, 0x1.0246dc1de8defp+00 vs 0x1.0246dc1dea798p+00). Each verdict is
 // that of a pencil within the rounding of the data, so Nyquist may count
 // either; with nil its count is that of the returned poles, and when the
-// bounds straddle it returns its counts with ErrAccuracyUnverified.
+// bounds straddle it returns its counts with ErrAccuracyUnverified (amd64
+// does). The plain arm64 build is pinned exactly: all eight inside, 0 with nil.
 func TestNyquistDescriptorBoundReachRankDropCounted(t *testing.T) {
 	A := denseFromHex(t, 8, []string{
 		"-0x1.eb6e60fad80f7p+43", "0x1.7e43bd35a352ap+32", "0x1.af3f79de4b8fbp+37", "-0x1.3141750562116p+11", "0x1.0a8892593336ap+54", "-0x1.cdbc6160e230dp+18", "0x1.aeb0bf19ab897p+23", "0x1.4966a13a8ca37p+14",
@@ -841,6 +843,12 @@ func TestNyquistDescriptorBoundReachRankDropCounted(t *testing.T) {
 		}
 	}
 	r, err := sys.Nyquist(nil, 0)
+	if !raceEnabled && runtime.GOARCH == "arm64" {
+		if out != 0 || err != nil || r.RHPPoles != 0 {
+			t.Errorf("Nyquist = %v, %v with %d poles outside, want RHPPoles 0 with nil, all inside", r, err, out)
+		}
+		return
+	}
 	if r == nil || err == nil && r.RHPPoles != out || err != nil && !errors.Is(err, ErrAccuracyUnverified) {
 		t.Errorf("Nyquist = %v, %v, want RHPPoles %d with nil, or a result with ErrAccuracyUnverified", r, err, out)
 	}
