@@ -161,12 +161,17 @@ func TestNyquistCountWidenedWalkAddsHiddenClosedLoop(t *testing.T) {
 	checkNyquistCount(t, []float64{0.5, -10, -30}, []float64{1.5, 5, -20}, 2, false, true)
 }
 
-// A defective closed-loop pole at 2 lies on the widened arc: the radius is
-// moved just past its rounding disk (about 1e-7), where 1+L is within
-// tolerance of 0, so the widened walk is singular and the base count is
-// returned unverified.
+// A defective closed-loop pole at 2 lies on the widened arc. Its rounding
+// disk, with the rounding of forming the closed loop, reaches the base
+// indentation across the axis (K5S6VG), so the count is flagged: the exact 2
+// where the widened walk resolves the pole, the base count 1 where it is
+// singular (Rosetta).
 func TestNyquistCountWidenedWalkFails(t *testing.T) {
-	checkNyquistCount(t, []float64{0.5, -10, -30}, []float64{2, 2, -20}, 1, false, true)
+	sys, poles, bd := widenedIndentLoop(t, []float64{0.5, -10, -30}, []float64{2, 2, -20})
+	enc, enclosed, _, unverified, err := nyquistCount(sys, poles, bd, 0)
+	if err != nil || !errors.Is(unverified, ErrAccuracyUnverified) || enc+enclosed < 1 || enc+enclosed > 2 {
+		t.Fatalf("count %d, unverified %v, err %v; want 1 or 2 flagged", enc+enclosed, unverified, err)
+	}
 }
 
 // A defective closed-loop pole at -2 on the edge of the ring [1e-4, 2]
@@ -234,7 +239,7 @@ func TestNyquistClosedLoopRingEdge(t *testing.T) {
 	if cr := bd.closedLoopRing(newClosedLoopEigenvalues(sys), poles); cr.failed || cr.inside || !cr.outerAmb || cr.lo != 0 {
 		t.Fatalf("closedLoopRing %+v, want an outer-edge pole only", cr)
 	}
-	if bd.closedLoopInGrownIndent(sys, poles) {
+	if bd.closedLoopInGrownIndent(newClosedLoopEigenvalues(sys), poles) {
 		t.Fatal("closed-loop pole within its rounding of the ring edge reported inside the ring")
 	}
 }
@@ -243,7 +248,9 @@ func TestNyquistClosedLoopRingEdge(t *testing.T) {
 // rounding 2.6, so the indentation widens to 5.1, cutting the rounding disk
 // (1.8) of the closed-loop pole 4.6. The radius moves past the disk, the
 // widened contour leaves the pole out and it is added back: RHPZerosCL is
-// the exact 1, with no flag.
+// the exact 1. With the rounding of forming A − BC/(1+D) (B ≈ 2^48) the
+// disk also reaches the base indentation across the axis, so the count is
+// flagged (K5S6VG).
 func TestNyquistWidenedIndentClearsClosedLoopDisk(t *testing.T) {
 	sys, err := New(
 		mat.NewDense(2, 2, []float64{-0x1.43240f7191437p+51, 0x1.26dee34f5ea87p+48, 0x1.26dee34f5ea8ap+48, -0x1.0d12dd588e429p+45}),
@@ -254,8 +261,8 @@ func TestNyquistWidenedIndentClearsClosedLoopDisk(t *testing.T) {
 		t.Fatal(err)
 	}
 	res, err := sys.Nyquist(nil, 0)
-	if err != nil {
-		t.Fatalf("Nyquist: %v", err)
+	if !errors.Is(err, ErrAccuracyUnverified) {
+		t.Fatalf("Nyquist: %v, want ErrAccuracyUnverified", err)
 	}
 	if res.RHPZerosCL != 1 {
 		t.Fatalf("RHPZerosCL=%d, want 1", res.RHPZerosCL)

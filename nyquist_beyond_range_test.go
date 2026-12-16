@@ -46,7 +46,7 @@ func TestNyquistGradedBalancedPoles(t *testing.T) {
 			t.Fatal(err)
 		}
 		res, err := sys.Nyquist(nil, 0)
-		if err != nil {
+		if err != nil && !errors.Is(err, ErrAccuracyUnverified) {
 			t.Fatalf("Nyquist: %v", err)
 		}
 		if res.RHPPoles != 0 || res.Encirclements != 1 {
@@ -137,7 +137,8 @@ func TestNyquistPoleErrorsGradedSimilarity(t *testing.T) {
 // the axis (nse-twin/71): the indentation covers that rounding, so the
 // contour never evaluates the singular resolvent (PAOVL7). The closed-loop
 // pole near 0.81 lies in the widened part only within its own rounding
-// (about 3.5), so the result is not flagged.
+// (about 3.5). That disk straddles the axis inside the base indentation, so
+// the count is returned with ErrAccuracyUnverified (K5S6VG).
 func TestNyquistIndentCoversPoleRounding(t *testing.T) {
 	sys, err := New(
 		mat.NewDense(2, 2, []float64{0x1.0f7503fac882dp-06, 0x1.c823a209228d1p-03, 0x0p+00, 0x1.b30c48a4e1762p+51}),
@@ -148,7 +149,7 @@ func TestNyquistIndentCoversPoleRounding(t *testing.T) {
 		t.Fatal(err)
 	}
 	res, err := sys.Nyquist(nil, 0)
-	if err != nil {
+	if !errors.Is(err, ErrAccuracyUnverified) {
 		t.Fatalf("Nyquist: %v", err)
 	}
 	if res.RHPPoles != 1 || res.RHPZerosCL != 1 {
@@ -261,7 +262,7 @@ func TestNyquistClosedLoopGrownIndentGraded(t *testing.T) {
 	if r, r0 := bd.indentRadius(0, poles); !(r0 > 1.05 && r0 < 1.15 && r > 1.25 && r < 1.3) {
 		t.Fatalf("ring [%g, %g], want about [1.1, 1.29]", r0, r)
 	}
-	if !bd.closedLoopInGrownIndent(sys, poles) {
+	if !bd.closedLoopInGrownIndent(newClosedLoopEigenvalues(sys), poles) {
 		t.Fatal("closed-loop pole near 1.162 inside the widened ring not reported")
 	}
 }
@@ -269,8 +270,9 @@ func TestNyquistClosedLoopGrownIndentGraded(t *testing.T) {
 // A time-scaled loop (axis-hid/85-unobs timeABC, PAOVL7) whose B·C reaches
 // 2^1119: the closed-loop check scales A − BC/(1+D) by a power of two
 // instead of giving up on the overflow, and no exact closed-loop pole
-// (-5.2e152, the rest near 1e168) lies in the widened ring, so the count
-// comes back verified.
+// (-5.2e152, the rest near 1e168) lies in the widened ring. A closed-loop
+// disk straddles the axis inside the base indentation, so the count comes
+// back with ErrAccuracyUnverified (K5S6VG).
 func TestNyquistClosedLoopCheckScalesOverflow(t *testing.T) {
 	sys, err := New(
 		mat.NewDense(6, 6, []float64{-0x1.1883c545f5306p+561, 0x1.9e7771098bca7p+559, 0x1.b436f286371b1p+558, -0x1.a34e72dd0b0d7p+559, 0x1.f6e5c201fd5ffp+558, 0x1.6b2386afa266fp+559, 0x1.745dee26f4e39p+556, -0x1.a8674e9a7b27ap+557, -0x1.41b11bce36f17p+556, -0x1.cc37e501c788fp+557, -0x1.2712b5a3567a7p+559, -0x1.97a89ab1d387fp+555, -0x1.cfebcde6d93ep+558, -0x1.7d78113e0b4c3p+557, -0x1.400989ab83544p+560, 0x1.52636f7f0c8f8p+561, 0x1.959bb25925feap+559, 0x1.54a9510758423p+560, -0x1.b1683b133ddb8p+559, 0x1.aac162c06266p+554, 0x1.2bfcb88d05b6p+555, -0x1.3d2133e98347ap+557, -0x1.047450b8cbfbep+558, -0x1.8f3ae3a83150bp+558, 0x1.d2224350b56ffp+558, 0x1.4299c5d36c0f1p+558, 0x1.50a65663ca607p+556, -0x1.ea35d5eec77ebp+559, -0x1.6f600fa15b6f5p+560, -0x1.f89175c288d81p+558, 0x1.7c9f05589ab93p+557, 0x1.fc7ec9b72fdb5p+558, 0x1.e03b4cd93d6f7p+556, -0x1.ebf4a1eba21efp+558, -0x1.61f68e8381ad7p+560, -0x1.07aaf3b5dc76ep+561}),
@@ -281,7 +283,7 @@ func TestNyquistClosedLoopCheckScalesOverflow(t *testing.T) {
 		t.Fatal(err)
 	}
 	res, err := sys.Nyquist(nil, 0)
-	if err != nil {
+	if !errors.Is(err, ErrAccuracyUnverified) {
 		t.Fatalf("Nyquist: %v", err)
 	}
 	if res.RHPPoles != 0 || res.RHPZerosCL != 1 {
