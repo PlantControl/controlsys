@@ -233,7 +233,7 @@ func (p timeResponsePlanner) discretize(dt float64) (*System, error) {
 		return withIODelaysOf(p.explicit, p.sys).c2dUnguarded(dt, C2DOptions{})
 	}
 	if p.parts == nil {
-		return p.sys.c2dUnguarded(dt, C2DOptions{})
+		return p.sys.timeZOH(dt)
 	}
 	normalized, err := normalizeC2DOptions(dt, C2DOptions{})
 	if err != nil {
@@ -3154,7 +3154,7 @@ func Step(sys *System, tFinal float64) (*TimeResponse, error) {
 	if err := requireTimeResponse("Step", sys, tFinal); err != nil {
 		return nil, err
 	}
-	return gradedRun("Step", sys, nil, tFinal, true, func(sys *System, _ *mat.VecDense, tFinal float64) (*TimeResponse, error) {
+	return gradedRun("Step", sys, nil, tFinal, true, stiffChecked("Step", func(sys *System, _ *mat.VecDense, tFinal float64) (*TimeResponse, error) {
 		rg := sys.chainRegime()
 		if rg.kind == regimeExact && rg.v.polyDeg > 0 {
 			return nil, fmt.Errorf("Step: descriptor has a polynomial part of degree %d: %w", rg.v.polyDeg, ErrImproperModel)
@@ -3168,7 +3168,7 @@ func Step(sys *System, tFinal float64) (*TimeResponse, error) {
 			err = fmt.Errorf("Step: descriptor reduction: %w", ErrAccuracyUnverified)
 		}
 		return resp, err
-	})
+	}))
 }
 
 func step(sys *System, tFinal float64) (*TimeResponse, error) {
@@ -3270,14 +3270,14 @@ func partsHoldVerdict(sys, sim *System) foldVerdict {
 // wrapping ErrAccuracyUnverified) and a response beyond float64 range are
 // handled as in Step.
 func Impulse(sys *System, tFinal float64) (*TimeResponse, error) {
-	return gradedRun("Impulse", sys, nil, tFinal, true, func(sys *System, _ *mat.VecDense, tFinal float64) (*TimeResponse, error) {
+	return gradedRun("Impulse", sys, nil, tFinal, true, stiffChecked("Impulse", func(sys *System, _ *mat.VecDense, tFinal float64) (*TimeResponse, error) {
 		resp, err := impulse(sys, tFinal)
 		resp, err = boundedTimeResponse("Impulse", resp, err)
 		if err == nil && sys.reductionUnverified() {
 			err = fmt.Errorf("Impulse: descriptor reduction: %w", ErrAccuracyUnverified)
 		}
 		return resp, err
-	})
+	}))
 }
 
 func impulse(sys *System, tFinal float64) (*TimeResponse, error) {
@@ -3650,7 +3650,7 @@ func stiffDescriptorImpulse(sys *System, parts []*System, tFinal float64) (*Time
 func sampledPartsImpulse(sys *System, parts []*System, t []float64, dt float64) (*TimeResponse, error) {
 	disc := make([]*System, len(parts))
 	for i, part := range parts {
-		d, err := part.discretizeZOH(dt)
+		d, err := part.timeZOH(dt)
 		if err != nil {
 			return nil, fmt.Errorf("auto-discretize: %w", err)
 		}
@@ -3708,6 +3708,11 @@ func partExp(ad *mat.Dense, a *mat.Dense, dt float64) {
 // discretization takes it.
 func holdExp(ad *mat.Dense, a *mat.Dense, dt float64) {
 	if e, ok := stiffExp(a, dt); ok {
+		ad.Reset()
+		ad.CloneFrom(e)
+		return
+	}
+	if e, ok := stiffTimeExp(a, dt); ok {
 		ad.Reset()
 		ad.CloneFrom(e)
 		return
@@ -3849,10 +3854,10 @@ func delayChainAuto(sys *System, tFinal float64, kind standardInputResponse) (*T
 // without outputs returns ErrDimensionMismatch; one without inputs is
 // valid.
 func Initial(sys *System, x0 *mat.VecDense, tFinal float64) (*TimeResponse, error) {
-	return gradedRun("Initial", sys, x0, tFinal, false, func(sys *System, x0 *mat.VecDense, tFinal float64) (*TimeResponse, error) {
+	return gradedRun("Initial", sys, x0, tFinal, false, stiffChecked("Initial", func(sys *System, x0 *mat.VecDense, tFinal float64) (*TimeResponse, error) {
 		resp, err := initial(sys, x0, tFinal)
 		return boundedTimeResponse("Initial", resp, err)
-	})
+	}))
 }
 
 func initial(sys *System, x0 *mat.VecDense, tFinal float64) (*TimeResponse, error) {
@@ -4171,9 +4176,8 @@ func (sys *System) continuousFreeSamples(x0 *mat.VecDense, steps int, dt float64
 		return Y, nil
 	}
 
-	var scaled, ad mat.Dense
-	scaled.Scale(dt, sys.A)
-	expGuarded(&ad, &scaled)
+	var ad mat.Dense
+	holdExp(&ad, sys.A, dt)
 
 	byDelay := make(map[float64][]int)
 	var delays []float64
@@ -4200,8 +4204,7 @@ func (sys *System) continuousFreeSamples(x0 *mat.VecDense, steps int, dt float64
 		x.CopyVec(x0)
 		if lead := float64(k0)*dt - tau; lead > 0 {
 			var lag mat.Dense
-			scaled.Scale(lead, sys.A)
-			expGuarded(&lag, &scaled)
+			holdExp(&lag, sys.A, lead)
 			next.MulVec(&lag, x0)
 			x, next = next, x
 		}
@@ -4255,14 +4258,14 @@ func (sys *System) continuousFreeSamples(x0 *mat.VecDense, steps int, dt float64
 // with an error wrapping ErrAccuracyUnverified, and one beyond float64
 // range ErrOverflow and no response.
 func Lsim(sys *System, u *mat.Dense, t []float64, x0 *mat.VecDense) (*TimeResponse, error) {
-	return gradedRun("Lsim", sys, x0, 0, true, func(sys *System, x0 *mat.VecDense, _ float64) (*TimeResponse, error) {
+	return gradedRun("Lsim", sys, x0, 0, true, stiffChecked("Lsim", func(sys *System, x0 *mat.VecDense, _ float64) (*TimeResponse, error) {
 		resp, err := lsim(sys, u, t, x0)
 		resp, err = boundedTimeResponse("Lsim", resp, err)
 		if err == nil && sys.reductionUnverified() {
 			err = fmt.Errorf("Lsim: descriptor reduction: %w", ErrAccuracyUnverified)
 		}
 		return resp, err
-	})
+	}))
 }
 
 func lsim(sys *System, u *mat.Dense, t []float64, x0 *mat.VecDense) (*TimeResponse, error) {
