@@ -690,3 +690,19 @@ func TestNyquistCurveTurnRefines(t *testing.T) {
 		}
 	}
 }
+
+// The cut walk may exceed the uncut count by at most the disks that reached
+// the cut: with the closed-loop root 4e-5 missing from the eigenvalues, the
+// cut 3e-5 below the listed root 6e-5 uncovers both, and the count is
+// flagged rather than trusted.
+func TestNyquistCountCutWalkOvercounts(t *testing.T) {
+	sys, poles, bd := indentClosedLoop(t, []float64{0, -10, -30}, []complex128{4e-5, 6e-5, -20}, 1e-14)
+	cl := closedLoopEigenvalues{vals: []complex128{6e-5, -20}, errs: []float64{1e-14, 1e-14}, scale: 1, ok: true}
+	enc, enclosed, _, unverified, err := nyquistCountWith(sys, poles, bd, 0, cl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !errors.Is(unverified, ErrAccuracyUnverified) {
+		t.Fatalf("count %d unverified %v; want ErrAccuracyUnverified", enc+enclosed, unverified)
+	}
+}

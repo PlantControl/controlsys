@@ -230,6 +230,11 @@ func nyquistCount(sys *System, poles []complex128, bd nyquistBoundary, rhpPoles 
 	if len(bd.clusters) > 0 {
 		cl = nyquistClosedLoop(sys)
 	}
+	return nyquistCountWith(sys, poles, bd, rhpPoles, cl)
+}
+
+// nyquistCountWith is nyquistCount with the closed-loop eigenvalues cl given.
+func nyquistCountWith(sys *System, poles []complex128, bd nyquistBoundary, rhpPoles int, cl closedLoopEigenvalues) (enc, enclosed int, final nyquistBoundary, unverified, err error) {
 	cut := bd
 	var cb baseClearance
 	if cl.ok || len(bd.clusters) == 0 {
