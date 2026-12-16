@@ -197,12 +197,15 @@ func stiffHorizons(runs map[string]stiffRun) map[string]float64 {
 	return tf
 }
 
-// checkStiffAgainst fails unless every API of got returns nil within
+// checkStiffAgainst fails unless every API run in got returns nil within
 // tol·peak of want, a reference run on the same grids, scaled by 2^scale.
 func checkStiffAgainst(t *testing.T, name string, got, want map[string]stiffRun, scale int, tol float64) {
 	t.Helper()
 	for _, api := range []string{"Step", "Impulse", "Initial", "Lsim", "LsimX0"} {
 		g, w := got[api], want[api]
+		if _, run := got[api]; !run {
+			continue
+		}
 		if g.err != nil || g.resp == nil {
 			t.Errorf("%s %s: err %v; want nil", name, api, g.err)
 			continue
@@ -510,4 +513,38 @@ func TestLsimNonNormalNormStiffNil(t *testing.T) {
 	if gap, ok := timeResponseGap(want, got); !ok || !(gap <= 1e-12) {
 		t.Errorf("Lsim off the non-stiff hold by %.3g of its peak", gap)
 	}
+}
+
+// YPXWFD: Initial of kalman-d8/28 with output delays 2.5 steps long
+// advances x0 by a lag of half a step before the grid; that lag takes the
+// balanced hold too, so the response matches, within 1e-9 of its peak, the
+// pow2-balanced model with the same delays.
+func TestInitialStiffOutputDelayLag(t *testing.T) {
+	sys := stiffKalman28.sys(t)
+	n, _, p := sys.Dims()
+	x0 := onesVec(n)
+	in, err := Initial(sys, x0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dt, tf := in.T[1]-in.T[0], in.T[len(in.T)-1]
+	bal, beta := balancedModel(t, sys)
+	bx0 := onesVec(n)
+	s := balanceExponents(sys.A)
+	for i := range n {
+		bx0.SetVec(i, math.Ldexp(1, s[i]-beta))
+	}
+	delays := make([]float64, p)
+	for i := range delays {
+		delays[i] = 2.5 * dt
+	}
+	sys.OutputDelay, bal.OutputDelay = delays, delays
+	if !stiffTimeHold(sys.A, dt/2) {
+		t.Fatal("lag not stiff")
+	}
+	got, err := Initial(sys, x0, tf)
+	want, werr := Initial(bal, bx0, tf)
+	checkStiffAgainst(t, stiffKalman28.name,
+		map[string]stiffRun{"Initial": {got, err}},
+		map[string]stiffRun{"Initial": {want, werr}}, beta, 1e-9)
 }

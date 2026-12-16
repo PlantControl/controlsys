@@ -116,3 +116,90 @@ func TestLsimUnsplitTriangularUnverified(t *testing.T) {
 		t.Errorf("response %.3g of its peak off the exact one; fixture no longer wrong", worst/peak)
 	}
 }
+
+// rotatedTriangular is (Q·t·Qᵀ, Q·b, c·Qᵀ, 0) for the rotation Q of angle
+// atan(4/3): a dense A whose real Schur vectors mix every mode.
+func rotatedTriangular(t *testing.T, tt, b, c *mat.Dense) *System {
+	t.Helper()
+	Q := mat.NewDense(2, 2, []float64{0.6, -0.8, 0.8, 0.6})
+	var tmp, A, B, C mat.Dense
+	tmp.Mul(Q, tt)
+	A.Mul(&tmp, Q.T())
+	B.Mul(Q, b)
+	C.Mul(c, Q.T())
+	_, m := b.Dims()
+	p, _ := c.Dims()
+	sys, err := New(&A, &B, &C, mat.NewDense(p, m, nil), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sys
+}
+
+// stiffLsimGrid is a grid of step dt with steps+1 points and an input
+// that switches every step.
+func stiffLsimGrid(dt float64, steps int) ([]float64, *mat.Dense) {
+	ts := make([]float64, steps+1)
+	u := mat.NewDense(len(ts), 1, nil)
+	for k := range ts {
+		ts[k] = dt * float64(k)
+		u.Set(k, 0, float64(k%5)-2)
+	}
+	return ts, u
+}
+
+// YPXWFD: the mixed Schur form of TestLsimStiffDenseMixedWithinBound moves
+// the response by η = 4(n+5)ε·‖A‖₂·κ·tEnd, which grows with the horizon:
+// within the quarter line over 10 time units, beyond it over 100, where
+// Lsim returns its response with ErrAccuracyUnverified.
+func TestLsimStiffDenseMixedHorizonUnverified(t *testing.T) {
+	sys := rotatedTriangular(t,
+		mat.NewDense(2, 2, []float64{-1, 0.5, 0, -1e5}),
+		mat.NewDense(2, 1, []float64{1, 2e5}),
+		mat.NewDense(1, 2, []float64{1, 1}))
+	for _, k := range []struct {
+		steps int
+		nil   bool
+	}{{100, true}, {1000, false}} {
+		ts, u := stiffLsimGrid(0.1, k.steps)
+		resp, err := Lsim(sys, u, ts, nil)
+		if k.nil {
+			if err != nil {
+				t.Errorf("Lsim to %g: %v; want nil", ts[k.steps], err)
+			}
+			continue
+		}
+		if resp == nil || !errors.Is(err, ErrAccuracyUnverified) || !strings.Contains(err.Error(), "Schur form mixes modes") {
+			t.Errorf("Lsim to %g: response %t, err %v; want unverified, mixed Schur form", ts[k.steps], resp != nil, err)
+		}
+	}
+}
+
+// YPXWFD: a non-normal dense A (poles -1 and -1e5, coupling 1e7) has
+// eigenvalue condition number κ ≈ 100. Over 0.3 time units its mixed Schur
+// form is within the quarter line by 4(n+5)ε·‖A‖₂·tEnd alone, but not with
+// κ; Lsim returns its response with ErrAccuracyUnverified.
+func TestLsimStiffDenseNonNormalUnverified(t *testing.T) {
+	sys := rotatedTriangular(t,
+		mat.NewDense(2, 2, []float64{-1, 1e7, 0, -1e5}),
+		mat.NewDense(2, 1, []float64{1, 2e5}),
+		mat.NewDense(1, 2, []float64{1, 1}))
+	ts, u := stiffLsimGrid(0.02, 15)
+	dt, tEnd := ts[1], ts[len(ts)-1]
+	if !stiffTimeRouted(sys, dt) {
+		t.Fatal("model not routed")
+	}
+	f, ok := newStiffTimeForm(sys.A, dt)
+	if !ok || f.z == nil {
+		t.Fatal("no Schur form")
+	}
+	kappa, ok := maxEigenCondition(f.at)
+	u0 := 4 * 7 * 0x1p-52 * mat.Norm(f.at, 2) * tEnd
+	if !ok || !(u0 <= 0.25e-7) || !(u0*kappa > 0.25e-7) {
+		t.Fatalf("η without κ %.3g, κ %.3g; want the line crossed by κ only", u0, kappa)
+	}
+	resp, err := Lsim(sys, u, ts, nil)
+	if resp == nil || !errors.Is(err, ErrAccuracyUnverified) || !strings.Contains(err.Error(), "Schur form mixes modes") {
+		t.Errorf("Lsim: response %t, err %v; want unverified, mixed Schur form", resp != nil, err)
+	}
+}
