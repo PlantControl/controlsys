@@ -278,8 +278,9 @@ func isIdentityDescriptor(E *mat.Dense) bool {
 // stored E graded so can drop O(1) poles as infinite. Unless DGGBAL leaves
 // the pencil unscaled, the classification is repeated on the power-of-two
 // balanced pencil (an exact equivalence, balancedPencil), its rank floor
-// measured there, and a finite pole whose QZ block of T is within the
-// rounding of the balanced E (dropNearInfinite) is infinite as well. The
+// measured there, and a finite pole whose QZ block of T is within
+// 4(n+5)ε·‖Ê‖F, the rounding bar of IsStable and Nyquist, is infinite as
+// well (dropNearInfinite), so their verdicts on the set hold within it. The
 // stored set is returned with nil when its poles are backward stable
 // (backwardError) in both the stored and the balanced coordinates and it
 // has at least as many as the balanced set; otherwise the balanced set is,
@@ -301,7 +302,7 @@ func generalizedPoles(A, E *mat.Dense, n int) ([]complex128, error) {
 	}
 	bal, qz, berr := pencilPoles(bp.a, bp.e, n)
 	if berr == nil {
-		bal = dropNearInfinite(bal, qz, n, bp.tol*mat.Norm(bp.e, 2))
+		bal = dropNearInfinite(bal, qz, n, 4*float64(n+5)*eps()*mat.Norm(bp.e, 2))
 	}
 	eta := bp.backwardError(poles)
 	if eta <= bp.tol && (berr != nil || len(poles) >= len(bal)) {

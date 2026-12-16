@@ -243,7 +243,7 @@ func nonEmptyDense(m *mat.Dense) *mat.Dense {
 //
 // A descriptor pencil is also classified after DGGBAL balancing with
 // power-of-two factors (an exact equivalence), the rank of E measured
-// there and a pole whose QZ block of T is within 64(n+5)ε·‖Ê‖F of zero,
+// there and a pole whose QZ block of T is within 4(n+5)ε·‖Ê‖F of zero,
 // cumulated, taken as infinite. The stored set is kept when it has at least
 // as many poles as the balanced one, else the balanced set is returned, so a
 // pencil graded over many decades keeps O(1) poles its stored rank floor
