@@ -3128,6 +3128,16 @@ func Damp(sys *System) ([]DampInfo, error) {
 // discretization; there only the certified parts return a nil error, a
 // refused split and every other fold return the fold's response with an
 // error wrapping ErrAccuracyUnverified.
+// A continuous explicit model whose A is stiff on the sample grid
+// (‖A‖₁·dt ≥ 1e3) and not quasi-triangular is held, for Step, Impulse,
+// Initial and Lsim alike, in coordinates that balance A by powers of two
+// and, where A is still stiff, in its real Schur form, with B scaled to the
+// balanced A, so the stiff modes are split off. Where the Schur form mixes
+// slow and stiff modes, it holds the slow ones only to about ε·‖A‖, and the
+// response returns with an error wrapping ErrAccuracyUnverified unless
+// 4(n+5)ε·‖A‖₂·κ·tFinal ≤ 2.5e-8, κ the largest eigenvalue condition
+// number of the balanced A; so does a forced response of such a model with
+// I/O delays.
 //
 // tFinal = 0 selects the horizon automatically from the poles and delays, as
 // MATLAB step(sys): seven time constants of the slowest pole plus the
@@ -3706,7 +3716,8 @@ func partExp(ad *mat.Dense, a *mat.Dense, dt float64) {
 }
 
 // holdExp is partExp by stiffExp when A·dt is stiff, as the ZOH
-// discretization takes it.
+// discretization takes it, or by stiffTimeExp in balanced Schur
+// coordinates when stiffExp does not split a stiff A.
 func holdExp(ad *mat.Dense, a *mat.Dense, dt float64) {
 	if e, ok := stiffExp(a, dt); ok {
 		ad.Reset()
@@ -4163,7 +4174,8 @@ func (sys *System) continuousFreeResponse(x0 *mat.VecDense, tFinal float64) (*Ti
 // continuousFreeSamples samples y_i(t) = C_i·e^{A(t−τ_i)}·x0 for t ≥ τ_i
 // (zero before), τ_i the output delay, exactly at t = k·dt. Input delays do
 // not act on the free response; timeResponseForm has already moved the
-// output share of Delay into OutputDelay for a nonzero x0.
+// output share of Delay into OutputDelay for a nonzero x0. e^{A·dt} is
+// holdExp's, as in Lsim's forced hold.
 func (sys *System) continuousFreeSamples(x0 *mat.VecDense, steps int, dt float64) (*mat.Dense, error) {
 	n, _, p := sys.Dims()
 	if x0.Len() != n {
