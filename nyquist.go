@@ -101,9 +101,11 @@ type NyquistResult struct {
 // A, K = 4(n+5) and Â the diagonally balanced A, so a pole within that
 // rounding of the boundary or of the band edge may be counted on either side.
 // The counts never depend on omega. When 1+L vanishes on the contour
-// (closed-loop poles on the stability boundary), or a closed-loop pole within
-// rounding of it turns the winding into a negative closed-loop count, the
-// count is undefined and Nyquist returns ErrSingularTransform. A delay loop whose winding needs more
+// (closed-loop poles on the stability boundary), the count is undefined and
+// Nyquist returns ErrSingularTransform. Where poles within rounding of the
+// boundary turn the winding into a negative closed-loop count (on the
+// widened contour too), RHPZerosCL is 0 and the result comes with
+// ErrAccuracyUnverified (Encirclements keeps the winding). A delay loop whose winding needs more
 // than 2^21 samples (|L| > 1 out to ω with ωτ in the millions), or where 1+L
 // vanishes within tolerance or float resolution of ω past ωτ = 1e5
 // (closed-loop roots closer to the axis than the response resolves), returns
@@ -182,8 +184,9 @@ func (sys *System) Nyquist(omega []float64, nPoints int) (*NyquistResult, error)
 	}
 
 	enc, enclosed, _, cntUnverified, err := nyquistCount(sys, poles, bd, rhpPoles)
+	zcl, cntUnverified, err := nyquistClosedLoopCount(enc, rhpPoles, enclosed, cntUnverified, err)
 	if err != nil {
-		return nil, fmt.Errorf("Nyquist: %w", err)
+		return nil, err
 	}
 	unverified = cmp.Or(unverified, cntUnverified)
 
@@ -193,7 +196,7 @@ func (sys *System) Nyquist(omega []float64, nPoints int) (*NyquistResult, error)
 		ContourN:      contourN,
 		Encirclements: enc,
 		RHPPoles:      rhpPoles,
-		RHPZerosCL:    enc + rhpPoles + enclosed,
+		RHPZerosCL:    zcl,
 	}, unverified
 }
 
@@ -270,6 +273,24 @@ func nyquistCountWith(sys *System, poles []complex128, bd nyquistBoundary, rhpPo
 	return enc + cb.hidden, enclosed, final, cmp.Or(unverified, flag), nil
 }
 
+// nyquistClosedLoopCount is RHPZerosCL = N + P + enclosed from a count
+// returning err. A negative count (errNegativeWinding) is no count of
+// anything: it is clamped to 0 and flagged rather than refused.
+func nyquistClosedLoopCount(enc, rhpPoles, enclosed int, unverified, err error) (int, error, error) {
+	z := enc + rhpPoles + enclosed
+	switch {
+	case errors.Is(err, errNegativeWinding):
+		return 0, fmt.Errorf("Nyquist: the winding count N = %d leaves N + P + enclosed = %d below zero (closed-loop or open-loop poles within rounding of the stability boundary); RHPZerosCL is clamped to 0: %w", enc, z, ErrAccuracyUnverified), nil
+	case err != nil:
+		return 0, nil, fmt.Errorf("Nyquist: %w", err)
+	}
+	return z, unverified, nil
+}
+
+// errNegativeWinding reports a walk whose count N + P + enclosed is
+// negative, which no closed loop has.
+var errNegativeWinding = fmt.Errorf("closed loop has poles within rounding of the stability boundary (negative winding count): %w", ErrSingularTransform)
+
 // nyquistCountOn is nyquistCount on the base indentations of bd, with the
 // closed-loop eigenvalues cl.
 func nyquistCountOn(sys *System, poles []complex128, bd nyquistBoundary, rhpPoles int, cl closedLoopEigenvalues) (enc, enclosed int, final nyquistBoundary, unverified, err error) {
@@ -284,7 +305,7 @@ func nyquistCountOn(sys *System, poles []complex128, bd nyquistBoundary, rhpPole
 			}
 		}
 		if err == nil && enc+rhpPoles+enclosed < 0 {
-			err = fmt.Errorf("closed loop has poles within rounding of the stability boundary (negative winding count): %w", ErrSingularTransform)
+			err = errNegativeWinding
 		}
 		return enc, enclosed, ptUnverified, err
 	}
@@ -298,7 +319,7 @@ func nyquistCountOn(sys *System, poles []complex128, bd nyquistBoundary, rhpPole
 	case errors.Is(err, ErrSingularTransform):
 		genc, gencl, gUnverified, gerr := winding(grown)
 		if gerr != nil {
-			return 0, 0, bd, nil, err
+			return enc, enclosed, bd, unverified, err
 		}
 		if grown.closedLoopInGrownIndent(cl, poles) {
 			gUnverified = cmp.Or(gUnverified, fmt.Errorf("Nyquist: a closed-loop pole may lie inside an indentation widened to the rounding of a boundary pole: %w", ErrAccuracyUnverified))

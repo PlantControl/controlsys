@@ -706,3 +706,28 @@ func TestNyquistCountCutWalkOvercounts(t *testing.T) {
 		t.Fatalf("count %d unverified %v; want ErrAccuracyUnverified", enc+enclosed, unverified)
 	}
 }
+
+// A walk whose N + P + enclosed is negative (here the unstable pole of
+// L = 2/(s−1) left out of P) returns its winding with errNegativeWinding,
+// and Nyquist clamps RHPZerosCL to 0 with ErrAccuracyUnverified instead of
+// refusing the result (MV6EDX: a descriptor pole set disagreeing with the
+// winding).
+func TestNyquistNegativeWindingFlagged(t *testing.T) {
+	sys := nyquistLoop(t, []float64{1}, []float64{1}, []float64{2}, 0, 0)
+	poles := []complex128{1}
+	bd := classifyNyquistBoundary(poles, func() []float64 { return nyquistPoleErrors(sys, poles) }, true, 0)
+	enc, enclosed, _, unverified, err := nyquistCountWith(sys, poles, bd, 0, closedLoopEigenvalues{})
+	if !errors.Is(err, errNegativeWinding) || enc != -1 {
+		t.Fatalf("nyquistCountWith = %d, %v; want -1 with errNegativeWinding", enc, err)
+	}
+	z, flag, err := nyquistClosedLoopCount(enc, 0, enclosed, unverified, err)
+	if err != nil || z != 0 || !errors.Is(flag, ErrAccuracyUnverified) {
+		t.Fatalf("nyquistClosedLoopCount = %d, %v, %v; want 0 flagged", z, flag, err)
+	}
+	if _, _, err := nyquistClosedLoopCount(0, 0, 0, nil, ErrSingularTransform); !errors.Is(err, ErrSingularTransform) {
+		t.Fatalf("other count errors must stay errors, got %v", err)
+	}
+	if z, flag, err := nyquistClosedLoopCount(-1, 2, 0, nil, nil); z != 1 || flag != nil || err != nil {
+		t.Fatalf("plain count = %d, %v, %v; want 1", z, flag, err)
+	}
+}
