@@ -2104,6 +2104,9 @@ func nyquistEncirclements(sys *System, poles []complex128, bd nyquistBoundary) (
 	if err != nil {
 		return 0, nil, err
 	}
+	if sys.IsDescriptor() && !sys.HasDelay() && path.closureUncertain(poles) {
+		path.unverified = cmp.Or(path.unverified, fmt.Errorf("Nyquist: the descriptor loop response at infinity is not settled at D (improper loop, or the closure through D crosses −1), so the contour at infinity is not certified: %w", ErrAccuracyUnverified))
+	}
 	if path.onContour && path.tau > 0 && path.contourW*path.tau > nyquistDelayResolution {
 		return 0, nil, fmt.Errorf("delay loop closed-loop roots within resolution of the axis at ωτ = %.3g: %w", path.contourW*path.tau, errDelayLoopUnsupported)
 	}
@@ -2121,6 +2124,45 @@ func nyquistEncirclements(sys *System, poles []complex128, bd nyquistBoundary) (
 		full = append(full, closure)
 	}
 	return -windingNumber(full, -1), path.unverified, nil
+}
+
+// closureUncertain reports whether the closed contour may miss the winding at
+// infinity of a descriptor loop. L is sampled at r = 1e6·sc and 100r, sc the
+// largest pole modulus (at least 1), on the imaginary axis or, for a discrete
+// loop, on the positive real axis, short of the range where the pencil solve
+// loses the response to rounding. Continuous: L still grows tenfold (an
+// improper loop, whose image of the large semicircle winds), or the chord
+// from L(j100r) to the closure point D turns more than π/2 about −1 (the
+// straight closure can wind the wrong way). Discrete: L still moves, so it
+// may have poles at infinity outside the unit circle, which RHPPoles does not
+// count, or 1 + L may vanish there. A failed evaluation counts as uncertain.
+func (p *nyquistPath) closureUncertain(poles []complex128) bool {
+	sc := 1.0
+	for _, pole := range poles {
+		sc = max(sc, cmplx.Abs(pole))
+	}
+	keep := p.unverified
+	defer func() { p.unverified = keep }()
+	var v [2]complex128
+	for i, r := range []float64{1e6 * sc, 1e8 * sc} {
+		s := complex(0, r)
+		if !p.sys.IsContinuous() {
+			s = complex(r, 0)
+		}
+		if err := p.eval(pointAt(s), p.buf); err != nil {
+			return true
+		}
+		v[i] = p.buf[0]
+	}
+	moved := cmplx.Abs(v[1]-v[0]) > nyquistTailRatio*math.Max(cmplx.Abs(1+v[1]), eps())
+	if !p.sys.IsContinuous() {
+		return moved
+	}
+	if moved && cmplx.Abs(v[1]) >= 10*cmplx.Abs(v[0]) {
+		return true
+	}
+	d := complex(p.sys.D.At(0, 0), 0)
+	return 1+v[1] == 0 || 1+d == 0 || math.Abs(cmplx.Phase((1+d)/(1+v[1]))) > math.Pi/2
 }
 
 // nyquistPointEval is the contour's point evaluator: pointEval, which for a
@@ -2233,9 +2275,6 @@ func (p *nyquistPath) continuousHalf(poles []complex128, bd nyquistBoundary, clo
 		}
 		wHi *= 10
 	}
-	if p.sys.IsDescriptor() && cmplx.Abs(p.vals[len(p.vals)-1]-closure) > target {
-		p.unverified = cmp.Or(p.unverified, fmt.Errorf("Nyquist: the descriptor loop response does not settle to D at high frequency (improper loop), so the contour closure at infinity is not certified: %w", ErrAccuracyUnverified))
-	}
 	return nil
 }
 
@@ -2280,36 +2319,10 @@ func (p *nyquistPath) discreteHalf(poles []complex128, bd nyquistBoundary) error
 			cur = theta + r
 		}
 	}
-	if !closed {
-		if err := segment(cur, math.Pi); err != nil {
-			return err
-		}
+	if closed {
+		return nil
 	}
-	if p.sys.IsDescriptor() && p.unboundedAtInfinity(poles) {
-		p.unverified = cmp.Or(p.unverified, fmt.Errorf("Nyquist: the descriptor loop response grows as |z| → ∞ (improper loop with poles at infinity outside the unit circle), so RHPPoles and RHPZerosCL are not certified: %w", ErrAccuracyUnverified))
-	}
-	return nil
-}
-
-// unboundedAtInfinity reports whether L(z) still moves by more than the
-// tail tolerance between z = R/10 and z = R, R = nyquistMaxFreq times the
-// largest pole modulus (at least 1): a proper loop has settled there.
-func (p *nyquistPath) unboundedAtInfinity(poles []complex128) bool {
-	sc := 1.0
-	for _, pole := range poles {
-		sc = max(sc, cmplx.Abs(pole))
-	}
-	r := nyquistMaxFreq * sc
-	keep := p.unverified
-	defer func() { p.unverified = keep }()
-	var v [2]complex128
-	for i, z := range []float64{r / 10, r} {
-		if err := p.eval(pointAt(complex(z, 0)), p.buf); err != nil {
-			return true
-		}
-		v[i] = p.buf[0]
-	}
-	return cmplx.Abs(v[1]-v[0]) > nyquistTailRatio*math.Max(cmplx.Abs(1+v[1]), eps())
+	return segment(cur, math.Pi)
 }
 
 func nyquistDelays(sys *System) []float64 {
