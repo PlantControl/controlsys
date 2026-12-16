@@ -74,9 +74,8 @@ type NyquistResult struct {
 // returned with ErrAccuracyUnverified. The indentation is widened to twice
 // a boundary pole's first-order rounding error, short of any other pole,
 // where the response is singular on the narrower contour (delay-free loops
-// only); a
-// closed-loop pole in that widened part by more than its own first-order
-// rounding error is not resolved, and the result comes with
+// only); a closed-loop pole in that widened part by more than its own
+// first-order rounding error is not resolved, and the result comes with
 // ErrAccuracyUnverified (one within its
 // rounding of the part's edge may be counted on either side). Where the
 // narrower contour is not singular but leaves a boundary pole's rounding
