@@ -524,3 +524,16 @@ func TestNyquistIndentClosedLoopSubnormalFormation(t *testing.T) {
 		t.Fatalf("RHPZerosCL = %d, want 1", res.RHPZerosCL)
 	}
 }
+
+// The formation bound of a loop near the top of the range (census
+// nse-twin/8 time, ‖F‖ ≈ 1e209) has a finite norm: summing squares would
+// overflow and turn every closed-loop error bound into +Inf (K5S6VG).
+func TestNyquistFormationNormLarge(t *testing.T) {
+	f := mat.NewDense(2, 2, []float64{1e209, 1e209, 1e209, 1e209})
+	if got := formationNorm(f, []float64{1, 1}, 0, 1); !(math.Abs(got-2e209) < 1e195) {
+		t.Fatalf("formationNorm %g, want 2e209", got)
+	}
+	if got := formationNorm(f, []float64{0x1p-10, 0x1p10}, 0, 1); !(math.Abs(got-math.Sqrt(2+0x1p40+0x1p-40)*1e209) < 1e200) {
+		t.Fatalf("balanced formationNorm %g", got)
+	}
+}

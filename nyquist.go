@@ -9,6 +9,7 @@ import (
 	"slices"
 	"sort"
 
+	"plantcontrol.org/v1/gonum/floats"
 	"plantcontrol.org/v1/gonum/lapack"
 	"plantcontrol.org/v1/gonum/lapack/gonum"
 	"plantcontrol.org/v1/gonum/mat"
@@ -920,14 +921,13 @@ func formationNorm(f *mat.Dense, scale []float64, ilo, ihi int) float64 {
 		return scale[i]
 	}
 	raw := f.RawMatrix()
-	var sum float64
+	v := make([]float64, 0, n*n)
 	for i := range n {
 		for j := range n {
-			v := raw.Data[perm[i]*raw.Stride+perm[j]] * d(j) / d(i)
-			sum = math.FMA(v, v, sum)
+			v = append(v, raw.Data[perm[i]*raw.Stride+perm[j]]*d(j)/d(i))
 		}
 	}
-	return math.Sqrt(sum)
+	return floats.Norm(v, 2)
 }
 
 // assign puts pole i in the cluster at w0, merging within tol (in angle).
