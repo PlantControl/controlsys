@@ -369,12 +369,38 @@ func stiffTimeRouted(sys *System, dt float64) bool {
 	return !split
 }
 
+// quasiTriangularUnsplit reports an explicit continuous sys whose upper
+// quasi-triangular A is spectrally stiff over dt but that stiffModalHold
+// does not split, in the free exponential or the ZOH hold of B: its time
+// response is one exponential of the stiff A, held to ε·‖A·dt‖.
+func quasiTriangularUnsplit(sys *System, dt float64) bool {
+	if sys == nil || sys.A == nil || !sys.IsContinuous() || sys.IsDescriptor() || sys.LFT != nil {
+		return false
+	}
+	n, _, _ := sys.Dims()
+	if n < 2 || !(dt > 0) || !isFinite(dt) || !allFiniteDense(sys.A) || !(mat.Norm(sys.A, 1)*dt*qzLargeRatio >= 1) {
+		return false
+	}
+	if !upperQuasiTriangular(sys.A) || !spectrallyStiff(sys.A, dt) {
+		return false
+	}
+	if _, split := stiffExp(sys.A, dt); !split {
+		return true
+	}
+	if !allFiniteDense(sys.B) {
+		return false
+	}
+	_, _, split := stiffModalHold(sys.A, sys.B, dt, zohHoldLeaf, true)
+	return !split
+}
+
 // stiffChecked wraps run, a time response of the stored sys, with the
-// verdict of a stiffTimeRouted response that run returns with a nil
-// error: its stiffTimeForm must be certified (stiffTimeForm.verdict) over
-// the grid of the response; otherwise, and for a forced response of a
-// model with I/O delays, whose ZOH model stays one exponential, the
-// response comes with ErrAccuracyUnverified.
+// verdict on a response that run returns with a nil error. A
+// quasiTriangularUnsplit sys is refused. A stiffTimeRouted one must have
+// its stiffTimeForm certified (stiffTimeForm.verdict) over the grid of the
+// response, and a forced response of one with I/O delays, whose ZOH model
+// stays one exponential, is refused. A refused response comes with
+// ErrAccuracyUnverified.
 func stiffChecked(op string, forced bool, run timeRun) timeRun {
 	return func(sys *System, x0 *mat.VecDense, tFinal float64) (*TimeResponse, error) {
 		resp, err := run(sys, x0, tFinal)
@@ -382,6 +408,9 @@ func stiffChecked(op string, forced bool, run timeRun) timeRun {
 			return resp, err
 		}
 		dt := resp.T[1] - resp.T[0]
+		if quasiTriangularUnsplit(sys, dt) {
+			return resp, fmt.Errorf("%s: stiff A: Schur-shaped A not split into mode clusters: %w", op, ErrAccuracyUnverified)
+		}
 		if !stiffTimeRouted(sys, dt) {
 			return resp, nil
 		}
