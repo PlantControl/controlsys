@@ -359,24 +359,18 @@
 {"version":1,"task_id":"YRDATK","kind":"created","at":"2026-12-11T22:28:37.580925Z"}
 {"version":1,"task_id":"C2CTYX","kind":"created","at":"2026-12-11T22:28:37.625166Z"}
 {"version":1,"task_id":"SBAA3S","kind":"created","at":"2026-12-13T11:47:37.830878Z"}
-{"version":1,"task_id":"YPXWFD","kind":"created","at":"2026-12-13T16:25:50.64388Z"}
 {"version":1,"task_id":"XCAUTM","kind":"created","at":"2026-12-13T16:25:50.684242Z"}
-{"version":1,"task_id":"3YL2XH","kind":"created","at":"2026-12-13T16:25:50.725604Z"}
 {"version":1,"task_id":"L4UYEH","kind":"created","at":"2026-12-13T16:25:50.762373Z"}
 {"version":1,"task_id":"N47BJM","kind":"created","at":"2026-12-13T16:25:50.800172Z"}
 {"version":1,"task_id":"WO5FLH","kind":"created","at":"2026-12-13T19:46:30.795202Z"}
 {"version":1,"task_id":"INYKWK","kind":"created","at":"2026-12-14T14:28:07.348225Z"}
 {"version":1,"task_id":"BI5VWI","kind":"created","at":"2026-12-14T14:30:56.356418Z"}
 {"version":1,"task_id":"N6OMBN","kind":"created","at":"2026-12-14T14:58:35.947821Z"}
-{"version":1,"task_id":"K5S6VG","kind":"created","at":"2026-12-14T14:58:35.995869Z"}
-{"version":1,"task_id":"MV6EDX","kind":"created","at":"2026-12-15T19:49:14.967267Z"}
 {"version":1,"task_id":"M5CQHN","kind":"created","at":"2026-12-15T21:22:18.516532Z"}
 {"version":1,"task_id":"MV6EDX","kind":"claim","at":"2026-12-15T21:22:27.216973Z","agent":"coordinator@fixer"}
-{"version":1,"task_id":"K5S6VG","kind":"claim","at":"2026-12-15T21:22:27.543755Z","agent":"coordinator@fixer"}
 {"version":1,"task_id":"BCBN7O","kind":"created","at":"2026-12-16T03:59:32.055331Z"}
 {"version":1,"task_id":"NRZYZA","kind":"created","at":"2026-12-16T04:01:29.805914Z"}
 {"version":1,"task_id":"73XYKT","kind":"created","at":"2026-12-16T04:01:29.843977Z"}
 {"version":1,"task_id":"DVSY7H","kind":"created","at":"2026-12-16T04:01:29.878772Z"}
 {"version":1,"task_id":"YPXWFD","kind":"claim","at":"2026-12-16T13:49:07.477517Z","agent":"coordinator@stiff"}
 {"version":1,"task_id":"3YL2XH","kind":"claim","at":"2026-12-16T13:49:07.501226Z","agent":"coordinator@stiff"}
-{"version":1,"task_id":"K5S6VG","kind":"done","at":"2026-12-16T14:23:30.781738Z","agent":"coordinator@fixer","text":"#625 merged 127cb56e"}
