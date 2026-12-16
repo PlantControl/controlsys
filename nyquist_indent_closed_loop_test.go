@@ -653,3 +653,40 @@ func TestNyquistIndentDescriptorCutWalkFails(t *testing.T) {
 		t.Fatalf("Nyquist error %v, want ErrAccuracyUnverified", err)
 	}
 }
+
+// curveTurn must refine where neighbours differ by a whole turn (phase
+// check) or pass close to the origin between samples with a small phase
+// step (modulus-ratio check).
+func TestNyquistCurveTurnRefines(t *testing.T) {
+	const n = nyquistModulusSamples
+	line := func(x float64) complex128 { return complex(x, 0) }
+	id := func(v complex128) complex128 { return v }
+	cases := []struct {
+		name string
+		v    func(x float64) complex128
+		want float64
+	}{
+		{"whole-turn", func(x float64) complex128 {
+			return 2 * cmplx.Exp(complex(0, 1.5*math.Pi*n*x))
+		}, 1.5 * math.Pi * n},
+		{"near-origin", func(x float64) complex128 {
+			u := x * n
+			i := math.Floor(u)
+			tri := u - i
+			if int(i)%2 == 1 {
+				tri = 1 - tri
+			}
+			return 3 * complex(math.Pow(0.01, tri), 0) * cmplx.Exp(complex(0, (2*math.Pi+0.1)*u))
+		}, (2*math.Pi + 0.1) * n},
+	}
+	for _, c := range cases {
+		p := &nyquistPath{buf: make([]complex128, 1), eval: func(pt frequencyPoint, dst []complex128) error {
+			dst[0] = c.v(real(pt.p))
+			return nil
+		}}
+		turn, _, ok := p.curveTurn(line, 0, 1, id)
+		if !ok || math.Abs(turn-c.want) > 1e-6*c.want {
+			t.Errorf("%s: curveTurn = %g, %v; want %g", c.name, turn, ok, c.want)
+		}
+	}
+}

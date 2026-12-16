@@ -46,28 +46,35 @@ type NyquistResult struct {
 // a pole is on the boundary within sqrt(eps), or within 10*cbrt(eps) for a
 // group of two or more poles (a computed repeated boundary pole). The
 // indentation around a boundary pole exempts no closed-loop pole: where the
-// first-order rounding disk of a closed-loop eigenvalue (of the balanced
-// A − BC/(1+D)) outside the stability boundary by more than its rounding
-// reaches into the indentation, its radius is cut halfway between the
-// nearest such disk and the boundary poles' own rounding (four times their
-// spread, twice their first-order errors), so the contour counts that pole;
-// the cut depends only on those disks and errors, so the counts are
-// invariant under power-of-two time scaling. Where the closed-loop
-// eigenvalues are not available (descriptor models, LFTs, continuous delay
-// loops; discrete delay loops use those of the loop with its delays
-// absorbed), the indentation is kept where 1 + L has no zeros in its half
-// on the unstable side (argument principle along its edge, the boundary
-// poles there taken on their computed side), or where L has no zeros in the
-// whole disk and |L| > 2 on its circle (then |L| > 1 inside), and is
-// otherwise cut to the largest of a halving sequence of radii, down to the
-// poles' rounding, that passes either test. A delay loop with a cyclic
-// internal delay network is not tested. Where no radius clears the
-// closed-loop poles, or the cut contour fails where the uncut one does not,
-// the count on the uncut indentation plus the closed-loop eigenvalues
-// inside it and outside the stability boundary is returned with
-// ErrAccuracyUnverified. The indentation is widened to twice a boundary
-// pole's first-order rounding error, short of any other pole, where the
-// response is singular on the narrower contour (delay-free loops only); a
+// first-order rounding disk of a closed-loop eigenvalue reaches into the
+// indentation on the unstable side, a disk straddling the boundary
+// included, the radius is cut between those disks and the boundary poles'
+// own rounding: it covers the poles whose rounding reaches the stability
+// boundary and passes the others outside their rounding, and a pole it
+// leaves outside the boundary is counted as enclosed. The closed-loop
+// eigenvalues are those of A − BC/(1+D) formed in the coordinates that
+// balance A, their error bounds including the rounding of that formation.
+// The cut depends only on those disks and errors, so the counts are
+// invariant under power-of-two time scaling, and the cut count stands only
+// where the uncut contour corroborates it (exceeding the uncut count by at
+// least the closed-loop poles certainly uncovered and at most every disk
+// that reached the cut). Where the closed-loop eigenvalues are not
+// available (descriptor models, LFTs, continuous delay loops; discrete
+// delay loops use those of the loop with its delays absorbed), the
+// indentation is kept where 1 + L has no zeros in its half on the unstable
+// side (argument principle along its edge, every boundary pole computed on
+// that side or within its rounding of the boundary counted as inside), or
+// where L has no zeros in the whole disk and |L| > 2 on its circle (then
+// |L| > 1 inside), and is otherwise cut to the largest of a decreasing
+// sequence of radii, down to the poles' rounding, that passes either test.
+// A delay loop with a cyclic internal delay network is not tested. Where no
+// radius clears the closed-loop poles, or the cut contour fails or is not
+// corroborated, the count on the uncut indentation plus the closed-loop
+// eigenvalues certainly inside it and outside the stability boundary is
+// returned with ErrAccuracyUnverified. The indentation is widened to twice
+// a boundary pole's first-order rounding error, short of any other pole,
+// where the response is singular on the narrower contour (delay-free loops
+// only); a
 // closed-loop pole in that widened part by more than its own first-order
 // rounding error is not resolved, and the result comes with
 // ErrAccuracyUnverified (one within its
