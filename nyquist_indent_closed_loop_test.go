@@ -566,7 +566,7 @@ func TestNyquistClearBaseByModulusRadius(t *testing.T) {
 	// L = −8.8e-11·e^{−s}/(s(s+3e-6)), closed-loop poles near 8e-6 and
 	// −1.1e-5: the modulus test passes at 4.7e-6, the radius its first step
 	// reaches, but the stable member −3e-6 with rounding 1e-6 forbids radii
-	// in [1e-6, 5e-6], so the cut lies below that band.
+	// in [1e-6, 5e-6], so the cut lies outside that band.
 	two := nyquistLoop(t, []float64{0, 1, 0, -3e-6}, []float64{0, 1}, []float64{-8.8e-11, 0}, 0, 0)
 	two.InputDelay = []float64{1}
 	tp := []complex128{0, -3e-6}
