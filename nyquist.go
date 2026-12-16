@@ -149,9 +149,6 @@ func (sys *System) Nyquist(omega []float64, nPoints int) (*NyquistResult, error)
 	if unverified == nil && descriptorClusterStraddles(sys, poles, bd) {
 		unverified = fmt.Errorf("Nyquist: a cluster of open-loop poles with overlapping error bounds straddles the stability boundary: %w", ErrAccuracyUnverified)
 	}
-	if unverified == nil && descriptorBoundReachRankDrop(sys, poles, bd) {
-		unverified = fmt.Errorf("Nyquist: an open-loop pole's error bound reaches the stability boundary and QZ of the whole pencil finds finite eigenvalues the pole set drops: %w", ErrAccuracyUnverified)
-	}
 	rhpPoles := 0
 	for i, pole := range poles {
 		if bd.cluster[i] < 0 && poleOutsideStabilityBoundary(pole, sys.IsContinuous(), 0) {
@@ -662,56 +659,6 @@ func descriptorClusterStraddles(sys *System, poles []complex128, bd nyquistBound
 			return true
 		}
 		side[r] = outside[i]
-	}
-	return false
-}
-
-// descriptorBoundReachRankDrop reports whether, for a delay-free
-// descriptor model, a pole has an error bound (nyquistPoleErrors) reaching
-// the stability boundary while QZ
-// of the whole pencil, stored or DGGBAL-balanced (backward stable, no rank
-// decision on E), finds more finite eigenvalues than there are poles: the
-// rank decision on E dropped finite eigenvalues, and the side of the
-// uncertain pole rests on nothing the bounds or QZ certify. It is false
-// when QZ fails.
-func descriptorBoundReachRankDrop(sys *System, poles []complex128, bd nyquistBoundary) bool {
-	if !sys.IsDescriptor() || sys.LFT != nil {
-		return false
-	}
-	errs := bd.errs
-	if errs == nil {
-		errs = nyquistPoleErrors(sys, poles)
-	}
-	continuous := sys.IsContinuous()
-	reach := false
-	for i, p := range poles {
-		d := math.Abs(cmplx.Abs(p) - 1)
-		if continuous {
-			d = math.Abs(real(p))
-		}
-		if errs[i] >= d {
-			reach = true
-			break
-		}
-	}
-	if !reach {
-		return false
-	}
-	n, _ := sys.A.Dims()
-	pencils := [][2]*mat.Dense{{sys.A, sys.E}}
-	if bp, ok := newBalancedPencil(sys.A, sys.E, n); ok && !bp.lossy {
-		pencils = append(pencils, [2]*mat.Dense{bp.a, bp.e})
-	}
-	for _, pe := range pencils {
-		ar, er := pe[0].RawMatrix(), pe[1].RawMatrix()
-		alphar, alphai, beta, ok := qzEigenvalues(n, ar.Data, ar.Stride, er.Data, er.Stride)
-		if !ok {
-			continue
-		}
-		fp := finitePoles(alphar, alphai, beta, qzInfiniteTol(100*float64(n)*eps(), mat.Norm(pe[0], 2), mat.Norm(pe[1], 2)))
-		if len(fp) > len(poles) {
-			return true
-		}
 	}
 	return false
 }

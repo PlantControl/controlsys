@@ -805,7 +805,7 @@ func TestNyquistDescriptorCountsUnverifiedPoles(t *testing.T) {
 // either; with nil its count is that of the returned poles, and when the
 // bounds straddle it returns its counts with ErrAccuracyUnverified (amd64
 // does). The plain arm64 build is pinned exactly: all eight inside, 0 with nil.
-func TestNyquistDescriptorBoundReachRankDropCounted(t *testing.T) {
+func TestNyquistDescriptorStoredRankDropCounted(t *testing.T) {
 	A := denseFromHex(t, 8, []string{
 		"-0x1.eb6e60fad80f7p+43", "0x1.7e43bd35a352ap+32", "0x1.af3f79de4b8fbp+37", "-0x1.3141750562116p+11", "0x1.0a8892593336ap+54", "-0x1.cdbc6160e230dp+18", "0x1.aeb0bf19ab897p+23", "0x1.4966a13a8ca37p+14",
 		"-0x1.c1b0a6023f74ap+22", "0x1.477ad59a795e9p+11", "0x1.54feae5fae5fdp+17", "-0x1.751c7ad10b512p-12", "0x1.dfd6e6141cb42p+32", "-0x1.2cc8a3e69c6f3p-02", "0x1.6b8b640f49f39p+02", "0x1.9e7233e2203aep-07",
@@ -865,7 +865,7 @@ func TestNyquistDescriptorBoundReachRankDropCounted(t *testing.T) {
 // indentation there may hide a closed-loop pole that a descriptor loop has
 // no eigenvalues to clear (K5S6VG): the count comes with
 // ErrAccuracyUnverified.
-func TestNyquistDescriptorBoundReachExtraFiniteCounted(t *testing.T) {
+func TestNyquistDescriptorStoredRankDropExtraFinite(t *testing.T) {
 	A := denseFromHex(t, 3, []string{
 		"-0x1.4be566c8e99b1p+93", "-0x1.e8d9360fe5b0ep+71", "-0x1.99ed0380fe209p+57",
 		"-0x1.99ed0380fe209p+78", "-0x1.2de39b467dfap+57", "-0x1.fa4cf3403bdcdp+42",
@@ -906,7 +906,7 @@ func TestNyquistDescriptorBoundReachExtraFiniteCounted(t *testing.T) {
 // balanced data with that pole infinite (MV6EDX), so Poles drops it and
 // Nyquist counts none outside with nil (the band verdict of some pencil
 // within K·ε of the balanced data, PAOVL7).
-func TestNyquistDescriptorBoundReachNearInfiniteDropped(t *testing.T) {
+func TestNyquistDescriptorNearInfiniteDropped(t *testing.T) {
 	A := denseFromHex(t, 2, []string{
 		"0x1.dff0e83ebec81p-31", "0x1.c660a1052aa37p+01",
 		"0x1.4b80387480449p-06", "-0x1.b819650e5f83fp+25",
