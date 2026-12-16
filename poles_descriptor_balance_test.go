@@ -797,10 +797,12 @@ func TestNyquistDescriptorCountsUnverifiedPoles(t *testing.T) {
 // while QZ of the whole pencil finds eight finite eigenvalues. The balanced
 // pencil, its rank floor measured there, has the eight poles backward
 // stable (MV6EDX). The cluster near 1 is near defective, so its computed
-// poles depend on the rounding of the build: a -race build (whose results
-// differ in the last bits on main too) puts two just outside the circle,
-// with overlapping error bounds. Nyquist counts none outside with nil, or
-// returns its counts with ErrAccuracyUnverified when the bounds straddle.
+// poles depend on the rounding of the build: a -race build puts two just
+// outside the circle (on main its one pole already differs from the plain
+// build's, 0x1.0246dc1de8defp+00 vs 0x1.0246dc1dea798p+00). Each verdict is
+// that of a pencil within the rounding of the data, so Nyquist may count
+// either; with nil its count is that of the returned poles, and when the
+// bounds straddle it returns its counts with ErrAccuracyUnverified.
 func TestNyquistDescriptorBoundReachRankDropCounted(t *testing.T) {
 	A := denseFromHex(t, 8, []string{
 		"-0x1.eb6e60fad80f7p+43", "0x1.7e43bd35a352ap+32", "0x1.af3f79de4b8fbp+37", "-0x1.3141750562116p+11", "0x1.0a8892593336ap+54", "-0x1.cdbc6160e230dp+18", "0x1.aeb0bf19ab897p+23", "0x1.4966a13a8ca37p+14",
@@ -832,9 +834,15 @@ func TestNyquistDescriptorBoundReachRankDropCounted(t *testing.T) {
 	if err != nil || len(p) != 8 {
 		t.Fatalf("Poles = %v, %v, want 8 poles, nil", p, err)
 	}
+	out := 0
+	for _, z := range p {
+		if cmplx.Abs(z) >= 1 {
+			out++
+		}
+	}
 	r, err := sys.Nyquist(nil, 0)
-	if r == nil || err == nil && r.RHPPoles != 0 || err != nil && !errors.Is(err, ErrAccuracyUnverified) {
-		t.Errorf("Nyquist = %v, %v, want RHPPoles 0 with nil, or a result with ErrAccuracyUnverified", r, err)
+	if r == nil || err == nil && r.RHPPoles != out || err != nil && !errors.Is(err, ErrAccuracyUnverified) {
+		t.Errorf("Nyquist = %v, %v, want RHPPoles %d with nil, or a result with ErrAccuracyUnverified", r, err, out)
 	}
 }
 
