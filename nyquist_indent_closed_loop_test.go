@@ -537,3 +537,87 @@ func TestNyquistFormationNormLarge(t *testing.T) {
 		t.Fatalf("balanced formationNorm %g", got)
 	}
 }
+
+func delayIntegratorLoop(t *testing.T, k float64) *System {
+	t.Helper()
+	sys := nyquistLoop(t, []float64{0}, []float64{1}, []float64{k}, 0, 0)
+	sys.InputDelay = []float64{1}
+	return sys
+}
+
+// clearBaseByModulus's radius walk on L = k·e^{−s}/s with injected pole
+// rounding.
+func TestNyquistClearBaseByModulusRadius(t *testing.T) {
+	poles := []complex128{0}
+	injected := func(e float64) nyquistBoundary {
+		return nyquistBoundary{continuous: true, clusters: []boundaryCluster{{w0: 0}}, cluster: []int{0}, errs: []float64{e}, errCap: 1e3}
+	}
+	// |L| ≈ 10 on the base circle: the modulus test passes there, nothing to cut.
+	bd := injected(1e-12)
+	if cb := bd.clearBaseByModulus(delayIntegratorLoop(t, 1e-3), poles); cb.reached || bd.cut != nil {
+		t.Fatalf("stable loop: %+v cut %v, want the base indentation kept", cb, bd.cut)
+	}
+	// The integrator's rounding 1e-5 must stay covered (radius above 2e-5),
+	// but the closed-loop pole 1e-5 lies below that: uncleared.
+	bd = injected(1e-5)
+	if cb := bd.clearBaseByModulus(delayIntegratorLoop(t, -1e-5), poles); !cb.uncleared || cb.cut || bd.cut != nil {
+		t.Fatalf("closed-loop pole below the covered rounding: %+v cut %v, want uncleared", cb, bd.cut)
+	}
+	// L = −1e-11·e^{−s}/(s(s+3e-6)): the stable member −3e-6 with rounding
+	// 1e-6 forbids radii in [1e-6, 5e-6], so the closed-loop pole near 2e-6
+	// is cleared below that band.
+	two := nyquistLoop(t, []float64{0, 1, 0, -3e-6}, []float64{0, 1}, []float64{-1e-11, 0}, 0, 0)
+	two.InputDelay = []float64{1}
+	tp := []complex128{0, -3e-6}
+	tbd := nyquistBoundary{continuous: true, clusters: []boundaryCluster{{w0: 0, spread: 3e-6}}, cluster: []int{0, 0}, errs: []float64{1e-12, 1e-6}, errCap: 1e3}
+	if cb := tbd.clearBaseByModulus(two, tp); !cb.cut || !(tbd.cut[0] < 1e-6) {
+		t.Fatalf("cut %v inside the member's rounding annulus [1e-6, 5e-6]", tbd.cut)
+	}
+	// Unavailable closed-loop eigenvalues leave an indentation uncleared.
+	ebd := injected(1e-12)
+	if cb := ebd.clearBase(closedLoopEigenvalues{}, poles); !cb.reached || !cb.uncleared || cb.cut {
+		t.Fatalf("unavailable eigenvalues: %+v, want reached and uncleared", cb)
+	}
+}
+
+// A cut walk that fails is never taken, even when the closed-loop poles
+// that reached the indentation (±4e-5j on the axis, none certainly hidden)
+// would let any count corroborate it: the uncut count comes back flagged.
+func TestNyquistCountCutWalkFails(t *testing.T) {
+	ol := []float64{0, -10, -30}
+	checkIndentCount(t, "cut walk fails, none certainly hidden", ol, []complex128{4e-5i, -4e-5i, -20}, 1e-14, 0, true)
+}
+
+// The formation bound counts the subnormal rounding of every entry, zero
+// data included.
+func TestNyquistFormationBoundSubnormal(t *testing.T) {
+	z := mat.NewDense(2, 2, nil)
+	v := mat.NewVecDense(2, nil)
+	f := closedLoopFormationBound(z, v, v, 1, 1)
+	for i := range 2 {
+		for j := range 2 {
+			if !(f.At(i, j) > 0) {
+				t.Fatalf("formation bound entry (%d,%d) = %g, want the subnormal rounding", i, j, f.At(i, j))
+			}
+		}
+	}
+}
+
+// formationNorm replays DGEBAL's permutation (rows and columns below ilo and
+// above ihi) before its scaling.
+func TestNyquistFormationNormPermuted(t *testing.T) {
+	f := mat.NewDense(3, 3, []float64{1, 2, 3, 4, 5, 6, 7, 8, 9})
+	scale := []float64{4, 0.25, 0}
+	perm := []int{2, 1, 0}
+	d := []float64{4, 0.25, 1}
+	var sum float64
+	for i := range 3 {
+		for j := range 3 {
+			v := f.At(perm[i], perm[j]) * d[j] / d[i]
+			sum += v * v
+		}
+	}
+	if got, want := formationNorm(f, scale, 0, 1), math.Sqrt(sum); math.Abs(got-want) > 1e-12*want {
+		t.Fatalf("formationNorm %g, want %g", got, want)
+	}
+}
