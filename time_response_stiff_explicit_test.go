@@ -454,3 +454,60 @@ func TestLsimStiffDenseMixedWithinBound(t *testing.T) {
 		t.Errorf("Lsim off the triangular model by %.3g of its peak", gap)
 	}
 }
+
+// YPXWFD: fz/41 is stiff in norm on Lsim's census grid (‖A‖₁·dt ≈ 3.5e3)
+// but not in its spectrum (ρ·dt ≈ 35): its Schur form is not split, and
+// the hold is the single exponential of the non-stiff route, 5e-12 of the
+// exact response. Lsim returns it with nil, as the ZOH model of that route.
+func TestLsimNonNormalNormStiffNil(t *testing.T) {
+	k := stiffExplicitCase{
+		name: "fz/41",
+		a: mat.NewDense(5, 5, []float64{
+			0x1.1231351a6a62ap+06, 0x1.a360e47e3b201p+06, -0x1.f82c59df41cacp+04, 0x1.05200adf8f58ep+06, -0x1.06a4ab8ccfb72p+06,
+			-0x1.3711dc0a22938p+05, -0x1.dac60ad858b02p+05, 0x1.1eb8243e5e1f2p+04, -0x1.27ea53cbcc5a3p+05, 0x1.29a159b738daap+05,
+			0x1.43b35136a5054p+04, 0x1.f3a0220a4b062p+04, -0x1.2655dc5fb6f8dp+03, 0x1.35c214fc0436cp+04, -0x1.378fb89d6677ep+04,
+			-0x1.6af0a6ef2922bp-12, -0x1.039e7abfe7b62p-11, 0x1.cf8327c7fe499p-13, -0x1.9729bb3111bf3p-13, 0x1.665d8baeae117p-11,
+			0x1.3d6ed99eff5f9p-12, 0x1.c6223c5c8bc07p-12, -0x1.95652465620c4p-13, 0x1.43108c8b43b0ep-13, -0x1.5f72a3de04d84p-11,
+		}),
+		b: mat.NewDense(5, 1, []float64{
+			-0x1.f2c506a32f112p-01, -0x1.5fe4fecf5b945p-05, 0x1.e700d27437b4dp-01, 0x1.1a89fadddfe6fp-01, -0x1.4fd873c79f903p-01,
+		}),
+		c: mat.NewDense(3, 5, []float64{
+			-0x1.c5359ff652f8p-16, -0x1.0362667c8e114p-17, 0x1.0c8869ff0fap-15, -0x1.b3206a15f0eb9p-17, -0x1.8c64d29c12552p-16,
+			-0x1.0b55d9f57ff31p-15, 0x1.dbc44981c90dcp-17, 0x1.7cdc3be040c5dp-16, -0x1.e423c2a5583f6p-16, -0x1.0f4d7bec490f8p-18,
+			-0x1.6caaffbd8aa1cp-16, 0x1.ed94238a153dbp-16, 0x1.6c3e0cb41a7c5p-19, -0x1.058240f83215dp-15, 0x1.24a4586951dbcp-16,
+		}),
+		d: mat.NewDense(3, 1, []float64{0x1.742d5fc28b9e2p+02, -0x1.74d025a4e753p+02, 0x1.5fcb67f33ecadp+02}),
+	}
+	sys := k.sys(t)
+	s, err := Step(sys, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const N = 201
+	dt := s.T[len(s.T)-1] / (N - 1)
+	ts := make([]float64, N)
+	u := mat.NewDense(N, 1, nil)
+	for i := range N {
+		ts[i] = float64(i) * dt
+		u.Set(i, 0, float64(i%5)-2)
+	}
+	if !stiffTimeRouted(sys, dt) {
+		t.Fatal("fz/41 not routed on the census grid")
+	}
+	got, err := Lsim(sys, u, ts, nil)
+	if err != nil {
+		t.Fatalf("Lsim: %v; want nil", err)
+	}
+	dsys, err := sys.c2dUnguarded(dt, C2DOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := Lsim(dsys, u, ts, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gap, ok := timeResponseGap(want, got); !ok || !(gap <= 1e-12) {
+		t.Errorf("Lsim off the non-stiff hold by %.3g of its peak", gap)
+	}
+}

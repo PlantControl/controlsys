@@ -21,7 +21,8 @@ func stiffTimeHold(a *mat.Dense, dt float64) bool {
 // stiffTimeForm is a stiffTimeHold a over dt in the coordinates its hold
 // takes: ã = T·a·T⁻¹, T = diag(2^sᵢ) balancing a alone (Osborne), exact;
 // where ã·dt is still stiff and ã is not in real Schur shape, also its
-// real Schur form ã = Z·t·Zᵀ (z, t not nil).
+// real Schur form ã = Z·t·Zᵀ (z, t not nil) when t·dt is spectrally
+// stiff; otherwise ã, stiff in norm only, is held as it stands.
 type stiffTimeForm struct {
 	s    []int
 	at   *mat.Dense
@@ -43,7 +44,11 @@ func newStiffTimeForm(a *mat.Dense, dt float64) (f stiffTimeForm, ok bool) {
 	if !ok {
 		return f, false
 	}
-	f.t, f.z = mat.NewDense(n, n, tt), mat.NewDense(n, n, z)
+	t := mat.NewDense(n, n, tt)
+	if !spectrallyStiff(t, dt) {
+		return f, true
+	}
+	f.t, f.z = t, mat.NewDense(n, n, z)
 	return f, true
 }
 
@@ -110,7 +115,8 @@ func (f stiffTimeForm) hold(b *mat.Dense, dt float64) (ad, bd *mat.Dense, ok boo
 // verdict reports why a time response held by f over dt to tEnd is not
 // certified, nil where it is. The hold must split the stiff matrix it
 // exponentiates into mode clusters (stiffModalHold), unless ã·dt is no
-// longer stiff. A Schur form whose vectors keep modes 1/qzLargeRatio
+// longer stiff, in norm or in its spectral radius: ã stiff in norm only
+// is held by the single exponential of the non-stiff route. A Schur form whose vectors keep modes 1/qzLargeRatio
 // apart on disjoint rows only permutes them, and each mode keeps its own
 // scale, as in a matrix of Schur shape. One that mixes them holds the
 // slow modes only to the backward error of the Schur form, u·‖ã‖₂ with
@@ -123,7 +129,10 @@ func (f stiffTimeForm) verdict(dt, tEnd float64) error {
 		if !(mat.Norm(f.at, 1)*dt*qzLargeRatio >= 1) {
 			return nil
 		}
-		if _, split := stiffExp(f.at, dt); !split {
+		if !upperQuasiTriangular(f.at) {
+			return nil
+		}
+		if _, split := stiffExp(f.at, dt); !split && spectrallyStiff(f.at, dt) {
 			return fmt.Errorf("balanced A not split into mode clusters")
 		}
 		return nil
@@ -141,6 +150,19 @@ func (f stiffTimeForm) verdict(dt, tEnd float64) error {
 		return fmt.Errorf("Schur form mixes modes %.0e apart; slow modes held to %.3g of the response", 1/qzLargeRatio, eta)
 	}
 	return nil
+}
+
+// spectrallyStiff reports ρ(t)·dt ≥ 1/qzLargeRatio for t upper
+// quasi-triangular. A t below it is stiff only in norm (non-normal), and
+// stiffModalHold leaves it to the single exponential of the non-stiff
+// route.
+func spectrallyStiff(t *mat.Dense, dt float64) bool {
+	n, _ := t.Dims()
+	rho := 0.0
+	for _, l := range schurEigenvaluesRaw(t.RawMatrix().Data, n) {
+		rho = math.Max(rho, cmplx.Abs(l))
+	}
+	return rho*dt*qzLargeRatio >= 1
 }
 
 // schurMixesModes reports a row of the Schur vectors z with nonzero
