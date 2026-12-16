@@ -861,7 +861,10 @@ func TestNyquistDescriptorBoundReachRankDropCounted(t *testing.T) {
 // The balanced pencil has three poles backward stable (MV6EDX); its two
 // slow ones, -0.90 and -2.18, are those of a pencil within the rounding of
 // the balanced data (census set witness at 0.05 of the bar), and Nyquist
-// counts none unstable with nil.
+// counts none unstable. A pole bound still reaches the axis, so the
+// indentation there may hide a closed-loop pole that a descriptor loop has
+// no eigenvalues to clear (K5S6VG): the count comes with
+// ErrAccuracyUnverified.
 func TestNyquistDescriptorBoundReachExtraFiniteCounted(t *testing.T) {
 	A := denseFromHex(t, 3, []string{
 		"-0x1.4be566c8e99b1p+93", "-0x1.e8d9360fe5b0ep+71", "-0x1.99ed0380fe209p+57",
@@ -880,8 +883,8 @@ func TestNyquistDescriptorBoundReachExtraFiniteCounted(t *testing.T) {
 		t.Fatal(err)
 	}
 	r, err := sys.Nyquist(nil, 0)
-	if err != nil || r.RHPPoles != 0 {
-		t.Errorf("Nyquist RHPPoles %d, %v, want 0, nil", r.RHPPoles, err)
+	if r == nil || r.RHPPoles != 0 || !errors.Is(err, ErrAccuracyUnverified) {
+		t.Errorf("Nyquist = %+v, %v, want RHPPoles 0 + ErrAccuracyUnverified", r, err)
 	}
 	p, err := sys.Poles()
 	if err != nil {
