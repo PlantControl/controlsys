@@ -2233,6 +2233,9 @@ func (p *nyquistPath) continuousHalf(poles []complex128, bd nyquistBoundary, clo
 		}
 		wHi *= 10
 	}
+	if p.sys.IsDescriptor() && cmplx.Abs(p.vals[len(p.vals)-1]-closure) > target {
+		p.unverified = cmp.Or(p.unverified, fmt.Errorf("Nyquist: the descriptor loop response does not settle to D at high frequency (improper loop), so the contour closure at infinity is not certified: %w", ErrAccuracyUnverified))
+	}
 	return nil
 }
 
@@ -2277,10 +2280,36 @@ func (p *nyquistPath) discreteHalf(poles []complex128, bd nyquistBoundary) error
 			cur = theta + r
 		}
 	}
-	if closed {
-		return nil
+	if !closed {
+		if err := segment(cur, math.Pi); err != nil {
+			return err
+		}
 	}
-	return segment(cur, math.Pi)
+	if p.sys.IsDescriptor() && p.unboundedAtInfinity(poles) {
+		p.unverified = cmp.Or(p.unverified, fmt.Errorf("Nyquist: the descriptor loop response grows as |z| → ∞ (improper loop with poles at infinity outside the unit circle), so RHPPoles and RHPZerosCL are not certified: %w", ErrAccuracyUnverified))
+	}
+	return nil
+}
+
+// unboundedAtInfinity reports whether L(z) still moves by more than the
+// tail tolerance between z = R/10 and z = R, R = nyquistMaxFreq times the
+// largest pole modulus (at least 1): a proper loop has settled there.
+func (p *nyquistPath) unboundedAtInfinity(poles []complex128) bool {
+	sc := 1.0
+	for _, pole := range poles {
+		sc = max(sc, cmplx.Abs(pole))
+	}
+	r := nyquistMaxFreq * sc
+	keep := p.unverified
+	defer func() { p.unverified = keep }()
+	var v [2]complex128
+	for i, z := range []float64{r / 10, r} {
+		if err := p.eval(pointAt(complex(z, 0)), p.buf); err != nil {
+			return true
+		}
+		v[i] = p.buf[0]
+	}
+	return cmplx.Abs(v[1]-v[0]) > nyquistTailRatio*math.Max(cmplx.Abs(1+v[1]), eps())
 }
 
 func nyquistDelays(sys *System) []float64 {
