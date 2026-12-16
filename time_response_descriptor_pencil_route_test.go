@@ -172,7 +172,7 @@ func checkRefusedFold(t *testing.T, k pencilRouteCase, api string) {
 	t.Helper()
 	resp, err := k.run(t, api)
 	want, werr := k.foldResponse(t, api)
-	if werr != nil || want == nil || !allFiniteDense(want.Y) {
+	if (werr != nil && !errors.Is(werr, ErrAccuracyUnverified)) || want == nil || !allFiniteDense(want.Y) {
 		if resp != nil || !errors.Is(err, ErrSchurFailed) {
 			t.Errorf("%s %s: response %t, err %v; want ErrSchurFailed (fold: %v)", k.name, api, resp != nil, err, werr)
 		}

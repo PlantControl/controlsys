@@ -429,11 +429,13 @@ func TestTimeResponseGradedReproducedShifted(t *testing.T) {
 	}
 }
 
-// RS2HVH: nse-twin/8 scaled in time by 2^644 passes the DC gate and its
-// shifted reproduction, but Initial's stiff route is 0.11 of peak off the
-// exact free response while Lsim from x0 is not; Initial returns it with
-// ErrAccuracyUnverified.
-func TestInitialGradedDisagreesWithLsimUnverified(t *testing.T) {
+// RS2HVH, 3YL2XH: nse-twin/8 scaled in time by 2^644 passes the DC gate
+// and its shifted reproduction. Initial's free exponential was one
+// exponential of the stiff A, 0.11 of peak off the exact free response,
+// while Lsim from x0 was not; it now takes the split hold of Lsim and
+// returns nil within 1e-10 of Lsim from x0. The Lsim cross-check still
+// refuses a free response moved by 1e-6 of its peak.
+func TestInitialGradedLsimCrossCheck(t *testing.T) {
 	A := mat.NewDense(3, 3, []float64{
 		-0x1.8ff46deea735bp+644, 0x1.6354ab0ccc387p+643, -0x1.547ff57026286p+642,
 		0, -0x1.075bd40ee2bddp+645, -0x1.a19bfa20b8a2p+641,
@@ -446,8 +448,34 @@ func TestInitialGradedDisagreesWithLsimUnverified(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resp, err := Initial(sys, mat.NewVecDense(3, []float64{1, 1, 1}), 0)
-	if !errors.Is(err, ErrAccuracyUnverified) || resp == nil || !strings.Contains(err.Error(), "differs from Lsim from x0") {
-		t.Fatalf("Initial: resp %v, err %v; want a response with ErrAccuracyUnverified from the Lsim cross-check", resp != nil, err)
+	x0 := mat.NewVecDense(3, []float64{1, 1, 1})
+	resp, err := Initial(sys, x0, 0)
+	if err != nil || resp == nil {
+		t.Fatalf("Initial: resp %v, err %v; want nil", resp != nil, err)
+	}
+	free := *sys
+	free.B, free.D = mat.NewDense(3, 1, nil), mat.NewDense(1, 1, nil)
+	ls, err := Lsim(&free, mat.NewDense(len(resp.T), 1, nil), resp.T, x0)
+	if err != nil {
+		t.Fatalf("Lsim from x0: %v", err)
+	}
+	if gap, ok := timeResponseGap(resp, ls); !ok || !(gap <= 1e-10) {
+		t.Fatalf("Initial off Lsim from x0 by %.3g of its peak", gap)
+	}
+	g := gradedTimeResponse(sys, x0)
+	inner, err := initial(g.sys, g.x0, resp.T[len(resp.T)-1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := g.freeAgrees(inner); err != nil {
+		t.Fatalf("cross-check of the balanced run: %v", err)
+	}
+	peak := mat.Max(inner.Y)
+	if p := -mat.Min(inner.Y); p > peak {
+		peak = p
+	}
+	inner.Y.Set(0, len(inner.T)/2, inner.Y.At(0, len(inner.T)/2)+1e-6*peak)
+	if err := g.freeAgrees(inner); err == nil || !strings.Contains(err.Error(), "differs from Lsim from x0") {
+		t.Fatalf("cross-check of a response moved by 1e-6: %v; want it refused", err)
 	}
 }

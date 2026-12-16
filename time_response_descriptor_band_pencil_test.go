@@ -213,7 +213,7 @@ func TestLsimBandInitialStatePencilRoute(t *testing.T) {
 		}
 		ra, ea := Lsim(desc, u, tt, x0)
 		rb, eb := Lsim(fold, u, tt, fx0)
-		if eb != nil || rb == nil {
+		if (eb != nil && !errors.Is(eb, ErrAccuracyUnverified)) || rb == nil {
 			t.Fatalf("%s: Lsim of the fold: %v", k.name, eb)
 		}
 		if ea != nil {

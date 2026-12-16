@@ -3,142 +3,198 @@ package controlsys
 import (
 	"fmt"
 	"math"
+	"math/cmplx"
 
 	"plantcontrol.org/v1/gonum/mat"
 )
 
-// stiffTimeHold reports a ZOH hold of the continuous explicit (a, b) over
-// dt that stiffModalHold does not split although one exponential of a·dt
-// loses its slow modes: ‖a‖₁·dt ≥ 1/qzLargeRatio, with a not in real Schur
-// shape. Such an a is either graded (its norm far above its eigenvalues)
-// or dense with modes far apart; its squarings round every mode to
-// ε·‖a·dt‖.
+// stiffTimeHold reports a hold of the continuous explicit a over dt that
+// one exponential of a·dt rounds: ‖a‖₁·dt ≥ 1/qzLargeRatio, with a not in
+// real Schur shape, so that stiffModalHold may not split it. Such an a is
+// graded (its norm far above its eigenvalues) or dense with modes far
+// apart; the squarings of one exponential round every mode to ε·‖a·dt‖.
 func stiffTimeHold(a *mat.Dense, dt float64) bool {
 	n, _ := a.Dims()
 	return n > 1 && mat.Norm(a, 1)*dt*qzLargeRatio >= 1 && !upperQuasiTriangular(a)
 }
 
-// balancedSchurHold is the ZOH hold (e^{a·dt}, ∫₀^dt e^{a·s} ds·b) of a
-// stiffTimeHold a, in a's coordinates, through exact power-of-two balancing
-// of a alone (Osborne), ã = T·a·T⁻¹, and, where ã·dt is still stiff, the
-// real Schur form ã = Z·t·Zᵀ, whose mode clusters stiffModalHold splits.
-// Each slow mode then keeps its own scale instead of ε·‖a·dt‖; on a dense
-// a the Schur form itself holds the slow eigenvalues only to ε·‖ã‖, which
-// is left to the caller to certify. The result is mapped back by Z and
-// then T⁻¹, which is exact. b may have no columns. ok is false where a
+// stiffTimeForm is a stiffTimeHold a over dt in the coordinates its hold
+// takes: ã = T·a·T⁻¹, T = diag(2^sᵢ) balancing a alone (Osborne), exact;
+// where ã·dt is still stiff and ã is not in real Schur shape, also its
+// real Schur form ã = Z·t·Zᵀ (z, t not nil).
+type stiffTimeForm struct {
+	s    []int
+	at   *mat.Dense
+	t, z *mat.Dense
+}
+
+// newStiffTimeForm is the stiffTimeForm of a over dt; ok is false where a
 // scaling would round an entry or the Schur form fails.
-func balancedSchurHold(a, b *mat.Dense, dt float64) (ad, bd *mat.Dense, ok bool) {
-	n, _ := a.Dims()
-	_, m := b.Dims()
-	s := balanceExponents(a)
-	at, ok := scaleRowsCols(a, s, true)
-	if !ok {
-		return nil, nil, false
+func newStiffTimeForm(a *mat.Dense, dt float64) (f stiffTimeForm, ok bool) {
+	f.s = balanceExponents(a)
+	if f.at, ok = scaleRowsCols(a, f.s, true); !ok {
+		return f, false
 	}
+	if !(mat.Norm(f.at, 1)*dt*qzLargeRatio >= 1) || upperQuasiTriangular(f.at) {
+		return f, true
+	}
+	n, _ := a.Dims()
+	tt, z, ok := realSchur(f.at)
+	if !ok {
+		return f, false
+	}
+	f.t, f.z = mat.NewDense(n, n, tt), mat.NewDense(n, n, z)
+	return f, true
+}
+
+// hold is the ZOH hold (e^{a·dt}, ∫₀^dt e^{a·s} ds·b) of the stored a and
+// b in a's coordinates: that of ã, or of t with b in Schur coordinates,
+// by zohHoldOf, mapped back by Z and then T⁻¹, which is exact. b̃ = T·b is
+// first scaled down by 2^β to the size of ã, and the integral back up, so
+// that b does not reach the augmented exponential's norm. b may have no
+// columns. ok is false where the result leaves float64 range.
+func (f stiffTimeForm) hold(b *mat.Dense, dt float64) (ad, bd *mat.Dense, ok bool) {
+	n, _ := f.at.Dims()
+	_, m := b.Dims()
 	bt := b
+	beta := 0
 	if m > 0 {
-		if bt, ok = scaleRowsCols(b, s, false); !ok {
+		if bt, ok = scaleRowsCols(b, f.s, false); !ok {
 			return nil, nil, false
+		}
+		if e, nz := ilogbNonzero(bt.RawMatrix().Data); nz {
+			beta = max(0, e-ilogbOf(f.at.RawMatrix().Data))
+		}
+		if beta > 0 {
+			if down, ok := ldexpDenseExact(bt, -beta); ok {
+				bt = down
+			} else {
+				beta = 0
+			}
 		}
 	}
 	var phi, gam *mat.Dense
-	if !(mat.Norm(at, 1)*dt*qzLargeRatio >= 1) || upperQuasiTriangular(at) {
-		phi, gam = zohHoldOf(at, bt, dt)
+	if f.z == nil {
+		phi, gam = zohHoldOf(f.at, bt, dt)
 	} else {
-		tt, z, ok := realSchur(at)
-		if !ok {
-			return nil, nil, false
-		}
-		T, Z := mat.NewDense(n, n, tt), mat.NewDense(n, n, z)
 		bz := newDense(n, m)
 		if m > 0 {
-			bz.Mul(Z.T(), bt)
+			bz.Mul(f.z.T(), bt)
 		}
-		pt, gt := zohHoldOf(T, bz, dt)
+		pt, gt := zohHoldOf(f.t, bz, dt)
 		var tmp mat.Dense
-		tmp.Mul(Z, pt)
+		tmp.Mul(f.z, pt)
 		phi = mat.NewDense(n, n, nil)
-		phi.Mul(&tmp, Z.T())
+		phi.Mul(&tmp, f.z.T())
 		gam = newDense(n, m)
 		if m > 0 {
-			gam.Mul(Z, gt)
+			gam.Mul(f.z, gt)
 		}
 	}
-	for i := range s {
-		s[i] = -s[i]
+	back := make([]int, n)
+	for i, v := range f.s {
+		back[i] = -v
 	}
-	if ad, ok = scaleBack(phi, s, true); !ok {
+	if ad, ok = scaleBack(phi, back, true, 0); !ok {
 		return nil, nil, false
 	}
 	bd = gam
 	if m > 0 {
-		if bd, ok = scaleBack(gam, s, false); !ok {
+		if bd, ok = scaleBack(gam, back, false, beta); !ok {
 			return nil, nil, false
 		}
 	}
 	return ad, bd, true
 }
 
-// scaleBack is scaleRowsCols for a computed result, where an entry that
-// leaves the normal range only below it may round; ok is false on overflow.
-func scaleBack(m *mat.Dense, s []int, cols bool) (*mat.Dense, bool) {
-	r, c := m.Dims()
-	out := mat.NewDense(r, c, nil)
-	src, dst := m.RawMatrix(), out.RawMatrix()
-	for i := range r {
-		for j := range c {
-			e := s[i]
-			if cols {
-				e -= s[j]
+// verdict reports why a time response held by f over dt to tEnd is not
+// certified, nil where it is. The hold must split the stiff matrix it
+// exponentiates into mode clusters (stiffModalHold), unless ã·dt is no
+// longer stiff. A Schur form whose vectors keep modes 1/qzLargeRatio
+// apart on disjoint rows only permutes them, and each mode keeps its own
+// scale, as in a matrix of Schur shape. One that mixes them holds the
+// slow modes only to the backward error of the Schur form, u·‖ã‖₂ with
+// u = 4(n+5)ε, which moves the response by up to
+// η = u·‖ã‖₂·κ·tEnd relative, κ the largest eigenvalue condition number
+// of ã; that is certified only where η is within a quarter of the
+// time-response line, 1e-7.
+func (f stiffTimeForm) verdict(dt, tEnd float64) error {
+	if f.z == nil {
+		if !(mat.Norm(f.at, 1)*dt*qzLargeRatio >= 1) {
+			return nil
+		}
+		if _, split := stiffExp(f.at, dt); !split {
+			return fmt.Errorf("balanced A not split into mode clusters")
+		}
+		return nil
+	}
+	if _, split := stiffExp(f.t, dt); !split {
+		return fmt.Errorf("Schur form not split into mode clusters")
+	}
+	if !schurMixesModes(f.t, f.z) {
+		return nil
+	}
+	n, _ := f.at.Dims()
+	kappa, ok := maxEigenCondition(f.at)
+	eta := 4 * float64(n+5) * 0x1p-52 * mat.Norm(f.at, 2) * kappa * tEnd
+	if !ok || !(eta <= 0.25e-7) {
+		return fmt.Errorf("Schur form mixes modes %.0e apart; slow modes held to %.3g of the response", 1/qzLargeRatio, eta)
+	}
+	return nil
+}
+
+// schurMixesModes reports a row of the Schur vectors z with nonzero
+// entries in the columns of two eigenvalues of t whose moduli are
+// 1/qzLargeRatio or more apart.
+func schurMixesModes(t, z *mat.Dense) bool {
+	n, _ := t.Dims()
+	lam := schurEigenvaluesRaw(t.RawMatrix().Data, n)
+	zr := z.RawMatrix()
+	for i := range n {
+		lo, hi := math.Inf(1), 0.0
+		for j := range n {
+			if zr.Data[i*zr.Stride+j] == 0 {
+				continue
 			}
-			w := math.Ldexp(src.Data[i*src.Stride+j], e)
-			if math.IsInf(w, 0) || math.IsNaN(w) {
-				return nil, false
-			}
-			dst.Data[i*dst.Stride+j] = w
+			v := cmplx.Abs(lam[j])
+			lo, hi = math.Min(lo, v), math.Max(hi, v)
+		}
+		if lo < qzLargeRatio*hi {
+			return true
 		}
 	}
-	return out, true
+	return false
 }
 
-// timeZOH is the ZOH model at dt that a time response simulates for the
-// continuous sys: for a delay-free explicit sys with a stiffTimeHold A
-// that stiffModalHold does not split, the balancedSchurHold; otherwise, or
-// where that fails, c2dUnguarded.
-func (sys *System) timeZOH(dt float64) (*System, error) {
-	if ad, bd, ok := sys.timeHold(dt); ok {
-		out := &System{A: ad, B: bd, C: denseCopy(sys.C), D: denseCopy(sys.D), Dt: dt}
-		propagateNames(out, sys)
-		return out, nil
+// maxEigenCondition is the largest condition number ‖y‖‖x‖/|yᴴx| of an
+// eigenvalue of a; ok is false where the eigensolver fails or an
+// eigenvalue is defective.
+func maxEigenCondition(a *mat.Dense) (float64, bool) {
+	var eig mat.Eigen
+	if !eig.Factorize(a, mat.EigenBoth) {
+		return 0, false
 	}
-	return sys.c2dUnguarded(dt, C2DOptions{})
-}
-
-// timeHold is the balancedSchurHold of timeZOH; ok is false where it does
-// not apply.
-func (sys *System) timeHold(dt float64) (ad, bd *mat.Dense, ok bool) {
-	n, m, _ := sys.Dims()
-	if n == 0 || m == 0 || !sys.IsContinuous() || sys.IsDescriptor() || sys.HasDelay() || sys.LFT != nil {
-		return nil, nil, false
-	}
-	if !(dt > 0) || !isFinite(dt) || !stiffTimeHold(sys.A, dt) || !allFiniteDense(sys.A) || !allFiniteDense(sys.B) {
-		return nil, nil, false
-	}
-	if _, _, split := stiffModalHold(sys.A, sys.B, dt, zohHoldLeaf, true); split {
-		return nil, nil, false
-	}
-	return balancedSchurHold(sys.A, sys.B, dt)
-}
-
-// stiffTimeExp is e^{a·dt} by balancedSchurHold where a is stiffTimeHold
-// and stiffModalHold does not split it; ok is false otherwise.
-func stiffTimeExp(a *mat.Dense, dt float64) (*mat.Dense, bool) {
-	if !(dt > 0) || !isFinite(dt) || !stiffTimeHold(a, dt) || !allFiniteDense(a) {
-		return nil, false
-	}
+	var vr, vl mat.CDense
+	eig.VectorsTo(&vr)
+	eig.LeftVectorsTo(&vl)
 	n, _ := a.Dims()
-	ad, _, ok := balancedSchurHold(a, newDense(n, 0), dt)
-	return ad, ok
+	worst := 1.0
+	for k := range n {
+		var dot complex128
+		nx, ny := 0.0, 0.0
+		for i := range n {
+			x, y := vr.At(i, k), vl.At(i, k)
+			dot += cmplx.Conj(y) * x
+			nx += real(x)*real(x) + imag(x)*imag(x)
+			ny += real(y)*real(y) + imag(y)*imag(y)
+		}
+		c := math.Sqrt(nx*ny) / cmplx.Abs(dot)
+		if !(c < math.Inf(1)) {
+			return 0, false
+		}
+		worst = math.Max(worst, c)
+	}
+	return worst, true
 }
 
 // zohHoldOf is the ZOH hold of (a, b) over dt as discretizeZOHHold takes
@@ -199,11 +255,87 @@ func scaleRowsCols(m *mat.Dense, s []int, cols bool) (*mat.Dense, bool) {
 	return out, true
 }
 
+// scaleBack is scaleRowsCols of a computed result times 2^extra, where an
+// entry that leaves the normal range only below it may round; ok is false
+// on overflow.
+func scaleBack(m *mat.Dense, s []int, cols bool, extra int) (*mat.Dense, bool) {
+	r, c := m.Dims()
+	out := mat.NewDense(r, c, nil)
+	src, dst := m.RawMatrix(), out.RawMatrix()
+	for i := range r {
+		for j := range c {
+			e := s[i] + extra
+			if cols {
+				e -= s[j]
+			}
+			w := math.Ldexp(src.Data[i*src.Stride+j], e)
+			if math.IsInf(w, 0) || math.IsNaN(w) {
+				return nil, false
+			}
+			dst.Data[i*dst.Stride+j] = w
+		}
+	}
+	return out, true
+}
+
+// timeZOH is the ZOH model at dt that a time response simulates for the
+// continuous sys: timeHold where it applies, else c2dUnguarded.
+func (sys *System) timeZOH(dt float64) (*System, error) {
+	if ad, bd, ok := sys.timeHold(dt); ok {
+		out := &System{A: ad, B: bd, C: denseCopy(sys.C), D: denseCopy(sys.D), Dt: dt}
+		propagateNames(out, sys)
+		return out, nil
+	}
+	return sys.c2dUnguarded(dt, C2DOptions{})
+}
+
+// impulseZOH is discretizeZOH of an Impulse part; own marks the caller's
+// explicit model itself, which takes timeHold where that applies.
+func (sys *System) impulseZOH(dt float64, own bool) (*System, error) {
+	if !own {
+		return sys.discretizeZOH(dt)
+	}
+	if ad, bd, ok := sys.timeHold(dt); ok {
+		out := &System{A: ad, B: bd, C: denseCopy(sys.C), D: denseCopy(sys.D), Dt: dt}
+		propagateNames(out, sys)
+		return out, nil
+	}
+	return sys.discretizeZOH(dt)
+}
+
+// timeHold is the ZOH hold of a delay-free continuous explicit sys at dt
+// in its stiffTimeForm, where its A is stiffTimeHold and stiffModalHold
+// does not split it; ok is false elsewhere.
+func (sys *System) timeHold(dt float64) (ad, bd *mat.Dense, ok bool) {
+	n, m, _ := sys.Dims()
+	if n == 0 || m == 0 || sys.HasDelay() || !stiffTimeRouted(sys, dt) || !allFiniteDense(sys.B) {
+		return nil, nil, false
+	}
+	f, ok := newStiffTimeForm(sys.A, dt)
+	if !ok {
+		return nil, nil, false
+	}
+	return f.hold(sys.B, dt)
+}
+
+// stiffTimeExp is e^{a·dt} in the stiffTimeForm of a stiffTimeHold a;
+// ok is false otherwise.
+func stiffTimeExp(a *mat.Dense, dt float64) (*mat.Dense, bool) {
+	if !(dt > 0) || !isFinite(dt) || !stiffTimeHold(a, dt) || !allFiniteDense(a) {
+		return nil, false
+	}
+	f, ok := newStiffTimeForm(a, dt)
+	if !ok {
+		return nil, false
+	}
+	n, _ := a.Dims()
+	ad, _, ok := f.hold(newDense(n, 0), dt)
+	return ad, ok
+}
+
 // stiffTimeRouted reports a time response of sys on a grid of step dt
-// that meets a stiffTimeHold A not split by stiffModalHold: the explicit
-// continuous sys without internal delays whose ZOH model (timeZOH) or free
-// exponential (holdExp) takes balancedSchurHold, or, with I/O delays,
-// the single exponential.
+// that meets a stiffTimeHold A not split by stiffModalHold: an explicit
+// continuous sys without internal delays.
 func stiffTimeRouted(sys *System, dt float64) bool {
 	if sys == nil || sys.A == nil || !sys.IsContinuous() || sys.IsDescriptor() || sys.LFT != nil {
 		return false
@@ -215,66 +347,32 @@ func stiffTimeRouted(sys *System, dt float64) bool {
 	return !split
 }
 
-// stiffChecked wraps run with the certificate of a stiffTimeRouted
-// response: where run returns it with a nil error, the same run on sys
-// with every nonzero entry of A moved by one ulp (ulpNudged), in each of
-// two patterns, must reproduce it within a quarter of the time-response line,
-// max|ΔY| ≤ ¼·1e-7·max|Y|, on the same grid; otherwise the response comes
-// with ErrAccuracyUnverified. The exact power-of-two balancing and a Schur
-// form that only permutes keep a slow mode to its own rounding, so such a
-// response moves by rounding alone; a Schur form that mixes the slow modes
-// with a stiff one holds them only to ε·‖A‖, as does the single
-// exponential, and the moved data move the response by as much.
-func stiffChecked(op string, run timeRun) timeRun {
+// stiffChecked wraps run, a time response of the stored sys, with the
+// verdict of a stiffTimeRouted response that run returns with a nil
+// error: its stiffTimeForm must be certified (stiffTimeForm.verdict) over
+// the grid of the response; otherwise, and for a forced response of a
+// model with I/O delays, whose ZOH model stays one exponential, the
+// response comes with ErrAccuracyUnverified.
+func stiffChecked(op string, forced bool, run timeRun) timeRun {
 	return func(sys *System, x0 *mat.VecDense, tFinal float64) (*TimeResponse, error) {
 		resp, err := run(sys, x0, tFinal)
-		if err != nil || resp == nil || resp.Y == nil || len(resp.T) < 2 || !stiffTimeRouted(sys, resp.T[1]-resp.T[0]) {
+		if err != nil || resp == nil || resp.Y == nil || len(resp.T) < 2 {
 			return resp, err
 		}
-		tf := tFinal
-		if tf == 0 {
-			tf = resp.T[len(resp.T)-1]
+		dt := resp.T[1] - resp.T[0]
+		if !stiffTimeRouted(sys, dt) {
+			return resp, nil
 		}
-		for draw := range uint64(2) {
-			alt, aerr := run(ulpNudged(sys, draw), x0, tf)
-			if aerr != nil || alt == nil {
-				return resp, fmt.Errorf("%s: stiff A not certified (perturbed run: %v): %w", op, aerr, ErrAccuracyUnverified)
-			}
-			rel, ok := timeResponseGap(resp, alt)
-			if !ok {
-				return resp, fmt.Errorf("%s: stiff A not certified (perturbed grid differs): %w", op, ErrAccuracyUnverified)
-			}
-			if !(rel <= 0.25e-7) {
-				return resp, fmt.Errorf("%s: stiff A: response moves %.3g of its peak under one-ulp changes of A: %w", op, rel, ErrAccuracyUnverified)
-			}
+		if forced && sys.HasDelay() {
+			return resp, fmt.Errorf("%s: stiff A with I/O delays: the ZOH model is one exponential: %w", op, ErrAccuracyUnverified)
+		}
+		f, ok := newStiffTimeForm(sys.A, dt)
+		if !ok {
+			return resp, fmt.Errorf("%s: stiff A: balanced Schur form unavailable: %w", op, ErrAccuracyUnverified)
+		}
+		if verr := f.verdict(dt, resp.T[len(resp.T)-1]-resp.T[0]); verr != nil {
+			return resp, fmt.Errorf("%s: stiff A: %v: %w", op, verr, ErrAccuracyUnverified)
 		}
 		return resp, nil
 	}
-}
-
-// ulpNudged is sys with every nonzero entry of A moved by one ulp, up or
-// down by the fixed pseudo-random pattern draw; zeros stay zero.
-func ulpNudged(sys *System, draw uint64) *System {
-	out := sys.Copy()
-	raw := out.A.RawMatrix()
-	st := 0x9e3779b97f4a7c15 + 0x6a09e667f3bcc909*draw
-	for i := range raw.Rows {
-		row := raw.Data[i*raw.Stride : i*raw.Stride+raw.Cols]
-		for j, v := range row {
-			st ^= st << 13
-			st ^= st >> 7
-			st ^= st << 17
-			if v == 0 {
-				continue
-			}
-			dir := math.Inf(1)
-			if st&1 == 1 {
-				dir = math.Inf(-1)
-			}
-			if w := math.Nextafter(v, dir); isFinite(w) {
-				row[j] = w
-			}
-		}
-	}
-	return out
 }
