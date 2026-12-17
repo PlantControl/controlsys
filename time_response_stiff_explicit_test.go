@@ -460,9 +460,10 @@ func TestLsimStiffDenseMixedWithinBound(t *testing.T) {
 
 // YPXWFD: fz/41 is stiff in norm on Lsim's census grid (‖A‖₁·dt ≈ 3.5e3)
 // but not in its spectrum (ρ·dt ≈ 35): its Schur form is not split, and
-// the hold is the single exponential of the non-stiff route, 5e-12 of the
-// exact response. Lsim returns it with nil, as the ZOH model of that route.
-func TestLsimNonNormalNormStiffNil(t *testing.T) {
+// the hold is the single exponential of the non-stiff route. Its η bound
+// (2.5e-5) is beyond the quarter line, so Lsim returns that hold's
+// response with ErrAccuracyUnverified.
+func TestLsimNonNormalNormStiffUnverified(t *testing.T) {
 	k := stiffExplicitCase{
 		name: "fz/41",
 		a: mat.NewDense(5, 5, []float64{
@@ -499,8 +500,8 @@ func TestLsimNonNormalNormStiffNil(t *testing.T) {
 		t.Fatal("fz/41 not routed on the census grid")
 	}
 	got, err := Lsim(sys, u, ts, nil)
-	if err != nil {
-		t.Fatalf("Lsim: %v; want nil", err)
+	if got == nil || !errors.Is(err, ErrAccuracyUnverified) || !strings.Contains(err.Error(), "stiff in norm only") {
+		t.Fatalf("Lsim: response %t, err %v; want unverified, stiff in norm only", got != nil, err)
 	}
 	dsys, err := sys.c2dUnguarded(dt, C2DOptions{})
 	if err != nil {
@@ -547,4 +548,45 @@ func TestInitialStiffOutputDelayLag(t *testing.T) {
 	checkStiffAgainst(t, stiffKalman28.name,
 		map[string]stiffRun{"Initial": {got, err}},
 		map[string]stiffRun{"Initial": {want, werr}}, beta, 1e-9)
+}
+
+// YPXWFD: fz/11's balanced A is stiff in norm (‖Ã‖₁·dt ≈ 1.5e4) but not
+// in its spectrum, so its Step is one exponential of Ã·dt, 3.8e-7 to 1.1e-6
+// of the peak off the exact response; its η bound is 0.015. Step returns
+// the response with ErrAccuracyUnverified, as do Impulse and Initial.
+func TestTimeResponseStiffNormOnlyUnverified(t *testing.T) {
+	k := stiffExplicitCase{
+		name: "fz/11",
+		a: mat.NewDense(6, 6, []float64{
+			0x1.36454c426c51ep+12, -0x1.23026623da53p+14, -0x1.066786e0f3d7ap+15, 0x1.30d9fac0a1038p+15, 0x1.4f0e405d131cep+15, 0x1.6739307ead9f1p+13,
+			0x1.4218cb27f027ep+13, -0x1.2e19f331b344cp+15, -0x1.1067f6371f48ep+16, 0x1.3c7c6493d2feep+16, 0x1.5bd9059f43d42p+16, 0x1.74ed9c1a4c212p+14,
+			0x1.37e924620c02dp+07, -0x1.248c2cd84d545p+09, -0x1.07ca97d4964d1p+10, 0x1.3391dd1fccc44p+10, 0x1.5269319c0fbap+10, 0x1.6a12f27fa0253p+08,
+			0x1.7d1fec7a9705fp+12, -0x1.6576fe9a04ae9p+14, -0x1.4253db5510d18p+15, 0x1.768999e2fd7a7p+15, 0x1.9bab8562bb121p+15, 0x1.b951c100f1229p+13,
+			-0x1.fd467fc4899c4p+10, 0x1.dda8f79461be5p+12, 0x1.aeb545eec1974p+13, -0x1.f48142639c532p+13, -0x1.1311d2207b366p+14, -0x1.26df82b1b04e3p+12,
+			-0x1.60d7bf57d6c5cp-05, 0x1.4af0482932475p-03, 0x1.2a68a45a14b13p-02, -0x1.5ac42bdefc4b9p-02, -0x1.1d72c4ff5d546p-02, -0x1.7eae5d121d364p-05,
+		}),
+		b: mat.NewDense(6, 1, []float64{
+			-0x1.c050ef72a3e32p-01, -0x1.6635efee70bbcp-01, 0x1.00ac9d1f498e9p-01, 0x1.ef87e44370513p-01, 0x1.0ddfb6f6dad56p-06, -0x1.eb04d623abd9fp-01,
+		}),
+		c: mat.NewDense(3, 6, []float64{
+			0x1.4781f80d55cfep-19, 0x1.011bf0bc4022p-17, -0x1.f03c95a3eff7p-18, -0x1.82b95a183bbeep-19, 0x1.36a15827e7d31p-17, -0x1.a0aa040f7c58fp-19,
+			0x1.ff5a65cc7a5f4p-18, 0x1.514955fa669bfp-19, -0x1.363278d10c401p-17, 0x1.d0fb47e09746ep-19, 0x1.d612145b4718dp-18, -0x1.0c36dda4e2388p-17,
+			0x1.353a3e46fef4bp-17, -0x1.003f5340f727dp-18, -0x1.c4c554e89a51ap-18, 0x1.127ff0b3665bbp-17, 0x1.87325d5fe8c98p-20, -0x1.321e024b0df9fp-17,
+		}),
+		d: mat.NewDense(3, 1, []float64{0x1.9c6e69a02f80fp+00, -0x1.4c5a98603285p+00, 0x1.d1f1bca90e7e7p-01}),
+	}
+	sys := k.sys(t)
+	n, _, _ := sys.Dims()
+	got := stiffAPIs(sys, onesVec(n), nil)
+	dt := got["Step"].resp.T[1]
+	f, ok := newStiffTimeForm(sys.A, dt)
+	if !stiffTimeRouted(sys, dt) || !ok || f.z != nil || !(mat.Norm(f.at, 1)*dt*qzLargeRatio >= 1) {
+		t.Fatal("fz/11 not held by one exponential of a balanced A stiff in norm")
+	}
+	for _, api := range []string{"Step", "Impulse", "Initial"} {
+		r := got[api]
+		if r.resp == nil || !errors.Is(r.err, ErrAccuracyUnverified) || !strings.Contains(r.err.Error(), "stiff in norm only") {
+			t.Errorf("%s: response %t, err %v; want unverified, stiff in norm only", api, r.resp != nil, r.err)
+		}
+	}
 }

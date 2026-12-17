@@ -3136,9 +3136,11 @@ func Damp(sys *System) ([]DampInfo, error) {
 // slow and stiff modes, it holds the slow ones only to about ε·‖A‖, and the
 // response returns with an error wrapping ErrAccuracyUnverified unless
 // 4(n+5)ε·‖A‖₂·κ·tFinal ≤ 2.5e-8, κ the largest eigenvalue condition
-// number of the balanced A; so does a forced response of such a model with
-// I/O delays, and the response of a model whose quasi-triangular A is
-// stiff in its spectrum (ρ(A)·dt ≥ 1e3) but cannot be split.
+// number of the balanced A; the same bound applies where the balanced A
+// is stiff in norm only and held by one exponential. A forced response of
+// such a model with I/O delays returns with that error too, as does the
+// response of a model whose quasi-triangular A is stiff in its spectrum
+// (ρ(A)·dt ≥ 1e3) but cannot be split.
 //
 // tFinal = 0 selects the horizon automatically from the poles and delays, as
 // MATLAB step(sys): seven time constants of the slowest pole plus the
