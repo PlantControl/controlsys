@@ -673,6 +673,16 @@ func TestTimeResponseStiffZeroOutputNil(t *testing.T) {
 	if err != nil || ls == nil || maxAbsDense(ls.Y) != 0 {
 		t.Fatalf("Lsim with u = 0: err = %v", err)
 	}
+	zb, err := New(sys.A, mat.NewDense(n, m, nil), sys.C, sys.D, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r, err := Impulse(zb, 0); err != nil || r == nil || maxAbsDense(r.Y) != 0 {
+		t.Fatalf("Impulse with B = 0: err = %v", err)
+	}
+	if r, err := Initial(sys, mat.NewVecDense(n, nil), 0); err != nil || r == nil || maxAbsDense(r.Y) != 0 {
+		t.Fatalf("Initial from x0 = 0: err = %v", err)
+	}
 	c2 := mat.NewDense(2, n, nil)
 	lifted, ok := ldexpDenseExact(sys.C, 600)
 	if !ok {
@@ -685,5 +695,25 @@ func TestTimeResponseStiffZeroOutputNil(t *testing.T) {
 	}
 	if _, err := Step(two, 0); err != nil && strings.Contains(err.Error(), "subnormal") {
 		t.Fatalf("zero channel beside a normal one refused: %v", err)
+	}
+}
+
+func TestTimeResponseStiffUnderflowedOutputUnverified(t *testing.T) {
+	sys := stiffKalman25Unf.sys(t)
+	c := mat.DenseCopyOf(sys.C)
+	raw := c.RawMatrix()
+	for j := range raw.Cols {
+		raw.Data[j] = math.Ldexp(raw.Data[j], -60)
+	}
+	under, err := New(sys.A, sys.B, c, sys.D, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := Step(under, 0)
+	if resp == nil || maxAbsDense(resp.Y) != 0 {
+		t.Fatalf("output did not underflow whole: %v", err)
+	}
+	if !errors.Is(err, ErrAccuracyUnverified) || !strings.Contains(err.Error(), "subnormal") {
+		t.Fatalf("Step whose output underflowed whole: err = %v, want subnormal-output ErrAccuracyUnverified", err)
 	}
 }
