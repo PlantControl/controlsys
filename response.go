@@ -3140,7 +3140,9 @@ func Damp(sys *System) ([]DampInfo, error) {
 // is stiff in norm only and held by one exponential. A forced response of
 // such a model with I/O delays returns with that error too, as does the
 // response of a model whose quasi-triangular A is stiff in its spectrum
-// (ρ(A)·dt ≥ 1e3) but cannot be split.
+// (ρ(A)·dt ≥ 1e3) but cannot be split, and a response of such a model
+// whose output peak is so far below the normal float64 range that (n+5)
+// units of 2⁻¹⁰⁷⁴ exceed 2.5e-8 of it.
 //
 // tFinal = 0 selects the horizon automatically from the poles and delays, as
 // MATLAB step(sys): seven time constants of the slowest pole plus the

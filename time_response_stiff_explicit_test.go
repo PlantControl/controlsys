@@ -590,3 +590,62 @@ func TestTimeResponseStiffNormOnlyUnverified(t *testing.T) {
 		}
 	}
 }
+
+// kalman-d8/25/4.1.0 unf (YPXWFD): B scaled by 2^-557 and C by 2^-457, so
+// the step output peaks near 2^-1053, deep in the subnormal range.
+var stiffKalman25Unf = stiffExplicitCase{
+	name: "kalman-d8/25/4.1.0 unf",
+	a: mat.NewDense(5, 5, []float64{
+		-0x1.6819535fc0303p+01, -0x1.2b73f5110e38ap+05, 0x1.85568198169ap-34, 0x1.04b96a9acb2fcp-11, 0x0p+00,
+		-0x1.44930f19711acp-04, -0x1.9899473e8b433p+01, -0x1.824f0c44e19e1p-38, -0x1.57f6a1f070fd3p-15, 0x0p+00,
+		0x1.a1562eadc6d81p+32, -0x1.342bd9abe23abp+38, -0x1.9053ec2599edcp+01, -0x1.8581e6d5dd37ap+21, 0x0p+00,
+		0x1.5067c41d1235bp+09, -0x1.021c4c5799906p+14, -0x1.d654d1bc301b3p-24, -0x1.2f6747acb1a16p+02, 0x0p+00,
+		-0x1.953b183a48d03p+27, -0x1.5ca8cbc086db8p+32, 0x1.5477c86fc982bp-06, 0x1.9d14e037a528bp+18, 0x1.ccece92f23c8ep+00,
+	}),
+	b: mat.NewDense(5, 2, []float64{
+		0x1.64795b9d8ddffp-595, -0x1.dd744ae30ffe4p-596,
+		-0x1.00739cdb1c649p-601, -0x1.5edf40d4a8fd1p-602,
+		0x1.3385964b3e00dp-561, 0x1.bfb0ed4a3b138p-564,
+		0x1.3ab971b989e3fp-586, -0x1.025eda9d2d945p-588,
+		-0x1.6ed10b5a52195p-567, 0x1.68fd41d6d2733p-569,
+	}),
+	c: mat.NewDense(1, 5, []float64{
+		-0x1.917d3f1fc9ca3p-462, -0x1.8f0e4293031a3p-457, 0x1.7f231b4cd54b5p-493, -0x1.6ac5dbe9d499fp-469, 0x0p+00,
+	}),
+	d: mat.NewDense(1, 2, []float64{
+		0x0p+00, 0x0p+00,
+	}),
+}
+
+func TestTimeResponseStiffSubnormalOutputUnverified(t *testing.T) {
+	sys := stiffKalman25Unf.sys(t)
+	for _, api := range []string{"Step", "Impulse"} {
+		run := Step
+		if api == "Impulse" {
+			run = Impulse
+		}
+		resp, err := run(sys, 0)
+		if resp == nil || !errors.Is(err, ErrAccuracyUnverified) || !strings.Contains(err.Error(), "subnormal") {
+			t.Fatalf("%s: err = %v, want subnormal-output ErrAccuracyUnverified", api, err)
+		}
+		dt := resp.T[1] - resp.T[0]
+		if !stiffTimeRouted(sys, dt) {
+			t.Fatalf("%s: not routed at dt %g", api, dt)
+		}
+	}
+	b, ok := ldexpDenseExact(sys.B, 23)
+	if !ok {
+		t.Fatal("B not liftable exactly")
+	}
+	lifted, err := New(sys.A, b, sys.C, sys.D, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := Step(lifted, 0)
+	if resp == nil || maxAbsDense(resp.Y) >= 0x1p-1022 {
+		t.Fatalf("lifted peak not subnormal: %v", err)
+	}
+	if err != nil && strings.Contains(err.Error(), "subnormal") {
+		t.Fatalf("subnormal peak %g held well within the line refused: %v", maxAbsDense(resp.Y), err)
+	}
+}

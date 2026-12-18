@@ -117,8 +117,9 @@ func (f stiffTimeForm) hold(b *mat.Dense, dt float64) (ad, bd *mat.Dense, ok boo
 // certified, nil where it is. The hold must split the stiff matrix it
 // exponentiates into mode clusters (stiffModalHold), unless ã·dt is no
 // longer stiff in norm. A Schur form whose vectors keep modes
-// 1/qzLargeRatio apart on disjoint rows only permutes them, and each mode
-// keeps its own scale, as in a matrix of Schur shape. One that mixes them
+// 1/qzLargeRatio apart on disjoint rows only permutes them and is passed
+// without a bound of its own; its nil is not certified against the line
+// (YZYDZ7). One that mixes them
 // holds the slow modes only to the backward error of the Schur form,
 // u·‖ã‖₂ with u = 4(n+5)ε, which moves the response by up to
 // η = u·‖ã‖₂·κ·tEnd relative, κ the largest eigenvalue condition number
@@ -405,8 +406,11 @@ func quasiTriangularUnsplit(sys *System, dt float64) bool {
 // quasiTriangularUnsplit sys is refused. A stiffTimeRouted one must have
 // its stiffTimeForm certified (stiffTimeForm.verdict) over the grid of the
 // response, and a forced response of one with I/O delays, whose ZOH model
-// stays one exponential, is refused. A refused response comes with
-// ErrAccuracyUnverified.
+// stays one exponential, is refused. So is one whose output peak is so far
+// in the subnormal range that (n+5) subnormal ulps, the rounding of its
+// products there, exceed a quarter of the line 1e-7 of that peak; no
+// float64 response represents it that closely. A refused response comes
+// with ErrAccuracyUnverified.
 func stiffChecked(op string, forced bool, run timeRun) timeRun {
 	return func(sys *System, x0 *mat.VecDense, tFinal float64) (*TimeResponse, error) {
 		resp, err := run(sys, x0, tFinal)
@@ -429,6 +433,10 @@ func stiffChecked(op string, forced bool, run timeRun) timeRun {
 		}
 		if verr := f.verdict(dt, resp.T[len(resp.T)-1]-resp.T[0]); verr != nil {
 			return resp, fmt.Errorf("%s: stiff A: %v: %w", op, verr, ErrAccuracyUnverified)
+		}
+		n, _, _ := sys.Dims()
+		if peak := maxAbsDense(resp.Y); float64(n+5)*0x1p-1074 > 0.25e-7*peak {
+			return resp, fmt.Errorf("%s: stiff A: output peak %.3g is subnormal, held only to %d subnormal ulps: %w", op, peak, n+5, ErrAccuracyUnverified)
 		}
 		return resp, nil
 	}
