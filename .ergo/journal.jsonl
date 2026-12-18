@@ -370,10 +370,7 @@
 {"version":1,"task_id":"MV6EDX","kind":"claim","at":"2026-12-15T21:22:27.216973Z","agent":"coordinator@fixer"}
 {"version":1,"task_id":"BCBN7O","kind":"created","at":"2026-12-16T03:59:32.055331Z"}
 {"version":1,"task_id":"NRZYZA","kind":"created","at":"2026-12-16T04:01:29.805914Z"}
-{"version":1,"task_id":"73XYKT","kind":"created","at":"2026-12-16T04:01:29.843977Z"}
 {"version":1,"task_id":"DVSY7H","kind":"created","at":"2026-12-16T04:01:29.878772Z"}
-{"version":1,"task_id":"YPXWFD","kind":"claim","at":"2026-12-16T13:49:07.477517Z","agent":"coordinator@stiff"}
-{"version":1,"task_id":"3YL2XH","kind":"claim","at":"2026-12-16T13:49:07.501226Z","agent":"coordinator@stiff"}
 {"version":1,"task_id":"I5LGXI","kind":"created","at":"2026-12-16T15:33:54.983081Z"}
 {"version":1,"task_id":"UKQWGS","kind":"created","at":"2026-12-16T15:33:55.034872Z"}
 {"version":1,"task_id":"YSDREB","kind":"created","at":"2026-12-16T15:33:55.086978Z"}
@@ -390,5 +387,3 @@
 {"version":1,"task_id":"YZYDZ7","kind":"created","at":"2026-12-18T00:18:23.09706Z"}
 {"version":1,"task_id":"QMEAQU","kind":"created","at":"2026-12-18T05:14:43.085945Z"}
 {"version":1,"task_id":"BP25B4","kind":"created","at":"2026-12-18T18:57:07.542251Z"}
-{"version":1,"task_id":"YPXWFD","kind":"done","at":"2026-12-18T22:36:01.966914Z","agent":"coordinator@stiff","text":"PR #626 merged e44222d6"}
-{"version":1,"task_id":"3YL2XH","kind":"done","at":"2026-12-18T22:36:02.005778Z","agent":"coordinator@stiff","text":"fixed by YPXWFD PR #626 (e44222d6)"}
