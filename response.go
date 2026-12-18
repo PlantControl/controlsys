@@ -233,7 +233,7 @@ func (p timeResponsePlanner) discretize(dt float64) (*System, error) {
 		return withIODelaysOf(p.explicit, p.sys).c2dUnguarded(dt, C2DOptions{})
 	}
 	if p.parts == nil {
-		return p.sys.c2dUnguarded(dt, C2DOptions{})
+		return p.sys.timeZOH(dt)
 	}
 	normalized, err := normalizeC2DOptions(dt, C2DOptions{})
 	if err != nil {
@@ -3128,6 +3128,22 @@ func Damp(sys *System) ([]DampInfo, error) {
 // discretization; there only the certified parts return a nil error, a
 // refused split and every other fold return the fold's response with an
 // error wrapping ErrAccuracyUnverified.
+// A continuous explicit model whose A is stiff on the sample grid
+// (‖A‖₁·dt ≥ 1e3) and not quasi-triangular is held, for Step, Impulse,
+// Initial and Lsim alike, in coordinates that balance A by powers of two
+// and, where A is still stiff, in its real Schur form, with B scaled to the
+// balanced A, so the stiff modes are split off. Where the Schur form mixes
+// slow and stiff modes, it holds the slow ones only to about ε·‖A‖, and the
+// response returns with an error wrapping ErrAccuracyUnverified unless
+// 4(n+5)ε·‖A‖₂·κ·tFinal ≤ 2.5e-8, κ the largest eigenvalue condition
+// number of the balanced A; the same bound applies where the balanced A
+// is stiff in norm only and held by one exponential. A forced response of
+// such a model with I/O delays returns with that error too, as does the
+// response of a model whose quasi-triangular A is stiff in its spectrum
+// (ρ(A)·dt ≥ 1e3) but cannot be split, and a response of such a model
+// whose output peak is so far below the normal float64 range that (n+5)
+// units of 2⁻¹⁰⁷⁴ exceed 2.5e-8 of it (a peak of 0 included, unless C or
+// the drive is zero, when the output is exactly zero).
 //
 // tFinal = 0 selects the horizon automatically from the poles and delays, as
 // MATLAB step(sys): seven time constants of the slowest pole plus the
@@ -3154,7 +3170,7 @@ func Step(sys *System, tFinal float64) (*TimeResponse, error) {
 	if err := requireTimeResponse("Step", sys, tFinal); err != nil {
 		return nil, err
 	}
-	return gradedRun("Step", sys, nil, tFinal, true, func(sys *System, _ *mat.VecDense, tFinal float64) (*TimeResponse, error) {
+	return gradedRun("Step", sys, nil, tFinal, true, stiffChecked("Step", true, zeroInputDrive, func(sys *System, _ *mat.VecDense, tFinal float64) (*TimeResponse, error) {
 		rg := sys.chainRegime()
 		if rg.kind == regimeExact && rg.v.polyDeg > 0 {
 			return nil, fmt.Errorf("Step: descriptor has a polynomial part of degree %d: %w", rg.v.polyDeg, ErrImproperModel)
@@ -3168,7 +3184,7 @@ func Step(sys *System, tFinal float64) (*TimeResponse, error) {
 			err = fmt.Errorf("Step: descriptor reduction: %w", ErrAccuracyUnverified)
 		}
 		return resp, err
-	})
+	}))
 }
 
 func step(sys *System, tFinal float64) (*TimeResponse, error) {
@@ -3270,14 +3286,14 @@ func partsHoldVerdict(sys, sim *System) foldVerdict {
 // wrapping ErrAccuracyUnverified) and a response beyond float64 range are
 // handled as in Step.
 func Impulse(sys *System, tFinal float64) (*TimeResponse, error) {
-	return gradedRun("Impulse", sys, nil, tFinal, true, func(sys *System, _ *mat.VecDense, tFinal float64) (*TimeResponse, error) {
+	return gradedRun("Impulse", sys, nil, tFinal, true, stiffChecked("Impulse", false, zeroInputDrive, func(sys *System, _ *mat.VecDense, tFinal float64) (*TimeResponse, error) {
 		resp, err := impulse(sys, tFinal)
 		resp, err = boundedTimeResponse("Impulse", resp, err)
 		if err == nil && sys.reductionUnverified() {
 			err = fmt.Errorf("Impulse: descriptor reduction: %w", ErrAccuracyUnverified)
 		}
 		return resp, err
-	})
+	}))
 }
 
 func impulse(sys *System, tFinal float64) (*TimeResponse, error) {
@@ -3649,8 +3665,9 @@ func stiffDescriptorImpulse(sys *System, parts []*System, tFinal float64) (*Time
 // impulse response of (A_d, A_d·B, C, C·B), A_d = e^{A·dt}.
 func sampledPartsImpulse(sys *System, parts []*System, t []float64, dt float64) (*TimeResponse, error) {
 	disc := make([]*System, len(parts))
+	own := len(parts) == 1 && parts[0] == sys
 	for i, part := range parts {
-		d, err := part.discretizeZOH(dt)
+		d, err := part.impulseZOH(dt, own)
 		if err != nil {
 			return nil, fmt.Errorf("auto-discretize: %w", err)
 		}
@@ -3705,9 +3722,15 @@ func partExp(ad *mat.Dense, a *mat.Dense, dt float64) {
 }
 
 // holdExp is partExp by stiffExp when A·dt is stiff, as the ZOH
-// discretization takes it.
+// discretization takes it, or by stiffTimeExp in balanced Schur
+// coordinates when stiffExp does not split a stiff A.
 func holdExp(ad *mat.Dense, a *mat.Dense, dt float64) {
 	if e, ok := stiffExp(a, dt); ok {
+		ad.Reset()
+		ad.CloneFrom(e)
+		return
+	}
+	if e, ok := stiffTimeExp(a, dt); ok {
 		ad.Reset()
 		ad.CloneFrom(e)
 		return
@@ -3841,7 +3864,9 @@ func delayChainAuto(sys *System, tFinal float64, kind standardInputResponse) (*T
 // parts that gate does not pass return the response with an error
 // wrapping ErrAccuracyUnverified (as in Step). From 1e4 to below 1e6 the
 // certified parts take the exact chain where it fits, and only they return
-// a nil error (as in Step).
+// a nil error (as in Step). A continuous explicit model whose A is stiff
+// on the grid is held and verified as in Step, including the refusal of an
+// output peak far in the subnormal range.
 //
 // tFinal (including the default horizon of unstable descriptor and
 // internal-delay models and what a nil promises on an ill-conditioned E)
@@ -3849,10 +3874,10 @@ func delayChainAuto(sys *System, tFinal float64, kind standardInputResponse) (*T
 // without outputs returns ErrDimensionMismatch; one without inputs is
 // valid.
 func Initial(sys *System, x0 *mat.VecDense, tFinal float64) (*TimeResponse, error) {
-	return gradedRun("Initial", sys, x0, tFinal, false, func(sys *System, x0 *mat.VecDense, tFinal float64) (*TimeResponse, error) {
+	return gradedRun("Initial", sys, x0, tFinal, false, stiffChecked("Initial", false, func(_ *System, x0 *mat.VecDense) bool { return x0 == nil || allZeroVec(x0) }, func(sys *System, x0 *mat.VecDense, tFinal float64) (*TimeResponse, error) {
 		resp, err := initial(sys, x0, tFinal)
 		return boundedTimeResponse("Initial", resp, err)
-	})
+	}))
 }
 
 func initial(sys *System, x0 *mat.VecDense, tFinal float64) (*TimeResponse, error) {
@@ -4157,7 +4182,8 @@ func (sys *System) continuousFreeResponse(x0 *mat.VecDense, tFinal float64) (*Ti
 // continuousFreeSamples samples y_i(t) = C_i·e^{A(t−τ_i)}·x0 for t ≥ τ_i
 // (zero before), τ_i the output delay, exactly at t = k·dt. Input delays do
 // not act on the free response; timeResponseForm has already moved the
-// output share of Delay into OutputDelay for a nonzero x0.
+// output share of Delay into OutputDelay for a nonzero x0. e^{A·dt} is
+// holdExp's, as in Lsim's forced hold.
 func (sys *System) continuousFreeSamples(x0 *mat.VecDense, steps int, dt float64) (*mat.Dense, error) {
 	n, _, p := sys.Dims()
 	if x0.Len() != n {
@@ -4171,9 +4197,8 @@ func (sys *System) continuousFreeSamples(x0 *mat.VecDense, steps int, dt float64
 		return Y, nil
 	}
 
-	var scaled, ad mat.Dense
-	scaled.Scale(dt, sys.A)
-	expGuarded(&ad, &scaled)
+	var ad mat.Dense
+	holdExp(&ad, sys.A, dt)
 
 	byDelay := make(map[float64][]int)
 	var delays []float64
@@ -4200,8 +4225,7 @@ func (sys *System) continuousFreeSamples(x0 *mat.VecDense, steps int, dt float64
 		x.CopyVec(x0)
 		if lead := float64(k0)*dt - tau; lead > 0 {
 			var lag mat.Dense
-			scaled.Scale(lead, sys.A)
-			expGuarded(&lag, &scaled)
+			holdExp(&lag, sys.A, lead)
 			next.MulVec(&lag, x0)
 			x, next = next, x
 		}
@@ -4246,7 +4270,9 @@ func (sys *System) continuousFreeSamples(x0 *mat.VecDense, steps int, dt float64
 // gate of C2D, and a model that gate does not pass returns the same
 // response with an error wrapping ErrAccuracyUnverified. From 1e4 to below
 // 1e6 the certified parts take the exact chain where it fits, and only they
-// return a nil error (as in Step).
+// return a nil error (as in Step). A continuous explicit model whose A is
+// stiff on the grid t is held and verified as in Step, including the
+// refusal of an output peak far in the subnormal range.
 //
 // t must be a finite, uniform, increasing grid of at least 2 samples (with
 // spacing Dt for discrete models) and u is len(t)×m; a model without outputs
@@ -4255,14 +4281,16 @@ func (sys *System) continuousFreeSamples(x0 *mat.VecDense, steps int, dt float64
 // with an error wrapping ErrAccuracyUnverified, and one beyond float64
 // range ErrOverflow and no response.
 func Lsim(sys *System, u *mat.Dense, t []float64, x0 *mat.VecDense) (*TimeResponse, error) {
-	return gradedRun("Lsim", sys, x0, 0, true, func(sys *System, x0 *mat.VecDense, _ float64) (*TimeResponse, error) {
+	return gradedRun("Lsim", sys, x0, 0, true, stiffChecked("Lsim", true, func(sys *System, x0 *mat.VecDense) bool {
+		return (x0 == nil || allZeroVec(x0)) && (allZeroDense(sys.B) || allZeroDense(u))
+	}, func(sys *System, x0 *mat.VecDense, _ float64) (*TimeResponse, error) {
 		resp, err := lsim(sys, u, t, x0)
 		resp, err = boundedTimeResponse("Lsim", resp, err)
 		if err == nil && sys.reductionUnverified() {
 			err = fmt.Errorf("Lsim: descriptor reduction: %w", ErrAccuracyUnverified)
 		}
 		return resp, err
-	})
+	}))
 }
 
 func lsim(sys *System, u *mat.Dense, t []float64, x0 *mat.VecDense) (*TimeResponse, error) {

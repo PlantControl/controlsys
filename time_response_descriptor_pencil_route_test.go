@@ -3,6 +3,7 @@ package controlsys
 import (
 	"errors"
 	"math"
+	"strings"
 	"testing"
 
 	"plantcontrol.org/v1/gonum/mat"
@@ -164,6 +165,14 @@ func (k pencilRouteCase) foldResponse(t *testing.T, api string) (*TimeResponse, 
 	return Lsim(fold, u, tt, fx0)
 }
 
+// stiffFoldReference reports err of a public time response of an
+// explicit LU fold usable as the reference: nil, or ErrAccuracyUnverified
+// from the stiff-A verdict, which flags the fold's mixed Schur form
+// (YPXWFD) and leaves its samples as before.
+func stiffFoldReference(err error) bool {
+	return err == nil || errors.Is(err, ErrAccuracyUnverified) && strings.Contains(err.Error(), ": stiff A: ")
+}
+
 // checkRefusedFold checks api on k, whose split for api is refused below
 // an LU condition estimate of 1e6: the LU fold's samples bit for bit with
 // an error wrapping ErrAccuracyUnverified, or ErrSchurFailed and no
@@ -172,7 +181,7 @@ func checkRefusedFold(t *testing.T, k pencilRouteCase, api string) {
 	t.Helper()
 	resp, err := k.run(t, api)
 	want, werr := k.foldResponse(t, api)
-	if werr != nil || want == nil || !allFiniteDense(want.Y) {
+	if !stiffFoldReference(werr) || want == nil || !allFiniteDense(want.Y) {
 		if resp != nil || !errors.Is(err, ErrSchurFailed) {
 			t.Errorf("%s %s: response %t, err %v; want ErrSchurFailed (fold: %v)", k.name, api, resp != nil, err, werr)
 		}
