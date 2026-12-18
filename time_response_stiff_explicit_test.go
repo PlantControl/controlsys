@@ -717,3 +717,58 @@ func TestTimeResponseStiffUnderflowedOutputUnverified(t *testing.T) {
 		t.Fatalf("Step whose output underflowed whole: err = %v, want subnormal-output ErrAccuracyUnverified", err)
 	}
 }
+
+// TestTimeResponseStiffSubnormalBoundary pins the refusal constant 2.5e-8 between
+// two exact pow2 scalings of C on the routed kalman-d8/25 unf plant.
+func TestTimeResponseStiffSubnormalBoundary(t *testing.T) {
+	sys := stiffKalman25Unf.sys(t)
+	n, _, _ := sys.Dims()
+	run := func(e int) (*TimeResponse, float64, error) {
+		t.Helper()
+		c, ok := ldexpDenseExact(sys.C, e)
+		if !ok {
+			t.Fatalf("C not scalable by 2^%d exactly", e)
+		}
+		s, err := New(sys.A, sys.B, c, sys.D, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := Step(s, 0)
+		if resp == nil {
+			t.Fatalf("2^%d: no response: %v", e, err)
+		}
+		return resp, float64(n+5) * 0x1p-1074 / maxAbsDense(resp.Y), err
+	}
+	ref, _, err := run(500)
+	if err != nil {
+		t.Fatalf("normal-range reference: %v", err)
+	}
+	refPeak := maxAbsDense(ref.Y)
+
+	_, ratio, err := run(6)
+	if !(ratio > 0.25e-7 && ratio < 1e-7) {
+		t.Fatalf("2^6: ratio %g not just above 2.5e-8", ratio)
+	}
+	if !errors.Is(err, ErrAccuracyUnverified) || !strings.Contains(err.Error(), "subnormal") {
+		t.Fatalf("2^6 (ratio %g): err = %v, want subnormal-output ErrAccuracyUnverified", ratio, err)
+	}
+
+	resp, ratio, err := run(9)
+	if !(ratio > 0.25e-8 && ratio < 0.25e-7) {
+		t.Fatalf("2^9: ratio %g not between 2.5e-9 and 2.5e-8", ratio)
+	}
+	if err != nil {
+		t.Fatalf("2^9 (ratio %g): err = %v, want nil", ratio, err)
+	}
+	if len(resp.T) != len(ref.T) {
+		t.Fatalf("grids differ: %d vs %d", len(resp.T), len(ref.T))
+	}
+	d := 0.0
+	for i, y := range resp.Y.RawMatrix().Data {
+		d = math.Max(d, math.Abs(math.Ldexp(y, 491)-ref.Y.RawMatrix().Data[i]))
+	}
+	t.Logf("2^9: ratio %g, off %g of peak", ratio, d/refPeak)
+	if d > 1e-7*refPeak {
+		t.Fatalf("2^9 nil off by %g of peak", d/refPeak)
+	}
+}
