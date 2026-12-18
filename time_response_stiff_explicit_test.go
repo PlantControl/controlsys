@@ -649,3 +649,41 @@ func TestTimeResponseStiffSubnormalOutputUnverified(t *testing.T) {
 		t.Fatalf("subnormal peak %g held well within the line refused: %v", maxAbsDense(resp.Y), err)
 	}
 }
+
+func TestTimeResponseStiffZeroOutputNil(t *testing.T) {
+	sys := stiffKalman25Unf.sys(t)
+	n, m, _ := sys.Dims()
+	zc, err := New(sys.A, sys.B, mat.NewDense(1, n, nil), sys.D, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := Step(zc, 0)
+	if err != nil || resp == nil || maxAbsDense(resp.Y) != 0 {
+		t.Fatalf("Step with C = 0: err = %v", err)
+	}
+	if !stiffTimeRouted(zc, resp.T[1]-resp.T[0]) {
+		t.Fatal("Step with C = 0 not routed")
+	}
+	const N = 201
+	ts := make([]float64, N)
+	for k := range ts {
+		ts[k] = float64(k) * (resp.T[1] - resp.T[0])
+	}
+	ls, err := Lsim(sys, mat.NewDense(N, m, nil), ts, nil)
+	if err != nil || ls == nil || maxAbsDense(ls.Y) != 0 {
+		t.Fatalf("Lsim with u = 0: err = %v", err)
+	}
+	c2 := mat.NewDense(2, n, nil)
+	lifted, ok := ldexpDenseExact(sys.C, 600)
+	if !ok {
+		t.Fatal("C not liftable exactly")
+	}
+	c2.SetRow(1, mat.Row(nil, 0, lifted))
+	two, err := New(sys.A, sys.B, c2, mat.NewDense(2, m, nil), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Step(two, 0); err != nil && strings.Contains(err.Error(), "subnormal") {
+		t.Fatalf("zero channel beside a normal one refused: %v", err)
+	}
+}

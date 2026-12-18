@@ -406,8 +406,8 @@ func quasiTriangularUnsplit(sys *System, dt float64) bool {
 // quasiTriangularUnsplit sys is refused. A stiffTimeRouted one must have
 // its stiffTimeForm certified (stiffTimeForm.verdict) over the grid of the
 // response, and a forced response of one with I/O delays, whose ZOH model
-// stays one exponential, is refused. So is one whose output peak is so far
-// in the subnormal range that (n+5) subnormal ulps, the rounding of its
+// stays one exponential, is refused. So is one whose nonzero output peak is
+// so far in the subnormal range that (n+5) subnormal ulps, the rounding of its
 // products there, exceed a quarter of the line 1e-7 of that peak; no
 // float64 response represents it that closely. A refused response comes
 // with ErrAccuracyUnverified.
@@ -435,7 +435,7 @@ func stiffChecked(op string, forced bool, run timeRun) timeRun {
 			return resp, fmt.Errorf("%s: stiff A: %v: %w", op, verr, ErrAccuracyUnverified)
 		}
 		n, _, _ := sys.Dims()
-		if peak := maxAbsDense(resp.Y); float64(n+5)*0x1p-1074 > 0.25e-7*peak {
+		if peak := maxAbsDense(resp.Y); peak > 0 && float64(n+5)*0x1p-1074 > 0.25e-7*peak {
 			return resp, fmt.Errorf("%s: stiff A: output peak %.3g is subnormal, held only to %d subnormal ulps: %w", op, peak, n+5, ErrAccuracyUnverified)
 		}
 		return resp, nil

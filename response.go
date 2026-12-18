@@ -3141,8 +3141,9 @@ func Damp(sys *System) ([]DampInfo, error) {
 // such a model with I/O delays returns with that error too, as does the
 // response of a model whose quasi-triangular A is stiff in its spectrum
 // (ρ(A)·dt ≥ 1e3) but cannot be split, and a response of such a model
-// whose output peak is so far below the normal float64 range that (n+5)
-// units of 2⁻¹⁰⁷⁴ exceed 2.5e-8 of it.
+// whose nonzero output peak is so far below the normal float64 range that
+// (n+5) units of 2⁻¹⁰⁷⁴ exceed 2.5e-8 of it; an identically zero output
+// returns nil.
 //
 // tFinal = 0 selects the horizon automatically from the poles and delays, as
 // MATLAB step(sys): seven time constants of the slowest pole plus the
@@ -3863,7 +3864,9 @@ func delayChainAuto(sys *System, tFinal float64, kind standardInputResponse) (*T
 // parts that gate does not pass return the response with an error
 // wrapping ErrAccuracyUnverified (as in Step). From 1e4 to below 1e6 the
 // certified parts take the exact chain where it fits, and only they return
-// a nil error (as in Step).
+// a nil error (as in Step). A continuous explicit model whose A is stiff
+// on the grid is held and verified as in Step, including the refusal of a
+// nonzero output peak far in the subnormal range.
 //
 // tFinal (including the default horizon of unstable descriptor and
 // internal-delay models and what a nil promises on an ill-conditioned E)
@@ -4267,7 +4270,9 @@ func (sys *System) continuousFreeSamples(x0 *mat.VecDense, steps int, dt float64
 // gate of C2D, and a model that gate does not pass returns the same
 // response with an error wrapping ErrAccuracyUnverified. From 1e4 to below
 // 1e6 the certified parts take the exact chain where it fits, and only they
-// return a nil error (as in Step).
+// return a nil error (as in Step). A continuous explicit model whose A is
+// stiff on the grid t is held and verified as in Step, including the
+// refusal of a nonzero output peak far in the subnormal range.
 //
 // t must be a finite, uniform, increasing grid of at least 2 samples (with
 // spacing Dt for discrete models) and u is len(t)×m; a model without outputs
