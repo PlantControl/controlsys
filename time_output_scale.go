@@ -96,8 +96,10 @@ func scaledTimeRun(op string, sys *System, x0 *mat.VecDense, tFinal float64, for
 		driven = lsimDriven(u)
 	}
 	beta, gamma, normalize := timeScale(sys, x0, forced)
-	run := func(model *System, from *mat.VecDense, tf float64) (*TimeResponse, error) {
-		resp, err := gradedRun(op, model, from, tf, forced, simulate)
+	// Test products in the coordinates used for simulation. Grading
+	// alone can make a balanced model look like it underflows.
+	checked := func(model *System, from *mat.VecDense, tf float64) (*TimeResponse, error) {
+		resp, err := simulate(model, from, tf)
 		if err != nil || resp == nil || resp.Y == nil {
 			return resp, err
 		}
@@ -107,7 +109,11 @@ func scaledTimeRun(op string, sys *System, x0 *mat.VecDense, tFinal float64, for
 		if (timeInputUnderflow(model, u, resp.T) || timeInitialUnderflow(model, from) || weak) && !structuralZeroOutput(model, from, driven) {
 			return resp, fmt.Errorf("%s: a state contribution can underflow: %w", op, ErrAccuracyUnverified)
 		}
-		if !discreteReplayNeeded(model, len(resp.T)) || maxAbsDense(model.A) > geevBignum {
+		return resp, nil
+	}
+	run := func(model *System, from *mat.VecDense, tf float64) (*TimeResponse, error) {
+		resp, err := gradedRun(op, model, from, tf, forced, checked)
+		if err != nil || resp == nil || resp.Y == nil || !discreteReplayNeeded(model, len(resp.T)) || maxAbsDense(model.A) > geevBignum {
 			return resp, err
 		}
 		if allZeroDense(resp.Y) && structuralZeroOutput(model, from, driven) {

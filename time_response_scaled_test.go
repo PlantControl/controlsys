@@ -1138,3 +1138,25 @@ func TestTimeResponseScaledReplayRestoresState(t *testing.T) {
 		t.Fatalf("stored replay: got %v, %v, want 2^-99 with warning", r, err)
 	}
 }
+
+func TestTimeResponseScaledBalancedUpdates(t *testing.T) {
+	twin, graded := gradedDiscreteTwin(t)
+	u := mat.NewDense(5, 1, []float64{1, -.5, 0, 2, 1})
+	grid := uniformGrid(5, twin.Dt)
+	for _, free := range []bool{false, true} {
+		var x0, g0 *mat.VecDense
+		if free {
+			x0 = mat.NewVecDense(3, []float64{1, -1, 2})
+			g0 = mat.NewVecDense(3, []float64{1, -0x1p520, 0x1p-469})
+		}
+		want, err := Lsim(twin, u, grid, x0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := Lsim(graded, u, grid, g0)
+		if err != nil {
+			t.Fatalf("graded Lsim, x0=%t: %v", free, err)
+		}
+		requireScaledResponse(t, "balanced Lsim", got.Y, want.Y, 0, 1e-12)
+	}
+}
