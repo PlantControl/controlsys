@@ -3144,6 +3144,26 @@ func Damp(sys *System) ([]DampInfo, error) {
 // whose output peak is so far below the normal float64 range that (n+5)
 // units of 2⁻¹⁰⁷⁴ exceed 2.5e-8 of it (a peak of 0 included, unless C or
 // the drive is zero, when the output is exactly zero).
+// Step uses power-of-two coordinates for state or output scales outside
+// 2^±512. The state scale estimates the largest entry of B relative to
+// A (the largest entry of x0 for Initial). The output scale multiplies
+// that by the largest entry of C. A continuous hold also rescales when
+// B dominates A by at least 16 binary orders, including within a slow
+// block of a stiff split. Internal delays and A graded beyond 2^459
+// retain their own coordinates.
+// If scaling would round a coefficient or x0, or mapping back would
+// overflow, a finite result in stored coordinates is returned with
+// ErrAccuracyUnverified when available. A peak below the subnormal
+// accuracy threshold above also carries that warning unless the driven
+// states have no path to any output and there is no direct contribution.
+// For a non-mixing stiff Schur form or a badly scaled triangular hold,
+// when balancing A, B and C could amplify an ulp beyond 2.5e-8, the
+// response must agree within 2.5e-8 of its peak under that change of
+// coordinates. A delay-free discrete recursion whose one-norm allows
+// that much growth is checked in slightly rounded coordinates. When
+// state or output scaling could underflow a discrete product, the result
+// is also checked against a simulation in the original coordinates.
+// A failed check returns the response with ErrAccuracyUnverified.
 //
 // tFinal = 0 selects the horizon automatically from the poles and delays, as
 // MATLAB step(sys): seven time constants of the slowest pole plus the
@@ -3170,21 +3190,23 @@ func Step(sys *System, tFinal float64) (*TimeResponse, error) {
 	if err := requireTimeResponse("Step", sys, tFinal); err != nil {
 		return nil, err
 	}
-	return gradedRun("Step", sys, nil, tFinal, true, stiffChecked("Step", true, zeroInputDrive, func(sys *System, _ *mat.VecDense, tFinal float64) (*TimeResponse, error) {
-		rg := sys.chainRegime()
-		if rg.kind == regimeExact && rg.v.polyDeg > 0 {
-			return nil, fmt.Errorf("Step: descriptor has a polynomial part of degree %d: %w", rg.v.polyDeg, ErrImproperModel)
-		}
-		resp, err := step(sys, autoHorizon(sys, tFinal))
-		resp, err = boundedTimeResponse("Step", resp, err)
-		if rg.kind == regimeExact && errors.Is(err, ErrImproperModel) {
-			return nil, fmt.Errorf("Step: float reduction disagrees with the certified proper model: %w", ErrDescriptorSingular)
-		}
-		if err == nil && sys.reductionUnverified() {
-			err = fmt.Errorf("Step: descriptor reduction: %w", ErrAccuracyUnverified)
-		}
-		return resp, err
-	}))
+	return scaledTimeRun("Step", sys, nil, tFinal, true, nil, stiffChecked("Step", true, zeroInputDrive, stepRun))
+}
+
+func stepRun(sys *System, _ *mat.VecDense, tFinal float64) (*TimeResponse, error) {
+	rg := sys.chainRegime()
+	if rg.kind == regimeExact && rg.v.polyDeg > 0 {
+		return nil, fmt.Errorf("Step: descriptor has a polynomial part of degree %d: %w", rg.v.polyDeg, ErrImproperModel)
+	}
+	resp, err := step(sys, autoHorizon(sys, tFinal))
+	resp, err = boundedTimeResponse("Step", resp, err)
+	if rg.kind == regimeExact && errors.Is(err, ErrImproperModel) {
+		return nil, fmt.Errorf("Step: float reduction disagrees with the certified proper model: %w", ErrDescriptorSingular)
+	}
+	if err == nil && sys.reductionUnverified() {
+		err = fmt.Errorf("Step: descriptor reduction: %w", ErrAccuracyUnverified)
+	}
+	return resp, err
 }
 
 func step(sys *System, tFinal float64) (*TimeResponse, error) {
@@ -3286,14 +3308,16 @@ func partsHoldVerdict(sys, sim *System) foldVerdict {
 // wrapping ErrAccuracyUnverified) and a response beyond float64 range are
 // handled as in Step.
 func Impulse(sys *System, tFinal float64) (*TimeResponse, error) {
-	return gradedRun("Impulse", sys, nil, tFinal, true, stiffChecked("Impulse", false, zeroInputDrive, func(sys *System, _ *mat.VecDense, tFinal float64) (*TimeResponse, error) {
-		resp, err := impulse(sys, tFinal)
-		resp, err = boundedTimeResponse("Impulse", resp, err)
-		if err == nil && sys.reductionUnverified() {
-			err = fmt.Errorf("Impulse: descriptor reduction: %w", ErrAccuracyUnverified)
-		}
-		return resp, err
-	}))
+	return scaledTimeRun("Impulse", sys, nil, tFinal, true, nil, stiffChecked("Impulse", false, zeroInputDrive, impulseRun))
+}
+
+func impulseRun(sys *System, _ *mat.VecDense, tFinal float64) (*TimeResponse, error) {
+	resp, err := impulse(sys, tFinal)
+	resp, err = boundedTimeResponse("Impulse", resp, err)
+	if err == nil && sys.reductionUnverified() {
+		err = fmt.Errorf("Impulse: descriptor reduction: %w", ErrAccuracyUnverified)
+	}
+	return resp, err
 }
 
 func impulse(sys *System, tFinal float64) (*TimeResponse, error) {
@@ -3866,7 +3890,9 @@ func delayChainAuto(sys *System, tFinal float64, kind standardInputResponse) (*T
 // certified parts take the exact chain where it fits, and only they return
 // a nil error (as in Step). A continuous explicit model whose A is stiff
 // on the grid is held and verified as in Step, including the refusal of an
-// output peak far in the subnormal range.
+// output peak far in the subnormal range. A model whose state scale (that
+// of x0) or output scale is beyond 2^±512 is simulated in power-of-two
+// coordinates as in Step.
 //
 // tFinal (including the default horizon of unstable descriptor and
 // internal-delay models and what a nil promises on an ill-conditioned E)
@@ -3874,7 +3900,7 @@ func delayChainAuto(sys *System, tFinal float64, kind standardInputResponse) (*T
 // without outputs returns ErrDimensionMismatch; one without inputs is
 // valid.
 func Initial(sys *System, x0 *mat.VecDense, tFinal float64) (*TimeResponse, error) {
-	return gradedRun("Initial", sys, x0, tFinal, false, stiffChecked("Initial", false, func(_ *System, x0 *mat.VecDense) bool { return x0 == nil || allZeroVec(x0) }, func(sys *System, x0 *mat.VecDense, tFinal float64) (*TimeResponse, error) {
+	return scaledTimeRun("Initial", sys, x0, tFinal, false, nil, stiffChecked("Initial", false, freeZeroDrive, func(sys *System, x0 *mat.VecDense, tFinal float64) (*TimeResponse, error) {
 		resp, err := initial(sys, x0, tFinal)
 		return boundedTimeResponse("Initial", resp, err)
 	}))
@@ -4272,7 +4298,11 @@ func (sys *System) continuousFreeSamples(x0 *mat.VecDense, steps int, dt float64
 // 1e6 the certified parts take the exact chain where it fits, and only they
 // return a nil error (as in Step). A continuous explicit model whose A is
 // stiff on the grid t is held and verified as in Step, including the
-// refusal of an output peak far in the subnormal range.
+// refusal of an output peak far in the subnormal range. A model whose
+// state scale (that of B over A, x0 scaled with it) or output scale is
+// beyond 2^±512 is simulated in power-of-two coordinates as in Step.
+// A tiny input may be rescaled with B, C and D so that normalizing B
+// preserves the product B·u.
 //
 // t must be a finite, uniform, increasing grid of at least 2 samples (with
 // spacing Dt for discrete models) and u is len(t)×m; a model without outputs
@@ -4281,9 +4311,11 @@ func (sys *System) continuousFreeSamples(x0 *mat.VecDense, steps int, dt float64
 // with an error wrapping ErrAccuracyUnverified, and one beyond float64
 // range ErrOverflow and no response.
 func Lsim(sys *System, u *mat.Dense, t []float64, x0 *mat.VecDense) (*TimeResponse, error) {
-	return gradedRun("Lsim", sys, x0, 0, true, stiffChecked("Lsim", true, func(sys *System, x0 *mat.VecDense) bool {
+	sys, u = timeLsimInput(sys, u, x0)
+	zeroDrive := func(sys *System, x0 *mat.VecDense) bool {
 		return (x0 == nil || allZeroVec(x0)) && (allZeroDense(sys.B) || allZeroDense(u))
-	}, func(sys *System, x0 *mat.VecDense, _ float64) (*TimeResponse, error) {
+	}
+	return scaledTimeRun("Lsim", sys, x0, 0, true, u, stiffChecked("Lsim", true, zeroDrive, func(sys *System, x0 *mat.VecDense, _ float64) (*TimeResponse, error) {
 		resp, err := lsim(sys, u, t, x0)
 		resp, err = boundedTimeResponse("Lsim", resp, err)
 		if err == nil && sys.reductionUnverified() {
