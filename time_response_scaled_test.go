@@ -1160,3 +1160,38 @@ func TestTimeResponseScaledBalancedUpdates(t *testing.T) {
 		requireScaledResponse(t, "balanced Lsim", got.Y, want.Y, 0, 1e-12)
 	}
 }
+
+func TestTimeResponseScaledFoldedHold(t *testing.T) {
+	s := explicitOverflowDescriptor(t, 0)
+	ts := []float64{0, .25, .5, .75, 1}
+	r, err := Lsim(s, mat.NewDense(len(ts), 1, []float64{1, 1, 1, 1, 1}), ts, nil)
+	if err != nil || r == nil {
+		t.Fatalf("Lsim: %v, %v", r, err)
+	}
+	for i, x := range ts {
+		want := -.5*math.Expm1(-x) - .25*math.Expm1(-2*x)
+		if y := math.Ldexp(r.Y.At(0, i), -996); !(math.Abs(y-want) < 1e-13) {
+			t.Errorf("Lsim(%g) / 2^996 = %g, want %g", x, y, want)
+		}
+	}
+}
+
+func TestInitialScaledUnusedDrive(t *testing.T) {
+	s := explicitOverflowOracle(t, 0)
+	s.D.Set(0, 0, 0x1p1000)
+	x := mat.NewVecDense(2, []float64{0x1p-666, -3 * 0x1p-666})
+	r, err := Initial(s, x, 2)
+	if err != nil || r == nil {
+		t.Fatalf("Initial: %v, %v", r, err)
+	}
+	for i, tau := range r.T {
+		want := -.5*math.Exp(-tau) - 1.5*math.Exp(-2*tau)
+		if y := math.Ldexp(r.Y.At(0, i), 166); !(math.Abs(y-want) < 1e-12) {
+			t.Fatalf("Initial(%g) / 2^-166 = %g, want %g", tau, y, want)
+		}
+	}
+	s.D.Set(0, 0, math.Inf(1))
+	if r, err := Initial(s, x, 2); r != nil || !errors.Is(err, ErrInvalidArgument) {
+		t.Fatalf("non-finite D: %v, %v", r, err)
+	}
+}

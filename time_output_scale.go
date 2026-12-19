@@ -157,6 +157,12 @@ func scaledTimeRun(op string, sys *System, x0 *mat.VecDense, tFinal float64, for
 		return resp, nil
 	}
 	scaled, sx0, ok := scaledTimeModel(sys, x0, beta, gamma)
+	if !ok && !forced && !sys.IsDescriptor() && requireFiniteSystem(op, sys) == nil {
+		// Initial never drives B or D. Their scale need not fit the free response.
+		free := *sys
+		free.B, free.D = newDense(n, m), newDense(p, m)
+		scaled, sx0, ok = scaledTimeModel(&free, x0, beta, gamma)
+	}
 	if !ok {
 		resp, err := floor(run(sys, x0, tFinal))
 		if err == nil && resp != nil {

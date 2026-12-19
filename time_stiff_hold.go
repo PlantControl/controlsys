@@ -413,11 +413,26 @@ func (sys *System) impulseZOH(dt float64, own bool) (*System, error) {
 }
 
 // timeHold is the ZOH hold of a delay-free continuous explicit sys at dt
-// with input scaling inside stiff splits. An unsplit dense hold uses
+// with input scaling before and inside stiff splits. An unsplit stiff hold uses
 // the balanced stiffTimeForm.
 func (sys *System) timeHold(dt float64) (ad, bd *mat.Dense, ok bool) {
 	n, m, _ := sys.Dims()
-	if n < 2 || m == 0 || !sys.IsContinuous() || sys.IsDescriptor() || sys.HasDelay() || !(dt > 0) || !isFinite(dt) || !(mat.Norm(sys.A, 1)*dt*qzLargeRatio >= 1) || !allFiniteDense(sys.A) || !allFiniteDense(sys.B) {
+	if n < 2 || m == 0 || !sys.IsContinuous() || sys.IsDescriptor() || sys.HasDelay() || !(dt > 0) || !isFinite(dt) {
+		return nil, nil, false
+	}
+	if !(mat.Norm(sys.A, 1)*dt*qzLargeRatio >= 1) {
+		// Folding E can make B dominate even an ordinary hold on replay.
+		beta := timeHoldInputScale(sys.A, sys.B, dt)
+		if beta == 0 || timeHoldPathUnderflow(sys.A, sys.B, dt, beta) {
+			return nil, nil, false
+		}
+		a, g, ok := timeHoldLeaf(sys.A, sys.B, dt, false)
+		if !ok {
+			return nil, nil, false
+		}
+		return a, g[0], true
+	}
+	if !allFiniteDense(sys.A) || !allFiniteDense(sys.B) {
 		return nil, nil, false
 	}
 	// A hold that still needs global scaling belongs to the stored
