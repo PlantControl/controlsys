@@ -388,3 +388,82 @@
 {"version":1,"task_id":"QMEAQU","kind":"created","at":"2026-12-18T05:14:43.085945Z"}
 {"version":1,"task_id":"BP25B4","kind":"created","at":"2026-12-18T18:57:07.542251Z"}
 {"version":1,"task_id":"YSDREB","kind":"claim","at":"2026-12-18T22:36:18.818114Z","agent":"coordinator@ysdreb"}
+{"version":1,"task_id":"M5CQHN","kind":"claim","at":"2026-12-19T02:25:38.764703Z","agent":"coordinator@mv6edx"}
+{"version":1,"task_id":"MV6EDX","kind":"result","at":"2026-12-19T02:25:38.789586Z","agent":"coordinator@fixer","text":"Resumed from afa19303 alongside 73XYKT. Checking exact-E sweep, order limit, mutants and full gates."}
+{"version":1,"task_id":"YSDREB","kind":"result","at":"2026-12-19T02:25:38.807928Z","agent":"coordinator@ysdreb","text":"Resumed from b4525595. Completing missing exact-reference baseline shards. Reviewing numeric and error transitions."}
+{"version":1,"task_id":"BP25B4","kind":"claim","at":"2026-12-19T02:29:19.49288Z","agent":"coordinator@lapack"}
+{"version":1,"task_id":"3XWMDV","kind":"claim","at":"2026-12-19T02:44:12.122954Z","agent":"coordinator@mv6edx"}
+{"version":1,"task_id":"HK3KE5","kind":"created","at":"2026-12-19T02:46:29.958596Z"}
+{"version":1,"task_id":"BP25B4","kind":"done","at":"2026-12-19T02:46:45.572702Z","agent":"coordinator@lapack","text":"Reference confirms the same Sylvester warning. No Gonum Dhseqr failure to fix. Filed controlsys scaling and diagnosis as HK3KE5."}
+{"version":1,"task_id":"UKQWGS","kind":"claim","at":"2026-12-19T02:46:45.61219Z","agent":"coordinator@ysdreb"}
+{"version":1,"task_id":"YZYDZ7","kind":"claim","at":"2026-12-19T02:46:45.671058Z","agent":"coordinator@ysdreb"}
+{"version":1,"task_id":"EIXRCK","kind":"claim","at":"2026-12-19T02:46:45.712875Z","agent":"coordinator@ysdreb"}
+{"version":1,"task_id":"BP25B4","kind":"result","at":"2026-12-19T02:46:53.204149Z","text":"Dgges ok (5 then 3). Dtgsyl warning matches Netlib INFO=2. Probe files /private/tmp/csys-1219/probe/."}
+{"version":1,"task_id":"PHR5DF","kind":"claim","at":"2026-12-19T02:57:20.016945Z","agent":"coordinator@lapack"}
+{"version":1,"task_id":"K3MMC2","kind":"claim","at":"2026-12-19T02:57:20.060145Z","agent":"coordinator@lapack"}
+{"version":1,"task_id":"XCAUTM","kind":"claim","at":"2026-12-19T02:57:20.100304Z","agent":"coordinator@ysdreb"}
+{"version":1,"task_id":"ICOB3C","kind":"claim","at":"2026-12-19T02:57:20.124918Z","agent":"coordinator@ysdreb"}
+{"version":1,"task_id":"CNXELY","kind":"claim","at":"2026-12-19T02:57:20.152369Z","agent":"coordinator@ysdreb"}
+{"version":1,"task_id":"K3MMC2","kind":"result","at":"2026-12-19T03:05:37.501055Z","agent":"coordinator@lapack","text":"Frozen a416. Identical scaling/balance. QR decisions match. Residual ≤1.03e-15. /private/tmp/csys-1219/gonum/qr"}
+{"version":1,"task_id":"K3MMC2","kind":"done","at":"2026-12-19T03:05:37.524301Z","agent":"coordinator@lapack","text":"Compared arm64 and amd64 to Homebrew LAPACK and instrumented Reference LAPACK 3.12.1 DLAHQR on both computed Hessenbergs. 16 decision records match, 3 then 2 sweeps, same split positions and real shifts. Dgehrd unblocked Householder updates differ at roundoff (H similarity residual 4.89–5.04e-16). QR similarity residual 6.99e-16/1.02e-15. The exact root near 1 moves by 6.33–7.85e-15 already in the rounded H. No mistranslation shown."}
+{"version":1,"task_id":"73XYKT","kind":"result","at":"2026-12-19T03:05:37.553612Z","agent":"coordinator@mv6edx","text":"Both arches: k6..52 4480/arch + 3760 dense, zero wrong nils or lost values. /private/tmp/csys-1219/mv/p17-*"}
+{"version":1,"task_id":"3XWMDV","kind":"result","at":"2026-12-19T03:05:37.582958Z","agent":"coordinator@mv6edx","text":"p17 exact singular-E cross-check: Z=4 unverified both arches, was Z=2 nil arm64. /private/tmp/csys-1219/mv"}
+{"version":1,"task_id":"QMEAQU","kind":"claim","at":"2026-12-19T03:26:37.95124Z","agent":"coordinator@descriptor"}
+{"version":1,"task_id":"M5CQHN","kind":"result","at":"2026-12-19T03:35:33.27312Z","agent":"coordinator@mv6edx","text":"PR 627. Rescored 11834 sets on both arches. Zero gained wrong, worse or lost certificates. census/mv6edx/score5-*"}
+{"version":1,"task_id":"MV6EDX","kind":"result","at":"2026-12-19T03:35:33.304067Z","agent":"coordinator@fixer","text":"PR 627 6dcc554a. 1463 wrong sets corrected, 18 flagged. Full CI and benchcmp pending."}
+{"version":1,"task_id":"73XYKT","kind":"result","at":"2026-12-19T03:35:33.33056Z","agent":"coordinator@mv6edx","text":"PR 627 6dcc554a. 122 focused tests passed per arch. M36-M45 all killed arm64 + amd64."}
+{"version":1,"task_id":"QMEAQU","kind":"result","at":"2026-12-19T03:35:33.379838Z","agent":"coordinator@descriptor","text":"Exact Routh + Schur: E[0,0]+2 ulps gives P=Z=3. Proving pole set via near-null row. /private/tmp/csys-1219/orth"}
+{"version":1,"task_id":"PHR5DF","kind":"result","at":"2026-12-19T03:35:33.410181Z","agent":"coordinator@lapack","text":"Dggbal decimal tie fixed. Both architectures + Netlib pass. 441-\u003e7 deltas in 80k, 0 matching strict arithmetic."}
+{"version":1,"task_id":"YSDREB","kind":"result","at":"2026-12-19T03:35:33.430994Z","agent":"coordinator@ysdreb","text":"Isolating public C2D. C6 recovers 9 lost arm64 values; split slow-block scaling + tiny inputs under test."}
+{"version":1,"task_id":"73XYKT","kind":"result","at":"2026-12-19T03:47:14.620348Z","agent":"coordinator@mv6edx","text":"11674 closed-loop counts. 966 wrong fixed, 23 now flagged, 48 accepted now flagged, zero new wrong or lost values."}
+{"version":1,"task_id":"QMEAQU","kind":"result","at":"2026-12-19T03:52:26.3252Z","agent":"coordinator@descriptor","text":"census/73xykt/qmeaqu: exact rational cubic witness within 2^-54 per norm. Pair 1 ulp apart, within 16 eps."}
+{"version":1,"task_id":"QMEAQU","kind":"done","at":"2026-12-19T03:52:26.348852Z","agent":"coordinator@descriptor","text":"Nyquist P=Z=3 witnessed jointly at E00+2 ulps. Exact Routh and Schur agree. Pole-set certificate passes."}
+{"version":1,"task_id":"TAQOSH","kind":"claim","at":"2026-12-19T04:00:37.526826Z","agent":"coordinator@contracts"}
+{"version":1,"task_id":"SYWSJ6","kind":"claim","at":"2026-12-19T04:00:37.551456Z","agent":"coordinator@contracts"}
+{"version":1,"task_id":"7SYGWJ","kind":"claim","at":"2026-12-19T04:00:37.574284Z","agent":"coordinator@contracts"}
+{"version":1,"task_id":"GMKK7R","kind":"claim","at":"2026-12-19T04:10:25.847084Z","agent":"coordinator@pid"}
+{"version":1,"task_id":"C2CTYX","kind":"claim","at":"2026-12-19T04:10:25.894035Z","agent":"coordinator@pid"}
+{"version":1,"task_id":"FLYW45","kind":"claim","at":"2026-12-19T04:21:06.160089Z","agent":"coordinator@ysdreb"}
+{"version":1,"task_id":"L4UYEH","kind":"claim","at":"2026-12-19T04:37:44.767954Z","agent":"coordinator@73xykt"}
+{"version":1,"task_id":"3XZWME","kind":"claim","at":"2026-12-19T04:37:44.796698Z","agent":"coordinator@icob3c"}
+{"version":1,"task_id":"HK3KE5","kind":"claim","at":"2026-12-19T04:53:10.258518Z","agent":"coordinator@split"}
+{"version":1,"task_id":"TLKYNR","kind":"created","at":"2026-12-19T05:19:06.461746Z"}
+{"version":1,"task_id":"TLKYNR","kind":"claim","at":"2026-12-19T05:19:06.502087Z","agent":"coordinator@ysdreb"}
+{"version":1,"task_id":"3TG4UV","kind":"created","at":"2026-12-19T05:24:19.356446Z"}
+{"version":1,"task_id":"3TG4UV","kind":"claim","at":"2026-12-19T05:24:19.382358Z","agent":"coordinator@pid"}
+{"version":1,"task_id":"C2CTYX","kind":"result","at":"2026-12-19T05:30:17.336131Z","agent":"coordinator@pid","text":"Exact PI check found 2 distant crossings below 58.5 degrees. fz cases pass. Local correction 4158edab pending tests."}
+{"version":1,"task_id":"YSDREB","kind":"result","at":"2026-12-19T05:30:17.362353Z","agent":"coordinator@ysdreb","text":"Five added regressions fail on both arches, including vanished intermediate states. Checking the grouped response fix."}
+{"version":1,"task_id":"MV6EDX","kind":"result","at":"2026-12-19T05:30:17.379862Z","agent":"coordinator@fixer","text":"PR #627 passed GH and full local CI. Benchmark must start at load5 \u003c4. No new wrong nils or lost values in census."}
+{"version":1,"task_id":"3TG4UV","kind":"result","at":"2026-12-19T05:58:34.743423Z","agent":"coordinator@pid","text":"Both arches reproduced 0/Inf crossings and NaN margins. Extreme and ordinary cases now pass, plus three tail tests."}
+{"version":1,"task_id":"HK3KE5","kind":"result","at":"2026-12-19T06:05:37.720171Z","agent":"coordinator@split","text":"Two analytic counterexamples broke the guarded retry. Checking original refusals and retaining the accurate diagnosis."}
+{"version":1,"task_id":"YSDREB","kind":"result","at":"2026-12-19T06:05:37.776684Z","agent":"coordinator@ysdreb","text":"New analytic tests caught lost chained products, tiny grids, large signals and triangular delays. Fix under validation."}
+{"version":1,"task_id":"2A34VL","kind":"created","at":"2026-12-19T06:05:55.061048Z"}
+{"version":1,"task_id":"2A34VL","kind":"claim","at":"2026-12-19T06:05:55.089866Z","agent":"coordinator@ysdreb"}
+{"version":1,"task_id":"JCKLBZ","kind":"created","at":"2026-12-19T06:05:55.608025Z"}
+{"version":1,"task_id":"JCKLBZ","kind":"claim","at":"2026-12-19T06:05:55.716652Z","agent":"coordinator@ysdreb"}
+{"version":1,"task_id":"GMKK7R","kind":"result","at":"2026-12-19T06:28:22.240819Z","agent":"coordinator@pid","text":"Bisected gain and settling regression. Candidate e77fa5dc compares two certified designs within one search budget."}
+{"version":1,"task_id":"HK3KE5","kind":"result","at":"2026-12-19T06:28:22.261681Z","agent":"coordinator@split","text":"Arm64 base refused both unsafe splits. Retaining diagnosis only, with guards against accepting both bad results."}
+{"version":1,"task_id":"5UXAZY","kind":"created","at":"2026-12-19T06:38:06.351662Z"}
+{"version":1,"task_id":"5UXAZY","kind":"claim","at":"2026-12-19T06:38:06.401966Z","agent":"coordinator@pid"}
+{"version":1,"task_id":"JTNZSZ","kind":"created","at":"2026-12-19T06:38:06.50435Z"}
+{"version":1,"task_id":"JTNZSZ","kind":"claim","at":"2026-12-19T06:38:06.53037Z","agent":"coordinator@pid"}
+{"version":1,"task_id":"KVWHJE","kind":"created","at":"2026-12-19T06:39:09.463046Z"}
+{"version":1,"task_id":"KVWHJE","kind":"claim","at":"2026-12-19T06:39:09.495857Z","agent":"coordinator@pid"}
+{"version":1,"task_id":"7WQX7O","kind":"created","at":"2026-12-19T06:39:09.585725Z"}
+{"version":1,"task_id":"7WQX7O","kind":"claim","at":"2026-12-19T06:39:09.613851Z","agent":"coordinator@icob3c"}
+{"version":1,"task_id":"Z7PG2L","kind":"created","at":"2026-12-19T06:45:21.582127Z"}
+{"version":1,"task_id":"Z7PG2L","kind":"claim","at":"2026-12-19T06:45:21.60963Z","agent":"coordinator@pid"}
+{"version":1,"task_id":"SBAA3S","kind":"result","at":"2026-12-19T07:57:19.1194Z","text":"#627 balanced QZ costs 0.77ms, 187kB, 54 allocs on Index1_N40. See census/mv6edx/benchcmp-6dcc554a."}
+{"version":1,"task_id":"MV6EDX","kind":"result","at":"2026-12-19T07:57:19.287284Z","agent":"coordinator@fixer","text":"#627 Balanced rank floor and finite-pole checks. No new wrong or lost pole sets across 11,834 cases."}
+{"version":1,"task_id":"MV6EDX","kind":"done","at":"2026-12-19T07:57:19.307196Z","agent":"coordinator@fixer","text":"Merged #627 at 40061859. Balanced rank floor and finite-pole checks. No new wrong or lost pole sets across 11,834 cases."}
+{"version":1,"task_id":"M5CQHN","kind":"result","at":"2026-12-19T07:57:19.343829Z","agent":"coordinator@mv6edx","text":"#627 Rescored 11,834 pole sets with +Inf rows restored. Zero proven wrong, 919 undetermined. Both architectures."}
+{"version":1,"task_id":"M5CQHN","kind":"done","at":"2026-12-19T07:57:19.362593Z","agent":"coordinator@mv6edx","text":"Merged #627 at 40061859. Rescored 11,834 pole sets with +Inf rows restored. Zero proven wrong, 919 undetermined. Both architectures."}
+{"version":1,"task_id":"73XYKT","kind":"result","at":"2026-12-19T07:57:19.401222Z","agent":"coordinator@mv6edx","text":"#627 Closed contours at infinity, bounded singular walks, kept large ambiguous counts unverified. Both arches."}
+{"version":1,"task_id":"73XYKT","kind":"done","at":"2026-12-19T07:57:19.420632Z","agent":"coordinator@mv6edx","text":"Merged #627 at 40061859. Closed contours at infinity, bounded singular walks, kept large ambiguous counts unverified. Both arches."}
+{"version":1,"task_id":"3XWMDV","kind":"result","at":"2026-12-19T07:57:19.45872Z","agent":"coordinator@mv6edx","text":"#627 Near-defective example now returns four with a warning. Exact regression and both architectures pass."}
+{"version":1,"task_id":"3XWMDV","kind":"done","at":"2026-12-19T07:57:19.477858Z","agent":"coordinator@mv6edx","text":"Merged #627 at 40061859. Near-defective example now returns four with a warning. Exact regression and both architectures pass."}
+{"version":1,"task_id":"N6OMBN","kind":"claim","at":"2026-12-19T07:57:31.695578Z","agent":"coordinator@nycounts"}
+{"version":1,"task_id":"SB7V3Z","kind":"claim","at":"2026-12-19T07:57:31.722566Z","agent":"coordinator@delay"}
+{"version":1,"task_id":"BI5VWI","kind":"claim","at":"2026-12-19T07:57:31.748018Z","agent":"coordinator@nycounts"}
+{"version":1,"task_id":"NRZYZA","kind":"claim","at":"2026-12-19T07:57:31.770468Z","agent":"coordinator@nycounts"}
+{"version":1,"task_id":"BCBN7O","kind":"claim","at":"2026-12-19T07:57:31.794482Z","agent":"coordinator@balance"}
