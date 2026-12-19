@@ -401,3 +401,206 @@
 {"version":1,"task_id":"BI5VWI","kind":"claim","at":"2026-12-19T07:57:31.748018Z","agent":"coordinator@nycounts"}
 {"version":1,"task_id":"NRZYZA","kind":"claim","at":"2026-12-19T07:57:31.770468Z","agent":"coordinator@nycounts"}
 {"version":1,"task_id":"BCBN7O","kind":"claim","at":"2026-12-19T07:57:31.794482Z","agent":"coordinator@balance"}
+{"version":1,"task_id":"54T3LI","kind":"created","at":"2026-12-19T08:10:24.648093Z"}
+{"version":1,"task_id":"TKQ4HW","kind":"created","at":"2026-12-19T08:21:01.871441Z"}
+{"version":1,"task_id":"TKQ4HW","kind":"claim","at":"2026-12-19T08:21:01.95083Z","agent":"coordinator@icob3c"}
+{"version":1,"task_id":"DJDIVY","kind":"created","at":"2026-12-19T08:21:02.054124Z"}
+{"version":1,"task_id":"DJDIVY","kind":"claim","at":"2026-12-19T08:21:02.077963Z","agent":"coordinator@icob3c"}
+{"version":1,"task_id":"GHTNZE","kind":"created","at":"2026-12-19T08:21:45.059945Z"}
+{"version":1,"task_id":"SB7V3Z","kind":"result","at":"2026-12-19T08:21:58.552235Z","agent":"coordinator@delay","text":"CRITICAL 40061859 arm64 internal + external: L=z/2,z²/2 after 1 sample delay, Z=0 nil vs exact 1,2."}
+{"version":1,"task_id":"KLVJDJ","kind":"created","at":"2026-12-19T08:27:22.796921Z"}
+{"version":1,"task_id":"KLVJDJ","kind":"claim","at":"2026-12-19T08:27:22.908576Z","agent":"coordinator@delay"}
+{"version":1,"task_id":"GHTNZE","kind":"claim","at":"2026-12-19T08:36:00.40014Z","agent":"coordinator@contracts"}
+{"version":1,"task_id":"UUUXWW","kind":"created","at":"2026-12-19T08:42:03.094126Z"}
+{"version":1,"task_id":"UUUXWW","kind":"claim","at":"2026-12-19T08:42:03.182393Z","agent":"coordinator@contracts"}
+{"version":1,"task_id":"B4IF24","kind":"created","at":"2026-12-19T08:42:03.28854Z"}
+{"version":1,"task_id":"B4IF24","kind":"claim","at":"2026-12-19T08:42:03.317036Z","agent":"coordinator@contracts"}
+{"version":1,"task_id":"YISCKN","kind":"created","at":"2026-12-19T08:49:16.703463Z"}
+{"version":1,"task_id":"YISCKN","kind":"claim","at":"2026-12-19T08:49:16.757087Z","agent":"coordinator@nycounts"}
+{"version":1,"task_id":"2MNLRQ","kind":"created","at":"2026-12-19T08:50:17.337687Z"}
+{"version":1,"task_id":"N6OMBN","kind":"result","at":"2026-12-19T08:52:11.85912Z","agent":"coordinator@nycounts","text":"Strict Z=3 on nse-twin/64 grad and nse-rot/171 unf. Current Z=1 warned, P=1 meets stored band (strict P=3)."}
+{"version":1,"task_id":"BI5VWI","kind":"result","at":"2026-12-19T08:52:29.085425Z","agent":"coordinator@nycounts","text":"Two independent exact counts put the five-state widened-edge case at Z=2. Preserve its uncertainty warning."}
+{"version":1,"task_id":"CI5MFX","kind":"created","at":"2026-12-19T08:53:35.240093Z"}
+{"version":1,"task_id":"CI5MFX","kind":"claim","at":"2026-12-19T08:53:35.402764Z","agent":"coordinator@contracts"}
+{"version":1,"task_id":"2MNLRQ","kind":"claim","at":"2026-12-19T09:00:32.906125Z","agent":"coordinator@contracts"}
+{"version":1,"task_id":"BIQJT6","kind":"created","at":"2026-12-19T09:03:25.2936Z"}
+{"version":1,"task_id":"QDBA5W","kind":"created","at":"2026-12-19T09:03:25.490962Z"}
+{"version":1,"task_id":"2KQUY3","kind":"created","at":"2026-12-19T09:10:42.344554Z"}
+{"version":1,"task_id":"C5AMYA","kind":"created","at":"2026-12-19T09:13:46.373208Z"}
+{"version":1,"task_id":"C5AMYA","kind":"claim","at":"2026-12-19T09:13:46.428501Z","agent":"coordinator@ysdreb"}
+{"version":1,"task_id":"BTUUWY","kind":"created","at":"2026-12-19T09:14:23.259412Z"}
+{"version":1,"task_id":"BTUUWY","kind":"claim","at":"2026-12-19T09:14:23.309473Z","agent":"coordinator@ysdreb"}
+{"version":1,"task_id":"XONGR6","kind":"created","at":"2026-12-19T09:14:34.868752Z"}
+{"version":1,"task_id":"XONGR6","kind":"claim","at":"2026-12-19T09:14:34.907607Z","agent":"coordinator@nycounts"}
+{"version":1,"task_id":"ASRKWA","kind":"created","at":"2026-12-19T09:14:49.778825Z"}
+{"version":1,"task_id":"ASRKWA","kind":"claim","at":"2026-12-19T09:14:49.83671Z","agent":"coordinator@pid"}
+{"version":1,"task_id":"H3IFQP","kind":"created","at":"2026-12-19T09:14:50.023687Z"}
+{"version":1,"task_id":"4F57LR","kind":"created","at":"2026-12-19T09:15:06.676119Z"}
+{"version":1,"task_id":"4F57LR","kind":"claim","at":"2026-12-19T09:15:06.725662Z","agent":"coordinator@nycounts"}
+{"version":1,"task_id":"B7MKDX","kind":"created","at":"2026-12-19T09:16:35.59986Z"}
+{"version":1,"task_id":"VYUFKJ","kind":"created","at":"2026-12-19T09:17:30.973325Z"}
+{"version":1,"task_id":"VYUFKJ","kind":"claim","at":"2026-12-19T09:17:31.008801Z","agent":"coordinator@ysdreb"}
+{"version":1,"task_id":"G7YWFY","kind":"created","at":"2026-12-19T09:17:31.134043Z"}
+{"version":1,"task_id":"G7YWFY","kind":"claim","at":"2026-12-19T09:17:31.172071Z","agent":"coordinator@ysdreb"}
+{"version":1,"task_id":"TK2PGR","kind":"created","at":"2026-12-19T09:17:31.2882Z"}
+{"version":1,"task_id":"TK2PGR","kind":"claim","at":"2026-12-19T09:17:31.318848Z","agent":"coordinator@balance"}
+{"version":1,"task_id":"B7MKDX","kind":"claim","at":"2026-12-19T09:17:31.481932Z","agent":"coordinator@ysdreb"}
+{"version":1,"task_id":"KHD6VW","kind":"created","at":"2026-12-19T09:23:18.334588Z"}
+{"version":1,"task_id":"KHD6VW","kind":"claim","at":"2026-12-19T09:23:18.385343Z","agent":"coordinator@nycounts"}
+{"version":1,"task_id":"U5BPOT","kind":"created","at":"2026-12-19T09:23:18.590526Z"}
+{"version":1,"task_id":"SVURFV","kind":"created","at":"2026-12-19T09:27:54.847377Z"}
+{"version":1,"task_id":"SVURFV","kind":"claim","at":"2026-12-19T09:29:54.692994Z","agent":"coordinator@contracts"}
+{"version":1,"task_id":"IABTVE","kind":"created","at":"2026-12-19T09:33:58.624694Z"}
+{"version":1,"task_id":"IABTVE","kind":"claim","at":"2026-12-19T09:33:58.667904Z","agent":"coordinator@ysdreb"}
+{"version":1,"task_id":"D6JZNH","kind":"created","at":"2026-12-19T09:33:58.863396Z"}
+{"version":1,"task_id":"D6JZNH","kind":"claim","at":"2026-12-19T09:33:58.904053Z","agent":"coordinator@ysdreb"}
+{"version":1,"task_id":"BIQJT6","kind":"claim","at":"2026-12-19T09:35:00.074509Z","agent":"coordinator@ysdreb"}
+{"version":1,"task_id":"N6OMBN","kind":"result","at":"2026-12-19T09:43:29.798904Z","agent":"coordinator@nycounts","text":"206164 cells on both arches. Exact or jointly witnessed all 97 differences. Independent stored-model replay passed."}
+{"version":1,"task_id":"Q7STWK","kind":"created","at":"2026-12-19T09:45:33.655353Z"}
+{"version":1,"task_id":"7WQX7O","kind":"result","at":"2026-12-19T09:45:33.776354Z","agent":"coordinator@icob3c","text":"Also test a rounded subnormal C norm, an oversized row norm, and reciprocal B₂/C₂ where channel bar stays finite."}
+{"version":1,"task_id":"ICOB3C","kind":"result","at":"2026-12-19T09:45:33.800143Z","agent":"coordinator@ysdreb","text":"Test ‖A dt‖₁\u003e16 and scaled nilpotent coupling where Φ₁₃ vanishes at 2^-1101. Check sample 2, not only Γ."}
+{"version":1,"task_id":"U5BPOT","kind":"claim","at":"2026-12-19T09:45:47.121848Z","agent":"coordinator@pid"}
+{"version":1,"task_id":"Q7STWK","kind":"claim","at":"2026-12-19T09:45:51.188989Z","agent":"coordinator@contracts"}
+{"version":1,"task_id":"KESPOG","kind":"created","at":"2026-12-19T09:52:23.142466Z"}
+{"version":1,"task_id":"MMVK7L","kind":"created","at":"2026-12-19T09:52:23.264575Z"}
+{"version":1,"task_id":"FYJDSK","kind":"created","at":"2026-12-19T09:54:34.352697Z"}
+{"version":1,"task_id":"FYJDSK","kind":"claim","at":"2026-12-19T10:03:57.1929Z","agent":"coordinator@drive"}
+{"version":1,"task_id":"IAWISX","kind":"created","at":"2026-12-19T10:04:21.071117Z"}
+{"version":1,"task_id":"IAWISX","kind":"claim","at":"2026-12-19T10:04:21.101645Z","agent":"coordinator@delaychord"}
+{"version":1,"task_id":"V4KYKK","kind":"created","at":"2026-12-19T10:04:40.903253Z"}
+{"version":1,"task_id":"V4KYKK","kind":"claim","at":"2026-12-19T10:04:40.971831Z","agent":"coordinator@nycounts"}
+{"version":1,"task_id":"I2C4D2","kind":"created","at":"2026-12-19T10:05:40.431203Z"}
+{"version":1,"task_id":"I2C4D2","kind":"claim","at":"2026-12-19T10:05:40.510754Z","agent":"coordinator@drive"}
+{"version":1,"task_id":"7HOF2F","kind":"created","at":"2026-12-19T10:08:29.333884Z"}
+{"version":1,"task_id":"7HOF2F","kind":"claim","at":"2026-12-19T10:08:29.371547Z","agent":"coordinator@delaychord"}
+{"version":1,"task_id":"HXM6WD","kind":"claim","at":"2026-12-19T10:09:03.664415Z","agent":"coordinator@nycounts"}
+{"version":1,"task_id":"2KQUY3","kind":"claim","at":"2026-12-19T10:09:03.706614Z","agent":"coordinator@nycounts"}
+{"version":1,"task_id":"DVSY7H","kind":"claim","at":"2026-12-19T10:09:03.755124Z","agent":"coordinator@nycounts"}
+{"version":1,"task_id":"N6OMBN","kind":"result","at":"2026-12-19T10:13:07.838736Z","agent":"coordinator@nycounts","text":"First pass 206164 cells. 19185 warnings cleared, 23751 Z estimates fixed. No new wrong counts or lost results."}
+{"version":1,"task_id":"V4KYKK","kind":"result","at":"2026-12-19T10:13:07.868266Z","agent":"coordinator@nycounts","text":"Confirmed K=3.000001 at odd m=29 and 103. Also test FIR dip (1+r z^-2)^2 at r=1±2^-10. Seed gain extrema."}
+{"version":1,"task_id":"IAWISX","kind":"result","at":"2026-12-19T10:13:07.891744Z","agent":"coordinator@delaychord","text":"Reproduced nil Z=796 for both r=1023/1024 and 1025/1024, exact 0/1592. d=2 also returns 2 instead of 0/4."}
+{"version":1,"task_id":"OXAS5N","kind":"created","at":"2026-12-19T10:13:23.15468Z"}
+{"version":1,"task_id":"OXAS5N","kind":"claim","at":"2026-12-19T10:13:23.197833Z","agent":"coordinator@drive"}
+{"version":1,"task_id":"IHVCBN","kind":"created","at":"2026-12-19T10:16:43.127263Z"}
+{"version":1,"task_id":"IHVCBN","kind":"claim","at":"2026-12-19T10:16:43.165268Z","agent":"coordinator@timescale"}
+{"version":1,"task_id":"VRN3G2","kind":"created","at":"2026-12-19T10:23:42.808372Z"}
+{"version":1,"task_id":"VRN3G2","kind":"claim","at":"2026-12-19T10:26:26.434969Z","agent":"coordinator@drive"}
+{"version":1,"task_id":"HYEMSJ","kind":"created","at":"2026-12-19T10:31:26.964995Z"}
+{"version":1,"task_id":"HYEMSJ","kind":"claim","at":"2026-12-19T10:31:33.744059Z","agent":"coordinator@pid"}
+{"version":1,"task_id":"7WQX7O","kind":"result","at":"2026-12-19T10:42:55.701862Z","agent":"coordinator@icob3c","text":"Check inverse from original E−A for D22=−2^-53. Rounded LU may overstate even fullBar for ill-conditioned pivots."}
+{"version":1,"task_id":"I2C4D2","kind":"result","at":"2026-12-19T10:42:55.732492Z","agent":"coordinator@drive","text":"Also cover B=η with y6=2^666, and u0=.5. A zero unboosted fold cannot certify a zero output."}
+{"version":1,"task_id":"VRN3G2","kind":"result","at":"2026-12-19T10:42:55.754836Z","agent":"coordinator@drive","text":"DT Lsim may bypass weak signal protection. Check u=[.5,0,0], t=[0,.25,.5], Y₂=2^-71 on merged Step/Impulse branch."}
+{"version":1,"task_id":"HXM6WD","kind":"result","at":"2026-12-19T10:42:55.780452Z","agent":"coordinator@nycounts","text":"Probe lower J4(0) + hidden J6(1−2^-10), B=e0, C=[0,2r,0,r²,0,…] with r=1±2^-10. Exact retry may expose π/2 alias."}
+{"version":1,"task_id":"V4KYKK","kind":"result","at":"2026-12-19T10:42:55.804837Z","agent":"coordinator@nycounts","text":"Also equal parallel transports with C2=[−K 2K] twice, D12=[.5,.5], or 23 hidden poles and K=3.000001."}
+{"version":1,"task_id":"ICOB3C","kind":"result","at":"2026-12-19T10:42:59.974743Z","agent":"coordinator@ysdreb","text":"n=7, superdiagonal 2^-8, B=e6 C=2^48·e0. Padé 3 gives 1/4800 instead of 1/5040. Keep degree on long paths."}
+{"version":1,"task_id":"EGIIP7","kind":"created","at":"2026-12-19T10:49:05.395917Z"}
+{"version":1,"task_id":"EGIIP7","kind":"claim","at":"2026-12-19T10:51:40.92461Z","agent":"coordinator@split"}
+{"version":1,"task_id":"BOD6SQ","kind":"created","at":"2026-12-19T11:04:36.996567Z"}
+{"version":1,"task_id":"BOD6SQ","kind":"claim","at":"2026-12-19T11:04:37.044198Z","agent":"coordinator@split"}
+{"version":1,"task_id":"MU7GHU","kind":"created","at":"2026-12-19T11:11:39.349409Z"}
+{"version":1,"task_id":"MU7GHU","kind":"claim","at":"2026-12-19T11:11:39.392285Z","agent":"coordinator@pid"}
+{"version":1,"task_id":"7FRU3M","kind":"created","at":"2026-12-19T11:13:49.891178Z"}
+{"version":1,"task_id":"7FRU3M","kind":"claim","at":"2026-12-19T11:13:49.921793Z","agent":"coordinator@split"}
+{"version":1,"task_id":"HXM6WD","kind":"result","at":"2026-12-19T11:15:06.775306Z","agent":"coordinator@nycounts","text":"J4±hidden J6 reproduced Z=2 nil for both exact 0/4 and an on-contour doublet. All 9 DT probes red."}
+{"version":1,"task_id":"QAFIYC","kind":"created","at":"2026-12-19T11:18:52.619983Z"}
+{"version":1,"task_id":"QAFIYC","kind":"claim","at":"2026-12-19T11:18:52.656737Z","agent":"coordinator@split"}
+{"version":1,"task_id":"7EV3YJ","kind":"created","at":"2026-12-19T11:20:16.927863Z"}
+{"version":1,"task_id":"7EV3YJ","kind":"result","at":"2026-12-19T11:21:30.023279Z","text":"InputDelay and Delay 1e308 each. Check TotalDelay and PullDelaysToLFT for +Inf with nil on scalar NewGain."}
+{"version":1,"task_id":"7EV3YJ","kind":"claim","at":"2026-12-19T11:23:11.725565Z","agent":"coordinator@pid"}
+{"version":1,"task_id":"WTUTSA","kind":"created","at":"2026-12-19T11:23:39.290885Z"}
+{"version":1,"task_id":"WTUTSA","kind":"claim","at":"2026-12-19T11:23:39.378133Z","agent":"coordinator@contracts"}
+{"version":1,"task_id":"IOSD5A","kind":"created","at":"2026-12-19T11:27:33.383352Z"}
+{"version":1,"task_id":"IOSD5A","kind":"claim","at":"2026-12-19T11:38:10.332892Z","agent":"coordinator@split"}
+{"version":1,"task_id":"EIQQUM","kind":"created","at":"2026-12-19T11:41:11.230099Z"}
+{"version":1,"task_id":"4JIBHI","kind":"created","at":"2026-12-19T11:41:11.517754Z"}
+{"version":1,"task_id":"TWJXMD","kind":"created","at":"2026-12-19T11:41:11.698868Z"}
+{"version":1,"task_id":"MMVK7L","kind":"claim","at":"2026-12-19T11:41:17.929782Z","agent":"coordinator@delay"}
+{"version":1,"task_id":"KESPOG","kind":"claim","at":"2026-12-19T11:41:17.961974Z","agent":"coordinator@delay"}
+{"version":1,"task_id":"2DI4ZN","kind":"created","at":"2026-12-19T11:41:49.996235Z"}
+{"version":1,"task_id":"EIQQUM","kind":"claim","at":"2026-12-19T11:41:57.980447Z","agent":"coordinator@contracts"}
+{"version":1,"task_id":"2DI4ZN","kind":"claim","at":"2026-12-19T11:41:58.012163Z","agent":"coordinator@contracts"}
+{"version":1,"task_id":"TWJXMD","kind":"claim","at":"2026-12-19T11:42:00.603046Z","agent":"coordinator@pid"}
+{"version":1,"task_id":"VEZAWZ","kind":"created","at":"2026-12-19T11:44:39.766627Z"}
+{"version":1,"task_id":"4JIBHI","kind":"claim","at":"2026-12-19T11:46:18.602055Z","agent":"coordinator@split"}
+{"version":1,"task_id":"IGZ5JM","kind":"created","at":"2026-12-19T11:47:53.937394Z"}
+{"version":1,"task_id":"IGZ5JM","kind":"claim","at":"2026-12-19T11:48:11.304457Z","agent":"coordinator@contracts"}
+{"version":1,"task_id":"O2QG4O","kind":"created","at":"2026-12-19T11:53:00.679691Z"}
+{"version":1,"task_id":"O2QG4O","kind":"claim","at":"2026-12-19T11:53:00.715032Z","agent":"coordinator@icob"}
+{"version":1,"task_id":"JXWRTR","kind":"created","at":"2026-12-19T11:54:01.316395Z"}
+{"version":1,"task_id":"JXWRTR","kind":"claim","at":"2026-12-19T11:54:01.346146Z","agent":"coordinator@contracts"}
+{"version":1,"task_id":"ZVQXRS","kind":"created","at":"2026-12-19T11:54:49.967414Z"}
+{"version":1,"task_id":"ZVQXRS","kind":"claim","at":"2026-12-19T11:56:11.672796Z","agent":"coordinator@pid"}
+{"version":1,"task_id":"HI3PJS","kind":"created","at":"2026-12-19T12:00:55.63207Z"}
+{"version":1,"task_id":"HI3PJS","kind":"claim","at":"2026-12-19T12:01:27.124516Z","agent":"coordinator@contracts"}
+{"version":1,"task_id":"OFUJBE","kind":"created","at":"2026-12-19T12:09:00.659166Z"}
+{"version":1,"task_id":"OFUJBE","kind":"claim","at":"2026-12-19T12:09:00.695429Z","agent":"coordinator@balance"}
+{"version":1,"task_id":"QDBA5W","kind":"claim","at":"2026-12-19T12:20:40.887106Z","agent":"coordinator@contracts"}
+{"version":1,"task_id":"H3IFQP","kind":"claim","at":"2026-12-19T12:20:45.174936Z","agent":"coordinator@split"}
+{"version":1,"task_id":"VEZAWZ","kind":"claim","at":"2026-12-19T12:20:48.394857Z","agent":"coordinator@pid"}
+{"version":1,"task_id":"OSFELX","kind":"created","at":"2026-12-19T12:25:25.059115Z"}
+{"version":1,"task_id":"OSFELX","kind":"claim","at":"2026-12-19T12:25:25.096414Z","agent":"coordinator@contracts"}
+{"version":1,"task_id":"JVUULG","kind":"created","at":"2026-12-19T12:25:35.175349Z"}
+{"version":1,"task_id":"JVUULG","kind":"claim","at":"2026-12-19T12:25:35.204765Z","agent":"coordinator@contracts"}
+{"version":1,"task_id":"G6UT7D","kind":"created","at":"2026-12-19T12:29:15.49404Z"}
+{"version":1,"task_id":"G6UT7D","kind":"claim","at":"2026-12-19T12:29:15.528885Z","agent":"coordinator@split"}
+{"version":1,"task_id":"Q63I44","kind":"created","at":"2026-12-19T12:37:49.8025Z"}
+{"version":1,"task_id":"Q63I44","kind":"claim","at":"2026-12-19T12:37:49.832355Z","agent":"coordinator@contracts"}
+{"version":1,"task_id":"MSGVDV","kind":"created","at":"2026-12-19T12:37:49.917378Z"}
+{"version":1,"task_id":"MSGVDV","kind":"claim","at":"2026-12-19T12:37:49.946132Z","agent":"coordinator@split"}
+{"version":1,"task_id":"PT7HHQ","kind":"created","at":"2026-12-19T12:39:00.908145Z"}
+{"version":1,"task_id":"PT7HHQ","kind":"claim","at":"2026-12-19T12:39:00.936422Z","agent":"coordinator@coordinator"}
+{"version":1,"task_id":"IXT5P6","kind":"created","at":"2026-12-19T12:40:28.20053Z"}
+{"version":1,"task_id":"IXT5P6","kind":"claim","at":"2026-12-19T12:40:28.234229Z","agent":"coordinator@pid"}
+{"version":1,"task_id":"7ONLIT","kind":"created","at":"2026-12-19T12:40:28.326724Z"}
+{"version":1,"task_id":"7ONLIT","kind":"claim","at":"2026-12-19T12:40:28.355264Z","agent":"coordinator@pid"}
+{"version":1,"task_id":"5VZPM4","kind":"created","at":"2026-12-19T12:40:40.222115Z"}
+{"version":1,"task_id":"5VZPM4","kind":"claim","at":"2026-12-19T12:40:40.253548Z","agent":"coordinator@contracts"}
+{"version":1,"task_id":"QH6PZT","kind":"created","at":"2026-12-19T12:41:25.930209Z"}
+{"version":1,"task_id":"QH6PZT","kind":"claim","at":"2026-12-19T12:41:25.963187Z","agent":"coordinator@contracts"}
+{"version":1,"task_id":"IXT5P6","kind":"result","at":"2026-12-19T12:42:08.784691Z","agent":"coordinator@pid","text":"Correction using last column of Y: 8596c05e accurate (\u003c5e-13), c88f7335 loses 100% and 60% in 14/31 states."}
+{"version":1,"task_id":"7ONLIT","kind":"result","at":"2026-12-19T12:42:08.809886Z","agent":"coordinator@pid","text":"Correction using last column of Y: 8596c05e error 1.75e-5, c88f7335 error 16.65%, both explicit and folded."}
+{"version":1,"task_id":"JK4W45","kind":"created","at":"2026-12-19T12:47:03.983638Z"}
+{"version":1,"task_id":"JK4W45","kind":"claim","at":"2026-12-19T12:47:04.013802Z","agent":"coordinator@split"}
+{"version":1,"task_id":"IXT5P6","kind":"result","at":"2026-12-19T13:54:52.233075Z","agent":"coordinator@pid","text":"3fa15c07 arm64/amd64. Endpoints within 5e-13 relative for n=14 and n=31. Both warn on replay mismatch."}
+{"version":1,"task_id":"7ONLIT","kind":"result","at":"2026-12-19T13:54:52.301033Z","agent":"coordinator@pid","text":"3fa15c07 both arches. Weak paths within 1e-9. All 36 mixed-input cases warn. Decay and scale mutants caught."}
+{"version":1,"task_id":"ET672X","kind":"claim","at":"2026-12-19T14:28:28.784053Z","agent":"coordinator@nyquist"}
+{"version":1,"task_id":"ET672X","kind":"result","at":"2026-12-19T14:28:28.822359Z","agent":"coordinator@nyquist","text":"Fixed #620/#625. #627 probe both arches, four counts returned, three flagged. GradedPencilContour passes."}
+{"version":1,"task_id":"ET672X","kind":"done","at":"2026-12-19T14:28:28.846175Z","agent":"coordinator@nyquist","text":"Already covered by #620 and #625. #627 main returned all four values per arch, no singular errors. Planted/91 clean. Rotfast/3, /12 and axis-hid/3-unobs carry ErrAccuracyUnverified as required for ambiguous indentations."}
+{"version":1,"task_id":"BVORBH","kind":"claim","at":"2026-12-19T14:51:26.151784Z","agent":"coordinator@pid"}
+{"version":1,"task_id":"GZL2KA","kind":"claim","at":"2026-12-19T14:51:26.195632Z","agent":"coordinator@pid"}
+{"version":1,"task_id":"GNKBT5","kind":"claim","at":"2026-12-19T14:51:26.22519Z","agent":"coordinator@pid"}
+{"version":1,"task_id":"YRDATK","kind":"claim","at":"2026-12-19T14:51:26.248434Z","agent":"coordinator@pid"}
+{"version":1,"task_id":"2BWMLW","kind":"claim","at":"2026-12-19T14:51:26.276502Z","agent":"coordinator@pid"}
+{"version":1,"task_id":"NWKRIH","kind":"claim","at":"2026-12-19T14:51:26.300364Z","agent":"coordinator@pid"}
+{"version":1,"task_id":"MDXKGH","kind":"created","at":"2026-12-19T14:57:22.964367Z"}
+{"version":1,"task_id":"MDXKGH","kind":"claim","at":"2026-12-19T14:57:23.033831Z","agent":"coordinator@pid"}
+{"version":1,"task_id":"TDTO3H","kind":"created","at":"2026-12-19T15:19:36.406113Z"}
+{"version":1,"task_id":"TDTO3H","kind":"claim","at":"2026-12-19T15:19:36.438782Z","agent":"coordinator@descriptor"}
+{"version":1,"task_id":"X7NLDR","kind":"created","at":"2026-12-19T15:19:36.530616Z"}
+{"version":1,"task_id":"X7NLDR","kind":"claim","at":"2026-12-19T15:19:36.560164Z","agent":"coordinator@descriptor"}
+{"version":1,"task_id":"LT43PV","kind":"created","at":"2026-12-19T15:19:58.617845Z"}
+{"version":1,"task_id":"LT43PV","kind":"claim","at":"2026-12-19T15:19:58.648013Z","agent":"coordinator@descriptor"}
+{"version":1,"task_id":"JX2P5W","kind":"created","at":"2026-12-19T15:20:42.810096Z"}
+{"version":1,"task_id":"JX2P5W","kind":"claim","at":"2026-12-19T15:20:42.846929Z","agent":"coordinator@descriptor"}
+{"version":1,"task_id":"3KTXAU","kind":"created","at":"2026-12-19T15:20:42.946471Z"}
+{"version":1,"task_id":"3KTXAU","kind":"claim","at":"2026-12-19T15:20:42.975921Z","agent":"coordinator@nyquist"}
+{"version":1,"task_id":"3D6TUX","kind":"created","at":"2026-12-19T15:22:01.047601Z"}
+{"version":1,"task_id":"3D6TUX","kind":"claim","at":"2026-12-19T15:22:01.148229Z","agent":"coordinator@descriptor"}
+{"version":1,"task_id":"YHRA4Y","kind":"claim","at":"2026-12-19T15:23:44.671986Z","agent":"coordinator@nycounts"}
+{"version":1,"task_id":"RFCBY4","kind":"created","at":"2026-12-19T15:23:44.771563Z"}
+{"version":1,"task_id":"RFCBY4","kind":"claim","at":"2026-12-19T15:23:44.803195Z","agent":"coordinator@nycounts"}
+{"version":1,"task_id":"INYKWK","kind":"claim","at":"2026-12-19T15:41:11.356043Z","agent":"coordinator@contracts"}
+{"version":1,"task_id":"YSDREB","kind":"result","at":"2026-12-19T16:04:40.426243Z","agent":"coordinator@ysdreb","text":"3fa15c07 arm64: 45,875 exact checks, 1,633 errors fixed, 2,099 now warned, 838 added warnings. No wrong or lost values."}
+{"version":1,"task_id":"54T3LI","kind":"claim","at":"2026-12-19T16:18:22.185506Z","agent":"coordinator@oracle"}
+{"version":1,"task_id":"MYRRCC","kind":"created","at":"2026-12-19T16:26:06.668128Z"}
+{"version":1,"task_id":"MYRRCC","kind":"claim","at":"2026-12-19T16:26:06.716994Z","agent":"coordinator@oracle"}
+{"version":1,"task_id":"YSDREB","kind":"result","at":"2026-12-19T16:29:25.601607Z","agent":"coordinator@ysdreb","text":"3fa15c07: 91750 cells. 3318 fixed, 4207 flagged, 1682 new warnings. 0 new wrong/lost. 201599 descriptor rows unchanged."}
+{"version":1,"task_id":"54T3LI","kind":"result","at":"2026-12-19T16:29:25.632173Z","agent":"coordinator@oracle","text":"PV/K5 sometimes ignore ambiguous rounded counts. N6OMBN uses independent exact joint certificates."}
+{"version":1,"task_id":"FGHWS6","kind":"created","at":"2026-12-19T16:29:37.027098Z"}
+{"version":1,"task_id":"FGHWS6","kind":"claim","at":"2026-12-19T16:29:37.059932Z","agent":"coordinator@oracle"}
+{"version":1,"task_id":"FGHWS6","kind":"result","at":"2026-12-19T16:30:42.892668Z","agent":"coordinator@oracle","text":"11 A5 scorer tests green after reproducing the bug. 23982 cached cells, 0 verdict changes, 31 flagged as before."}
+{"version":1,"task_id":"LT43PV","kind":"result","at":"2026-12-19T16:30:42.913417Z","agent":"coordinator@descriptor","text":"Added both signs of 2^-60 in non-symmetric two-state closures. Check cancellation at the sum and inside each product."}
+{"version":1,"task_id":"3KTXAU","kind":"result","at":"2026-12-19T16:43:45.968253Z","agent":"coordinator@nyquist","text":"14/14 wrong nils on both archs, incl DT feedback, FIR25, E=2I, repeated rational CT and CT transport. Got 2 vs 0/4."}
+{"version":1,"task_id":"YHRA4Y","kind":"result","at":"2026-12-19T16:43:46.016839Z","agent":"coordinator@nycounts","text":"Dynamic CT feedback repro gave P=Z=0 nil on both archs. Existing Pidtune contract preserves unscreened design."}
+{"version":1,"task_id":"RFCBY4","kind":"result","at":"2026-12-19T16:43:46.078408Z","agent":"coordinator@nycounts","text":"Both archs accepted a finite count for the two-delay cycle with gain 2. Replacing relative cutoff with exact tests."}
+{"version":1,"task_id":"WYLI33","kind":"created","at":"2026-12-19T17:12:36.072268Z"}
