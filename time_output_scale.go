@@ -95,9 +95,19 @@ func scaledTimeRun(op string, sys *System, x0 *mat.VecDense, tFinal float64, for
 	} else if op == "Lsim" {
 		driven = lsimDriven(u)
 	}
+	beta, gamma, normalize := timeScale(sys, x0, forced)
 	run := func(model *System, from *mat.VecDense, tf float64) (*TimeResponse, error) {
 		resp, err := gradedRun(op, model, from, tf, forced, simulate)
-		if err != nil || resp == nil || resp.Y == nil || !discreteReplayNeeded(model, len(resp.T)) || maxAbsDense(model.A) > geevBignum {
+		if err != nil || resp == nil || resp.Y == nil {
+			return resp, err
+		}
+		// For a scaled-down state the stored replay below can recover
+		// the weak path. Test its range in the larger coordinates.
+		weak := (model == sys || beta <= 0) && timeWeakUpdate(model, from, u, resp, forced)
+		if (timeInputUnderflow(model, u, resp.T) || timeInitialUnderflow(model, from) || weak) && !structuralZeroOutput(model, from, driven) {
+			return resp, fmt.Errorf("%s: a state contribution can underflow: %w", op, ErrAccuracyUnverified)
+		}
+		if !discreteReplayNeeded(model, len(resp.T)) || maxAbsDense(model.A) > geevBignum {
 			return resp, err
 		}
 		if allZeroDense(resp.Y) && structuralZeroOutput(model, from, driven) {
@@ -109,13 +119,8 @@ func scaledTimeRun(op string, sys *System, x0 *mat.VecDense, tFinal float64, for
 		}
 		return resp, nil
 	}
-	beta, gamma, ok := timeScale(sys, x0, forced)
-	if !ok {
-		resp, err := run(sys, x0, tFinal)
-		if err == nil && resp != nil && u != nil && timeInputUnderflow(sys, u, resp.T) && !structuralZeroOutput(sys, x0, driven) {
-			return resp, fmt.Errorf("%s: the input contribution can underflow: %w", op, ErrAccuracyUnverified)
-		}
-		return resp, err
+	if !normalize {
+		return run(sys, x0, tFinal)
 	}
 	n, m, p := sys.Dims()
 	zeroTrace := func(resp *TimeResponse) bool {
@@ -161,7 +166,8 @@ func scaledTimeRun(op string, sys *System, x0 *mat.VecDense, tFinal float64, for
 		}
 		return stored, serr
 	}
-	replay := err == nil && (beta > 0 || beta+gamma > 0) && timeScaleReplay(scaled, sx0, u, resp)
+	// A well-conditioned E can erase a normalized B in the solve.
+	replay := err == nil && (sys.IsDescriptor() || (beta > 0 || beta+gamma > 0) && timeScaleReplay(scaled, sx0, u, resp))
 	if !ldexpInPlace(resp.Y, beta+gamma) {
 		stored, serr := run(sys, x0, tFinal)
 		if stored != nil && stored.Y != nil && allFiniteDense(stored.Y) {
@@ -175,7 +181,7 @@ func scaledTimeRun(op string, sys *System, x0 *mat.VecDense, tFinal float64, for
 	if replay {
 		// A stored hold dominated by B can erase the same mode as an
 		// underflowing product, so agreement would prove nothing.
-		if forced && sys.IsContinuous() && beta >= timeHoldScaleMin {
+		if forced && sys.IsContinuous() && beta >= timeHoldScaleMin && !sys.IsDescriptor() {
 			return resp, fmt.Errorf("%s: scaled products may underflow and B dominates the stored hold: %w", op, ErrAccuracyUnverified)
 		}
 		stored, serr := run(sys, x0, tFinal)
@@ -183,13 +189,16 @@ func scaledTimeRun(op string, sys *System, x0 *mat.VecDense, tFinal float64, for
 			return resp, fmt.Errorf("%s: cannot replay in stored coordinates: %w", op, ErrAccuracyUnverified)
 		}
 		if gap, ok := timeResponseGap(resp, stored); !ok || !(gap <= 0.25e-7) {
-			if sys.IsDiscrete() || !forced {
+			if sys.IsDiscrete() || !forced || sys.IsDescriptor() {
 				if serr != nil {
 					return stored, serr
 				}
 				resp = stored
 			}
 			return resp, fmt.Errorf("%s: response changes under scaling: %w", op, ErrAccuracyUnverified)
+		}
+		if serr != nil && (sys.IsDiscrete() || sys.IsDescriptor()) {
+			return resp, fmt.Errorf("%s: stored replay unverified: %w", op, ErrAccuracyUnverified)
 		}
 	}
 	return floor(resp, err)
@@ -325,6 +334,78 @@ func allInputs(m int) []bool {
 // noInputs marks no input driven: Initial.
 func noInputs(m int) []bool { return make([]bool, m) }
 
+// The same product can vanish in both replays while a second path
+// leaves a nonzero output. Check the first state update directly.
+func timeInitialUnderflow(sys *System, x0 *mat.VecDense) bool {
+	if x0 == nil || sys.A == nil || !sys.IsDiscrete() || sys.IsDescriptor() || sys.LFT != nil {
+		return false
+	}
+	a, x := sys.A.RawMatrix(), x0.RawVector()
+	for j := range x.N {
+		v := math.Abs(x.Data[j*x.Inc])
+		if v == 0 || v >= 1 {
+			continue
+		}
+		limit := 0x1p-1022 / v
+		for i := range a.Rows {
+			if e := a.Data[i*a.Stride+j]; e != 0 && math.Abs(e) < limit {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// A later state update may vanish in both replays. Bound the product
+// along a simple path and the effect a subnormal state can have on Y.
+func timeWeakUpdate(sys *System, x0 *mat.VecDense, u *mat.Dense, resp *TimeResponse, forced bool) bool {
+	if !sys.IsDiscrete() || sys.LFT != nil || sys.IsDescriptor() || len(resp.T) < 3 {
+		return false
+	}
+	n, _, _ := sys.Dims()
+	if n < 2 {
+		return false
+	}
+	low := func(m *mat.Dense) int {
+		if m == nil || m.IsEmpty() {
+			return 0
+		}
+		a := m.RawMatrix()
+		small := 1.
+		for i := range a.Rows {
+			for _, v := range a.Data[i*a.Stride:][:a.Cols] {
+				if v != 0 {
+					small = math.Min(small, math.Abs(v))
+				}
+			}
+		}
+		return math.Ilogb(small)
+	}
+	steps := len(resp.T) - 1
+	path := low(sys.A)
+	if path == 0 {
+		return false
+	}
+	start := 0
+	if x0 != nil {
+		x := x0.RawVector()
+		for j := range x.N {
+			if v := x.Data[j*x.Inc]; v != 0 {
+				start = min(start, math.Ilogb(math.Abs(v)))
+			}
+		}
+	}
+	if forced {
+		start = min(start, low(sys.B)+low(u))
+	}
+	if start+min(n-1, steps)*path >= -1022 {
+		return false
+	}
+	growth := float64(steps-1) * math.Log2(max(1, mat.Norm(sys.A, 1)))
+	bound := -1022 + math.Log2(float64(n)*float64(n+5)*float64(steps)/0.25e-7) + math.Log2(maxAbsDense(sys.C)) + growth
+	return bound >= math.Log2(maxAbsDense(resp.Y))
+}
+
 // An input can be lost before a later state or C amplifies it.
 // Repeating the same underflow in both coordinate systems is no check.
 func timeInputUnderflow(sys *System, u *mat.Dense, t []float64) bool {
@@ -363,7 +444,7 @@ func timeInputUnderflow(sys *System, u *mat.Dense, t []float64) bool {
 // the scale of A. With a nonzero initial condition only B and D can
 // take the factor without changing the free response.
 func timeLsimInput(sys *System, u *mat.Dense, x0 *mat.VecDense) (*System, *mat.Dense) {
-	if u == nil || u.IsEmpty() || sys == nil || sys.A == nil || sys.LFT != nil {
+	if u == nil || u.IsEmpty() || sys == nil || sys.A == nil || sys.LFT != nil || sys.IsDescriptor() {
 		return sys, u
 	}
 	signal := u.RawMatrix()

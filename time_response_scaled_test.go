@@ -556,6 +556,7 @@ func TestTimeHoldInputScaleSubnormalAndStiff(t *testing.T) {
 func TestTimeResponseScaledStiffTwins(t *testing.T) {
 	planted := stiffPlantedCase(rand.New(rand.NewPCG(2, 0x5713ff)))
 	rot, _ := nearSingularEFold(t, 50)
+	_, nonmix := nearSingularEFold(t, 126)
 	n, _, _ := rot.Dims()
 	for _, tc := range []struct {
 		name   string
@@ -566,6 +567,7 @@ func TestTimeResponseScaledStiffTwins(t *testing.T) {
 		{"planted", planted, []int{-239, 227, 41, 606}, 100, 61},
 		{"held-out", planted, []int{-108, 162, 124, -322}, 3, 6},
 		{"rotated", rot, make([]int, n), 471, 522},
+		{"nonmixing", nonmix, []int{215, -94, 617}, -22, 74},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			twin := tc.sys
@@ -930,4 +932,209 @@ func TestTimeResponseScaledMixedDriveUnderflow(t *testing.T) {
 	sys = mustNew(t, mat.NewDense(1, 1, []float64{-1}), mat.NewDense(1, 1, []float64{0x1p-400}), mat.NewDense(1, 1, []float64{0x1p400}), mat.NewDense(1, 1, nil), 0)
 	r, err = Lsim(sys, mat.NewDense(2, 1, []float64{1, 1}), []float64{0, 0x1p-700}, nil)
 	checkScaledFinal(t, "Lsim grid", r, err, 0x1p-700)
+}
+
+func TestTimeResponseScaledPeakResolution(t *testing.T) {
+	for _, tt := range []struct {
+		exp  int
+		warn bool
+	}{{-1047, true}, {-1044, false}} {
+		sys := mustNew(t, mat.NewDense(1, 1, nil), mat.NewDense(1, 1, []float64{0x1p-600}), mat.NewDense(1, 1, []float64{math.Ldexp(1, tt.exp+600)}), mat.NewDense(1, 1, nil), 1)
+		r, err := Step(sys, 2)
+		if r == nil || maxAbsDense(r.Y) != math.Ldexp(1, tt.exp) || tt.warn && !errors.Is(err, ErrAccuracyUnverified) || !tt.warn && err != nil {
+			t.Errorf("peak 2^%d: response %v, error %v", tt.exp, r, err)
+		}
+	}
+	sys := mustNew(t, mat.NewDense(1, 1, nil), mat.NewDense(1, 1, nil), mat.NewDense(1, 1, []float64{0x1p-475}), mat.NewDense(1, 1, nil), 1)
+	r, err := Initial(sys, pow2Vec(1, -600), 2)
+	if r == nil || !errors.Is(err, ErrAccuracyUnverified) {
+		t.Errorf("half an ulp from x0: response %v, error %v", r, err)
+	}
+}
+
+func TestTimeResponseScaledZeroReplays(t *testing.T) {
+	a := mat.NewDense(3, 3, []float64{
+		0, 0x1p-600, 0,
+		0, 0, 0,
+		0, 0, 0x1p50,
+	})
+	sys := mustNew(t, a, mat.NewDense(3, 1, nil), mat.NewDense(1, 3, []float64{0x1p500, 0, 0}), mat.NewDense(1, 1, nil), 1)
+	r, err := Initial(sys, mat.NewVecDense(3, []float64{0, 0x1p-500, 1}), 2)
+	if r == nil || err != nil && !errors.Is(err, ErrAccuracyUnverified) || err == nil && r.Y.RawMatrix().Data[1] != 0x1p-600 {
+		t.Fatalf("2^-1100 intermediate state: response %v, error %v", r, err)
+	}
+}
+
+func TestLsimScaledTinySignalAndGain(t *testing.T) {
+	sys := mustNew(t, mat.NewDense(1, 1, nil), mat.NewDense(1, 1, []float64{0x1p-500}), mat.NewDense(1, 1, []float64{0x1p500}), mat.NewDense(1, 1, nil), 1)
+	r, err := Lsim(sys, mat.NewDense(2, 1, []float64{0x1p-650, 0}), []float64{0, 1}, nil)
+	if err != nil || r == nil || maxAbsDense(r.Y) != 0x1p-650 {
+		t.Fatalf("tiny drive: response %v, error %v", r, err)
+	}
+}
+
+func TestTimeResponseScaledSignalReplay(t *testing.T) {
+	sys := mustNew(t, mat.NewDense(1, 1, []float64{-1}), mat.NewDense(1, 1, []float64{1}), mat.NewDense(1, 1, []float64{1}), mat.NewDense(1, 1, nil), 0)
+	r := &TimeResponse{T: []float64{0, 1}, Y: mat.NewDense(2, 1, []float64{0, 1})}
+	for _, e := range []int{511, 512} {
+		u := mat.NewDense(2, 1, []float64{math.Ldexp(1, e), 0})
+		if got := timeScaleReplay(sys, nil, u, r); got != (e >= 512) {
+			t.Errorf("drive 2^%d: replay %t", e, got)
+		}
+	}
+}
+
+func TestTimeResponseScaledPermutedSlowPair(t *testing.T) {
+	sys := mustNew(t, mat.NewDense(3, 3, []float64{
+		-1e12, 0, 0,
+		0, -1, 0,
+		0, 1, -2,
+	}), mat.NewDense(3, 1, []float64{0, 0x1p-100, 0}), mat.NewDense(1, 3, []float64{0, 0, 0x1p100}), mat.NewDense(1, 1, nil), 0)
+	r, err := Lsim(sys, mat.NewDense(3, 1, []float64{1, 1, 1}), []float64{0, 1, 2}, nil)
+	if r == nil || err != nil && !errors.Is(err, ErrAccuracyUnverified) {
+		t.Fatalf("Lsim: response %v, error %v", r, err)
+	}
+	if err == nil {
+		for i, x := range r.T {
+			want := 0.5 * math.Pow(math.Expm1(-x), 2)
+			if got := r.Y.At(0, i); !(math.Abs(got-want) < 5e-8) {
+				t.Fatalf("t=%g: got %g, want %g or a warning", x, got, want)
+			}
+		}
+	}
+	replayed := false
+	run := func(m *System, _ *mat.VecDense, _ float64) (*TimeResponse, error) {
+		v := 1.0
+		if m != sys {
+			replayed = true
+			v += 1e-5
+		}
+		return &TimeResponse{T: []float64{0, 1}, Y: mat.NewDense(1, 2, []float64{0, v})}, nil
+	}
+	got, err := stiffChecked("Step", true, zeroInputDrive, run)(sys, nil, 1)
+	if !replayed || got == nil || got.Y.At(0, 1) != 1 || !errors.Is(err, ErrAccuracyUnverified) {
+		t.Fatalf("disagreement on replay: got %v, %v", got, err)
+	}
+}
+
+func TestLsimScaledTinyInputRetainsStoredTrace(t *testing.T) {
+	for _, k := range []int{342, 360, 405} {
+		s := mustNew(t, mat.NewDense(1, 1, []float64{math.Ldexp(1, k)}), mat.NewDense(1, 1, []float64{1}), mat.NewDense(1, 1, []float64{1}), mat.NewDense(1, 1, nil), 1)
+		r, err := Lsim(s, mat.NewDense(5, 1, []float64{0x1p-600, 0, 0, 0, 0}), []float64{0, 1, 2, 3, 4}, nil)
+		if r == nil || r.Y.At(0, 4) != math.Ldexp(1, 3*k-600) || err != nil && !errors.Is(err, ErrAccuracyUnverified) {
+			t.Fatalf("pole 2^%d: got %v, %v", k, r, err)
+		}
+	}
+}
+
+func TestTimeResponseScaledMaskedContributions(t *testing.T) {
+	s := mustNew(t, mat.NewDense(2, 2, []float64{0, 0x1p459, 0, 0}), mat.NewDense(2, 2, []float64{0, 0x1p-300, 0x1p-900, 0}), mat.NewDense(1, 2, []float64{0x1p700, 0}), mat.NewDense(1, 2, []float64{0, 0x1p-741}), 1)
+	r, err := Lsim(s, mat.NewDense(3, 2, []float64{0x1p-1000, 0, 0, 0, 0, 1}), []float64{0, 1, 2}, nil)
+	checkScaledFinal(t, "mixed input", r, err, 0x1p-740)
+	s = mustNew(t, mat.NewDense(3, 3, []float64{-0x1p20, 0, 0, 0, -1, 0x1p-85, 0, 0, -2}), mat.NewDense(3, 2, []float64{0, 0, 0, 0x1p35, 0x1p-960, 0}), mat.NewDense(1, 3, []float64{0, 0x1p200, 0}), mat.NewDense(1, 2, nil), 0)
+	r, err = Lsim(s, mat.NewDense(2, 2, []float64{1, 0, 1, 0}), []float64{0, 1}, nil)
+	checkScaledFinal(t, "slow mode", r, err, .5*math.Pow(math.Expm1(-1), 2)*0x1p-845)
+	s = mustNew(t, mat.NewDense(3, 3, []float64{0, 0x1p-600, 0, 0, 0, 0, 0, 0, 0x1p50}), mat.NewDense(3, 1, nil), mat.NewDense(1, 3, []float64{0x1p500, 0, 0x1p-650}), mat.NewDense(1, 1, nil), 1)
+	x := mat.NewVecDense(3, []float64{0, 0x1p-500, 1})
+	r, err = Initial(s, x, 1)
+	checkScaledFinal(t, "initial state", r, err, 0x1p-599)
+	r, err = Lsim(s, mat.NewDense(2, 1, nil), []float64{0, 1}, x)
+	checkScaledFinal(t, "free response", r, err, 0x1p-599)
+}
+
+func TestTimeResponseScaledDelayedHiddenGrowth(t *testing.T) {
+	s := mustNew(t, mat.NewDense(3, 3, []float64{2, -2, -2, 0, 0, 0, 0, 0, 0}), mat.NewDense(3, 1, []float64{5, 1, 4}), mat.NewDense(1, 3, []float64{1, 0, 0}), mat.NewDense(1, 1, nil), 1)
+	u := mat.NewDense(70, 1, nil)
+	u.Set(0, 0, 0x1.c000000000004p+0)
+	for _, input := range []bool{false, true} {
+		d := s.Copy()
+		if input {
+			d.InputDelay = []float64{1}
+		} else {
+			d.OutputDelay = []float64{1}
+		}
+		r, err := Lsim(d, u, uniformGrid(70, 1), nil)
+		if r == nil || err != nil && !errors.Is(err, ErrAccuracyUnverified) {
+			t.Fatalf("input delay %t: %v, %v", input, r, err)
+		}
+		// A·B=0, so every sample after the delayed pulse must vanish.
+		for i := 3; i < 70; i++ {
+			if v := r.Y.At(0, i); !isFinite(v) || err == nil && math.Abs(v) > 1e-7 {
+				t.Fatalf("input delay %t, k=%d: got %g, %v", input, i, v, err)
+			}
+		}
+	}
+}
+
+func TestTimeResponseScaledWeakSecondUpdate(t *testing.T) {
+	a := mat.NewDense(3, 3, []float64{
+		0x1p50, 0x1p-600, 0,
+		0, 0, 0x1p-500,
+		0, 0, 0,
+	})
+	s := mustNew(t, a, mat.NewDense(3, 1, nil), mat.NewDense(1, 3, []float64{0x1p500, 0, 0}), mat.NewDense(1, 1, nil), 1)
+	x := mat.NewVecDense(3, []float64{0, 0, 1})
+	r, err := Initial(s, x, 2)
+	checkScaledFinal(t, "second state update", r, err, 0x1p-600)
+}
+
+func TestLsimScaledDescriptorFold(t *testing.T) {
+	scalar := func(x float64) *mat.Dense { return mat.NewDense(1, 1, []float64{x}) }
+	for _, tc := range []struct{ a, e, d, dt, u, want float64 }{
+		{-0x1p-200, 0x1p900, 0x1p-100, 0x1p800, 1, 0x1p-99},
+		{-0x1p-600, 0x1p600, 0, 0x1p600, 0x1p-600, 0x1p-600},
+		{-0x1p-600, 0x1p600, 0, 0x1p800, 0x1p-600, 0x1p-400},
+	} {
+		s, err := NewDescriptor(scalar(tc.a), scalar(1), scalar(1), scalar(tc.d), scalar(tc.e), 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, err := Lsim(s, mat.NewDense(2, 1, []float64{tc.u, tc.u}), []float64{0, tc.dt}, nil)
+		checkScaledFinal(t, "descriptor", r, err, tc.want)
+		if r != nil && r.Y.At(0, 1) != tc.want {
+			t.Errorf("E=%g: got %g, want %g", tc.e, r.Y.At(0, 1), tc.want)
+		}
+	}
+}
+
+func TestTimeResponseScaledMaskedSecondUpdate(t *testing.T) {
+	a := mat.NewDense(3, 3, []float64{0x1p50, 0x1p-600, 0, 0, 0, 0x1p-500, 0, 0, 0})
+	s := mustNew(t, a, mat.NewDense(3, 1, []float64{0, 0, 1}), mat.NewDense(1, 3, []float64{0x1p500, 0, 0x1p-600}), mat.NewDense(1, 1, nil), 1)
+	x := mat.NewVecDense(3, []float64{0, 0, 1})
+	r, err := Initial(s, x, 2)
+	checkScaledFinal(t, "masked initial", r, err, 0x1p-600)
+	r, err = Lsim(s, mat.NewDense(4, 1, []float64{1, 0, 0, 0}), []float64{0, 1, 2, 3}, nil)
+	checkScaledFinal(t, "masked impulse", r, err, 0x1p-600)
+}
+
+func TestTimeResponseScaledGradedZeros(t *testing.T) {
+	s := mustNew(t, mat.NewDense(1, 1, []float64{0x1p500}), mat.NewDense(1, 1, nil), mat.NewDense(1, 1, nil), mat.NewDense(1, 1, nil), .25)
+	check := func(r *TimeResponse, err error) {
+		t.Helper()
+		if err != nil || r == nil || !allZeroDense(r.Y) {
+			t.Fatalf("unreachable output: %v, %v", r, err)
+		}
+	}
+	check(Step(s, .5))
+	check(Impulse(s, .5))
+	check(Initial(s, mat.NewVecDense(1, []float64{1}), .5))
+	check(Lsim(s, mat.NewDense(3, 1, []float64{1, 1, 1}), []float64{0, .25, .5}, nil))
+	zero := &TimeResponse{T: []float64{0, .25}, Y: mat.NewDense(1, 2, nil)}
+	if rel, ok := timeResponseGap(zero, zero); !ok || !math.IsInf(rel, 1) {
+		t.Fatalf("unresolved zero peak: got %g, %t", rel, ok)
+	}
+}
+
+func TestTimeResponseScaledReplayRestoresState(t *testing.T) {
+	a := mat.NewDense(4, 4, []float64{
+		0, 0x1p400, 0, 0,
+		0, 0, 0x1p-100, 0,
+		0, 0, 0, 0,
+		0, 0, 0, 0,
+	})
+	s := mustNew(t, a, mat.NewDense(4, 1, []float64{0x1p-100, 0, 0x1p-400, 0x1p1000}), mat.NewDense(1, 4, []float64{1, 0, 0, 0}), mat.NewDense(1, 1, nil), 1)
+	r, err := Step(s, 3)
+	if r == nil || !errors.Is(err, ErrAccuracyUnverified) || r.Y.At(0, 3) != 0x1p-99 {
+		t.Fatalf("stored replay: got %v, %v, want 2^-99 with warning", r, err)
+	}
 }

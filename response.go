@@ -3159,10 +3159,12 @@ func Damp(sys *System) ([]DampInfo, error) {
 // For a non-mixing stiff Schur form or a badly scaled triangular hold,
 // when balancing A, B and C could amplify an ulp beyond 2.5e-8, the
 // response must agree within 2.5e-8 of its peak under that change of
-// coordinates. A delay-free discrete recursion whose one-norm allows
-// that much growth is checked in slightly rounded coordinates. When
-// state or output scaling could underflow a discrete product, the result
-// is also checked against a simulation in the original coordinates.
+// coordinates. An explicit discrete recursion without internal delays
+// whose one-norm allows that much growth is checked in slightly rounded
+// coordinates. When state or output scaling could underflow a discrete
+// product, the result is also checked against a simulation in the
+// original coordinates. Scaled descriptor responses use the same check
+// because solving with E can erase a scaled input.
 // A failed check returns the response with ErrAccuracyUnverified.
 //
 // tFinal = 0 selects the horizon automatically from the poles and delays, as
@@ -4301,8 +4303,9 @@ func (sys *System) continuousFreeSamples(x0 *mat.VecDense, steps int, dt float64
 // refusal of an output peak far in the subnormal range. A model whose
 // state scale (that of B over A, x0 scaled with it) or output scale is
 // beyond 2^±512 is simulated in power-of-two coordinates as in Step.
-// A tiny input may be rescaled with B, C and D so that normalizing B
-// preserves the product B·u.
+// In an explicit model a tiny input may be rescaled with B, C and D so
+// normalizing B preserves B·u. If that simulation returns no response,
+// Lsim retries with the original input and flags the result as unverified.
 //
 // t must be a finite, uniform, increasing grid of at least 2 samples (with
 // spacing Dt for discrete models) and u is len(t)×m; a model without outputs
@@ -4311,7 +4314,21 @@ func (sys *System) continuousFreeSamples(x0 *mat.VecDense, steps int, dt float64
 // with an error wrapping ErrAccuracyUnverified, and one beyond float64
 // range ErrOverflow and no response.
 func Lsim(sys *System, u *mat.Dense, t []float64, x0 *mat.VecDense) (*TimeResponse, error) {
-	sys, u = timeLsimInput(sys, u, x0)
+	model, drive := timeLsimInput(sys, u, x0)
+	resp, err := checkedLsim(model, drive, t, x0)
+	if model == sys || resp != nil {
+		return resp, err
+	}
+	// Normalizing a tiny signal can overflow an intermediate state even
+	// though the original state and output both fit.
+	stored, serr := checkedLsim(sys, u, t, x0)
+	if serr == nil && stored != nil {
+		serr = fmt.Errorf("Lsim: normalized input simulation unavailable: %w", ErrAccuracyUnverified)
+	}
+	return stored, serr
+}
+
+func checkedLsim(sys *System, u *mat.Dense, t []float64, x0 *mat.VecDense) (*TimeResponse, error) {
 	zeroDrive := func(sys *System, x0 *mat.VecDense) bool {
 		return (x0 == nil || allZeroVec(x0)) && (allZeroDense(sys.B) || allZeroDense(u))
 	}

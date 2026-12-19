@@ -301,6 +301,29 @@ func timeHoldInputScale(a, b *mat.Dense, dt float64) int {
 	return max(0, min(beta, math.Ilogb(small)+1022))
 }
 
+// A normalized column of B can stay normal and still vanish when
+// multiplied by a weak coupling on the way through the exponential.
+func timeHoldPathUnderflow(a, b *mat.Dense, dt float64, beta int) bool {
+	ar, br := a.RawMatrix(), b.RawMatrix()
+	step := math.Ilogb(dt)
+	path := 0
+	for i := range ar.Rows {
+		for j, v := range ar.Data[i*ar.Stride:][:ar.Cols] {
+			if i != j && v != 0 {
+				path = min(path, math.Ilogb(math.Abs(v))+step)
+			}
+		}
+	}
+	for i := range br.Rows {
+		for _, v := range br.Data[i*br.Stride:][:br.Cols] {
+			if v != 0 && math.Ilogb(math.Abs(v))+step-beta+(ar.Rows-1)*path < -1022 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // balanceExponents returns s with T = diag(2^sᵢ) balancing a alone, as
 // gradedTimeResponse takes it.
 func balanceExponents(a *mat.Dense) []int {
@@ -466,11 +489,16 @@ func checkTriangularHold(sys *System, x0 *mat.VecDense, tf float64, resp *TimeRe
 			// keeping a tiny entry normal can leave too many squarings.
 			delayed := sys.HasDelay()
 			unresolved := false
+			lost := false
 			leaf := func(a, b *mat.Dense, dt float64, fast bool) (*mat.Dense, []*mat.Dense, bool) {
 				if !fast && a.RawMatrix().Rows > 1 {
 					beta := 0
 					if !delayed {
 						beta = timeHoldInputScale(a, b, dt)
+					}
+					if beta > 0 && timeHoldPathUnderflow(a, b, dt, beta) {
+						lost = true
+						return nil, nil, false
 					}
 					nb := math.Ldexp(mat.Norm(b, 1)*dt, -beta)
 					if nb >= math.Ldexp(math.Max(1, mat.Norm(a, 1)*dt), timeHoldScaleMin) {
@@ -484,6 +512,9 @@ func checkTriangularHold(sys *System, x0 *mat.VecDense, tf float64, resp *TimeRe
 				return timeHoldLeaf(a, b, dt, fast)
 			}
 			_, _, split = stiffModalHold(sys.A, sys.B, dt, leaf, true)
+			if lost {
+				return fmt.Errorf("input scaling can underflow a path through the slow block")
+			}
 			if unresolved {
 				return fmt.Errorf("large input dominates a slow block of the hold")
 			}

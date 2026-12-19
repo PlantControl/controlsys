@@ -196,7 +196,7 @@ func gradedRun(op string, sys *System, x0 *mat.VecDense, tFinal float64, forced 
 // An unstable mode near a cancellation can amplify local rounding until
 // it dominates the output. Replay when the one-norm allows that growth.
 func discreteReplayNeeded(sys *System, steps int) bool {
-	if steps < 2 || !sys.IsDiscrete() || sys.IsDescriptor() || sys.HasDelay() || sys.LFT != nil {
+	if steps < 2 || !sys.IsDiscrete() || sys.IsDescriptor() || sys.LFT != nil {
 		return false
 	}
 	n, _, _ := sys.Dims()
@@ -220,6 +220,15 @@ func (g gradedForm) result(op string, sys *System, x0 *mat.VecDense, tFinal floa
 		return resp, err
 	}
 	if err == nil && !g.unverified {
+		if resp.Y != nil && allZeroDense(resp.Y) {
+			driven := allInputs
+			if !forced {
+				driven = noInputs
+			}
+			if structuralZeroOutput(sys, x0, driven) {
+				return resp, nil
+			}
+		}
 		if cerr := g.certify(resp.T, forced, g.x0); cerr != nil {
 			g.unverified, g.why = true, cerr.Error()
 		} else if rerr := g.reproduced(resp, sys, x0, tFinal, run); rerr != nil {
@@ -269,6 +278,9 @@ func (g gradedForm) reproduced(resp *TimeResponse, sys *System, x0 *mat.VecDense
 	if !ok {
 		return fmt.Errorf("shifted coordinates: grid differs")
 	}
+	if math.IsInf(rel, 1) && allZeroDense(resp.Y) {
+		return fmt.Errorf("zero response has no resolved peak")
+	}
 	if !(rel <= 0.25e-7) {
 		return fmt.Errorf("response moves %.3g of its peak under rounding", rel)
 	}
@@ -301,7 +313,8 @@ func (g gradedForm) freeAgrees(resp *TimeResponse) error {
 }
 
 // timeResponseGap is max|Ya − Yb| / max|Ya| over a and b on one grid; ok is
-// false where their grids or shapes differ.
+// false where their grids or shapes differ. A zero peak cannot resolve
+// a relative error, even when both traces vanish.
 func timeResponseGap(a, b *TimeResponse) (rel float64, ok bool) {
 	if !slices.Equal(a.T, b.T) || a.Y == nil || b.Y == nil {
 		return 0, false
@@ -317,6 +330,9 @@ func timeResponseGap(a, b *TimeResponse) (rel float64, ok bool) {
 			x, y := ya.Data[i*ya.Stride+j], yb.Data[i*yb.Stride+j]
 			gap, peak = math.Max(gap, math.Abs(x-y)), math.Max(peak, math.Abs(x))
 		}
+	}
+	if peak == 0 {
+		return math.Inf(1), true
 	}
 	return gap / peak, true
 }
