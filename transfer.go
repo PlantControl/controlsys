@@ -462,7 +462,7 @@ func (sp stiffSplit) within(limit float64) error {
 const stiffHoldZeta = 0.5
 
 func errStiffInseparable() error {
-	return fmt.Errorf("stiff and slow modes cannot be separated reliably: %w", ErrSchurFailed)
+	return &derivedError{"stiff and slow modes cannot be separated reliably", ErrSchurFailed}
 }
 
 // stiffExplicitSplit splits the descriptor sys with full-rank but
