@@ -604,3 +604,14 @@
 {"version":1,"task_id":"YHRA4Y","kind":"result","at":"2026-12-19T16:43:46.016839Z","agent":"coordinator@nycounts","text":"Dynamic CT feedback repro gave P=Z=0 nil on both archs. Existing Pidtune contract preserves unscreened design."}
 {"version":1,"task_id":"RFCBY4","kind":"result","at":"2026-12-19T16:43:46.078408Z","agent":"coordinator@nycounts","text":"Both archs accepted a finite count for the two-delay cycle with gain 2. Replacing relative cutoff with exact tests."}
 {"version":1,"task_id":"WYLI33","kind":"created","at":"2026-12-19T17:12:36.072268Z"}
+{"version":1,"task_id":"AWWBU4","kind":"created","at":"2026-12-19T18:37:36.138593Z"}
+{"version":1,"task_id":"AWWBU4","kind":"claim","at":"2026-12-19T18:37:36.181937Z","agent":"coordinator@oracle"}
+{"version":1,"task_id":"AWWBU4","kind":"result","at":"2026-12-19T19:55:33.999422Z","agent":"coordinator@oracle","text":"Fixed singular PI and cache checks. 5 tests pass. No affected controller in 456315 rows and 99228 designs."}
+{"version":1,"task_id":"LT43PV","kind":"result","at":"2026-12-19T20:12:48.99179Z","agent":"coordinator@descriptor","text":"Check h=2^60 with 16 tiny active channels and the 2x2 loop with det 2^-44−2^-55. Rounded K could pass."}
+{"version":1,"task_id":"JX2P5W","kind":"result","at":"2026-12-19T20:12:49.026794Z","agent":"coordinator@descriptor","text":"Check tf=2η with B=[2^80,.5], C=[2^319,2^400], A=[−2^80,1;0,−1]. Last sample 2^-673."}
+{"version":1,"task_id":"3KTXAU","kind":"result","at":"2026-12-19T20:12:49.077108Z","agent":"coordinator@nyquist","text":"arm64 alias tests exposed a near-real cluster and an axis straddling pair misclassified as singular."}
+{"version":1,"task_id":"RFCBY4","kind":"result","at":"2026-12-19T20:12:49.117126Z","agent":"coordinator@nycounts","text":"arm64 checks failed for a long mixed small-gain path, padded cancellation and a subnormal bound."}
+{"version":1,"task_id":"FGHWS6","kind":"result","at":"2026-12-19T20:43:06.416548Z","agent":"coordinator@oracle","text":"A5t has two IsStabilizable mismatches encoded as inf. Keep them distinct from unavailable numerical metrics."}
+{"version":1,"task_id":"PHR5DF","kind":"done","at":"2026-12-19T20:53:02.729136Z","agent":"coordinator@lapack","text":"Gonum #56, v0.20.22. Dggbal decimal tie fixed. Netlib differences 441 to 7 in 80000 decimal cases."}
+{"version":1,"task_id":"AWWBU4","kind":"done","at":"2026-12-19T20:55:19.915564Z","agent":"coordinator@oracle","text":"PI oracle rejects singular feedback. 5 tests pass. No verdict changes in 99228 historical designs."}
+{"version":1,"task_id":"FGHWS6","kind":"done","at":"2026-12-19T20:55:19.964424Z","agent":"coordinator@oracle","text":"A5 excludes missing metrics and preserves boolean differences. 14 cases and 23982 historical cells checked."}
