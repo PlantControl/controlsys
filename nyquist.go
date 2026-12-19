@@ -5,10 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"math/bits"
 	"math/cmplx"
 	"slices"
 	"sort"
 
+	"plantcontrol.org/v1/gonum/blas/blas64"
 	"plantcontrol.org/v1/gonum/floats"
 	"plantcontrol.org/v1/gonum/lapack"
 	"plantcontrol.org/v1/gonum/lapack/gonum"
@@ -36,7 +38,9 @@ type NyquistResult struct {
 //
 // Encirclements, RHPPoles and RHPZerosCL extend MATLAB: Encirclements is the
 // clockwise winding of the loop response around -1 along the closed Nyquist
-// contour (imaginary axis closed at infinity, or the unit circle), indented
+// contour (imaginary axis closed at infinity, or the unit circle, plus for a
+// discrete descriptor loop with poles at infinity the outer circle described
+// below, so there it is not the winding of the unit-circle plot), indented
 // around poles on the stability boundary so that those poles count as stable.
 // RHPPoles counts open-loop poles strictly outside the stability boundary and
 // RHPZerosCL = Encirclements + RHPPoles + enclosed is the number of unstable
@@ -100,7 +104,36 @@ type NyquistResult struct {
 // they are the band verdict for the poles of some matrix within K·ε·‖Â‖_F of
 // A, K = 4(n+5) and Â the diagonally balanced A, so a pole within that
 // rounding of the boundary or of the band edge may be counted on either side.
-// The counts never depend on omega. When 1+L vanishes on the contour
+// The counts never depend on omega. A descriptor loop whose poles Poles
+// drops as infinite (stored E exactly singular, or within the rounding floor
+// of a singular E) has poles at infinity: L need not tend to D, and an improper one grows like s^k. Its
+// count is that of the singular-E model, on a contour closed at a radius R
+// beyond the finite open- and closed-loop poles (the closed-loop poles those
+// of the pencil [A B 0; C D −1; 0 1 1], blkdiag(E, 0, 0)) and, when E is
+// not exactly singular, within the range where a rounding of E cannot move
+// an infinite eigenvalue: the
+// continuous contour by the arc |s| = R, and the discrete one by the circle
+// |z| = R traversed clockwise, z = ∞ lying outside the unit circle, whose
+// winding Encirclements includes (k for a pole of order k of L at z = ∞).
+// Where no such R exists, or E is only within rounding of a singular E whose
+// infinite eigenvalue has index above 1 (an improper L whose closed-loop
+// roots may lie beyond that range), the count comes with
+// ErrAccuracyUnverified, as does any such loop above 64 states, whose E
+// is not tested exactly for singularity. For an exactly singular E
+// closed-loop Poles is checked against the exact number of finite
+// eigenvalues of the closed-loop pencil: fewer (a root too large to
+// resolve) or more (finite poles split off an infinite eigenvalue of index
+// above 1) give ErrAccuracyUnverified, as does open-loop Poles differing
+// from the exact number of finite poles, including Poles returning every
+// pole of an exactly singular E as finite. For small delay-free loops with
+// exactly singular E, if the walk is singular or disagrees with an exact
+// Routh count, the exact closed-loop count, when available, determines
+// Encirclements by subtraction and the result carries ErrAccuracyUnverified.
+// With nonsingular E and no dropped poles, the contour closes at D.
+// Where Poles returns fewer finite closed-loop poles than loop poles (a
+// closed-loop root too large to resolve within the rounding of E, or 1 + L
+// zero at infinity), it may lie on either side, and the count on the
+// contour closed at D comes with ErrAccuracyUnverified. When 1+L vanishes on the contour
 // (closed-loop poles on the stability boundary), the count is undefined and
 // Nyquist returns ErrSingularTransform. Where poles within rounding of the
 // boundary turn the winding into a negative closed-loop count (on the
@@ -230,7 +263,14 @@ func nyquistCount(sys *System, poles []complex128, bd nyquistBoundary, rhpPoles 
 	if len(bd.clusters) > 0 {
 		cl = nyquistClosedLoop(sys)
 	}
-	return nyquistCountWith(sys, poles, bd, rhpPoles, cl)
+	enc, enclosed, final, unverified, err = nyquistCountWith(sys, poles, bd, rhpPoles, cl)
+	if sys.IsDescriptor() && (errors.Is(err, ErrSingularTransform) || err == nil && unverified == nil && len(poles) < sys.E.RawMatrix().Rows) {
+		if z, ok := exactNyquistZeros(sys); ok && (err != nil || z != enc+rhpPoles+enclosed) {
+			flag := fmt.Errorf("Nyquist: contour does not resolve the exact closed-loop count of %d: %w", z, ErrAccuracyUnverified)
+			return z - rhpPoles - enclosed, enclosed, final, flag, nil
+		}
+	}
+	return enc, enclosed, final, unverified, err
 }
 
 // nyquistCountWith is nyquistCount with the closed-loop eigenvalues cl given.
@@ -1755,6 +1795,7 @@ type nyquistPath struct {
 	// within nyquistOnContourTol of -1 or bisection could not resolve arg(1+L) at nyquistMaxDepth.
 	onContour bool
 	contourW  float64 // smallest |ω| where onContour was set
+	arcFrom   int     // first sample of the closing arc at infinity
 	// unverified is the first contour point whose value is not certified.
 	unverified error
 }
@@ -1858,6 +1899,9 @@ type nyquistSample struct {
 }
 
 func (p *nyquistPath) refine(f func(float64) complex128, a, b nyquistSample, depth int) error {
+	if p.onContour && p.tau == 0 {
+		return nil
+	}
 	var rot bool
 	if p.tau > 0 {
 		var subunit bool
@@ -2094,33 +2138,352 @@ func nyquistEncirclements(sys *System, poles []complex128, bd nyquistBoundary) (
 	}
 	path.seedResonances(poles, sys.IsContinuous())
 
-	var closure complex128
-	if sys.IsContinuous() {
-		closure = complex(sys.D.At(0, 0), 0)
-		err = path.continuousHalf(poles, bd, closure)
-	} else {
-		err = path.discreteHalf(poles, bd)
+	inf := newNyquistInfinity(sys, poles)
+	closed := inf.radius > 0 && !inf.clRootAtInf
+	if !sys.IsContinuous() {
+		if err := path.discreteHalf(poles, bd); err != nil {
+			return 0, nil, err
+		}
+		if err := path.onContourErr(); err != nil {
+			return 0, nil, err
+		}
+		enc = -windingNumber(mirrorContour(path.vals), -1)
+		if !closed {
+			return enc, cmp.Or(path.unverified, inf.unverified), nil
+		}
+		return path.outerCircle(enc, inf)
 	}
-	if err != nil {
+	closure := complex(sys.D.At(0, 0), 0)
+	radius := 0.0
+	if closed {
+		radius = inf.radius
+	}
+	if err := path.continuousHalf(poles, bd, closure, radius); err != nil {
 		return 0, nil, err
 	}
-	if path.onContour && path.tau > 0 && path.contourW*path.tau > nyquistDelayResolution {
-		return 0, nil, fmt.Errorf("delay loop closed-loop roots within resolution of the axis at ωτ = %.3g: %w", path.contourW*path.tau, errDelayLoopUnsupported)
+	if err := path.onContourErr(); err != nil {
+		return 0, nil, err
 	}
-	if path.onContour {
-		return 0, nil, fmt.Errorf("closed loop has poles on the stability boundary (1+L = 0 on the contour): %w", ErrSingularTransform)
-	}
-
 	half := path.vals
-	full := make([]complex128, 0, 2*len(half)+1)
+	var arcErr error
+	if closed {
+		arcErr = inf.arcErr(half[path.arcFrom:])
+	} else {
+		half = append(half, closure)
+	}
+	return -windingNumber(mirrorContour(half), -1), cmp.Or(path.unverified, inf.unverified, arcErr), nil
+}
+
+// outerCircle adds to the unit-circle count enc the winding along |z| =
+// inf.radius traversed clockwise (see nyquistInfinity).
+func (p *nyquistPath) outerCircle(enc int, inf nyquistInfinity) (int, error, error) {
+	unverified := cmp.Or(p.unverified, inf.unverified)
+	outer, verr := newNyquistPath(p.sys)
+	if verr != nil {
+		return 0, nil, verr
+	}
+	r := inf.radius
+	if err := outer.piece(func(theta float64) complex128 { return cmplx.Rect(r, theta) }, linspace(0, math.Pi, 65)); err != nil {
+		return 0, nil, err
+	}
+	if err := outer.onContourErr(); err != nil {
+		return 0, nil, err
+	}
+	return enc + windingNumber(mirrorContour(outer.vals), -1), cmp.Or(unverified, outer.unverified, inf.arcErr(outer.vals)), nil
+}
+
+func (p *nyquistPath) onContourErr() error {
+	if p.onContour && p.tau > 0 && p.contourW*p.tau > nyquistDelayResolution {
+		return fmt.Errorf("delay loop closed-loop roots within resolution of the axis at ωτ = %.3g: %w", p.contourW*p.tau, errDelayLoopUnsupported)
+	}
+	if p.onContour {
+		return fmt.Errorf("closed loop has poles on the stability boundary (1+L = 0 on the contour): %w", ErrSingularTransform)
+	}
+	return nil
+}
+
+// mirrorContour closes the upper half of a contour image by its conjugate.
+func mirrorContour(half []complex128) []complex128 {
+	full := make([]complex128, 0, 2*len(half))
 	for _, h := range slices.Backward(half) {
 		full = append(full, cmplx.Conj(h))
 	}
-	full = append(full, half...)
-	if sys.IsContinuous() {
-		full = append(full, closure)
+	return append(full, half...)
+}
+
+// nyquistInfinity closes the Nyquist contour of a descriptor loop with poles
+// at infinity, where L(∞) need not be D and an improper L grows like s^k.
+// radius is 0 where the stored D closes the contour (no pole at infinity).
+type nyquistInfinity struct {
+	radius      float64
+	clRootAtInf bool
+	unverified  error
+	// exact is a stored E exactly singular. Otherwise a rounding of E within
+	// floor (4(n+5)ε‖Ê‖F, balanced) moves an infinite eigenvalue of index m
+	// to |s| ~ (‖Â‖F/(floor·‖Ê‖F))^(1/m), and L on |s| = radius differs
+	// from that of the singular-E model by about (radius·eOverA)^index·floor
+	// relative, eOverA = ‖Ê‖F/‖Â‖F and index the longest Jordan chain the
+	// dropped poles allow (dropped poles less the nullity of Ê within floor,
+	// plus one).
+	exact         bool
+	eOverA, floor float64
+	index         int
+}
+
+// arcErr reports a closing arc or outer circle whose samples vals bring 1+L
+// within ten times that drift of 0, where the drift could change the winding.
+func (inf nyquistInfinity) arcErr(vals []complex128) error {
+	if inf.exact || inf.radius == 0 {
+		return nil
 	}
-	return -windingNumber(full, -1), path.unverified, nil
+	minRel := math.Inf(1)
+	for _, v := range vals {
+		minRel = min(minRel, cmplx.Abs(1+v)/math.Max(1, cmplx.Abs(v)))
+	}
+	if drift := math.Pow(inf.radius*inf.eOverA, float64(inf.index)) * inf.floor; !(10*drift <= minRel) {
+		return fmt.Errorf("Nyquist: 1 + L on the contour closed at radius %.3g comes within %.3g of 0, inside the drift %.3g between the stored and singular-E models: %w", inf.radius, minRel, drift, ErrAccuracyUnverified)
+	}
+	return nil
+}
+
+// newNyquistInfinity places the contour's closing arc (continuous) or outer
+// circle (discrete) beyond the finite open- and closed-loop poles: 1e3
+// times their largest modulus for an exactly singular E, 10 times within
+// the floor (arcErr), the closed-loop poles being those of
+// closedLoopPencil. L has poles at infinity when Poles drops poles as
+// infinite (E exactly singular, decided exactly up to 64 states, or within
+// the rounding floor of a singular E): the count is then that of the
+// singular-E model. Fewer finite closed-loop than open-loop
+// poles (clRootAtInf), or for an exactly singular E fewer than the exact
+// degree of the closed-loop pencil, means a closed-loop root too large to
+// resolve, which may lie on either side of the contour.
+func newNyquistInfinity(sys *System, poles []complex128) nyquistInfinity {
+	if !sys.IsDescriptor() || sys.HasDelay() || sys.LFT != nil {
+		return nyquistInfinity{}
+	}
+	n, _, _ := sys.Dims()
+	if len(poles) == n {
+		if n <= nyquistExactEMaxOrder && exactDetIsZero(sys.E.RawMatrix()) {
+			return nyquistInfinity{unverified: fmt.Errorf("Nyquist: Poles returns %d finite poles for an exactly singular E (rounding of E splits its infinite eigenvalues into finite ones): %w", n, ErrAccuracyUnverified)}
+		}
+		return nyquistInfinity{}
+	}
+	if n > nyquistExactEMaxOrder {
+		return nyquistInfinity{unverified: fmt.Errorf("Nyquist: E of order %d > %d not tested exactly for singularity, so whether L(∞) is D or an infinite eigenvalue of E is genuine is undecided: %w", n, nyquistExactEMaxOrder, ErrAccuracyUnverified)}
+	}
+	exact := exactDetIsZero(sys.E.RawMatrix())
+	a, e := sys.A, sys.E
+	if bp, ok := newBalancedPencil(sys.A, sys.E, n); ok {
+		a, e = bp.a, bp.e
+	}
+	floor := 4 * float64(n+5) * eps()
+	cl, err := closedLoopPencil(sys)
+	var clPoles []complex128
+	if err == nil {
+		clPoles, err = cl.Poles()
+	}
+	var inf nyquistInfinity
+	switch {
+	case errors.Is(err, ErrAccuracyUnverified) && clPoles != nil:
+		inf.unverified = fmt.Errorf("Nyquist: closed-loop poles bounding the contour at infinity: %w", err)
+	case err != nil:
+		return nyquistInfinity{unverified: fmt.Errorf("Nyquist: closed-loop pencil at infinity (%v): %w", err, ErrAccuracyUnverified)}
+	}
+	if len(clPoles) < len(poles) {
+		inf.clRootAtInf = true
+		inf.unverified = fmt.Errorf("Nyquist: closed-loop Poles drops %d more roots as infinite than open-loop Poles (a closed-loop root too large to resolve within the rounding of E), so it may lie on either side of the contour: %w", len(poles)-len(clPoles), ErrAccuracyUnverified)
+	}
+	scale := 0.0
+	for _, p := range slices.Concat(poles, clPoles) {
+		scale = max(scale, cmplx.Abs(p))
+	}
+	inf.exact, inf.floor, inf.eOverA = exact, floor, mat.Norm(e, 2)/mat.Norm(a, 2)
+	if scale == 0 {
+		scale = 1 / inf.eOverA
+		if !(scale > 0) || !isFinite(scale) {
+			scale = 1
+		}
+	}
+	if scale > math.MaxFloat64/1e3 {
+		inf.unverified = cmp.Or(inf.unverified, fmt.Errorf("Nyquist: no representable radius beyond the finite poles: %w", ErrAccuracyUnverified))
+		return inf
+	}
+	null := nyquistNullity(e, floor)
+	inf.index = max(1, n-len(poles)-null+1, n-len(clPoles)-null+1)
+	if exact {
+		deg := exactPencilDegree(cl.A.RawMatrix(), cl.E.RawMatrix())
+		switch {
+		case !inf.clRootAtInf && deg > len(clPoles):
+			inf.unverified = cmp.Or(inf.unverified, fmt.Errorf("Nyquist: closed-loop Poles drops %d of the %d finite closed-loop roots as infinite (too large to resolve), so they may lie on either side of the contour: %w", deg-len(clPoles), deg, ErrAccuracyUnverified))
+		case deg < len(clPoles):
+			inf.unverified = cmp.Or(inf.unverified, fmt.Errorf("Nyquist: closed-loop Poles returns %d poles where the exact closed-loop pencil has %d finite eigenvalues (rounding of E splits an infinite eigenvalue of index above 1 into finite ones): %w", len(clPoles), deg, ErrAccuracyUnverified))
+		}
+		if olDeg := exactPencilDegree(sys.A.RawMatrix(), sys.E.RawMatrix()); olDeg != len(poles) {
+			inf.unverified = cmp.Or(inf.unverified, fmt.Errorf("Nyquist: Poles returns %d poles where the exact pencil has %d finite eigenvalues, so RHPPoles may miss a huge pole or count a spurious one: %w", len(poles), olDeg, ErrAccuracyUnverified))
+		}
+		inf.radius = 1e3 * scale
+		return inf
+	}
+	if n-len(poles) > null {
+		inf.unverified = cmp.Or(inf.unverified, fmt.Errorf("Nyquist: E is within rounding of a singular E with an infinite eigenvalue of index above 1 (%d poles dropped, nullity %d), whose improper L may have closed-loop roots beyond the resolved range: %w", n-len(poles), null, ErrAccuracyUnverified))
+	}
+	inf.radius = 10 * scale
+	return inf
+}
+
+// exactPencilDegree returns the degree of det(s·e − a), the number of
+// finite eigenvalues of the pencil. The scaled entries are integers; the
+// degree is the highest nonzero forward difference of det at s = 0, …, r,
+// taken modulo two 64-bit primes. That never exceeds the exact degree, and
+// falls short only if both primes divide its leading coefficient.
+func exactPencilDegree(a, e blas64.General) int {
+	r := a.Rows
+	emin := math.MaxInt
+	for _, m := range []blas64.General{a, e} {
+		for i := range r {
+			for _, v := range m.Data[i*m.Stride : i*m.Stride+r] {
+				if v != 0 {
+					_, x := math.Frexp(v)
+					emin = min(emin, x)
+				}
+			}
+		}
+	}
+	if emin == math.MaxInt {
+		return 0
+	}
+	deg := 0
+	for _, p := range []uint64{0xffffffffffffffc5, 0xffffffff00000001} {
+		mul := func(x, y uint64) uint64 {
+			hi, lo := bits.Mul64(x, y)
+			return bits.Rem64(hi, lo, p)
+		}
+		sub := func(x, y uint64) uint64 {
+			if x >= y {
+				return x - y
+			}
+			return x - y + p
+		}
+		pow := func(x, k uint64) uint64 {
+			z := uint64(1)
+			for ; k > 0; k >>= 1 {
+				if k&1 == 1 {
+					z = mul(z, x)
+				}
+				x = mul(x, x)
+			}
+			return z
+		}
+		res := func(v float64) uint64 {
+			f, x := math.Frexp(v)
+			z := mul(uint64(math.Abs(math.Ldexp(f, 53)))%p, pow(2, uint64(x-emin)))
+			if v < 0 {
+				z = sub(0, z)
+			}
+			return z
+		}
+		ra, re := make([]uint64, r*r), make([]uint64, r*r)
+		for i := range r {
+			for j := range r {
+				ra[i*r+j], re[i*r+j] = res(a.Data[i*a.Stride+j]), res(e.Data[i*e.Stride+j])
+			}
+		}
+		vals := make([]uint64, r+1)
+		m := make([]uint64, r*r)
+		for s := range uint64(r + 1) {
+			for k := range m {
+				m[k] = sub(mul(s, re[k]), ra[k])
+			}
+			det := uint64(1)
+			for k := range r {
+				piv := k
+				for piv < r && m[piv*r+k] == 0 {
+					piv++
+				}
+				if piv == r {
+					det = 0
+					break
+				}
+				if piv != k {
+					for j := range r {
+						m[k*r+j], m[piv*r+j] = m[piv*r+j], m[k*r+j]
+					}
+					det = sub(0, det)
+				}
+				det = mul(det, m[k*r+k])
+				inv := pow(m[k*r+k], p-2)
+				for i := k + 1; i < r; i++ {
+					f := mul(m[i*r+k], inv)
+					if f == 0 {
+						continue
+					}
+					for j := k; j < r; j++ {
+						m[i*r+j] = sub(m[i*r+j], mul(f, m[k*r+j]))
+					}
+				}
+			}
+			vals[s] = det
+		}
+		for j := range r + 1 {
+			if vals[0] != 0 {
+				deg = max(deg, j)
+			}
+			for i := range r - j {
+				vals[i] = sub(vals[i+1], vals[i])
+			}
+		}
+	}
+	return deg
+}
+
+// nyquistNullity counts the singular values of e within floor·‖e‖F: the
+// geometric multiplicity of the infinite eigenvalue of a singular E within
+// that rounding. Dropped poles beyond it form Jordan chains (index above 1).
+func nyquistNullity(e *mat.Dense, floor float64) int {
+	var svd mat.SVD
+	if !svd.Factorize(e, mat.SVDNone) {
+		return 0
+	}
+	bar := floor * mat.Norm(e, 2)
+	null := 0
+	for _, v := range svd.Values(nil) {
+		if v <= bar {
+			null++
+		}
+	}
+	return null
+}
+
+// nyquistExactEMaxOrder caps the order whose stored E newNyquistInfinity
+// tests exactly (Bareiss) for singularity; above it a loop whose poles
+// Poles drops comes with ErrAccuracyUnverified.
+const nyquistExactEMaxOrder = 64
+
+// closedLoopPencil is the descriptor [A B 0; C D −1; 0 1 1], blkdiag(E, 0,
+// 0), whose finite poles are those of the SISO loop sys under unit negative
+// feedback, formed without rounding.
+func closedLoopPencil(sys *System) (*System, error) {
+	n, _, _ := sys.Dims()
+	N := n + 2
+	a, e := mat.NewDense(N, N, nil), mat.NewDense(N, N, nil)
+	ar, er, b := a.RawMatrix(), e.RawMatrix(), sys.B.RawMatrix()
+	a.Slice(0, n, 0, n).(*mat.Dense).Copy(sys.A)
+	if sys.E != nil {
+		e.Slice(0, n, 0, n).(*mat.Dense).Copy(sys.E)
+	} else {
+		for i := range n {
+			er.Data[i*er.Stride+i] = 1
+		}
+	}
+	for i := range n {
+		ar.Data[i*ar.Stride+n] = b.Data[i*b.Stride]
+	}
+	row := ar.Data[n*ar.Stride:][:N]
+	copy(row[:n], sys.C.RawMatrix().Data)
+	row[n], row[n+1] = sys.D.RawMatrix().Data[0], -1
+	last := ar.Data[(n+1)*ar.Stride:]
+	last[n], last[n+1] = 1, 1
+	return NewDescriptor(a, mat.NewDense(N, 1, nil), mat.NewDense(1, N, nil), mat.NewDense(1, 1, nil), e, sys.Dt)
 }
 
 // nyquistPointEval is the contour's point evaluator: pointEval, which for a
@@ -2149,7 +2512,7 @@ func nyquistPointEval(e frequencyEvaluator, unverified *error) func(frequencyPoi
 	}
 }
 
-func (p *nyquistPath) continuousHalf(poles []complex128, bd nyquistBoundary, closure complex128) error {
+func (p *nyquistPath) continuousHalf(poles []complex128, bd nyquistBoundary, closure complex128, radius float64) error {
 	wLo, wHi := 1e-3, 1e3
 	scales := make([]float64, 0, len(poles))
 	for _, pole := range poles {
@@ -2208,6 +2571,14 @@ func (p *nyquistPath) continuousHalf(poles []complex128, bd nyquistBoundary, clo
 		cur = w0 + r
 	}
 	wHi = max(wHi, 10*cur)
+	if radius > 0 {
+		r := max(radius, 10*cur)
+		if err := segment(cur, r); err != nil {
+			return err
+		}
+		p.arcFrom = len(p.vals)
+		return p.piece(func(t float64) complex128 { return cmplx.Rect(r, math.Pi/2-t) }, linspace(0, math.Pi/2, 33))
+	}
 	if err := segment(cur, wHi); err != nil {
 		return err
 	}
