@@ -415,7 +415,38 @@ func timeWeakUpdate(sys *System, x0 *mat.VecDense, u *mat.Dense, resp *TimeRespo
 	}
 	growth := float64(steps-1) * math.Log2(max(1, mat.Norm(sys.A, 1)))
 	bound := -1022 + math.Log2(float64(n)*float64(n+5)*float64(steps)/0.25e-7) + math.Log2(maxAbsDense(sys.C)) + growth
-	return bound >= math.Log2(maxAbsDense(resp.Y))
+	peak := maxAbsDense(resp.Y)
+	if bound < math.Log2(peak) {
+		return false
+	}
+	if peak == 0 || n > 128 || steps > 1_000_000/n/n {
+		return true
+	}
+	// A single large entry need not repeat along a path. Propagate
+	// a normal-range floor through |A| before refusing the response.
+	a, c := sys.A.RawMatrix(), sys.C.RawMatrix()
+	d := 0x1p-1022 * float64(n+5)
+	v, w := make([]float64, n), make([]float64, n)
+	for range steps {
+		for i := range n {
+			z := d
+			for j, q := range a.Data[i*a.Stride : i*a.Stride+n] {
+				z += math.Abs(q) * v[j]
+			}
+			w[i] = z
+		}
+		v, w = w, v
+	}
+	for i := range c.Rows {
+		z := 0.
+		for j, q := range c.Data[i*c.Stride : i*c.Stride+n] {
+			z += math.Abs(q) * v[j]
+		}
+		if !(z < 0.25e-7*peak) {
+			return true
+		}
+	}
+	return false
 }
 
 // An input can be lost before a later state or C amplifies it.

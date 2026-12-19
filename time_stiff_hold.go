@@ -389,8 +389,8 @@ func scaleBack(m *mat.Dense, s []int, cols bool, extra int) (*mat.Dense, bool) {
 
 // timeZOH is the ZOH model at dt that a time response simulates for the
 // continuous sys: timeHold where it applies, else c2dUnguarded.
-func (sys *System) timeZOH(dt float64) (*System, error) {
-	if ad, bd, ok := sys.timeHold(dt); ok {
+func (sys *System) timeZOH(dt float64, folded bool) (*System, error) {
+	if ad, bd, ok := sys.timeHold(dt, folded); ok {
 		out := &System{A: ad, B: bd, C: denseCopy(sys.C), D: denseCopy(sys.D), Dt: dt}
 		propagateNames(out, sys)
 		return out, nil
@@ -400,11 +400,11 @@ func (sys *System) timeZOH(dt float64) (*System, error) {
 
 // impulseZOH is discretizeZOH of an Impulse part; own marks the caller's
 // explicit model itself, which takes timeHold where that applies.
-func (sys *System) impulseZOH(dt float64, own bool) (*System, error) {
+func (sys *System) impulseZOH(dt float64, own, folded bool) (*System, error) {
 	if !own {
 		return sys.discretizeZOH(dt)
 	}
-	if ad, bd, ok := sys.timeHold(dt); ok {
+	if ad, bd, ok := sys.timeHold(dt, folded); ok {
 		out := &System{A: ad, B: bd, C: denseCopy(sys.C), D: denseCopy(sys.D), Dt: dt}
 		propagateNames(out, sys)
 		return out, nil
@@ -415,13 +415,18 @@ func (sys *System) impulseZOH(dt float64, own bool) (*System, error) {
 // timeHold is the ZOH hold of a delay-free continuous explicit sys at dt
 // with input scaling before and inside stiff splits. An unsplit stiff hold uses
 // the balanced stiffTimeForm.
-func (sys *System) timeHold(dt float64) (ad, bd *mat.Dense, ok bool) {
+func (sys *System) timeHold(dt float64, folded bool) (ad, bd *mat.Dense, ok bool) {
 	n, m, _ := sys.Dims()
 	if n < 2 || m == 0 || !sys.IsContinuous() || sys.IsDescriptor() || sys.HasDelay() || !(dt > 0) || !isFinite(dt) {
 		return nil, nil, false
 	}
 	if !(mat.Norm(sys.A, 1)*dt*qzLargeRatio >= 1) {
-		// Folding E can make B dominate even an ordinary hold on replay.
+		// Folding E can introduce a new scale. For explicit inputs the
+		// outer run already normalizes B and needs the original hold
+		// as a fallback when the scaled response overflows.
+		if !folded {
+			return nil, nil, false
+		}
 		beta := timeHoldInputScale(sys.A, sys.B, dt)
 		if beta == 0 || timeHoldPathUnderflow(sys.A, sys.B, dt, beta) {
 			return nil, nil, false

@@ -1195,3 +1195,43 @@ func TestInitialScaledUnusedDrive(t *testing.T) {
 		t.Fatalf("non-finite D: %v, %v", r, err)
 	}
 }
+
+func TestTimeResponseScaledOverflowInOrdinaryHold(t *testing.T) {
+	// The true peak at t=3 exceeds MaxFloat64. The unscaled augmented
+	// exponential still supplies a finite, inaccurate estimate.
+	s := mustNew(t, mat.NewDense(2, 2, []float64{1, 0, .25, -2}), mat.NewDense(2, 1, []float64{0x1p510, 0}), mat.NewDense(1, 2, []float64{0x1p511, 0}), mat.NewDense(1, 1, nil), 0)
+	for _, op := range []string{"Step", "Impulse", "Lsim"} {
+		t.Run(op, func(t *testing.T) {
+			var r *TimeResponse
+			var err error
+			switch op {
+			case "Step":
+				r, err = Step(s, 3)
+			case "Impulse":
+				r, err = Impulse(s, 3)
+			case "Lsim":
+				r, err = Lsim(s, mat.NewDense(4, 1, []float64{1, 1, 1, 1}), []float64{0, 1, 2, 3}, nil)
+			}
+			if !errors.Is(err, ErrAccuracyUnverified) || r == nil || r.Y == nil || !allFiniteDense(r.Y) || maxAbsDense(r.Y) < 0x1p520 || r.T[len(r.T)-1] < 2.99 {
+				t.Fatalf("response %v, error %v", r, err)
+			}
+		})
+	}
+}
+
+func TestTimeResponseScaledContractiveCycle(t *testing.T) {
+	a := mat.NewDense(5, 5, nil)
+	a.Set(0, 1, 0x1p300)
+	a.Set(1, 0, 0x1p-302)
+	s := mustNew(t, a, mat.NewDense(5, 1, []float64{1, 0, 0, 0, 0}), mat.NewDense(1, 5, []float64{1, 0, 0, 0, 0}), mat.NewDense(1, 1, nil), 1)
+	r, err := Step(s, 12)
+	if err != nil || r == nil {
+		t.Fatalf("Step: %v, %v", r, err)
+	}
+	for k := range r.T {
+		want := (1 - math.Pow(.25, float64((k+1)/2))) / .75
+		if v := r.Y.At(0, k); v != want {
+			t.Errorf("step %d = %g, want %g", k, v, want)
+		}
+	}
+}

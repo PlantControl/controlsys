@@ -33,7 +33,8 @@ type timeResponsePlan struct {
 }
 
 type timeResponsePlanner struct {
-	sys *System
+	sys    *System
+	folded bool
 	// parts are the certified pencil parts of a continuous descriptor sys
 	// (zeroStateRoute), discretized in place of sys.
 	parts []*System
@@ -233,7 +234,7 @@ func (p timeResponsePlanner) discretize(dt float64) (*System, error) {
 		return withIODelaysOf(p.explicit, p.sys).c2dUnguarded(dt, C2DOptions{})
 	}
 	if p.parts == nil {
-		return p.sys.timeZOH(dt)
+		return p.sys.timeZOH(dt, p.folded)
 	}
 	normalized, err := normalizeC2DOptions(dt, C2DOptions{})
 	if err != nil {
@@ -3254,7 +3255,7 @@ func step(sys *System, tFinal float64) (*TimeResponse, error) {
 			return zs.result("Step", resp)
 		}
 	}
-	plan, err := timeResponsePlanner{sys: sys, parts: zs.parts, explicit: zs.explicit}.auto(tFinal, 0)
+	plan, err := timeResponsePlanner{sys: sys, folded: caller.IsDescriptor(), parts: zs.parts, explicit: zs.explicit}.auto(tFinal, 0)
 	if err != nil {
 		return nil, fmt.Errorf("Step: %w", err)
 	}
@@ -3363,6 +3364,7 @@ func impulse(sys *System, tFinal float64) (*TimeResponse, error) {
 // outside its certificate, and with I/O delays the step form is kept
 // unverified off the chain.
 func foldImpulse(sys *System, tFinal float64) (*TimeResponse, foldVerdict, error) {
+	folded := sys.IsDescriptor()
 	stiff, cond := stiffLFTFold(sys)
 	sys, _, reduced, err := sys.timeResponseForm(nil)
 	if err != nil {
@@ -3384,7 +3386,7 @@ func foldImpulse(sys *System, tFinal float64) (*TimeResponse, foldVerdict, error
 			return resp, fold, nil
 		}
 		if n, _, _ := sys.Dims(); n > 0 && sys.LFT == nil {
-			resp, err := explicitImpulse(sys, tFinal)
+			resp, err := explicitImpulse(sys, tFinal, folded)
 			if err != nil {
 				return nil, fold, fmt.Errorf("Impulse: %w", err)
 			}
@@ -3652,7 +3654,7 @@ func boundedTimeResponse(op string, resp *TimeResponse, err error) (*TimeRespons
 // C·B against the state: with ‖A‖ far above the slow poles (a stiff mode,
 // or the fold E⁻¹A of a mildly ill-conditioned E) the tail then carries
 // rounding of C·B amplified by 1/(|λ_slow|·dt).
-func explicitImpulse(sys *System, tFinal float64) (*TimeResponse, error) {
+func explicitImpulse(sys *System, tFinal float64, folded bool) (*TimeResponse, error) {
 	t, dt, err := newTimeResponsePlanner(sys).grid(tFinal, 0)
 	if err != nil {
 		return nil, err
@@ -3660,7 +3662,7 @@ func explicitImpulse(sys *System, tFinal float64) (*TimeResponse, error) {
 	if sys.HasDelay() {
 		return shiftedPartsImpulse(sys, []*System{sys}, t, dt, holdExp), nil
 	}
-	return sampledPartsImpulse(sys, []*System{sys}, t, dt)
+	return sampledPartsImpulse(sys, []*System{sys}, t, dt, folded)
 }
 
 // stiffContinuousDescriptorParts is stiffDescriptorParts of the
@@ -3683,17 +3685,17 @@ func stiffDescriptorImpulse(sys *System, parts []*System, tFinal float64) (*Time
 	if sys.HasDelay() {
 		return shiftedPartsImpulse(sys, parts, t, dt, partExp), nil
 	}
-	return sampledPartsImpulse(sys, parts, t, dt)
+	return sampledPartsImpulse(sys, parts, t, dt, false)
 }
 
 // sampledPartsImpulse is the impulse response on the grid t of the sum of
 // the delay-free explicit parts, each sampled exactly as the discrete
 // impulse response of (A_d, A_d·B, C, C·B), A_d = e^{A·dt}.
-func sampledPartsImpulse(sys *System, parts []*System, t []float64, dt float64) (*TimeResponse, error) {
+func sampledPartsImpulse(sys *System, parts []*System, t []float64, dt float64, folded bool) (*TimeResponse, error) {
 	disc := make([]*System, len(parts))
 	own := len(parts) == 1 && parts[0] == sys
 	for i, part := range parts {
-		d, err := part.impulseZOH(dt, own)
+		d, err := part.impulseZOH(dt, own, folded)
 		if err != nil {
 			return nil, fmt.Errorf("auto-discretize: %w", err)
 		}
@@ -4412,7 +4414,7 @@ func lsim(sys *System, u *mat.Dense, t []float64, x0 *mat.VecDense) (*TimeRespon
 		sys, u = zeroInputModel(sys), mat.NewDense(max(len(t), 1), 1, nil)
 		form.parts, form.explicit = nil, nil
 	}
-	plan, uSim, err := timeResponsePlanner{sys: sys, parts: form.parts, explicit: form.explicit}.lsim(u, t)
+	plan, uSim, err := timeResponsePlanner{sys: sys, folded: caller.IsDescriptor(), parts: form.parts, explicit: form.explicit}.lsim(u, t)
 	if err != nil {
 		return nil, err
 	}
