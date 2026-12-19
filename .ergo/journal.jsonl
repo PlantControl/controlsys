@@ -615,3 +615,28 @@
 {"version":1,"task_id":"PHR5DF","kind":"done","at":"2026-12-19T20:53:02.729136Z","agent":"coordinator@lapack","text":"Gonum #56, v0.20.22. Dggbal decimal tie fixed. Netlib differences 441 to 7 in 80000 decimal cases."}
 {"version":1,"task_id":"AWWBU4","kind":"done","at":"2026-12-19T20:55:19.915564Z","agent":"coordinator@oracle","text":"PI oracle rejects singular feedback. 5 tests pass. No verdict changes in 99228 historical designs."}
 {"version":1,"task_id":"FGHWS6","kind":"done","at":"2026-12-19T20:55:19.964424Z","agent":"coordinator@oracle","text":"A5 excludes missing metrics and preserves boolean differences. 14 cases and 23982 historical cells checked."}
+{"version":1,"task_id":"VY4SOR","kind":"created","at":"2026-12-19T21:21:58.031315Z"}
+{"version":1,"task_id":"VY4SOR","kind":"claim","at":"2026-12-19T21:21:58.12815Z","agent":"coordinator@oracle"}
+{"version":1,"task_id":"HIUG2U","kind":"created","at":"2026-12-19T21:27:35.135949Z"}
+{"version":1,"task_id":"HIUG2U","kind":"claim","at":"2026-12-19T21:27:35.226808Z","agent":"coordinator@conversion"}
+{"version":1,"task_id":"YSDREB","kind":"done","at":"2026-12-19T22:40:29.505407Z","agent":"coordinator@ysdreb","text":"Scaled holds and state replay. No new wrong answers or lost values across 91,750 checks."}
+{"version":1,"task_id":"UKQWGS","kind":"done","at":"2026-12-19T22:40:29.541789Z","agent":"coordinator@ysdreb","text":"Verified graded discrete recursions. The inaccurate Kalman estimates now carry ErrAccuracyUnverified."}
+{"version":1,"task_id":"YZYDZ7","kind":"done","at":"2026-12-19T22:40:29.574697Z","agent":"coordinator@ysdreb","text":"Checked non-mixing Schur holds against a second scaling. Strict main and held-out checks passed."}
+{"version":1,"task_id":"EIXRCK","kind":"done","at":"2026-12-19T22:40:29.601834Z","agent":"coordinator@ysdreb","text":"Recovered amd64 nse-rot/50 Step and Lsim to below 1e-14 of peak."}
+{"version":1,"task_id":"XCAUTM","kind":"done","at":"2026-12-19T22:40:29.626086Z","agent":"coordinator@ysdreb","text":"Power-of-two scaling protects small dynamics from large B and C in time simulations."}
+{"version":1,"task_id":"FLYW45","kind":"done","at":"2026-12-19T22:40:29.653694Z","agent":"coordinator@ysdreb","text":"Rechecked 3,450 cells on matched horizons. No new wrong answers or lost results."}
+{"version":1,"task_id":"TLKYNR","kind":"done","at":"2026-12-19T22:40:29.678498Z","agent":"coordinator@ysdreb","text":"Bounded excessive slow-block squaring and covered strided padding in regression tests."}
+{"version":1,"task_id":"2A34VL","kind":"done","at":"2026-12-19T22:40:29.703765Z","agent":"coordinator@ysdreb","text":"Accounted for tiny time intervals and drives before forming the Lsim hold."}
+{"version":1,"task_id":"JCKLBZ","kind":"done","at":"2026-12-19T22:40:29.72865Z","agent":"coordinator@ysdreb","text":"Verified coupled triangular holds with regressions for free and delayed responses."}
+{"version":1,"task_id":"HK3KE5","kind":"done","at":"2026-12-19T22:40:29.753521Z","agent":"coordinator@split","text":"Distinguished separation failure from Schur failure and kept the error chain. Rejected unsafe retry."}
+{"version":1,"task_id":"C5AMYA","kind":"done","at":"2026-12-19T22:40:29.778783Z","agent":"coordinator@ysdreb","text":"Covered tiny Lsim signals and kept finite scaled responses."}
+{"version":1,"task_id":"BTUUWY","kind":"done","at":"2026-12-19T22:40:29.803469Z","agent":"coordinator@ysdreb","text":"Checked underflow separately for active inputs across mixed drives."}
+{"version":1,"task_id":"VYUFKJ","kind":"done","at":"2026-12-19T22:40:29.82966Z","agent":"coordinator@ysdreb","text":"Preserved weak paths under slow-block input rescaling."}
+{"version":1,"task_id":"G7YWFY","kind":"done","at":"2026-12-19T22:40:29.854644Z","agent":"coordinator@ysdreb","text":"Rechecked weak products for discrete Initial with a nonzero output."}
+{"version":1,"task_id":"B7MKDX","kind":"done","at":"2026-12-19T22:40:29.881666Z","agent":"coordinator@ysdreb","text":"Applied hidden-growth checks through the external delay path."}
+{"version":1,"task_id":"IABTVE","kind":"done","at":"2026-12-19T22:40:29.907308Z","agent":"coordinator@ysdreb","text":"Checked descriptor input recovery in Lsim."}
+{"version":1,"task_id":"D6JZNH","kind":"done","at":"2026-12-19T22:40:29.933491Z","agent":"coordinator@ysdreb","text":"Checked late weak state updates even with an early nonzero output."}
+{"version":1,"task_id":"BIQJT6","kind":"done","at":"2026-12-19T22:40:29.956971Z","agent":"coordinator@ysdreb","text":"Handled structurally zero output without a spurious gap warning."}
+{"version":1,"task_id":"IHVCBN","kind":"done","at":"2026-12-19T22:40:29.981945Z","agent":"coordinator@timescale","text":"Replayed slow descriptor dynamics after input balancing."}
+{"version":1,"task_id":"IXT5P6","kind":"done","at":"2026-12-19T22:40:30.008305Z","agent":"coordinator@pid","text":"Recovered long-chain endpoints to within 1e-9 and warned on disagreement."}
+{"version":1,"task_id":"7ONLIT","kind":"done","at":"2026-12-19T22:40:30.035236Z","agent":"coordinator@pid","text":"Scaled slow input columns independently. Both architectures warned on all 36 unresolved cases."}
