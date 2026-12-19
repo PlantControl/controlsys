@@ -274,17 +274,20 @@ func isIdentityDescriptor(E *mat.Dense) bool {
 // eigenvalues of an index-1 pencil; one it cannot classify is kept.
 //
 // QZ is backward stable only in norm, so a pencil graded over many decades
-// can have its small poles misplaced by ε·‖A‖. Unless DGGBAL leaves the
-// pencil unscaled, the poles must be backward stable (backwardError) in
-// both the stored and the power-of-two balanced coordinates (an exact
-// equivalence, balancedPencil); otherwise the classification is repeated on
-// the balanced pencil, whose poles replace the stored ones when they are
-// backward stable and as many. When neither set is, the one of least
+// can have its small poles misplaced by ε·‖A‖, and the rank floor of a
+// stored E graded so can drop O(1) poles as infinite. Unless DGGBAL leaves
+// the pencil unscaled, the classification is repeated on the power-of-two
+// balanced pencil (an exact equivalence, balancedPencil), its rank floor
+// measured there, and a finite pole whose QZ block of T is within
+// 4(n+5)ε·‖Ê‖F, the rounding bar of IsStable and Nyquist, is infinite as
+// well (dropNearInfinite), so their verdicts on the set hold within it. The
+// stored set is returned with nil when its poles are backward stable
+// (backwardError) in both the stored and the balanced coordinates and it
+// has at least as many as the balanced set; otherwise the balanced set is,
+// when its poles are backward stable. When neither set is, the one of least
 // backward error is returned with ErrAccuracyUnverified (agreement of two
 // uncertified sets certifies neither), as is the stored set when the
-// balanced pencil yields a different number of poles (its classification
-// fails or counts other infinite eigenvalues) or the balancing cannot be
-// applied exactly.
+// balancing cannot be applied exactly.
 func generalizedPoles(A, E *mat.Dense, n int) ([]complex128, error) {
 	poles, err := storedGeneralizedPoles(A, E, n)
 	if err != nil {
@@ -297,13 +300,16 @@ func generalizedPoles(A, E *mat.Dense, n int) ([]complex128, error) {
 	if bp.lossy {
 		return poles, fmt.Errorf("pencil spans more than the floating-point range after balancing: %w", ErrAccuracyUnverified)
 	}
+	bal, qz, berr := pencilPoles(bp.a, bp.e, n)
+	if berr == nil {
+		bal = dropNearInfinite(bal, qz, n, 4*float64(n+5)*eps()*mat.Norm(bp.e, 2))
+	}
 	eta := bp.backwardError(poles)
-	if eta <= bp.tol {
+	if eta <= bp.tol && (berr != nil || len(poles) >= len(bal)) {
 		return poles, nil
 	}
-	bal, err := storedGeneralizedPoles(bp.a, bp.e, n)
-	if err != nil || len(bal) != len(poles) {
-		return poles, fmt.Errorf("pencil poles not backward stable and the balanced pencil yields no comparable set: %w", ErrAccuracyUnverified)
+	if berr != nil {
+		return poles, fmt.Errorf("pencil poles not backward stable and the balanced pencil yields no set: %w", ErrAccuracyUnverified)
 	}
 	beta := bp.backwardError(bal)
 	switch {
@@ -312,7 +318,72 @@ func generalizedPoles(A, E *mat.Dense, n int) ([]complex128, error) {
 	case beta < eta:
 		poles = bal
 	}
-	return poles, fmt.Errorf("pencil poles differ between the stored and balanced scaling: %w", ErrAccuracyUnverified)
+	return poles, fmt.Errorf("pencil poles not certified in the stored or the balanced scaling: %w", ErrAccuracyUnverified)
+}
+
+// dropNearInfinite removes from poles those equal to the eigenvalue of a
+// diagonal block of the QZ triangular factor T whose Frobenius norm,
+// cumulated in increasing order, stays within budget: clearing those blocks
+// makes them infinite at that cost to E. A complex pair goes as one block.
+// Poles of a deflated block (qz.whole false) are kept.
+func dropNearInfinite(poles []complex128, qz pencilQZ, n int, budget float64) []complex128 {
+	if !qz.whole {
+		return poles
+	}
+	type blk struct {
+		i, sz int
+		cost  float64
+	}
+	var bl []blk
+	for i := 0; i < n; i++ {
+		if qz.alphai[i] > 0 && i+1 < n {
+			c := math.Hypot(qz.t[i*n+i], math.Hypot(qz.t[i*n+i+1], qz.t[(i+1)*n+i+1]))
+			bl = append(bl, blk{i, 2, c})
+			i++
+			continue
+		}
+		bl = append(bl, blk{i, 1, math.Abs(qz.t[i*n+i])})
+	}
+	slices.SortStableFunc(bl, func(a, b blk) int { return cmp.Compare(a.cost, b.cost) })
+	used := make([]bool, len(poles))
+	take := func(j int) bool {
+		v := complex(qz.alphar[j]/qz.beta[j], qz.alphai[j]/qz.beta[j])
+		for k, p := range poles {
+			if !used[k] && p == v {
+				used[k] = true
+				return true
+			}
+		}
+		return false
+	}
+	spent := 0.0
+	dropped := false
+	for _, b := range bl {
+		next := math.Hypot(spent, b.cost)
+		if next > budget {
+			break
+		}
+		snapshot := slices.Clone(used)
+		ok := take(b.i)
+		if b.sz == 2 {
+			ok = ok && take(b.i+1)
+		}
+		if !ok {
+			copy(used, snapshot)
+			continue
+		}
+		spent, dropped = next, true
+	}
+	if !dropped {
+		return poles
+	}
+	out := make([]complex128, 0, len(poles))
+	for k, p := range poles {
+		if !used[k] {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // balancedPencil is (Â, Ê) = (Dl·A·Dr, Dl·E·Dr) with Dl = 2^lk, Dr = 2^rk the
@@ -440,21 +511,41 @@ func (w *minResidualWork) minResidual(A, E *mat.Dense, lam complex128) float64 {
 }
 
 func storedGeneralizedPoles(A, E *mat.Dense, n int) ([]complex128, error) {
+	poles, _, err := pencilPoles(A, E, n)
+	return poles, err
+}
+
+// pencilQZ is the whole-pencil QZ from which pencilPoles classifies; whole
+// is set when the poles are its eigenvalues (α_r + iα_i)/β, not those of a
+// deflated block, with possibly the fold values of fullRankPoles appended.
+type pencilQZ struct {
+	alphar, alphai, beta, t []float64
+	whole                   bool
+}
+
+// pencilPoles is storedGeneralizedPoles also returning the QZ it ran.
+func pencilPoles(A, E *mat.Dense, n int) ([]complex128, pencilQZ, error) {
 	aRaw, eRaw := A.RawMatrix(), E.RawMatrix()
-	alphar, alphai, beta, ok := qzEigenvalues(n, aRaw.Data, aRaw.Stride, eRaw.Data, eRaw.Stride)
+	alphar, alphai, beta, t, ok := qzSchurT(n, aRaw.Data, aRaw.Stride, eRaw.Data, eRaw.Stride)
 	if !ok {
-		return nil, fmt.Errorf("generalized eigenvalue decomposition failed: %w", ErrSchurFailed)
+		return nil, pencilQZ{}, fmt.Errorf("generalized eigenvalue decomposition failed: %w", ErrSchurFailed)
 	}
+	poles, deflated, err := classifyPencilPoles(A, E, n, alphar, alphai, beta)
+	return poles, pencilQZ{alphar: alphar, alphai: alphai, beta: beta, t: t, whole: !deflated}, err
+}
+
+func classifyPencilPoles(A, E *mat.Dense, n int, alphar, alphai, beta []float64) (poles []complex128, deflated bool, err error) {
+	eRaw := E.RawMatrix()
 	normA, normE := mat.Norm(A, 2), mat.Norm(E, 2)
 	if n == 0 || clearlyNonsingular(eRaw.Data, eRaw.Stride, n, make([]float64, n*n), qzInfiniteGap*1e3*float64(n)*eps()*normE) {
-		return fullRankPoles(A, E, alphar, alphai, beta), nil
+		return fullRankPoles(A, E, alphar, alphai, beta), false, nil
 	}
 	var svd mat.SVD
 	if svd.Factorize(E, mat.SVDNone) {
 		sv := svd.Values(nil)
 		r, stiff, _ := descriptorRank(sv, sv[0], n, true)
 		if r == n {
-			return fullRankPoles(A, E, alphar, alphai, beta), nil
+			return fullRankPoles(A, E, alphar, alphai, beta), false, nil
 		}
 		margin := 0.0
 		if stiff {
@@ -465,23 +556,24 @@ func storedGeneralizedPoles(A, E *mat.Dense, n int) ([]complex128, error) {
 			if _, index1 := pencilIndexOne(A, E, n, normA); !index1 {
 				tol = 0
 			}
-			return finitePoles(alphar, alphai, beta, tol), nil
+			return finitePoles(alphar, alphai, beta, tol), false, nil
 		}
 		if sep && !largeRetained(alphar, alphai, beta, tol, qzInfiniteTol(qzLargeRatio, normA, normE)) {
 			if _, index1 := pencilIndexOne(A, E, n, normA); index1 {
-				return finitePoles(alphar, alphai, beta, tol), nil
+				return finitePoles(alphar, alphai, beta, tol), false, nil
 			}
 		}
 	}
 	if a, e, _, _, nf, stiff, _, _, _, ok := deflateInfinite(A, E, false); ok && !stiff {
 		ad, ed := a.RawMatrix(), e.RawMatrix()
-		return qzFinitePoles(nf, ad.Data, ad.Stride, ed.Data, ed.Stride, 0)
+		poles, err := qzFinitePoles(nf, ad.Data, ad.Stride, ed.Data, ed.Stride, 0)
+		return poles, true, err
 	}
 	infTol := qzInfiniteTol(100*float64(n)*eps(), normA, normE)
 	if tol := finitePoleInfTol(A, E, n, alphar, alphai, beta, infTol, normA, normE); tol > 0 {
 		infTol = tol
 	}
-	return finitePoles(alphar, alphai, beta, infTol), nil
+	return finitePoles(alphar, alphai, beta, infTol), false, nil
 }
 
 // largeRetained reports whether an eigenvalue that infTol keeps is large,
@@ -587,6 +679,13 @@ func finitePoles(alphar, alphai, beta []float64, infTol float64) []complex128 {
 // qzEigenvalues returns the generalized eigenvalues (α_r + iα_i)/β of the
 // leading n×n pencil of (a, e), row-major with strides lda, lde.
 func qzEigenvalues(n int, a []float64, lda int, e []float64, lde int) (alphar, alphai, beta []float64, ok bool) {
+	alphar, alphai, beta, _, ok = qzSchurT(n, a, lda, e, lde)
+	return alphar, alphai, beta, ok
+}
+
+// qzSchurT is qzEigenvalues also returning the triangular factor T (n×n,
+// row-major) of the real generalized Schur form, its 2×2 blocks diagonal.
+func qzSchurT(n int, a []float64, lda int, e []float64, lde int) (alphar, alphai, beta, t []float64, ok bool) {
 	aData := make([]float64, n*n)
 	eData := make([]float64, n*n)
 	copyStrided(aData, n, a, lda, n, n)
@@ -600,7 +699,7 @@ func qzEigenvalues(n int, a []float64, lda int, e []float64, lde int) (alphar, a
 	work := make([]float64, int(workQuery[0]))
 	_, ok = impl.Dgges(lapack.SchurNone, lapack.SchurNone, lapack.SortNone, nil,
 		n, aData, max(1, n), eData, max(1, n), alphar, alphai, beta, vsl[:], 1, vsr[:], 1, work, len(work), nil)
-	return alphar, alphai, beta, ok
+	return alphar, alphai, beta, eData, ok
 }
 
 // finitePoleInfTol returns the |β|/|α| bound of certifyFiniteRetained when

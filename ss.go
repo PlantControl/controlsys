@@ -232,12 +232,26 @@ func nonEmptyDense(m *mat.Dense) *mat.Dense {
 // poles; an ill-posed zero-delay loop returns ErrAlgebraicLoop. Discrete delay
 // poles at z = 0 appear only after AbsorbDelay. Input/output delays add no
 // poles. NaN or Inf entries in A or E return ErrInvalidArgument. When E is
-// rank deficient by MATLAB's rank tolerance, the eigenvalues from its null
-// space are infinite and not reported, as in MATLAB pole, even where a
-// perturbed pencil would place them at a large finite value. With E of full
+// rank deficient by MATLAB's rank tolerance, in the stored and in the
+// balanced scaling below, the eigenvalues from its null space are infinite
+// and not reported, as in MATLAB pole, even where a perturbed pencil would
+// place them at a large finite value; unlike MATLAB, a stored E within the
+// tolerance whose balanced copy is not keeps them. With E of full
 // MATLAB rank every eigenvalue is a pole: a stiff one that QZ returns with
 // β = 0 is reported at its value in the explicit model of ToExplicit. See
 // https://www.mathworks.com/help/control/ref/dynamicsystem.pole.html.
+//
+// A descriptor pencil is also classified after DGGBAL balancing with
+// power-of-two factors (an exact equivalence), the rank of E measured
+// there and a pole whose QZ block of T is within 4(n+5)ε·‖Ê‖F of zero,
+// cumulated, taken as infinite. The stored set is kept when it has at least
+// as many poles as the balanced one, else the balanced set is returned, so a
+// pencil graded over many decades keeps O(1) poles its stored rank floor
+// would drop. A nil error means one real pencil within 64(n+5)ε·‖·‖F of the
+// balanced (Â, Ê) has exactly the returned finite poles, the dropped ones
+// charged to that bar; it rests on the backward stability of QZ and of each
+// returned pole in the stored and the balanced coordinates. Otherwise the
+// poles come with ErrAccuracyUnverified.
 // See also PolesDetail, which returns ErrAccuracyUnverified when the number
 // of poles is not certified.
 func (sys *System) Poles() ([]complex128, error) {
