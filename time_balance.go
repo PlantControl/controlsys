@@ -193,6 +193,20 @@ func gradedRun(op string, sys *System, x0 *mat.VecDense, tFinal float64, forced 
 	return stored, fmt.Errorf("%s: A is graded beyond the eigensolver's range (balanced coordinates failed: %v): %w", op, err, ErrAccuracyUnverified)
 }
 
+// An unstable mode near a cancellation can amplify local rounding until
+// it dominates the output. Replay when the one-norm allows that growth.
+func discreteReplayNeeded(sys *System, steps int) bool {
+	if steps < 2 || !sys.IsDiscrete() || sys.IsDescriptor() || sys.LFT != nil {
+		return false
+	}
+	n, _, _ := sys.Dims()
+	if n < 2 {
+		return false
+	}
+	norm := mat.Norm(sys.A, 1)
+	return norm > 1 && float64(steps-1)*math.Log2(norm) > math.Log2(0.25e-7/(float64(n+5)*eps()*float64(steps)))
+}
+
 // timeRun is a time response of sys from x0 to tFinal, 0 for automatic.
 type timeRun func(sys *System, x0 *mat.VecDense, tFinal float64) (*TimeResponse, error)
 
@@ -206,6 +220,15 @@ func (g gradedForm) result(op string, sys *System, x0 *mat.VecDense, tFinal floa
 		return resp, err
 	}
 	if err == nil && !g.unverified {
+		if resp.Y != nil && allZeroDense(resp.Y) {
+			driven := allInputs
+			if !forced {
+				driven = noInputs
+			}
+			if structuralZeroOutput(sys, x0, driven) {
+				return resp, nil
+			}
+		}
 		if cerr := g.certify(resp.T, forced, g.x0); cerr != nil {
 			g.unverified, g.why = true, cerr.Error()
 		} else if rerr := g.reproduced(resp, sys, x0, tFinal, run); rerr != nil {
@@ -234,9 +257,11 @@ func (g gradedForm) result(op string, sys *System, x0 *mat.VecDense, tFinal floa
 // estimates that rounding only to within a small factor (2× seen), hence
 // the quarter.
 func (g gradedForm) reproduced(resp *TimeResponse, sys *System, x0 *mat.VecDense, tFinal float64, run timeRun) error {
-	h := g.shifted(sys, x0)
+	var h gradedForm
 	if g.sys.IsDiscrete() {
 		h = g.rounded()
+	} else {
+		h = g.shifted(sys, x0)
 	}
 	if h.unverified {
 		return fmt.Errorf("shifted coordinates: %s", h.why)
@@ -252,6 +277,9 @@ func (g gradedForm) reproduced(resp *TimeResponse, sys *System, x0 *mat.VecDense
 	rel, ok := timeResponseGap(resp, alt)
 	if !ok {
 		return fmt.Errorf("shifted coordinates: grid differs")
+	}
+	if math.IsInf(rel, 1) && allZeroDense(resp.Y) {
+		return fmt.Errorf("zero response has no resolved peak")
 	}
 	if !(rel <= 0.25e-7) {
 		return fmt.Errorf("response moves %.3g of its peak under rounding", rel)
@@ -285,7 +313,8 @@ func (g gradedForm) freeAgrees(resp *TimeResponse) error {
 }
 
 // timeResponseGap is max|Ya − Yb| / max|Ya| over a and b on one grid; ok is
-// false where their grids or shapes differ.
+// false where their grids or shapes differ. A zero peak cannot resolve
+// a relative error, even when both traces vanish.
 func timeResponseGap(a, b *TimeResponse) (rel float64, ok bool) {
 	if !slices.Equal(a.T, b.T) || a.Y == nil || b.Y == nil {
 		return 0, false
@@ -302,18 +331,21 @@ func timeResponseGap(a, b *TimeResponse) (rel float64, ok bool) {
 			gap, peak = math.Max(gap, math.Abs(x-y)), math.Max(peak, math.Abs(x))
 		}
 	}
+	if peak == 0 {
+		return math.Inf(1), true
+	}
 	return gap / peak, true
 }
 
-// rounded is g with each state scaled by 1 + kᵢ·2^-10, kᵢ ∈ {-1, 0, 1}:
-// the model with its entries rounded differently. A power-of-two shift
+// rounded scales each state by a distinct factor between 1 and 1 + 2^-10.
+// Repeated factors can leave a hidden mode untouched. A power-of-two shift
 // leaves a discrete recursion's rounding as it is, so a discrete model is
 // reproduced in these coordinates instead.
 func (g gradedForm) rounded() gradedForm {
 	n, m, p := g.sys.Dims()
 	d := make([]float64, n)
 	for i := range d {
-		d[i] = 1 + float64((i*7)%3-1)*0x1p-10
+		d[i] = 1 + (float64(i+1)/float64(n+1))*0x1p-10
 	}
 	out := g.sys.Copy()
 	a, src := out.A.RawMatrix(), g.sys.A.RawMatrix()

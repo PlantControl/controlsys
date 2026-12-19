@@ -117,9 +117,9 @@ func (f stiffTimeForm) hold(b *mat.Dense, dt float64) (ad, bd *mat.Dense, ok boo
 // certified, nil where it is. The hold must split the stiff matrix it
 // exponentiates into mode clusters (stiffModalHold), unless ã·dt is no
 // longer stiff in norm. A Schur form whose vectors keep modes
-// 1/qzLargeRatio apart on disjoint rows only permutes them and is passed
-// without a bound of its own; its nil is not certified against the line
-// (YZYDZ7). One that mixes them
+// 1/qzLargeRatio apart on disjoint rows only permutes them. In that
+// case stiffChecked checks sensitivity to the scaling of the inputs and
+// outputs separately. A Schur form that mixes them
 // holds the slow modes only to the backward error of the Schur form,
 // u·‖ã‖₂ with u = 4(n+5)ε, which moves the response by up to
 // η = u·‖ã‖₂·κ·tEnd relative, κ the largest eigenvalue condition number
@@ -166,7 +166,12 @@ func (f stiffTimeForm) eta(tEnd float64) (float64, bool) {
 func spectrallyStiff(t *mat.Dense, dt float64) bool {
 	n, _ := t.Dims()
 	rho := 0.0
-	for _, l := range schurEigenvaluesRaw(t.RawMatrix().Data, n) {
+	r := t.RawMatrix()
+	data := r.Data
+	if r.Stride != n {
+		data = rawCopy(t, n, n)
+	}
+	for _, l := range schurEigenvaluesRaw(data, n) {
 		rho = math.Max(rho, cmplx.Abs(l))
 	}
 	return rho*dt*qzLargeRatio >= 1
@@ -227,12 +232,13 @@ func maxEigenCondition(a *mat.Dense) (float64, bool) {
 }
 
 // zohHoldOf is the ZOH hold of (a, b) over dt as discretizeZOHHold takes
-// it: stiffModalHold, else one augmented exponential (one exponential
+// it, with the input rescaled separately for each slow block: a modal
+// split, else one augmented exponential (one exponential
 // without inputs).
 func zohHoldOf(a, b *mat.Dense, dt float64) (ad, bd *mat.Dense) {
 	n, _ := a.Dims()
 	_, m := b.Dims()
-	if hd, gammas, ok := stiffModalHold(a, b, dt, zohHoldLeaf, true); ok {
+	if hd, gammas, ok := stiffModalHold(a, b, dt, timeHoldLeaf, true); ok {
 		if m == 0 {
 			return hd, newDense(n, 0)
 		}
@@ -242,6 +248,138 @@ func zohHoldOf(a, b *mat.Dense, dt float64) (ad, bd *mat.Dense) {
 		return expmScaled(a, dt), newDense(n, 0)
 	}
 	return zohAugmented(a, b, dt)
+}
+
+// Each edge integrates over a fraction of dt. Along a length-k chain
+// the Taylor coefficient has a 1/k! factor. A fast decay at rate r
+// can shorten the effective interval further, to order 1/r.
+func timePathStep(a *mat.Dense, dt float64) int {
+	r := a.RawMatrix()
+	step := math.Ilogb(dt) - int(math.Ceil(math.Log2(float64(r.Rows))))
+	for i := range r.Rows {
+		if v := r.Data[i*r.Stride+i]; v < 0 {
+			step = min(step, -1-math.Ilogb(-v))
+		}
+	}
+	return step
+}
+
+// A split can remove the large entries of A while leaving B large.
+// Normalize B again on that block so it cannot bury the slow modes.
+func timeHoldLeaf(a, b *mat.Dense, dt float64, fast bool) (*mat.Dense, []*mat.Dense, bool) {
+	if fast || a.RawMatrix().Rows == 1 {
+		return zohHoldLeaf(a, b, dt, fast)
+	}
+	if beta := timeHoldInputScale(a, b, dt); beta > 0 {
+		if down, ok := ldexpDenseExact(b, -beta); ok {
+			var shifts []int
+			if b.RawMatrix().Cols > 1 && timeHoldPathUnderflow(a, b, dt, beta) {
+				shifts = timeHoldColumnShifts(down, dt)
+			}
+			ad, g, ok := zohHoldLeaf(a, down, dt, false)
+			if ok && allFiniteDense(ad) && allFiniteDense(g[0]) && restoreTimeHoldColumns(g[0], beta, shifts) {
+				return ad, g, true
+			}
+		}
+	}
+	return zohHoldLeaf(a, b, dt, false)
+}
+
+// A large, possibly unused input can push a different column below
+// the subnormal floor inside the exponential. Lift each weak column
+// to at most unit one-norm after multiplication by dt.
+func timeHoldColumnShifts(b *mat.Dense, dt float64) []int {
+	r := b.RawMatrix()
+	shifts := make([]int, r.Cols)
+	for j := range r.Cols {
+		var norm float64
+		for i := range r.Rows {
+			norm += math.Abs(r.Data[i*r.Stride+j])
+		}
+		if norm == 0 {
+			continue
+		}
+		shift := -2 - math.Ilogb(norm) - math.Ilogb(dt)
+		if shift <= 0 {
+			continue
+		}
+		shifts[j] = shift
+		for i := range r.Rows {
+			k := i*r.Stride + j
+			r.Data[k] = math.Ldexp(r.Data[k], shift)
+		}
+	}
+	return shifts
+}
+
+func restoreTimeHoldColumns(g *mat.Dense, beta int, shifts []int) bool {
+	if shifts == nil {
+		return ldexpInPlace(g, beta)
+	}
+	n, _ := g.Dims()
+	for j, shift := range shifts {
+		if !ldexpInPlace(g.Slice(0, n, j, j+1).(*mat.Dense), beta-shift) {
+			return false
+		}
+	}
+	return true
+}
+
+// timeHoldInputScale is β where ‖b·dt‖₁ is 2^β or more times max(‖a·dt‖₁, 1)
+// with β ≥ timeHoldScaleMin, the norm by which one exponential of
+// [a b; 0 0]·dt picks its squarings: there b would square the exponential
+// far past what a needs, and e^{a·dt} ≈ I + a·dt loses a·dt to the
+// rounding of I. β is capped so that b·2^-β keeps every entry normal; 0
+// elsewhere.
+func timeHoldInputScale(a, b *mat.Dense, dt float64) int {
+	if b.IsEmpty() || a.IsEmpty() {
+		return 0
+	}
+	nb := mat.Norm(b, 1) * dt
+	if !(nb > 1) || math.IsInf(nb, 0) {
+		return 0
+	}
+	na := mat.Norm(a, 1) * dt
+	if !(na*qzLargeRatio < 1) {
+		return 0
+	}
+	beta := math.Ilogb(nb) - math.Ilogb(math.Max(na, 1))
+	if beta < timeHoldScaleMin {
+		return 0
+	}
+	small := math.Inf(1)
+	raw := b.RawMatrix()
+	for i := range raw.Rows {
+		for _, v := range raw.Data[i*raw.Stride : i*raw.Stride+raw.Cols] {
+			if v != 0 {
+				small = math.Min(small, math.Abs(v))
+			}
+		}
+	}
+	return max(0, min(beta, math.Ilogb(small)+1022))
+}
+
+// A normalized column of B can stay normal and still vanish when
+// multiplied by a weak coupling on the way through the exponential.
+func timeHoldPathUnderflow(a, b *mat.Dense, dt float64, beta int) bool {
+	ar, br := a.RawMatrix(), b.RawMatrix()
+	step := timePathStep(a, dt)
+	path := 0
+	for i := range ar.Rows {
+		for j, v := range ar.Data[i*ar.Stride:][:ar.Cols] {
+			if i != j && v != 0 {
+				path = min(path, math.Ilogb(math.Abs(v))+step)
+			}
+		}
+	}
+	for i := range br.Rows {
+		for _, v := range br.Data[i*br.Stride:][:br.Cols] {
+			if v != 0 && math.Ilogb(math.Abs(v))+step-beta+(ar.Rows-1)*path < -1022 {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // balanceExponents returns s with T = diag(2^sᵢ) balancing a alone, as
@@ -309,8 +447,8 @@ func scaleBack(m *mat.Dense, s []int, cols bool, extra int) (*mat.Dense, bool) {
 
 // timeZOH is the ZOH model at dt that a time response simulates for the
 // continuous sys: timeHold where it applies, else c2dUnguarded.
-func (sys *System) timeZOH(dt float64) (*System, error) {
-	if ad, bd, ok := sys.timeHold(dt); ok {
+func (sys *System) timeZOH(dt float64, folded bool) (*System, error) {
+	if ad, bd, ok := sys.timeHold(dt, folded); ok {
 		out := &System{A: ad, B: bd, C: denseCopy(sys.C), D: denseCopy(sys.D), Dt: dt}
 		propagateNames(out, sys)
 		return out, nil
@@ -320,11 +458,11 @@ func (sys *System) timeZOH(dt float64) (*System, error) {
 
 // impulseZOH is discretizeZOH of an Impulse part; own marks the caller's
 // explicit model itself, which takes timeHold where that applies.
-func (sys *System) impulseZOH(dt float64, own bool) (*System, error) {
+func (sys *System) impulseZOH(dt float64, own, folded bool) (*System, error) {
 	if !own {
 		return sys.discretizeZOH(dt)
 	}
-	if ad, bd, ok := sys.timeHold(dt); ok {
+	if ad, bd, ok := sys.timeHold(dt, folded); ok {
 		out := &System{A: ad, B: bd, C: denseCopy(sys.C), D: denseCopy(sys.D), Dt: dt}
 		propagateNames(out, sys)
 		return out, nil
@@ -333,11 +471,41 @@ func (sys *System) impulseZOH(dt float64, own bool) (*System, error) {
 }
 
 // timeHold is the ZOH hold of a delay-free continuous explicit sys at dt
-// in its stiffTimeForm, where its A is stiffTimeHold and stiffModalHold
-// does not split it; ok is false elsewhere.
-func (sys *System) timeHold(dt float64) (ad, bd *mat.Dense, ok bool) {
+// with input scaling before and inside stiff splits. An unsplit stiff hold uses
+// the balanced stiffTimeForm.
+func (sys *System) timeHold(dt float64, folded bool) (ad, bd *mat.Dense, ok bool) {
 	n, m, _ := sys.Dims()
-	if n == 0 || m == 0 || sys.HasDelay() || !stiffTimeRouted(sys, dt) || !allFiniteDense(sys.B) {
+	if n < 2 || m == 0 || !sys.IsContinuous() || sys.IsDescriptor() || sys.HasDelay() || !(dt > 0) || !isFinite(dt) {
+		return nil, nil, false
+	}
+	if !(mat.Norm(sys.A, 1)*dt*qzLargeRatio >= 1) {
+		// Folding E can introduce a new scale. For explicit inputs the
+		// outer run already normalizes B and needs the original hold
+		// as a fallback when the scaled response overflows.
+		if !folded {
+			return nil, nil, false
+		}
+		beta := timeHoldInputScale(sys.A, sys.B, dt)
+		if beta == 0 || timeHoldPathUnderflow(sys.A, sys.B, dt, beta) {
+			return nil, nil, false
+		}
+		a, g, ok := timeHoldLeaf(sys.A, sys.B, dt, false)
+		if !ok {
+			return nil, nil, false
+		}
+		return a, g[0], true
+	}
+	if !allFiniteDense(sys.A) || !allFiniteDense(sys.B) {
+		return nil, nil, false
+	}
+	// A hold that still needs global scaling belongs to the stored
+	// fallback. Rescaling its leaves can overflow the only finite estimate.
+	if _, _, stored := timeScale(sys, nil, true); !stored {
+		if a, g, ok := stiffModalHold(sys.A, sys.B, dt, timeHoldLeaf, true); ok {
+			return a, g[0], true
+		}
+	}
+	if !stiffTimeRouted(sys, dt) {
 		return nil, nil, false
 	}
 	f, ok := newStiffTimeForm(sys.A, dt)
@@ -376,34 +544,72 @@ func stiffTimeRouted(sys *System, dt float64) bool {
 	return !split
 }
 
-// quasiTriangularUnsplit reports an explicit continuous sys whose upper
-// quasi-triangular A is spectrally stiff over dt but that stiffModalHold
-// does not split, in the free exponential or the ZOH hold of B: its time
-// response is one exponential of the stiff A, held to ε·‖A·dt‖.
-func quasiTriangularUnsplit(sys *System, dt float64) bool {
+// A large off-diagonal entry can drive the squaring count even if
+// no eigenvalue is stiff. Check the response in balanced coordinates
+// whenever the normwise rounding bound can exceed a quarter of the line.
+func checkTriangularHold(sys *System, x0 *mat.VecDense, tf float64, resp *TimeResponse, run timeRun, holdInput bool) error {
 	if sys == nil || sys.A == nil || !sys.IsContinuous() || sys.IsDescriptor() || sys.LFT != nil {
-		return false
+		return nil
 	}
-	n, _, _ := sys.Dims()
-	if n < 2 || !(dt > 0) || !isFinite(dt) || !allFiniteDense(sys.A) || !(mat.Norm(sys.A, 1)*dt*qzLargeRatio >= 1) {
-		return false
+	dt := resp.T[1] - resp.T[0]
+	n, m, _ := sys.Dims()
+	if n < 2 || !(dt > 0) || !isFinite(dt) || !allFiniteDense(sys.A) {
+		return nil
 	}
-	if !upperQuasiTriangular(sys.A) || !spectrallyStiff(sys.A, dt) {
-		return false
+	size := mat.Norm(sys.A, 1) * dt
+	if !(size*qzLargeRatio >= 1) || !upperQuasiTriangular(sys.A) {
+		return nil
 	}
-	if _, split := stiffExp(sys.A, dt); !split {
-		return true
+	if spectrallyStiff(sys.A, dt) {
+		_, split := stiffExp(sys.A, dt)
+		if split && holdInput && m > 0 && allFiniteDense(sys.B) {
+			// The delayed hold cannot scale its input. Even without delay,
+			// keeping a tiny entry normal can leave too many squarings.
+			delayed := sys.HasDelay()
+			unresolved := false
+			lost := false
+			leaf := func(a, b *mat.Dense, dt float64, fast bool) (*mat.Dense, []*mat.Dense, bool) {
+				if !fast && a.RawMatrix().Rows > 1 {
+					beta := 0
+					if !delayed {
+						beta = timeHoldInputScale(a, b, dt)
+					}
+					if beta > 0 && timeHoldPathUnderflow(a, b, dt, beta) {
+						lost = true
+						return nil, nil, false
+					}
+					nb := math.Ldexp(mat.Norm(b, 1)*dt, -beta)
+					if nb >= math.Ldexp(math.Max(1, mat.Norm(a, 1)*dt), timeHoldScaleMin) {
+						unresolved = true
+						return nil, nil, false
+					}
+				}
+				if delayed {
+					return zohHoldLeaf(a, b, dt, fast)
+				}
+				return timeHoldLeaf(a, b, dt, fast)
+			}
+			_, _, split = stiffModalHold(sys.A, sys.B, dt, leaf, true)
+			if lost {
+				return fmt.Errorf("input scaling can underflow a path through the slow block")
+			}
+			if unresolved {
+				return fmt.Errorf("large input dominates a slow block of the hold")
+			}
+		}
+		if !split {
+			return fmt.Errorf("Schur-shaped A not split into mode clusters")
+		}
 	}
-	if !allFiniteDense(sys.B) {
-		return false
+	if 4*float64(n+5)*eps()*size > 0.25e-7 {
+		return stiffScaleCheck(sys, x0, tf, resp, run)
 	}
-	_, _, split := stiffModalHold(sys.A, sys.B, dt, zohHoldLeaf, true)
-	return !split
+	return nil
 }
 
 // stiffChecked wraps run, a time response of the stored sys, with the
-// verdict on a response that run returns with a nil error. A
-// quasiTriangularUnsplit sys is refused. A stiffTimeRouted one must have
+// verdict on a response that run returns with a nil error. A triangular
+// hold must pass checkTriangularHold. A stiffTimeRouted one must have
 // its stiffTimeForm certified (stiffTimeForm.verdict) over the grid of the
 // response, and a forced response of one with I/O delays, whose ZOH model
 // stays one exponential, is refused. So is one whose output peak is so far
@@ -420,8 +626,8 @@ func stiffChecked(op string, forced bool, zeroDrive func(sys *System, x0 *mat.Ve
 			return resp, err
 		}
 		dt := resp.T[1] - resp.T[0]
-		if quasiTriangularUnsplit(sys, dt) {
-			return resp, fmt.Errorf("%s: stiff A: Schur-shaped A not split into mode clusters: %w", op, ErrAccuracyUnverified)
+		if err := checkTriangularHold(sys, x0, tFinal, resp, run, forced || op == "Impulse" && !sys.HasDelay()); err != nil {
+			return resp, fmt.Errorf("%s: stiff A: %v: %w", op, err, ErrAccuracyUnverified)
 		}
 		if !stiffTimeRouted(sys, dt) {
 			return resp, nil
@@ -436,8 +642,13 @@ func stiffChecked(op string, forced bool, zeroDrive func(sys *System, x0 *mat.Ve
 		if verr := f.verdict(dt, resp.T[len(resp.T)-1]-resp.T[0]); verr != nil {
 			return resp, fmt.Errorf("%s: stiff A: %v: %w", op, verr, ErrAccuracyUnverified)
 		}
+		if f.z != nil && !schurMixesModes(f.t, f.z) {
+			if err := stiffScaleCheck(sys, x0, tFinal, resp, run); err != nil {
+				return resp, fmt.Errorf("%s: stiff A: %v: %w", op, err, ErrAccuracyUnverified)
+			}
+		}
 		n, _, _ := sys.Dims()
-		if peak := maxAbsDense(resp.Y); float64(n+5)*0x1p-1074 > 0.25e-7*peak && !(peak == 0 && (allZeroDense(sys.C) || zeroDrive(sys, x0))) {
+		if peak := maxAbsDense(resp.Y); subnormalPeak(peak, n) && !(peak == 0 && (allZeroDense(sys.C) || zeroDrive(sys, x0))) {
 			return resp, fmt.Errorf("%s: stiff A: output peak %.3g is subnormal, held only to %d subnormal ulps: %w", op, peak, n+5, ErrAccuracyUnverified)
 		}
 		return resp, nil
@@ -447,3 +658,42 @@ func stiffChecked(op string, forced bool, zeroDrive func(sys *System, x0 *mat.Ve
 // zeroInputDrive reports whether Step and Impulse, driven through B alone,
 // keep an exactly zero state.
 func zeroInputDrive(sys *System, _ *mat.VecDense) bool { return allZeroDense(sys.B) }
+
+// freeZeroDrive reports whether Initial keeps an exactly zero state.
+func freeZeroDrive(_ *System, x0 *mat.VecDense) bool { return x0 == nil || allZeroVec(x0) }
+
+// stiffScaleCheck repeats a triangular or non-mixing hold in coordinates that
+// balance B and C when a state scaling can amplify one ulp beyond a quarter
+// of the response tolerance. Balancing A alone can miss a one-way coupling.
+func stiffScaleCheck(sys *System, x0 *mat.VecDense, tf float64, resp *TimeResponse, run timeRun) error {
+	n, m, p := sys.Dims()
+	br := newRealizationCopy(sys, n, m, p)
+	t := make([]float64, n)
+	for i := range t {
+		t[i] = 1
+	}
+	br.balance(t)
+	// Large B and C can balance the very coupling that spoils the
+	// exponential. A second hold must resolve the slow modes.
+	dt := resp.T[1] - resp.T[0]
+	if upperQuasiTriangular(sys.A) && !spectrallyStiff(sys.A, dt) {
+		size := mat.Norm(mat.NewDense(n, n, br.a), 1) * dt
+		if !(4*float64(n+5)*eps()*size <= 0.25e-7) {
+			return fmt.Errorf("large coupling remains after balancing the hold")
+		}
+	}
+	s := make([]int, n)
+	lo, hi := math.MaxInt, math.MinInt
+	for i, v := range t {
+		if !(v > 0) || !isFinite(v) {
+			return fmt.Errorf("state scaling outside float64 range")
+		}
+		s[i] = math.Ilogb(v)
+		lo, hi = min(lo, s[i]), max(hi, s[i])
+	}
+	if math.Ldexp(eps(), hi-lo) <= 0.25e-7 {
+		return nil
+	}
+	g := gradedForm{sys: sys, x0: x0, s: s}
+	return g.reproduced(resp, sys, x0, tf, run)
+}
