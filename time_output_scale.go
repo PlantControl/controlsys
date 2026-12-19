@@ -105,7 +105,7 @@ func scaledTimeRun(op string, sys *System, x0 *mat.VecDense, tFinal float64, for
 		}
 		// For a scaled-down state the stored replay below can recover
 		// the weak path. Test its range in the larger coordinates.
-		weak := (model == sys || beta <= 0) && timeWeakUpdate(model, from, u, resp, forced)
+		weak := (model == sys || beta <= 0) && (timeWeakUpdate(model, from, u, resp, forced) || forced && timeHoldResolution(model, u, resp))
 		if (timeInputUnderflow(model, u, resp.T) || timeInitialUnderflow(model, from) || weak) && !structuralZeroOutput(model, from, driven) {
 			return resp, fmt.Errorf("%s: a state contribution can underflow: %w", op, ErrAccuracyUnverified)
 		}
@@ -193,7 +193,8 @@ func scaledTimeRun(op string, sys *System, x0 *mat.VecDense, tFinal float64, for
 	if replay {
 		// A stored hold dominated by B can erase the same mode as an
 		// underflowing product, so agreement would prove nothing.
-		if forced && sys.IsContinuous() && beta >= timeHoldScaleMin && !sys.IsDescriptor() {
+		drivenHold := forced && !allZeroDense(sys.B)
+		if drivenHold && sys.IsContinuous() && beta >= timeHoldScaleMin && !sys.IsDescriptor() {
 			return resp, fmt.Errorf("%s: scaled products may underflow and B dominates the stored hold: %w", op, ErrAccuracyUnverified)
 		}
 		stored, serr := run(sys, x0, tFinal)
@@ -201,7 +202,7 @@ func scaledTimeRun(op string, sys *System, x0 *mat.VecDense, tFinal float64, for
 			return resp, fmt.Errorf("%s: cannot replay in stored coordinates: %w", op, ErrAccuracyUnverified)
 		}
 		if gap, ok := timeResponseGap(resp, stored); !ok || !(gap <= 0.25e-7) {
-			if sys.IsDiscrete() || !forced || sys.IsDescriptor() {
+			if sys.IsDiscrete() || !drivenHold || sys.IsDescriptor() {
 				if serr != nil {
 					return stored, serr
 				}
@@ -225,7 +226,7 @@ func timeScaleReplay(sys *System, x0 *mat.VecDense, u *mat.Dense, resp *TimeResp
 	}
 	var initial, drive, input, path, dt int
 	if len(resp.T) > 1 {
-		dt = math.Ilogb(resp.T[1] - resp.T[0])
+		dt = timePathStep(sys.A, resp.T[1]-resp.T[0])
 	}
 	if x0 != nil {
 		x := x0.RawVector()
@@ -447,6 +448,39 @@ func timeWeakUpdate(sys *System, x0 *mat.VecDense, u *mat.Dense, resp *TimeRespo
 		}
 	}
 	return false
+}
+
+// Even a well-scaled input column can leave a subnormal integral when
+// the hold is mapped back. Compare a few ulps there, amplified by the
+// signal and C, to the observed output.
+func timeHoldResolution(sys *System, u *mat.Dense, resp *TimeResponse) bool {
+	if !sys.IsContinuous() || len(resp.T) < 2 || sys.A == nil || sys.A.RawMatrix().Rows < 2 || sys.HasDelay() {
+		return false
+	}
+	dt := resp.T[1] - resp.T[0]
+	if !sys.IsDescriptor() && mat.Norm(sys.A, 1)*dt*qzLargeRatio < 1 {
+		return false
+	}
+	drive := 1.
+	if u != nil {
+		drive = maxAbsDense(u)
+		if drive == 0 {
+			return false
+		}
+	}
+	gain := maxAbsDense(sys.C)
+	if gain == 0 || allZeroDense(sys.B) {
+		return false
+	}
+	peak := maxAbsDense(resp.Y) / gain / drive
+	// A folded or rotated slow block can shrink B before integration.
+	// Direct triangular holds check this loss on the block itself.
+	if sys.IsDescriptor() || !upperQuasiTriangular(sys.A) {
+		if b := maxAbsDense(sys.B); b > 0 {
+			peak = math.Ldexp(peak, -max(0, math.Ilogb(b)+math.Ilogb(dt)+1))
+		}
+	}
+	return subnormalPeak(peak, sys.A.RawMatrix().Rows)
 }
 
 // An input can be lost before a later state or C amplifies it.

@@ -250,6 +250,20 @@ func zohHoldOf(a, b *mat.Dense, dt float64) (ad, bd *mat.Dense) {
 	return zohAugmented(a, b, dt)
 }
 
+// Each edge integrates over a fraction of dt. Along a length-k chain
+// the Taylor coefficient has a 1/k! factor. A fast decay at rate r
+// can shorten the effective interval further, to order 1/r.
+func timePathStep(a *mat.Dense, dt float64) int {
+	r := a.RawMatrix()
+	step := math.Ilogb(dt) - int(math.Ceil(math.Log2(float64(r.Rows))))
+	for i := range r.Rows {
+		if v := r.Data[i*r.Stride+i]; v < 0 {
+			step = min(step, -1-math.Ilogb(-v))
+		}
+	}
+	return step
+}
+
 // A split can remove the large entries of A while leaving B large.
 // Normalize B again on that block so it cannot bury the slow modes.
 func timeHoldLeaf(a, b *mat.Dense, dt float64, fast bool) (*mat.Dense, []*mat.Dense, bool) {
@@ -258,13 +272,57 @@ func timeHoldLeaf(a, b *mat.Dense, dt float64, fast bool) (*mat.Dense, []*mat.De
 	}
 	if beta := timeHoldInputScale(a, b, dt); beta > 0 {
 		if down, ok := ldexpDenseExact(b, -beta); ok {
+			var shifts []int
+			if b.RawMatrix().Cols > 1 && timeHoldPathUnderflow(a, b, dt, beta) {
+				shifts = timeHoldColumnShifts(down, dt)
+			}
 			ad, g, ok := zohHoldLeaf(a, down, dt, false)
-			if ok && allFiniteDense(ad) && allFiniteDense(g[0]) && ldexpInPlace(g[0], beta) {
+			if ok && allFiniteDense(ad) && allFiniteDense(g[0]) && restoreTimeHoldColumns(g[0], beta, shifts) {
 				return ad, g, true
 			}
 		}
 	}
 	return zohHoldLeaf(a, b, dt, false)
+}
+
+// A large, possibly unused input can push a different column below
+// the subnormal floor inside the exponential. Lift each weak column
+// to at most unit one-norm after multiplication by dt.
+func timeHoldColumnShifts(b *mat.Dense, dt float64) []int {
+	r := b.RawMatrix()
+	shifts := make([]int, r.Cols)
+	for j := range r.Cols {
+		var norm float64
+		for i := range r.Rows {
+			norm += math.Abs(r.Data[i*r.Stride+j])
+		}
+		if norm == 0 {
+			continue
+		}
+		shift := -2 - math.Ilogb(norm) - math.Ilogb(dt)
+		if shift <= 0 {
+			continue
+		}
+		shifts[j] = shift
+		for i := range r.Rows {
+			k := i*r.Stride + j
+			r.Data[k] = math.Ldexp(r.Data[k], shift)
+		}
+	}
+	return shifts
+}
+
+func restoreTimeHoldColumns(g *mat.Dense, beta int, shifts []int) bool {
+	if shifts == nil {
+		return ldexpInPlace(g, beta)
+	}
+	n, _ := g.Dims()
+	for j, shift := range shifts {
+		if !ldexpInPlace(g.Slice(0, n, j, j+1).(*mat.Dense), beta-shift) {
+			return false
+		}
+	}
+	return true
 }
 
 // timeHoldInputScale is β where ‖b·dt‖₁ is 2^β or more times max(‖a·dt‖₁, 1)
@@ -305,7 +363,7 @@ func timeHoldInputScale(a, b *mat.Dense, dt float64) int {
 // multiplied by a weak coupling on the way through the exponential.
 func timeHoldPathUnderflow(a, b *mat.Dense, dt float64, beta int) bool {
 	ar, br := a.RawMatrix(), b.RawMatrix()
-	step := math.Ilogb(dt)
+	step := timePathStep(a, dt)
 	path := 0
 	for i := range ar.Rows {
 		for j, v := range ar.Data[i*ar.Stride:][:ar.Cols] {

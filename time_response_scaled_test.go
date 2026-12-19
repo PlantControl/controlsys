@@ -1235,3 +1235,135 @@ func TestTimeResponseScaledContractiveCycle(t *testing.T) {
 		}
 	}
 }
+
+func TestTimeResponseScaledUnstableChain(t *testing.T) {
+	for _, tc := range []struct {
+		n, last, gap, start, stop int
+		growth, decay             float64
+	}{
+		{14, 12, -40, 100, 32, 14, 900},
+		{31, 29, -20, 200, 15, 30, 0},
+	} {
+		a := mat.NewDense(tc.n, tc.n, nil)
+		a.Set(0, 0, tc.growth)
+		for i := range tc.last {
+			a.Set(i, i+1, math.Ldexp(1, tc.gap))
+			a.Set(i+1, i+1, -tc.decay)
+		}
+		c := mat.NewDense(1, tc.n, nil)
+		c.Set(0, 0, 1)
+		if tc.n == 14 {
+			c.Set(0, tc.n-1, 0x1p-500)
+		}
+		s := mustNew(t, a, mat.NewDense(tc.n, 1, nil), c, mat.NewDense(1, 1, nil), 0)
+		x := mat.NewVecDense(tc.n, nil)
+		x.SetVec(tc.last, math.Ldexp(1, tc.start))
+		x.SetVec(tc.n-1, 0x1p600)
+		times := make([]float64, tc.stop+1)
+		for i := range times {
+			times[i] = float64(i)
+		}
+		r, err := Lsim(s, mat.NewDense(len(times), 1, nil), times, x)
+		if r == nil || !errors.Is(err, ErrAccuracyUnverified) {
+			t.Errorf("n=%d: inconsistent replays, response %t, error %v", tc.n, r != nil, err)
+			continue
+		}
+		// At the last sample the decaying polynomial is below one ulp of the growing residue.
+		want := c.At(0, tc.n-1)*0x1p600 + math.Ldexp(math.Exp(tc.growth*float64(tc.stop))/math.Pow(tc.growth+tc.decay, float64(tc.last)), tc.start+tc.last*tc.gap)
+		if got := r.Y.At(0, tc.stop); !(math.Abs(got/want-1) < 1e-9) {
+			t.Errorf("n=%d: y(%d)=%g, want %g", tc.n, tc.stop, got, want)
+		}
+	}
+}
+
+func TestTimeResponseScaledSlowColumns(t *testing.T) {
+	u := mat.NewDense(2, 2, []float64{1, 0, 1, 0})
+	check := func(name string, s *System, want float64) {
+		t.Helper()
+		r, err := Lsim(s, u, []float64{0, 1}, nil)
+		if r == nil || err != nil && !errors.Is(err, ErrAccuracyUnverified) {
+			t.Errorf("%s: response %v, error %v", name, r, err)
+			return
+		}
+		if got := r.Y.At(0, 1); !(math.Abs(got/want-1) < 1e-7) {
+			t.Errorf("%s: y(1)=%g, want %g, error %v", name, got, want, err)
+		}
+	}
+	want := 0x1p-1006 * (1 + .5*math.Pow(math.Expm1(-1), 2))
+	c := mat.NewDense(1, 3, []float64{0, 0x1p40, 0})
+	d := mat.NewDense(1, 2, []float64{0x1p-1006, 0})
+	a := mat.NewDense(3, 3, []float64{-2, 0, 0, 0x1p-96, -1, 0, 0, 0, -0x1p40})
+	b := mat.NewDense(3, 2, []float64{0x1p-950, 0x1p-96, 0, 0x1p40, 0, 0})
+	check("Schur", mustNew(t, a, b, c, d, 0), want)
+	a = mat.NewDense(3, 3, []float64{-0x1p41, 0, 0, 0, -2, 0x1p-95, 0, 0, -4})
+	b = mat.NewDense(3, 2, []float64{0, 0, 0, 0x1p41, 0x1p-949, 0})
+	s := mustNew(t, a, b, c, d, 0)
+	s.E = mat.NewDense(3, 3, []float64{2, 0, 0, 0, 2, 0, 0, 0, 2})
+	check("descriptor", s, want)
+	b.Set(2, 0, 0x1p-979)
+	d.Set(0, 0, 0x1p-1036)
+	s.B, s.D = b, d
+	r, err := Lsim(s, u, []float64{0, 1}, nil)
+	if r == nil || !errors.Is(err, ErrAccuracyUnverified) {
+		t.Errorf("subnormal hold: response %v, error %v", r, err)
+	}
+	a = mat.NewDense(7, 7, nil)
+	a.Set(0, 0, -0x1p50)
+	for i := 1; i < 7; i++ {
+		a.Set(i, i, -700)
+		if i < 6 {
+			a.Set(i, i+1, 1)
+		}
+	}
+	b = mat.NewDense(7, 2, nil)
+	b.Set(1, 1, 0x1p50)
+	b.Set(6, 1, 1)
+	b.Set(6, 0, 0x1p-981)
+	c = mat.NewDense(1, 7, []float64{0, 0x1p50, 0, 0, 0, 0, 0})
+	d = mat.NewDense(1, 2, []float64{0x1p-988, 0})
+	check("fast decay", mustNew(t, a, b, c, d, 0), 0x1p-988+0x1p-931/math.Pow(700, 6))
+	// When both scales occur in one column, even column scaling loses the weak chain.
+	a = mat.NewDense(8, 8, nil)
+	a.Set(0, 0, -0x1p50)
+	for i := 1; i < 8; i++ {
+		a.Set(i, i, -700)
+		if i >= 2 && i < 7 {
+			a.Set(i, i+1, 1)
+		}
+	}
+	b = mat.NewDense(8, 1, []float64{0, 0x1p50, 0, 0, 0, 0, 0, 0x1p-959})
+	c = mat.NewDense(1, 8, []float64{0, 0, 1, 0, 0, 0, 0, 0})
+	s = mustNew(t, a, b, c, mat.NewDense(1, 1, nil), 0)
+	r, err = Lsim(s, mat.NewDense(2, 1, []float64{1, 1}), []float64{0, 1}, nil)
+	if r == nil || !errors.Is(err, ErrAccuracyUnverified) {
+		t.Errorf("single column: response %v, error %v", r, err)
+	}
+	b = mat.NewDense(8, 2, nil)
+	b.Set(1, 0, 0x1p50)
+	b.Set(7, 0, 0x1p-959)
+	for i := 2; i < 8; i++ {
+		b.Set(i, 1, 1)
+	}
+	c = mat.NewDense(1, 8, []float64{0, 0, 1, 0, 0, 0, 0, 0})
+	s = mustNew(t, a, b, c, mat.NewDense(1, 2, nil), 0)
+	r, err = Lsim(s, u, []float64{0, 1}, nil)
+	target := 0x1p-959 / math.Pow(700, 6)
+	checkScaledFinal(t, "mixed-scale column", r, err, target)
+	s.E = mat.NewDense(8, 8, nil)
+	for i := range 8 {
+		s.E.Set(i, i, 2)
+	}
+	s.A.Scale(2, s.A)
+	s.B.Scale(2, s.B)
+	r, err = Lsim(s, u, []float64{0, 1}, nil)
+	checkScaledFinal(t, "folded mixed-scale column", r, err, target)
+	s.E = nil
+	s.A.Scale(.5, mat.DenseCopyOf(s.A.T()))
+	s.B.Scale(.5, s.B)
+	s.B.Set(2, 0, s.B.At(7, 0))
+	s.B.Set(7, 0, 0)
+	s.C.Set(0, 2, 0)
+	s.C.Set(0, 7, 1)
+	r, err = Lsim(s, u, []float64{0, 1}, nil)
+	checkScaledFinal(t, "permuted mixed-scale column", r, err, target)
+}
