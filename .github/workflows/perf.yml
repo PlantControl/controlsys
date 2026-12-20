@@ -29,7 +29,7 @@ concurrency:
   group: perf-${{ github.event.pull_request.number || github.ref }}-${{ github.event.action == 'labeled' && github.event.label.name != 'performance' && github.run_id || 'run' }}
   cancel-in-progress: true
 env:
-  GO_VERSION: '1.27.1'
+  GO_VERSION: '1.27.5'
   BENCHSTAT: golang.org/x/perf/cmd/benchstat@v0.0.0-20260312031701-16a31bc5fbd0
 jobs:
   gate:
