@@ -479,3 +479,92 @@
 {"version":1,"task_id":"RFCBY4","kind":"result","at":"2026-12-19T20:12:49.117126Z","agent":"coordinator@nycounts","text":"arm64 checks failed for a long mixed small-gain path, padded cancellation and a subnormal bound."}
 {"version":1,"task_id":"VY4SOR","kind":"claim","at":"2026-12-19T21:21:58.12815Z","agent":"coordinator@oracle"}
 {"version":1,"task_id":"HIUG2U","kind":"claim","at":"2026-12-19T21:27:35.226808Z","agent":"coordinator@conversion"}
+{"version":1,"task_id":"KBEHTI","kind":"created","at":"2026-12-19T23:25:00.145304Z"}
+{"version":1,"task_id":"KBEHTI","kind":"claim","at":"2026-12-19T23:25:00.313348Z","agent":"coordinator@icob3c"}
+{"version":1,"task_id":"KBEHTI","kind":"result","at":"2026-12-19T23:45:43.668635Z","agent":"coordinator@icob3c","text":"fab80c81. 258 exact DC gains per CPU, 1 improved, 0 worse vs base. Both arches detect restoring n\u003e=4."}
+{"version":1,"task_id":"JKR77P","kind":"created","at":"2026-12-20T00:12:25.617861Z"}
+{"version":1,"task_id":"JKR77P","kind":"claim","at":"2026-12-20T00:12:25.748958Z","agent":"coordinator@icob3c"}
+{"version":1,"task_id":"INHLZR","kind":"claim","at":"2026-12-20T00:47:31.36895Z","agent":"coordinator@icob3c"}
+{"version":1,"task_id":"INHLZR","kind":"result","at":"2026-12-20T00:47:37.030958Z","agent":"coordinator@icob3c","text":"U-4. Keep finite descriptor results and warn at cond(E) \u003e= 1e4. Check maps, copy paths and hard errors."}
+{"version":1,"task_id":"2JQJGK","kind":"result","at":"2026-12-20T00:52:59.631716Z","text":"KOOUZC replay confirms #614/#615 rejected the six foot cases per CPU. See census/koouzc/pr-body.md line 69."}
+{"version":1,"task_id":"GL2NG3","kind":"created","at":"2026-12-20T00:54:48.688085Z"}
+{"version":1,"task_id":"GL2NG3","kind":"claim","at":"2026-12-20T00:54:48.924121Z","agent":"coordinator@gonum-bump"}
+{"version":1,"task_id":"ZQKYZF","kind":"claim","at":"2026-12-20T02:31:45.532472Z","agent":"coordinator@conversion"}
+{"version":1,"task_id":"TCT5PD","kind":"created","at":"2026-12-20T03:20:23.484306Z"}
+{"version":1,"task_id":"TCT5PD","kind":"claim","at":"2026-12-20T03:20:29.362705Z","agent":"coordinator@icob3c"}
+{"version":1,"task_id":"OTWFOX","kind":"created","at":"2026-12-20T07:22:08.754648Z"}
+{"version":1,"task_id":"GL2NG3","kind":"result","at":"2026-12-20T07:22:54.68816Z","agent":"coordinator@gonum-bump","text":"v0.20.23 released after #58 and main CI. Go download matches 113c2271. Pin only go.mod/go.sum at 91e27e7e."}
+{"version":1,"task_id":"GL2NG3","kind":"result","at":"2026-12-20T07:22:54.713547Z","agent":"coordinator@gonum-bump","text":"Same seven standard library findings on both pins with Go 1.27.3. Zero on 1.27.5. Toolchain tracked as OTWFOX."}
+{"version":1,"task_id":"HIUG2U","kind":"result","at":"2026-12-20T07:22:54.736059Z","agent":"coordinator@conversion","text":"Reran #628 pair 6 with identical binaries at low load. +0.53% total, +3.86% responses, stiff Step +72.17%."}
+{"version":1,"task_id":"TCT5PD","kind":"result","at":"2026-12-20T07:22:54.754376Z","agent":"coordinator@icob3c","text":"C20 fixes red ZOH, delay, process fit and Tustin cases on arm64 and amd64. 310 focused tests passed on each."}
+{"version":1,"task_id":"GL2NG3","kind":"result","at":"2026-12-20T08:42:50.109158Z","agent":"coordinator@gonum-bump","text":"Checked all 33 Go files against the tag. On each pin per arch, 109 tests and 47,496 model checks passed."}
+{"version":1,"task_id":"GL2NG3","kind":"result","at":"2026-12-20T08:42:50.245613Z","agent":"coordinator@gonum-bump","text":"10 pairs, 1,236 benchmarks. Time -0.03%, bytes -0.01%. Four allocation flags, paired median 0 on 12 fixed repeats."}
+{"version":1,"task_id":"ICOB3C","kind":"result","at":"2026-12-20T08:42:50.384131Z","agent":"coordinator@ysdreb","text":"66a9ee88 on v0.20.23. 547 conversion checks and 33 regressions pass on arm64 and amd64. Exact replays underway."}
+{"version":1,"task_id":"LT43PV","kind":"result","at":"2026-12-20T08:45:53.478094Z","agent":"coordinator@descriptor","text":"61d3fb84. Both architectures reproduced ten failures. All 12 closure and grid tests now pass. Transfer checks next."}
+{"version":1,"task_id":"INHLZR","kind":"result","at":"2026-12-20T08:58:54.620461Z","agent":"coordinator@icob3c","text":"35,000 cases per arch. No model changes or losses. Warnings cover 10,787 prior DC misses on arm64 and 10,865 on amd64."}
+{"version":1,"task_id":"TCT5PD","kind":"result","at":"2026-12-20T08:58:54.701546Z","agent":"coordinator@icob3c","text":"On v0.20.23, 3,840 resampled models per arch matched exactly across seven delay families. See 66a9ee88."}
+{"version":1,"task_id":"TJG3H7","kind":"result","at":"2026-12-20T08:58:54.814955Z","text":"v0.20.23 on 91e27e7e and 66a9ee88. 363 misses each arch across both sets. arm64 condd/172 19898.209 vs 1.10534."}
+{"version":1,"task_id":"JODWLO","kind":"created","at":"2026-12-20T08:59:06.766593Z"}
+{"version":1,"task_id":"ICOB3C","kind":"result","at":"2026-12-20T09:25:22.997219Z","agent":"coordinator@ysdreb","text":"v0.20.23. Of 34773/34707 cases, one fixed and 19 warnings resolved per arch. Phi changed on 4601/4610 models."}
+{"version":1,"task_id":"L4UYEH","kind":"result","at":"2026-12-20T09:25:23.067962Z","agent":"coordinator@73xykt","text":"1401 time scales per arch. Exact single-row perturbations at most 4.08e-16 relative. Pole forward error up to 136%."}
+{"version":1,"task_id":"KBEHTI","kind":"result","at":"2026-12-20T09:25:23.136298Z","agent":"coordinator@icob3c","text":"v0.20.23. 258 exact paired gains per arch, one improved and none worse. 42 rank fixtures passed per arch."}
+{"version":1,"task_id":"JKR77P","kind":"result","at":"2026-12-20T09:25:23.207057Z","agent":"coordinator@icob3c","text":"Checking DC with exact solves for ill-conditioned rows skipped by the float64 matrix inverse reference."}
+{"version":1,"task_id":"FCMHR5","kind":"created","at":"2026-12-20T09:42:37.13032Z"}
+{"version":1,"task_id":"FCMHR5","kind":"claim","at":"2026-12-20T09:42:37.249363Z","agent":"coordinator@icob3c"}
+{"version":1,"task_id":"K5XSBK","kind":"result","at":"2026-12-20T09:53:09.108281Z","text":"91e27e7e, 27 exact integrator cases per arch already finite after ZOH. FCMHR5 fixes one new case in 66a9ee88."}
+{"version":1,"task_id":"7IXZEV","kind":"result","at":"2026-12-20T09:53:09.147057Z","text":"FCMHR5 replay adds 15 mixed explicit cases per arch. Finite channel error reaches 35.15 U-A bars at baseline."}
+{"version":1,"task_id":"FCMHR5","kind":"result","at":"2026-12-20T09:54:38.573082Z","agent":"coordinator@icob3c","text":"C2D and C2DMap lost both DC poles at 66a9ee88 on arm64 and amd64. Fix 5764b33f passes 69 tests per architecture."}
+{"version":1,"task_id":"GL2NG3","kind":"result","at":"2026-12-20T09:54:38.653748Z","agent":"coordinator@gonum-bump","text":"PR #629. 4596 local passes per arch and 4451 race. 1236 benchmarks. 47496 reference checks per arch. Await CI."}
+{"version":1,"task_id":"JODWLO","kind":"claim","at":"2026-12-20T10:27:22.845579Z","agent":"coordinator@discrete"}
+{"version":1,"task_id":"TJG3H7","kind":"claim","at":"2026-12-20T10:27:22.914382Z","agent":"coordinator@discrete"}
+{"version":1,"task_id":"FCMHR5","kind":"result","at":"2026-12-20T10:33:03.962699Z","agent":"coordinator@icob3c","text":"5764b33f arm64. 34774 cases, one correction, 19 warnings cleared, no losses. Same stored A and B on g3/rotZ.415."}
+{"version":1,"task_id":"INHLZR","kind":"result","at":"2026-12-20T10:33:04.084711Z","agent":"coordinator@icob3c","text":"35000 cases per arch. 12040/12025 new warnings cover 10787/10865 previous discrepancies. No lost model."}
+{"version":1,"task_id":"FCMHR5","kind":"result","at":"2026-12-20T10:41:49.156483Z","agent":"coordinator@icob3c","text":"5764b33f. 411 models byte identical to release on both arches, 258 paired exact gains. 58/58 faults caught."}
+{"version":1,"task_id":"ICOB3C","kind":"result","at":"2026-12-20T10:41:49.229262Z","agent":"coordinator@ysdreb","text":"5764b33f. 34774/34708 cases, 1 wrong corrected and 19 warnings removed each. Full checks running."}
+{"version":1,"task_id":"G6TVP6","kind":"created","at":"2026-12-20T10:51:53.832711Z"}
+{"version":1,"task_id":"G6TVP6","kind":"claim","at":"2026-12-20T10:51:53.999898Z","agent":"coordinator@gonum-bump"}
+{"version":1,"task_id":"OTWFOX","kind":"claim","at":"2026-12-20T10:51:54.038188Z","agent":"coordinator@gonum-bump"}
+{"version":1,"task_id":"TJG3H7","kind":"result","at":"2026-12-20T10:54:58.206367Z","agent":"coordinator@discrete","text":"Main exact matches 169/200 arm and 173/200 amd above 10x. Nearest ZOH plus 10-step power both miss 167/166."}
+{"version":1,"task_id":"JODWLO","kind":"result","at":"2026-12-20T10:54:58.27471Z","agent":"coordinator@discrete","text":"stfr/428 amd64 loss starts in D2C. 4607 gain fails after ZOH but exact ten-step reference rounded once passes both."}
+{"version":1,"task_id":"OTWFOX","kind":"result","at":"2026-12-20T11:00:45.739796Z","agent":"coordinator@gonum-bump","text":"On 5764b33f gopls reports 21 stdlib advisories for CI Go 1.27.1, zero on 1.27.5 against the same database."}
+{"version":1,"task_id":"G6TVP6","kind":"result","at":"2026-12-20T11:00:45.841611Z","agent":"coordinator@gonum-bump","text":"Gonum 988e635f merged. CI after merge pending. Isolated source and baseline toolchain checks ready."}
+{"version":1,"task_id":"N6OMBN","kind":"result","at":"2026-12-20T11:00:45.927224Z","agent":"coordinator@nycounts","text":"fd50b49d passed 256 focused tests per arch. Each retained all 2000 stability and 2000 margin results on close poles."}
+{"version":1,"task_id":"HXM6WD","kind":"result","at":"2026-12-20T11:10:51.784623Z","agent":"coordinator@nycounts","text":"amd64 matched-hid/144-unobs-true. Exact P=Z=1, earlier counts both 2 had a witness. Winding stays zero. Add regression."}
+{"version":1,"task_id":"Y6IL3S","kind":"claim","at":"2026-12-20T11:13:30.285104Z","agent":"coordinator@nycounts"}
+{"version":1,"task_id":"EW22VJ","kind":"created","at":"2026-12-20T11:24:16.563582Z"}
+{"version":1,"task_id":"EW22VJ","kind":"claim","at":"2026-12-20T11:24:16.656723Z","agent":"coordinator@icob3c"}
+{"version":1,"task_id":"GL2NG3","kind":"result","at":"2026-12-20T11:32:15.579279Z","agent":"coordinator@gonum-bump","text":"PR #629 merged dcda9f69. All 13 required checks passed. Verifying the six main CI checks."}
+{"version":1,"task_id":"EW22VJ","kind":"result","at":"2026-12-20T11:32:15.753581Z","agent":"coordinator@icob3c","text":"amd64 auto Step/Initial relative errors 1.32e-12/1.71e-12. DC error 0.126 of allowed. Lsim still warns at 8.35."}
+{"version":1,"task_id":"HXM6WD","kind":"result","at":"2026-12-20T11:32:15.883374Z","agent":"coordinator@nycounts","text":"fecf5597 checks exact P and Z against the measured winding. 186 tests per arch passed, including the amd64 case."}
+{"version":1,"task_id":"Y6IL3S","kind":"result","at":"2026-12-20T11:32:16.001447Z","agent":"coordinator@nycounts","text":"Red on both arches when a 1e5 pole merges two boundary pairs. fecf5597 keeps centers at 0.5 and 1.25."}
+{"version":1,"task_id":"G6TVP6","kind":"result","at":"2026-12-20T11:32:16.133543Z","agent":"coordinator@gonum-bump","text":"Retesting v0.20.24 on merged dcda9f69 to ship separately. Module and published checksums verified."}
+{"version":1,"task_id":"EW22VJ","kind":"result","at":"2026-12-20T11:51:49.19315Z","agent":"coordinator@icob3c","text":"bccbd0c0. 800410 samples, both arches. Max rel 7.91e-10, auto 2.03e-12. All fine-grid warnings required."}
+{"version":1,"task_id":"G6TVP6","kind":"result","at":"2026-12-20T11:51:49.315499Z","agent":"coordinator@gonum-bump","text":"d8f647d7 arm64 and amd64 instructions identical outside Go build ID on Go 1.27.5. No LP symbols linked."}
+{"version":1,"task_id":"OTWFOX","kind":"result","at":"2026-12-20T11:51:49.407008Z","agent":"coordinator@gonum-bump","text":"Pin-independent findings. gopls on Go 1.27.1 reports 21 advisories. Go 1.27.5 reports none on the same DB."}
+{"version":1,"task_id":"BCBN7O","kind":"result","at":"2026-12-20T11:51:49.495342Z","agent":"coordinator@balance","text":"Companion time reference overflows on stiff planted rows. Adding independent VD7USZ and delay checks."}
+{"version":1,"task_id":"GL2NG3","kind":"done","at":"2026-12-20T12:02:52.642654Z","agent":"coordinator@gonum-bump","text":"Merged #629 dcda9f69. v0.20.23 verified on arm64, amd64 and race. CI 13+6 green. 205 evidence files checked."}
+{"version":1,"task_id":"3POIWP","kind":"created","at":"2026-12-20T12:17:01.455276Z"}
+{"version":1,"task_id":"3POIWP","kind":"claim","at":"2026-12-20T12:17:01.634631Z","agent":"coordinator@descriptor"}
+{"version":1,"task_id":"TIYI26","kind":"created","at":"2026-12-20T12:17:01.929104Z"}
+{"version":1,"task_id":"TIYI26","kind":"claim","at":"2026-12-20T12:17:02.061927Z","agent":"coordinator@descriptor"}
+{"version":1,"task_id":"3POIWP","kind":"result","at":"2026-12-20T12:56:32.503166Z","agent":"coordinator@descriptor","text":"720 exact DT cases per CPU. Step/Impulse silent misses arm 673/445, amd 654/451. Replay flags all, retains values."}
+{"version":1,"task_id":"TIYI26","kind":"result","at":"2026-12-20T12:56:32.653383Z","agent":"coordinator@descriptor","text":"Zero DC two-mode transient and planted 32/123 now return finite responses with warnings. Full corpus pending."}
+{"version":1,"task_id":"N6OMBN","kind":"result","at":"2026-12-20T12:56:32.790395Z","agent":"coordinator@nycounts","text":"fecf5597 local clustering loses fz/7201|edge and warns on fz/1366|time on both CPUs. Investigate before merging."}
+{"version":1,"task_id":"EW22VJ","kind":"result","at":"2026-12-20T12:56:32.92287Z","agent":"coordinator@icob3c","text":"d4bed440 v0.20.24 on Go 1.27.5. Rechecked 800410 samples, max 7.91e-10. All fine-grid warnings present."}
+{"version":1,"task_id":"G6TVP6","kind":"result","at":"2026-12-20T13:03:31.056578Z","agent":"coordinator@gonum-bump","text":"Local CI passed. 4596 tests per CPU, 4451 race, 1236 smoke per CPU, 18 selector. Comparing Go 1.27.1 and .5."}
+{"version":1,"task_id":"JX2P5W","kind":"result","at":"2026-12-20T13:03:31.125069Z","agent":"coordinator@descriptor","text":"272973a7. Preserve resolved grid counts within gridTol. Exact subnormal endpoints verified on arm64 and amd64."}
+{"version":1,"task_id":"3POIWP","kind":"result","at":"2026-12-20T13:03:31.188238Z","agent":"coordinator@descriptor","text":"272973a7. 324 focused tests on arm64 and amd64 passed. High-precision corpus and delay sweep pending."}
+{"version":1,"task_id":"KQXK27","kind":"created","at":"2026-12-20T14:05:29.596776Z"}
+{"version":1,"task_id":"G6TVP6","kind":"result","at":"2026-12-20T14:06:21.520697Z","agent":"coordinator@gonum-bump","text":"PR #630 d8f647d7. Ten local stages passed. 1236 benchmarks x 20. Same compiler produced identical code on both pins."}
+{"version":1,"task_id":"OTWFOX","kind":"result","at":"2026-12-20T14:06:21.628006Z","agent":"coordinator@gonum-bump","text":"PR #630 moves CI to Go 1.27.5. Overall +1.49% time, +0.01% bytes and allocations. FRDPassive tracked in KQXK27."}
+{"version":1,"task_id":"N6OMBN","kind":"result","at":"2026-12-20T15:21:59.570872Z","agent":"coordinator@nycounts","text":"3b9ee0b9 passes the 31 arm64 and 12 amd64 contour replays. No losses. One original rounding proof verified per arch."}
+{"version":1,"task_id":"HXM6WD","kind":"result","at":"2026-12-20T15:21:59.636402Z","agent":"coordinator@nycounts","text":"All four continuous loss examples now return a count. The focused tests guard both pole counts and cluster membership."}
+{"version":1,"task_id":"3POIWP","kind":"result","at":"2026-12-20T15:21:59.721356Z","agent":"coordinator@descriptor","text":"Descriptor pilot restored 41 arm64 and 36 amd64 results across Step, Impulse, fold and separation. No new losses."}
+{"version":1,"task_id":"G6TVP6","kind":"result","at":"2026-12-20T15:31:42.043401Z","agent":"coordinator@gonum-bump","text":"Merged as bc206735, checks 13/13. Exact tree matches d8f647d7. Confirmed v0.20.24 on main."}
+{"version":1,"task_id":"OTWFOX","kind":"result","at":"2026-12-20T15:31:42.10792Z","agent":"coordinator@gonum-bump","text":"Merged #630. Both CI and perf use Go 1.27.5. Module minimum unchanged. Post-merge run 50644252531."}
+{"version":1,"task_id":"BCBN7O","kind":"result","at":"2026-12-20T15:36:06.665821Z","agent":"coordinator@balance","text":"Pilot verified all 7 Step/Impulse results past the stored-model bound via E witnesses within 0.0155 floors."}
+{"version":1,"task_id":"3POIWP","kind":"result","at":"2026-12-20T15:36:06.790545Z","agent":"coordinator@descriptor","text":"No unresolved nil pilot response. Four amd64 warning values on two singular models still need a transfer reference."}
+{"version":1,"task_id":"2KQUY3","kind":"result","at":"2026-12-20T15:52:10.323878Z","agent":"coordinator@nycounts","text":"3b9ee0b9, both CPUs. EvalFr, FreqResponse and Nyquist matched exactly at 6 frequencies, 4 scales up to MaxFloat64."}
+{"version":1,"task_id":"KLVJDJ","kind":"result","at":"2026-12-20T15:52:10.433169Z","agent":"coordinator@delay","text":"Both arches recovered P=0 Z=398 for the tiny three-delay chain. All 7 PI delay forms per arch unchanged."}
+{"version":1,"task_id":"G6TVP6","kind":"done","at":"2026-12-20T16:13:44.505217Z","agent":"coordinator@gonum-bump","text":"Gonum v0.20.24 on main at #630. Both archs, race, 1236 benchmarks, PR 13 and main 6 checks passed."}
+{"version":1,"task_id":"OTWFOX","kind":"done","at":"2026-12-20T16:13:44.548476Z","agent":"coordinator@gonum-bump","text":"CI and perf on Go 1.27.5 in #630. gopls reported zero advisories on both pins. Benchmarks and CI checked."}
