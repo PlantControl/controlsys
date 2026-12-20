@@ -73,10 +73,34 @@ func (pt frequencyPoint) value() complex128 {
 // p/conj(p) lies exactly on the unit circle, so z^-d = e^{-2jd·arg p} keeps
 // unit modulus for any d, where a power of the rounded z drifts by about dε.
 func (pt frequencyPoint) delayFactor(d float64) complex128 {
-	if pt.isPlain() {
-		return cmplx.Pow(pt.p, complex(-math.Round(d), 0))
+	k := math.Round(d)
+	if k >= math.MaxFloat64/(2*math.Pi) && k <= math.MaxFloat64 && pt.p != 0 {
+		return pt.hugeDelayFactor(k)
 	}
-	return cmplx.Exp(complex(0, -2*math.Round(d)*cmplx.Phase(pt.p)))
+	if pt.isPlain() {
+		return cmplx.Pow(pt.p, complex(-k, 0))
+	}
+	return cmplx.Exp(complex(0, -2*k*cmplx.Phase(pt.p)))
+}
+
+// Where 2k·arg p can overflow, k is a multiple of eight. Quarter turns
+// of p disappear in p^-k and the diagonal directions give phase zero.
+// This keeps |arg p| ≤ π/4, so k·arg p fits even for MaxFloat64.
+func (pt frequencyPoint) hugeDelayFactor(k float64) complex128 {
+	x, y := real(pt.p), imag(pt.p)
+	if math.Abs(y) > math.Abs(x) {
+		x, y = y, -x
+	}
+	a := 0.0
+	if math.Abs(y) != math.Abs(x) {
+		a = math.Atan(y / x)
+	}
+	f := delayFactor(complex(0, a), k)
+	if !pt.isPlain() {
+		return f * f
+	}
+	r := math.Pow(cmplx.Abs(pt.p), -k)
+	return complex(r*real(f), r*imag(f))
 }
 
 // isPlain reports whether pt is solved as sE − A. A unit-circle point

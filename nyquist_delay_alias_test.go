@@ -5,6 +5,8 @@ import (
 	"math"
 	"math/cmplx"
 	"testing"
+
+	"plantcontrol.org/v1/gonum/mat"
 )
 
 // halfDiskRoots counts the zeros of the closed-form chi inside the right
@@ -173,5 +175,181 @@ func TestNyquistDelaySmallGain(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// G = k s exp(−τs)/((s+1)(s+2)). Its phase decreases strictly. For
+// τ√2 an odd multiple of π, the peak k/3 at √2 reaches −1 at k=3.
+// Only this conjugate pair can cross for |k−3| ≤ 1e−6.
+func TestNyquistDelayGainPeak(t *testing.T) {
+	for _, m := range []float64{1, 29, 103} {
+		for _, k := range []float64{2.999999, 3, 3.000001} {
+			tau := m * math.Pi / math.Sqrt2
+			plant, err := NewFromSlices(2, 1, 1, []float64{-1, 0, 0, -2}, []float64{1, 1}, []float64{-k, 2 * k}, []float64{0}, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			descriptor := descriptorFromSlices(t, 3, 1, 1, []float64{-1, 0, 0, 0, -2, 0, 0, 0, 1}, []float64{1, 1, 0}, []float64{-k, 2 * k, 0}, []float64{0}, []float64{1, 0, 0, 0, 1, 0, 0, 0, 0}, 0)
+			for _, s := range []*System{plant, descriptor} {
+				if err := s.SetInputDelay([]float64{tau}); err != nil {
+					t.Fatal(err)
+				}
+				for _, loop := range nyquistDelayForms(t, s) {
+					r, err := loop.Nyquist([]float64{.25}, 0)
+					if k == 3 {
+						if r != nil || !errors.Is(err, ErrSingularTransform) {
+							t.Errorf("m=%g descriptor=%t internal=%t: on contour %+v, %v", m, s.IsDescriptor(), loop.HasInternalDelay(), r, err)
+						}
+						continue
+					}
+					want := 0
+					if k > 3 {
+						want = 2
+					}
+					if err != nil || r == nil || r.RHPPoles != 0 || r.RHPZerosCL != want || r.Encirclements != want {
+						t.Errorf("m=%g k=%g descriptor=%t internal=%t: want Z=%d, got %+v, %v", m, k, s.IsDescriptor(), loop.HasInternalDelay(), want, r, err)
+					}
+				}
+			}
+		}
+	}
+}
+
+// 1 + (2r+r²z⁻²)z⁻² = (1+r z⁻²)². The base grid misses the
+// gain minimum at θ=π/2, where the double roots cross together.
+func TestNyquistDelayGainDip(t *testing.T) {
+	for _, r := range []float64{1023. / 1024, 1, 1025. / 1024} {
+		sys, err := NewFromSlices(2, 1, 1, []float64{0, 0, 1, 0}, []float64{1, 0}, []float64{0, r * r}, []float64{2 * r}, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := sys.SetInputDelay([]float64{2}); err != nil {
+			t.Fatal(err)
+		}
+		for _, s := range nyquistDelayForms(t, sys) {
+			x, err := s.Nyquist([]float64{.25}, 0)
+			if r == 1 {
+				if x != nil || !errors.Is(err, ErrSingularTransform) {
+					t.Errorf("internal=%v: got %+v, %v on unit circle", s.HasInternalDelay(), x, err)
+				}
+				continue
+			}
+			want := 0
+			if r > 1 {
+				want = 4
+			}
+			if err != nil || x == nil || x.RHPPoles != 0 || x.RHPZerosCL != want || x.Encirclements != want {
+				t.Errorf("r=%g internal=%v: want %d, got %+v, %v", r, s.HasInternalDelay(), want, x, err)
+			}
+		}
+	}
+}
+
+func TestNyquistParallelDelayGainPeak(t *testing.T) {
+	tau := 29 * math.Pi / math.Sqrt2
+	for _, k := range []float64{2.999999, 3, 3.000001} {
+		for _, input := range []bool{false, true} {
+			b, c := []float64{1, 1}, []float64{0, 0}
+			b2, c2 := mat.NewDense(2, 2, nil), mat.NewDense(2, 2, []float64{-k, 2 * k, -k, 2 * k})
+			d12, d21 := mat.NewDense(1, 2, []float64{.5, .5}), mat.NewDense(2, 1, nil)
+			if input {
+				b, c = []float64{0, 0}, []float64{-k, 2 * k}
+				b2, c2 = mat.NewDense(2, 2, []float64{1, 1, 1, 1}), mat.NewDense(2, 2, nil)
+				d12, d21 = mat.NewDense(1, 2, nil), mat.NewDense(2, 1, []float64{.5, .5})
+			}
+			s, err := NewFromSlices(2, 1, 1, []float64{-1, 0, 0, -2}, b, c, []float64{0}, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := s.SetInternalDelay([]float64{tau, tau}, b2, c2, d12, d21, mat.NewDense(2, 2, nil)); err != nil {
+				t.Fatal(err)
+			}
+			// |G|² = k²ω²/((1+ω²)(4+ω²)) peaks at ω = √2.
+			peaks := nyquistGainExtrema(s)
+			if len(peaks) != 1 || math.Abs(peaks[0]-math.Sqrt2) > 1e-13 {
+				t.Errorf("input=%t: extrema %v, want [√2]", input, peaks)
+			}
+			r, err := s.Nyquist([]float64{.25}, 0)
+			if k == 3 {
+				if !errors.Is(err, ErrSingularTransform) || r != nil {
+					t.Errorf("input=%t: on contour %+v, %v", input, r, err)
+				}
+				continue
+			}
+			want := 0
+			if k > 3 {
+				want = 2
+			}
+			if err != nil || r == nil || r.RHPPoles != 0 || r.RHPZerosCL != want || r.Encirclements != want {
+				t.Errorf("input=%t, k=%g: got %+v, %v, want Z=%d", input, k, r, err, want)
+			}
+		}
+	}
+}
+
+func TestNyquistStoredDelayDoublet(t *testing.T) {
+	for _, n := range []int{4, 10, 11} {
+		for _, r := range []float64{1023. / 1024, 1, 1025. / 1024} {
+			a, b, c := make([]float64, n*n), make([]float64, n), make([]float64, n)
+			b[0], c[1], c[3] = 1, 2*r, r*r
+			for i := 1; i < 4; i++ {
+				a[i*n+i-1] = 1
+			}
+			// The hidden block forces an exact retry at z=1.
+			if n >= 10 {
+				for i := 4; i < 10; i++ {
+					a[i*n+i] = 1 - 0x1p-10
+					if i > 4 {
+						a[i*n+i-1] = 1
+					}
+				}
+			}
+			s, err := NewFromSlices(n, 1, 1, a, b, c, []float64{0}, 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := s.Nyquist([]float64{.25}, 0)
+			if r == 1 {
+				if got != nil || !errors.Is(err, ErrSingularTransform) {
+					t.Errorf("n=%d boundary: got %v, %v", n, got, err)
+				}
+				continue
+			}
+			// 1+L=(1+r/z²)².
+			z := 0
+			if r > 1 {
+				z = 4
+			}
+			if err != nil || got == nil || got.RHPPoles != 0 || got.RHPZerosCL != z || got.Encirclements != z {
+				t.Errorf("n=%d r=%v: %v, %v, want P=0 Z=N=%d", n, r, got, err, z)
+			}
+		}
+	}
+}
+
+func TestNyquistHiddenTransportStates(t *testing.T) {
+	const n = 25
+	a, b, c := make([]float64, n*n), make([]float64, n), make([]float64, n)
+	for i := range n {
+		a[i*n+i] = -1
+	}
+	const k = 3.000001
+	a[n+1], b[0], b[1], c[0], c[1] = -2, 1, 1, -k, 2*k
+	s, err := NewFromSlices(n, 1, 1, a, b, c, []float64{0}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetInputDelay([]float64{29 * math.Pi / math.Sqrt2}); err != nil {
+		t.Fatal(err)
+	}
+	lft, err := s.PullDelaysToLFT()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, sys := range []*System{s, lft} {
+		got, err := sys.Nyquist([]float64{.25}, 0)
+		if err != nil || got == nil || got.RHPPoles != 0 || got.RHPZerosCL != 2 || got.Encirclements != 2 {
+			t.Errorf("LFT=%t: %v, %v, want P=0 Z=N=2", sys.LFT != nil, got, err)
+		}
 	}
 }

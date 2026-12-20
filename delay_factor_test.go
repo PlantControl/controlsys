@@ -225,6 +225,61 @@ func TestFreqResponseDiscreteInputDelayExact(t *testing.T) {
 	}
 }
 
+func TestHugeSampleDelayFactor(t *testing.T) {
+	const h = math.Sqrt2 / 2
+	for _, p := range []complex128{1, -1, 1i, -1i, complex(h, h), complex(h, -h)} {
+		pt := frequencyPoint{p: p, q: -cmplx.Conj(p)}
+		if f := pt.delayFactor(math.MaxFloat64); f != 1 {
+			t.Errorf("z=%v: got %v, want 1", p/cmplx.Conj(p), f)
+		}
+	}
+	for _, z := range []complex128{-1, 1i, -1i} {
+		if f := pointAt(z).sampleDelayFactor(math.MaxFloat64); f != 1 {
+			t.Errorf("plain z=%v: got %v, want 1", z, f)
+		}
+	}
+	for _, w := range []float64{0x1p-1023, -0x1p-960} {
+		f := newTimeDomain(1).frequencyPoint(w).sampleDelayFactor(1e308)
+		entryErrWithin(t, "huge delay", f, cmplx.Rect(1, -1e308*w), 8*termsEps)
+	}
+	p := complex(0x1p-1024, 1)
+	pt := frequencyPoint{p: p, q: -cmplx.Conj(p)}
+	entryErrWithin(t, "near z=-1", pt.delayFactor(0x1p1023), cmplx.Rect(1, 1), 8*termsEps)
+}
+
+func TestHugeSampleDelayResponse(t *testing.T) {
+	sys, err := NewGain(mat.NewDense(1, 1, []float64{.5}), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sys.SetInputDelay([]float64{0x1p1023}); err != nil {
+		t.Fatal(err)
+	}
+	// kω = 1 at the first point. At the second even kω overflows.
+	omega := []float64{0x1p-1023, 2.5}
+	for _, s := range nyquistDelayForms(t, sys) {
+		fr, err := s.FreqResponse(omega)
+		if !errors.Is(err, ErrAccuracyUnverified) || fr == nil {
+			t.Fatalf("FreqResponse internal=%v: got %+v, %v", s.HasInternalDelay(), fr, err)
+		}
+		entryErrWithin(t, "FreqResponse", fr.At(0, 0, 0), cmplx.Rect(.5, -1), 8*termsEps)
+		if v := fr.At(1, 0, 0); !(math.Abs(cmplx.Abs(v)-.5) <= 8*termsEps) {
+			t.Errorf("internal=%v: H(2.5)=%v, want modulus .5", s.HasInternalDelay(), v)
+		}
+		r, err := s.Nyquist(omega, 0)
+		if !errors.Is(err, ErrAccuracyUnverified) || r == nil || r.RHPPoles != 0 || r.Encirclements != 0 || r.RHPZerosCL != 0 {
+			t.Fatalf("Nyquist internal=%v: got %+v, %v", s.HasInternalDelay(), r, err)
+		}
+		entryErrWithin(t, "Nyquist", r.Contour[0], cmplx.Rect(.5, -1), 8*termsEps)
+	}
+	sys.D.RawMatrix().Data[0] = 2
+	for _, s := range nyquistDelayForms(t, sys) {
+		if _, err := s.Nyquist(omega, 0); !errors.Is(err, ErrDelayUnsupported) {
+			t.Fatalf("unresolved winding internal=%v: got %v, want ErrDelayUnsupported", s.HasInternalDelay(), err)
+		}
+	}
+}
+
 func TestFreqResponseDiscreteIODelayMatrixExact(t *testing.T) {
 	sys, err := New(mat.NewDense(1, 1, []float64{0.5}), mat.NewDense(1, 2, []float64{1, 1}), mat.NewDense(2, 1, []float64{1, 1}), mat.NewDense(2, 2, nil), 0.1)
 	if err != nil {
