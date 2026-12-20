@@ -387,7 +387,7 @@ func TestC2DInternalDelayExplicitGated(t *testing.T) {
 		if !holdGated(sys, meth) {
 			t.Errorf("%s: explicit internal-delay model is not gated", meth)
 		}
-		want, werr := c2dExit(sys.c2dUnchecked(0.01, C2DOptions{Method: meth}, true, nil))
+		want, werr := c2dExit(sys.c2dUnchecked(0.01, C2DOptions{Method: meth}, c2dModel, nil))
 		if werr != nil {
 			t.Fatalf("%s: ungated route: %v", meth, werr)
 		}

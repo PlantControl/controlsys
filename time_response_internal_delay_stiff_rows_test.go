@@ -373,16 +373,52 @@ func TestLsimInternalDelayStiffDescriptorFoldUnverified(t *testing.T) {
 	}
 }
 
-// Step, Initial and Lsim (dt 1e-7, where the parts are kept) of
-// strad2-lft/8 simulate the certified parts, whose ZOH model fails holdGate
-// by a margin above 3e4 on both architectures (KFHDB7 R8): the same
-// response comes with ErrAccuracyUnverified.
+// The automatic hold can straddle the DC bar across architectures.
+// Check both verdicts against the 320-bit reference.
+func TestStiffDescriptorPartsAutomaticHold(t *testing.T) {
+	r := stiffLFTRowNamed(t, "strad2-lft/8")
+	sys := r.system(t)
+	sp, ok, err := newStiffLFTSplitWithin(sys, nil, 1)
+	if !ok || err != nil {
+		t.Fatalf("split: ok %t err %v", ok, err)
+	}
+	ex, _, ok := sp.explicit()
+	if !ok {
+		t.Fatal("no parts")
+	}
+	st, serr := Step(sys, 0)
+	in, ierr := Initial(sys, mat.NewVecDense(r.n, r.x0), 0)
+	for _, tc := range []struct {
+		api  string
+		resp *TimeResponse
+		err  error
+		idx  []int
+		ref  []float64
+	}{{"Step", st, serr, r.stepIdx, r.stepRef}, {"Initial", in, ierr, r.initialIdx, r.initialRef}} {
+		requireStiffLFTResponse(t, tc.api, tc.resp, tc.err, false)
+		if len(tc.resp.T) < 2 {
+			t.Fatalf("%s: missing time step", tc.api)
+		}
+		disc, err := ex.c2dUnguarded(tc.resp.T[1], C2DOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if gate := newHoldGate(sys).check(disc); (tc.err == nil) != (gate == nil) {
+			t.Errorf("%s: got %v, hold gate returned %v", tc.api, tc.err, gate)
+		}
+		if rel := stiffLFTRowRel(t, tc.api, tc.resp, tc.idx, tc.ref); !(rel <= r.line) {
+			t.Errorf("%s: relative error %g exceeds %g", tc.api, rel, r.line)
+		}
+	}
+}
+
+// The 0.01 horizon gives Step and Initial the same sample period as Lsim.
 func TestTimeResponseInternalDelayStiffDescriptorPartsHoldUnverified(t *testing.T) {
 	r := stiffLFTRowNamed(t, "strad2-lft/8")
 	sys := r.system(t)
-	st, err := Step(sys, 0)
+	st, err := Step(sys, 0.01)
 	requireStiffLFTResponse(t, "strad2-lft/8 Step", st, err, true)
-	in, err := Initial(sys, mat.NewVecDense(r.n, r.x0), 0)
+	in, err := Initial(sys, mat.NewVecDense(r.n, r.x0), 0.01)
 	requireStiffLFTResponse(t, "strad2-lft/8 Initial", in, err, true)
 	tt, u := stiffLFTLsimInput(1e-7)
 	if _, _, ok := stiffLFTSampled(sys, nil, 1e-7); !ok {

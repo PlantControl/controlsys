@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"math/big"
 
 	"plantcontrol.org/v1/gonum/blas"
 	"plantcontrol.org/v1/gonum/lapack"
@@ -276,8 +277,16 @@ func channelBar(pencil, bar *System, N int, b dcBar, lu []float64, ipiv []int) d
 	}
 	impl.Dgetrs(blas.NoTrans, q, q, lu, q, ipiv, inv, q)
 	K := 1 + N
-	blockNorms := func(data []float64, stride int) []float64 {
-		out := make([]float64, K*K)
+	var scaled []dcMagnitude
+	if channelInverseRisk(bar.A, lu, inv) {
+		scaled = wideDCInverse(pencil)
+		if scaled == nil {
+			b.reason = "DC channel inverse outside working range"
+			return b
+		}
+	}
+	blockNorms := func(data []float64, stride int, wide []dcMagnitude) []dcMagnitude {
+		out := make([]dcMagnitude, K*K)
 		for i := range q {
 			bi := 0
 			if i >= n {
@@ -288,19 +297,20 @@ func channelBar(pencil, bar *System, N int, b dcBar, lu []float64, ipiv []int) d
 				if j >= n {
 					bj = 1 + j - n
 				}
-				v := data[i*stride+j]
-				out[bi*K+bj] += v * v
+				v := dcScale(math.Abs(data[i*stride+j]))
+				if wide != nil {
+					v = wide[i*stride+j]
+				}
+				out[bi*K+bj] = out[bi*K+bj].hypotScaled(v)
 			}
-		}
-		for k := range out {
-			out[k] = math.Sqrt(out[k])
 		}
 		return out
 	}
 	pr := pencil.A.RawMatrix()
-	ah, mh := blockNorms(pr.Data, pr.Stride), blockNorms(inv, q)
+	ah, mh := blockNorms(pr.Data, pr.Stride, nil), blockNorms(inv, q, scaled)
 	br, cr := bar.B.RawMatrix(), bar.C.RawMatrix()
-	ch, bh, r, x := make([]float64, K), make([]float64, K), make([]float64, K), make([]float64, K)
+	ch, bh := make([]dcMagnitude, K), make([]dcMagnitude, K)
+	r, x := make([]dcMagnitude, K), make([]dcMagnitude, K)
 	b.bar, b.lu = make([]float64, p*m), nil
 	for i := range p {
 		for j := range m {
@@ -311,27 +321,25 @@ func channelBar(pencil, bar *System, N int, b dcBar, lu []float64, ipiv []int) d
 				if l >= n {
 					bl = 1 + l - n
 				}
-				ch[bl] += cr.Data[i*cr.Stride+l] * cr.Data[i*cr.Stride+l]
-				bh[bl] += br.Data[l*br.Stride+j] * br.Data[l*br.Stride+j]
+				ch[bl] = ch[bl].hypot(cr.Data[i*cr.Stride+l])
+				bh[bl] = bh[bl].hypot(br.Data[l*br.Stride+j])
 			}
-			for k := range K {
-				ch[k], bh[k] = math.Sqrt(ch[k]), math.Sqrt(bh[k])
-			}
+			clear(r)
+			clear(x)
 			for c := range K {
-				r[c], x[c] = 0, 0
 				for l := range K {
-					r[c] += ch[l] * mh[l*K+c]
-					x[c] += mh[c*K+l] * bh[l]
+					r[c] = r[c].add(ch[l].mul(mh[l*K+c]))
+					x[c] = x[c].add(mh[c*K+l].mul(bh[l]))
 				}
 			}
-			t := b.absD[i*m+j]
+			t := dcScale(b.absD[i*m+j])
 			for c := range K {
-				t += r[c] * bh[c]
+				t = t.add(r[c].mul(bh[c]))
 				for l := range K {
-					t += r[c] * ah[c*K+l] * x[l]
+					t = t.add(r[c].mul(ah[c*K+l]).mul(x[l]))
 				}
 			}
-			v := b.u * t
+			v := t.mul(dcScale(b.u)).value()
 			if math.IsNaN(v) || math.IsInf(v, 0) {
 				b.reason = "DC bar not finite"
 			}
@@ -339,6 +347,77 @@ func channelBar(pencil, bar *System, N int, b dcBar, lu []float64, ipiv []int) d
 		}
 	}
 	return b
+}
+
+// A small entry of the inverse can be multiplied by a large delay
+// channel gain. Check the range of the pencil too, since a multiplier
+// in the LU factors may have rounded all the way to zero.
+func channelInverseRisk(a *mat.Dense, lu, inv []float64) bool {
+	lo, hi := math.Inf(1), 0.0
+	ar := a.RawMatrix()
+	for i := range ar.Rows {
+		for _, v := range ar.Data[i*ar.Stride : i*ar.Stride+ar.Cols] {
+			if v != 0 {
+				lo = min(lo, math.Abs(v))
+				hi = max(hi, math.Abs(v))
+			}
+		}
+	}
+	if hi*0x1p-1022 > lo {
+		return true
+	}
+	if n := ar.Rows; n <= exactDetMaxOrder {
+		// A product in the inverse can cross the subnormal range even
+		// when all individual multipliers remain normal.
+		if (n-1)*(math.Ilogb(hi)-math.Ilogb(lo)+1) > 970 {
+			return true
+		}
+		for i := range n {
+			if math.Abs(lu[i*n+i]) <= hi*0x1p-26 {
+				return true
+			}
+		}
+	}
+	for i, v := range inv {
+		if !isFinite(v) || v != 0 && math.Abs(v) < 0x1p-1022 || lu[i] != 0 && math.Abs(lu[i]) < 0x1p-1022 {
+			return true
+		}
+	}
+	return false
+}
+
+// Keep the inverse at its own exponent. In particular, close the
+// delay channels as E-A at one, without rounding D22-I first.
+func wideDCInverse(sys *System) []dcMagnitude {
+	n := sys.n()
+	if n > exactDetMaxOrder {
+		return nil
+	}
+	p := *sys
+	p.B = newDense(n, n)
+	setBlockOrIdentity(p.B, 0, nil, n)
+	if p.E == nil {
+		p.E = p.B
+	}
+	var x0 complex128
+	if p.IsDiscrete() {
+		x0 = 1
+	}
+	x, _ := exactPencilAt(&p, x0)
+	if x == nil {
+		return nil
+	}
+	out := make([]dcMagnitude, n*n)
+	var v, f big.Float
+	v.SetPrec(64)
+	for i, row := range x {
+		for j, z := range row {
+			e := v.SetRat(z).MantExp(&f)
+			m, _ := f.Float64()
+			out[i*n+j] = dcMagnitude{math.Abs(m), e}
+		}
+	}
+	return out
 }
 
 // delaysClosedAtDC returns the discrete out with its internal delays, the

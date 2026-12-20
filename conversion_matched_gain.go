@@ -44,30 +44,33 @@ type matchedReference struct {
 	barLow      float64
 	lu          []float64
 	ipiv        []int
-	barNorms    [5]float64
+	barNorms    [5]dcMagnitude
 	barX0, barU float64
 }
 
 // barOf is the bar for ‖M‖ = normM.
-func (r matchedReference) barOf(normM float64) float64 {
+func (r matchedReference) barOf(normM dcMagnitude) float64 {
 	normA, normB, normC, normE, d := r.barNorms[0], r.barNorms[1], r.barNorms[2], r.barNorms[3], r.barNorms[4]
-	cm := normC * normM
-	return r.barU * (cm*(normA+r.barX0*normE)*normM*normB + cm*normB + d)
+	return dcGainBar(r.barU, normA, normB, normC, normE, r.barX0, normM, d)
 }
 
 // fullBar is the bar with ‖M‖ formed from the LU factors.
 func (r matchedReference) fullBar() float64 {
-	n := len(r.ipiv)
+	return r.barOf(dcInverseNorm(r.lu, r.ipiv))
+}
+
+func dcInverseNorm(lu []float64, ipiv []int) dcMagnitude {
+	n := len(ipiv)
+	if n == 1 {
+		v := dcScale(math.Abs(lu[0]))
+		return dcMagnitude{1 / v.f, -v.e}
+	}
 	inv := make([]float64, n*n)
 	for i := range n {
 		inv[i*n+i] = 1
 	}
-	impl.Dgetrs(blas.NoTrans, n, n, r.lu, n, r.ipiv, inv, n)
-	s := 0.0
-	for _, v := range inv {
-		s += v * v
-	}
-	return r.barOf(math.Sqrt(s))
+	impl.Dgetrs(blas.NoTrans, n, n, lu, n, ipiv, inv, n)
+	return dcNorm(blas64.General{Rows: n, Cols: n, Data: inv, Stride: n})
 }
 
 func newMatchedReference(ref *System) matchedReference {
@@ -117,11 +120,11 @@ type dcBar struct {
 	bar   []float64
 	lu    []float64
 	ipiv  []int
-	normM float64
+	normM dcMagnitude
 	// factor reports lu holding x0·E − A not yet factored.
 	factor       bool
-	normA, normE float64
-	normC, normB []float64
+	normA, normE dcMagnitude
+	normC, normB []dcMagnitude
 	absD         []float64
 	x0, u        float64
 	reason       string
@@ -135,7 +138,7 @@ func newDCBar(free *System) dcBar { return newDCBarSolved(free, nil, nil, nil) }
 // factors of that same double matrix, are given (fullBar only reads them).
 func newDCBarSolved(free *System, solved []dd, lu []float64, ipiv []int) dcBar {
 	n, m, p := free.Dims()
-	slab := make([]float64, 3*p*m+p+m)
+	slab := make([]float64, 3*p*m)
 	b := dcBar{m: m, u: 4 * float64(n+5) * 0x1p-52, terms: slab[: p*m : p*m], absD: slab[p*m : 2*p*m : 2*p*m]}
 	dr := free.D.RawMatrix()
 	for i := range p {
@@ -154,7 +157,7 @@ func newDCBarSolved(free *System, solved []dd, lu []float64, ipiv []int) dcBar {
 	if free.IsDiscrete() {
 		b.x0 = 1
 	}
-	b.normE = math.Sqrt(float64(n))
+	b.normE = dcScale(math.Sqrt(float64(n)))
 	factored := solved != nil && lu != nil
 	var buf []float64
 	if factored {
@@ -173,7 +176,7 @@ func newDCBarSolved(free *System, solved []dd, lu []float64, ipiv []int) dcBar {
 		}
 	}
 	if free.E != nil {
-		b.normE = mat.Norm(free.E, 2)
+		b.normE = dcNorm(free.E.RawMatrix())
 		if b.x0 != 0 && !factored {
 			er := free.E.RawMatrix()
 			for i := range n {
@@ -187,14 +190,15 @@ func newDCBarSolved(free *System, solved []dd, lu []float64, ipiv []int) dcBar {
 			lu[i*n+i] += b.x0
 		}
 	}
-	b.normA = mat.Norm(free.A, 2)
-	b.normC, b.normB = slab[3*p*m:3*p*m+p:3*p*m+p], slab[3*p*m+p:]
+	b.normA = dcNorm(ar)
+	norms := make([]dcMagnitude, p+m)
+	b.normC, b.normB = norms[:p:p], norms[p:]
 	cr, br := free.C.RawMatrix(), free.B.RawMatrix()
 	for i := range p {
-		b.normC[i] = lapack64.Lange(lapack.Frobenius, blas64.General{Rows: 1, Cols: n, Stride: cr.Stride, Data: cr.Data[i*cr.Stride:]}, nil)
+		b.normC[i] = dcNorm(blas64.General{Rows: 1, Cols: n, Stride: cr.Stride, Data: cr.Data[i*cr.Stride:]})
 	}
 	for j := range m {
-		b.normB[j] = lapack64.Lange(lapack.Frobenius, blas64.General{Rows: n, Cols: 1, Stride: br.Stride, Data: br.Data[j:]}, nil)
+		b.normB[j] = dcNorm(blas64.General{Rows: n, Cols: 1, Stride: br.Stride, Data: br.Data[j:]})
 	}
 	switch {
 	case factored:
@@ -218,12 +222,32 @@ func newDCBarSolved(free *System, solved []dd, lu []float64, ipiv []int) dcBar {
 		impl.Dgetrs(blas.NoTrans, n, m, lu, n, ipiv, x, max(m, 1))
 		b.lu, b.ipiv = lu, ipiv
 	}
+	// In a nearly singular solve the rounded pivot can exaggerate
+	// both the lower and the full bound. Use the original pencil.
+	if !b.factor && n > 1 && n <= exactDetMaxOrder {
+		norm := b.normA
+		if b.x0 != 0 {
+			norm = norm.add(b.normE)
+		}
+		limit := math.Ldexp(norm.f, norm.e-26)
+		for i := range n {
+			if v := math.Abs(lu[i*n+i]); v > limit && v >= 0x1p-1022 {
+				continue
+			}
+			wide := wideDCInverse(free)
+			if wide == nil {
+				b.reason = "DC pencil exactly singular"
+				return b
+			}
+			for _, v := range wide {
+				b.normM = b.normM.hypotScaled(v)
+			}
+			break
+		}
+	}
 	b.barLow = slab[2*p*m : 3*p*m : 3*p*m]
 	for j := range m {
-		normX := 0.0
-		for l := range n {
-			normX += x[l*m+j] * x[l*m+j]
-		}
+		normX := impl.Dlange(lapack.Frobenius, n, 1, x[j:], m, nil)
 		for i := range p {
 			k := i*m + j
 			terms := b.absD[k]
@@ -232,10 +256,14 @@ func newDCBarSolved(free *System, solved []dd, lu []float64, ipiv []int) dcBar {
 			}
 			b.terms[k] = terms
 			b.barLow[k] = b.absD[k] * b.u
-			if b.normB[j] > 0 {
-				b.barLow[k] = b.barOf(k, math.Sqrt(normX)/b.normB[j])
+			// A solve that rounds its RHS in the subnormal range may
+			// overstate the lower bound even when its result is normal.
+			if b.normM.f == 0 && normX >= 0x1p-1022 && isFinite(normX) && b.normB[j].e >= -1021 && b.normB[j].f > 0 {
+				x, y := dcScale(normX), b.normB[j]
+				low := dcMagnitude{x.f / y.f, x.e - y.e}
+				b.barLow[k] = b.barOf(k, low)
 			}
-			if math.IsNaN(b.barLow[k]) || math.IsInf(b.barLow[k], 0) || math.IsNaN(terms) || math.IsInf(terms, 0) {
+			if !isFinite(terms) {
 				b.reason = "DC bar not finite"
 			}
 		}
@@ -244,10 +272,82 @@ func newDCBarSolved(free *System, solved []dd, lu []float64, ipiv []int) dcBar {
 }
 
 // barOf is the bar of entry k for ‖M‖ = normM.
-func (b dcBar) barOf(k int, normM float64) float64 {
-	cm := b.normC[k/b.m] * normM
-	return b.u * (cm*(b.normA+b.x0*b.normE)*normM*b.normB[k%b.m] + cm*b.normB[k%b.m] + b.absD[k])
+func (b dcBar) barOf(k int, normM dcMagnitude) float64 {
+	return dcGainBar(b.u, b.normA, b.normB[k%b.m], b.normC[k/b.m], b.normE, b.x0, normM, dcScale(b.absD[k]))
 }
+
+func dcGainBar(u float64, a, b, c, e dcMagnitude, x0 float64, m, d dcMagnitude) float64 {
+	if x0 == 0 {
+		e = dcMagnitude{}
+	}
+	cm := c.mul(m)
+	t := cm.mul(a.add(e)).mul(m).add(cm)
+	return t.mul(b).add(d).mul(dcScale(u)).value()
+}
+
+// A rounded subnormal norm can overstate the bar even if its final
+// product is normal. Keep the norm's scale through the multiplications.
+func dcNorm(a blas64.General) dcMagnitude {
+	v := lapack64.Lange(lapack.Frobenius, a, nil)
+	if v == 0 || v >= 0x1p-1022 && isFinite(v) {
+		return dcScale(v)
+	}
+	var z dcMagnitude
+	for i := range a.Rows {
+		for _, x := range a.Data[i*a.Stride:][:a.Cols] {
+			z = z.hypot(x)
+		}
+	}
+	return z
+}
+
+// dcMagnitude carries a non-negative term of a DC tolerance until
+// the final rounding. Products have at most six factors.
+type dcMagnitude struct {
+	f float64
+	e int
+}
+
+func dcScale(x float64) dcMagnitude {
+	f, e := math.Frexp(x)
+	return dcMagnitude{f, e}
+}
+
+func (x dcMagnitude) hypot(v float64) dcMagnitude {
+	return x.hypotScaled(dcScale(math.Abs(v)))
+}
+
+func (x dcMagnitude) hypotScaled(y dcMagnitude) dcMagnitude {
+	if y.f == 0 {
+		return x
+	}
+	if x.f == 0 {
+		return y
+	}
+	if x.e < y.e {
+		x, y = y, x
+	}
+	return dcMagnitude{math.Hypot(x.f, math.Ldexp(y.f, y.e-x.e)), x.e}
+}
+
+func (x dcMagnitude) add(y dcMagnitude) dcMagnitude {
+	if x.f == 0 {
+		return y
+	}
+	if y.f == 0 {
+		return x
+	}
+	if x.e < y.e {
+		x, y = y, x
+	}
+	return dcMagnitude{x.f + math.Ldexp(y.f, y.e-x.e), x.e}
+}
+
+func (x dcMagnitude) mul(y dcMagnitude) dcMagnitude {
+	return dcMagnitude{x.f * y.f, x.e + y.e}
+}
+
+func (x dcMagnitude) value() float64 { return math.Ldexp(x.f, x.e) }
 
 // fullBar is the bar of entry k with ‖M‖ formed from the LU factors,
 // computed once.
@@ -255,21 +355,11 @@ func (b *dcBar) fullBar(k int) float64 {
 	if b.factor {
 		b.factor = false
 		if !impl.Dgetrf(len(b.ipiv), len(b.ipiv), b.lu, len(b.ipiv), b.ipiv) {
-			b.normM = math.Inf(1)
+			b.normM = dcScale(math.Inf(1))
 		}
 	}
-	if b.normM == 0 {
-		n := len(b.ipiv)
-		inv := make([]float64, n*n)
-		for i := range n {
-			inv[i*n+i] = 1
-		}
-		impl.Dgetrs(blas.NoTrans, n, n, b.lu, n, b.ipiv, inv, n)
-		s := 0.0
-		for _, v := range inv {
-			s += v * v
-		}
-		b.normM = math.Sqrt(s)
+	if b.normM.f == 0 {
+		b.normM = dcInverseNorm(b.lu, b.ipiv)
 	}
 	return b.barOf(k, b.normM)
 }
@@ -277,9 +367,13 @@ func (b *dcBar) fullBar(k int) float64 {
 // within reports need ≤ bar + allow for entry k.
 func (b *dcBar) within(k int, need, allow float64) bool {
 	if b.lu == nil {
-		return need <= b.bar[k]+allow
+		return isFinite(b.bar[k]) && need <= b.bar[k]+allow
 	}
-	return need <= b.barLow[k]+allow || need <= b.fullBar(k)+allow
+	if isFinite(b.barLow[k]) && need <= b.barLow[k]+allow {
+		return true
+	}
+	bar := b.fullBar(k)
+	return isFinite(bar) && need <= bar+allow
 }
 
 // matched is the matchedReference of the SISO gain g0 with this bar.
@@ -293,9 +387,13 @@ func (b dcBar) matched(g0 float64) matchedReference {
 		return r
 	}
 	r.barX0, r.barU = b.x0, b.u
-	r.barNorms = [5]float64{b.normA, b.normB[0], b.normC[0], b.normE, b.absD[0]}
+	r.barNorms = [5]dcMagnitude{b.normA, b.normB[0], b.normC[0], b.normE, dcScale(b.absD[0])}
 	if b.lu == nil {
 		r.bar = b.bar[0]
+		return r
+	}
+	if b.normM.f != 0 {
+		r.bar = b.barOf(0, b.normM)
 		return r
 	}
 	r.barLow, r.lu, r.ipiv = b.barLow[0], b.lu, b.ipiv
@@ -321,9 +419,13 @@ func (r matchedReference) dcAgrees(h matchedDC, ok bool) bool {
 	diff := mddAdd(h, mddFloat(-r.g0))
 	need := mddAbs(diff) + h.err + 0x1p-52*r.terms
 	if r.lu == nil {
-		return need <= r.bar
+		return isFinite(r.bar) && need <= r.bar
 	}
-	return need <= r.barLow || need <= r.fullBar()
+	if isFinite(r.barLow) && need <= r.barLow {
+		return true
+	}
+	bar := r.fullBar()
+	return isFinite(bar) && need <= bar
 }
 
 // matchedGain returns the gain that matches g0 for the discrete or
@@ -549,8 +651,8 @@ func matchedExactZero(sys *System) bool {
 // matchedSingularLU is the matchedReference of dcBar.singular for the
 // SISO sys of gain g0.
 func matchedSingularLU(sys *System, g0, x0, u, normE, d float64) matchedReference {
-	b := dcBar{m: 1, u: u, x0: x0, normE: normE, normA: mat.Norm(sys.A, 2),
-		normC: []float64{mat.Norm(sys.C, 2)}, normB: []float64{mat.Norm(sys.B, 2)},
+	b := dcBar{m: 1, u: u, x0: x0, normE: dcScale(normE), normA: dcNorm(sys.A.RawMatrix()),
+		normC: []dcMagnitude{dcNorm(sys.C.RawMatrix())}, normB: []dcMagnitude{dcNorm(sys.B.RawMatrix())},
 		absD: []float64{d}, terms: make([]float64, 1)}
 	return b.singular(sys).matched(g0)
 }
@@ -589,12 +691,12 @@ func (b dcBar) singular(sys *System) dcBar {
 	var uu, vv mat.Dense
 	svd.UTo(&uu)
 	svd.VTo(&vv)
-	sumInv := 0.0
+	var normInv dcMagnitude
 	for _, v := range sv {
 		if v == 0 {
 			return b
 		}
-		sumInv += 1 / (v * v)
+		normInv = normInv.hypot(1 / v)
 	}
 	var utb mat.Dense
 	utb.Mul(uu.T(), sys.B)
@@ -615,7 +717,7 @@ func (b dcBar) singular(sys *System) dcBar {
 				terms += math.Abs(sys.C.At(i, l) * x.At(l, j))
 			}
 			b.terms[e] = terms
-			b.bar[e] = b.barOf(e, math.Sqrt(sumInv))
+			b.bar[e] = b.barOf(e, normInv)
 			if math.IsNaN(b.bar[e]) || math.IsInf(b.bar[e], 0) || math.IsNaN(terms) || math.IsInf(terms, 0) {
 				b.reason = singular
 			}

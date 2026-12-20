@@ -8,7 +8,18 @@ import (
 	"plantcontrol.org/v1/gonum/mat"
 )
 
+type c2dUse uint8
+
+const (
+	c2dModel c2dUse = iota
+	c2dSimulation
+	// Input scaling can change the rounding of an ungated D2C intermediate
+	// or process fit. Keep its hold unchanged through delay decomposition.
+	c2dResample
+)
+
 type c2dPlan struct {
+	use             c2dUse
 	sys             *System
 	dt              float64
 	opts            C2DOptions
@@ -109,7 +120,7 @@ func newC2DPlan(sys *System, dt float64, opts C2DOptions) (c2dPlan, error) {
 func (p c2dPlan) run() (*System, error) {
 	if !p.sys.HasInternalDelay() && (p.method == C2DMethodZOH || p.method == C2DMethodFOH || p.method == C2DMethodImpulse) {
 		if conversionHasFractionalPathDelay(p.workSys.Delay, p.dt) || ((p.method == C2DMethodFOH || p.method == C2DMethodImpulse) && conversionHasFractionalExternalDelay(p.sys, p.dt)) {
-			out, err := discretizeDelayedChannels(p.sys, p.dt, p.opts)
+			out, err := p.use.discretizeDelayedChannels(p.sys, p.dt, p.opts)
 			if err != nil || p.gate == nil {
 				return out, err
 			}
@@ -136,14 +147,17 @@ func (p c2dPlan) run() (*System, error) {
 	if p.gate != nil && p.sys.HasDelay() && (err == nil || carriesModel(err)) {
 		err = p.gate.check(out)
 	}
+	if p.gate != nil && err == nil && p.method == C2DMethodZOH && lostZOHTransition(src, disc, p.dt) {
+		return out, holdUnverified("ZOH exceeds the verified range of the state and input matrices")
+	}
 	return out, err
 }
 
 func (p c2dPlan) discretizeInternalDelay() (*System, error) {
 	if (p.method == C2DMethodZOH || p.method == C2DMethodFOH) && conversionHoldFeedbackNeedsAbsorption(p.workSys, p.contInputDelay, p.contOutputDelay, p.dt) {
-		return discretizeHoldFeedback(p.workSys, p.contInputDelay, p.contOutputDelay, p.dt, p.opts)
+		return p.use.discretizeHoldFeedback(p.workSys, p.contInputDelay, p.contOutputDelay, p.dt, p.opts)
 	}
-	disc, err := discretizeInternalModelRec(p.workSys, p.dt, p.opts, p.rec)
+	disc, err := p.use.discretizeInternalModelRec(p.workSys, p.dt, p.opts, p.rec)
 	if err != nil {
 		return nil, err
 	}
@@ -194,9 +208,9 @@ var errNoSchurHold = errors.New("real Schur hold not verified")
 func (p c2dPlan) discretizeWith(sys *System) (*System, error) {
 	switch p.method {
 	case C2DMethodZOH:
-		return sys.discretizeZOH(p.dt)
+		return sys.discretizeZOHHold(p.dt, false, p.use != c2dResample)
 	case C2DMethodTustin:
-		return sys.discretizeTustin(p.dt, p.opts.PrewarpFrequency)
+		return p.use.tustin(sys, p.dt, p.opts.PrewarpFrequency)
 	case C2DMethodFOH:
 		return sys.discretizeModifiedFOH(p.dt)
 	case C2DMethodLeastSquares:
@@ -263,7 +277,7 @@ func (p c2dPlan) applyExternalDelaysFrom(cont, disc *System) (*System, error) {
 			return nil, err
 		}
 	}
-	return applyConversionExternalDelays(cont, disc, p.contInputDelay, p.contOutputDelay, p.dt, p.opts)
+	return p.use.applyConversionExternalDelays(cont, disc, p.contInputDelay, p.contOutputDelay, p.dt, p.opts)
 }
 
 type d2cPlan struct {
@@ -351,7 +365,7 @@ func (p d2dPlan) run() (*System, error) {
 	if err != nil {
 		return nil, err
 	}
-	result, err := contSys.c2dUngated(p.newDt, p.opts)
+	result, err := contSys.c2dIntermediate(p.newDt, p.opts)
 	if err != nil {
 		return nil, err
 	}

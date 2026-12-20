@@ -421,7 +421,8 @@ func (c *c2dCoords) lftFOHMap(nt int) (*mat.Dense, error) {
 // D2CMap converts sys like D2C and also returns the map G of MATLAB
 // [sysc,G] = d2c(sysd,opts): xc(k·Ts) = G·[xd[k]; u[k]; w[k]]. Its
 // availability follows C2DMap. An Inf or NaN entry in the result or in G returns
-// ErrOverflow.
+// ErrOverflow. On an ill-conditioned discrete descriptor fold, D2C's
+// ErrAccuracyUnverified accompanies both the model and the map.
 func (sys *System) D2CMap(opts D2COptions) (*System, *mat.Dense, error) {
 	if err := requireFiniteSystem("D2CMap", sys); err != nil {
 		return nil, nil, err
@@ -453,7 +454,7 @@ func (sys *System) D2CMap(opts D2COptions) (*System, *mat.Dense, error) {
 	if err := finiteDense("D2CMap", "G", G, ErrOverflow); err != nil {
 		return nil, nil, err
 	}
-	return out, G, nil
+	return out, G, discreteFoldWarning("D2CMap", sys)
 }
 
 func initialStateIdentity(rows, sourceStates, columns int) *mat.Dense {

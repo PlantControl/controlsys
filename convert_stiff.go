@@ -391,7 +391,12 @@ func zohHoldLeaf(a, b *mat.Dense, dt float64, fast bool) (*mat.Dense, []*mat.Den
 		x := a.At(0, 0)
 		g := newDense(1, m)
 		if m > 0 {
-			g.Scale(math.Expm1(x*dt)/x, b)
+			// Dividing a rounded subnormal x·dt by x loses the interval.
+			h := dt
+			if z := x * dt; math.Abs(z) >= 0x1p-1022 {
+				h = math.Expm1(z) / x
+			}
+			g.Scale(h, b)
 		}
 		return mat.NewDense(1, 1, []float64{math.Exp(x * dt)}), []*mat.Dense{g}, true
 	}
@@ -403,6 +408,28 @@ func zohHoldLeaf(a, b *mat.Dense, dt float64, fast bool) (*mat.Dense, []*mat.Den
 	}
 	if m == 0 {
 		return expmScaled(a, dt), []*mat.Dense{newDense(n, 0)}, true
+	}
+	ad, g := zohAugmentedMode(a, b, dt, false)
+	return ad, []*mat.Dense{g}, true
+}
+
+func zohScaledLeaf(a, b *mat.Dense, dt float64, fast bool) (*mat.Dense, []*mat.Dense, bool) {
+	if fast || a.RawMatrix().Rows == 1 || b.IsEmpty() {
+		return zohHoldLeaf(a, b, dt, fast)
+	}
+	// Keep the Schur split's rounding for ordinary slow blocks.
+	br := b.RawMatrix()
+	extreme := false
+	for i := range br.Rows {
+		for _, x := range br.Data[i*br.Stride : i*br.Stride+br.Cols] {
+			if x != 0 && math.Abs(x*dt) < 0x1p-480 {
+				extreme = true
+				break
+			}
+		}
+	}
+	if !extreme && mat.Norm(b, 1)*dt <= 0x1p16*math.Max(mat.Norm(a, 1)*dt, 1) {
+		return zohHoldLeaf(a, b, dt, false)
 	}
 	ad, g := zohAugmented(a, b, dt)
 	return ad, []*mat.Dense{g}, true

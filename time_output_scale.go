@@ -384,11 +384,15 @@ func timeWeakUpdate(sys *System, x0 *mat.VecDense, u *mat.Dense, resp *TimeRespo
 			return 0
 		}
 		a := m.RawMatrix()
+		rows, cols := a.Rows, a.Cols
+		if a.Stride == cols {
+			rows, cols = 1, rows*cols
+		}
 		small := 1.
-		for i := range a.Rows {
-			for _, v := range a.Data[i*a.Stride:][:a.Cols] {
-				if v != 0 {
-					small = math.Min(small, math.Abs(v))
+		for i := range rows {
+			for _, v := range a.Data[i*a.Stride:][:cols] {
+				if v = math.Abs(v); v > 0 && v < small {
+					small = v
 				}
 			}
 		}
@@ -472,15 +476,30 @@ func timeHoldResolution(sys *System, u *mat.Dense, resp *TimeResponse) bool {
 	if gain == 0 || allZeroDense(sys.B) {
 		return false
 	}
-	peak := maxAbsDense(resp.Y) / gain / drive
+	shift := 0
 	// A folded or rotated slow block can shrink B before integration.
 	// Direct triangular holds check this loss on the block itself.
 	if sys.IsDescriptor() || !upperQuasiTriangular(sys.A) {
 		if b := maxAbsDense(sys.B); b > 0 {
-			peak = math.Ldexp(peak, -max(0, math.Ilogb(b)+math.Ilogb(dt)+1))
+			shift = max(0, math.Ilogb(b)+math.Ilogb(dt)+1)
 		}
 	}
-	return subnormalPeak(peak, sys.A.RawMatrix().Rows)
+	// The rescaling is monotone, so any resolved sample suffices.
+	n := sys.A.RawMatrix().Rows
+	y := resp.Y.RawMatrix()
+	peak := 0.
+	for i := range y.Rows {
+		for _, v := range y.Data[i*y.Stride:][:y.Cols] {
+			if v = math.Abs(v); v <= peak {
+				continue
+			}
+			peak = v
+			if !subnormalPeak(math.Ldexp(peak/gain/drive, -shift), n) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // An input can be lost before a later state or C amplifies it.

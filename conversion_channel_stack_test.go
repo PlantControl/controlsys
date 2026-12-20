@@ -76,7 +76,7 @@ func TestConversionChannelStackMatchesParallelFoldDiscretized(t *testing.T) {
 		var parts []conversionChannel
 		for i := range 2 {
 			for j := range 2 {
-				disc, err := discretizeConversionChannel(sys, i, j, .1, C2DOptions{Method: method})
+				disc, err := c2dModel.discretizeConversionChannel(sys, i, j, .1, C2DOptions{Method: method})
 				if err != nil {
 					t.Fatalf("%s: %v", method, err)
 				}

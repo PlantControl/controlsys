@@ -247,7 +247,7 @@ func zohHoldOf(a, b *mat.Dense, dt float64) (ad, bd *mat.Dense) {
 	if m == 0 {
 		return expmScaled(a, dt), newDense(n, 0)
 	}
-	return zohAugmented(a, b, dt)
+	return zohAugmentedMode(a, b, dt, false)
 }
 
 // Each edge integrates over a fraction of dt. Along a length-k chain
@@ -460,14 +460,14 @@ func (sys *System) timeZOH(dt float64, folded bool) (*System, error) {
 // explicit model itself, which takes timeHold where that applies.
 func (sys *System) impulseZOH(dt float64, own, folded bool) (*System, error) {
 	if !own {
-		return sys.discretizeZOH(dt)
+		return sys.discretizeZOHHold(dt, false, false)
 	}
 	if ad, bd, ok := sys.timeHold(dt, folded); ok {
 		out := &System{A: ad, B: bd, C: denseCopy(sys.C), D: denseCopy(sys.D), Dt: dt}
 		propagateNames(out, sys)
 		return out, nil
 	}
-	return sys.discretizeZOH(dt)
+	return sys.discretizeZOHHold(dt, false, false)
 }
 
 // timeHold is the ZOH hold of a delay-free continuous explicit sys at dt
