@@ -44,13 +44,13 @@ func conversionDelayParts(delays []float64, size int, dt float64) (whole, residu
 	return whole, residual, nil
 }
 
-func applyConversionExternalDelays(cont, disc *System, input, output []float64, dt float64, opts C2DOptions) (*System, error) {
+func (use c2dUse) applyConversionExternalDelays(cont, disc *System, input, output []float64, dt float64, opts C2DOptions) (*System, error) {
 	if opts.Method == C2DMethodZOH && !cont.HasInternalDelay() {
 		nsys := *cont
 		nsys.InputDelay = input
 		nsys.OutputDelay = output
 		if conversionHasFractionalExternalDelay(&nsys, dt) {
-			out, err := discretizeZOHExternal(&nsys, disc, dt)
+			out, err := use.discretizeZOHExternal(&nsys, disc, dt)
 			if err != nil {
 				return nil, err
 			}
@@ -121,48 +121,26 @@ func roundConversionPathDelays(delays *mat.Dense, dt float64) (*mat.Dense, error
 // conversionZOHKernel returns e^{a·period} and ∫₀^period e^{a·s} ds·b, by
 // stiffModalHold for a stiff a·period as discretizeZOH does.
 func conversionZOHKernel(a *mat.Dense, b *mat.Dense, period float64) (ad, bd *mat.Dense) {
+	return c2dModel.zohKernel(a, b, period)
+}
+
+func (use c2dUse) zohKernel(a, b *mat.Dense, period float64) (ad, bd *mat.Dense) {
 	n, _ := a.Dims()
 	_, m := b.Dims()
-	ad, bd = newDense(n, n), newDense(n, m)
 	if n == 0 {
-		return ad, bd
+		return newDense(0, 0), newDense(0, m)
 	}
-	if sad, gammas, ok := stiffModalHold(a, b, period, zohHoldLeaf, false); ok {
+	leaf := zohScaledLeaf
+	if use == c2dResample {
+		leaf = zohHoldLeaf
+	}
+	if sad, gammas, ok := stiffModalHold(a, b, period, leaf, false); ok {
 		return sad, gammas[0]
 	}
-	ad, gammas := integratorHold(a, b, period, func(a, b *mat.Dense) (*mat.Dense, []*mat.Dense) {
-		ad, bd := conversionZOHExp(a, b, period)
-		return ad, []*mat.Dense{bd}
-	})
-	return ad, gammas[0]
+	return zohAugmentedMode(a, b, period, use != c2dResample)
 }
 
-func conversionZOHExp(a, b *mat.Dense, period float64) (ad, bd *mat.Dense) {
-	n, _ := a.Dims()
-	_, m := b.Dims()
-	ad, bd = newDense(n, n), newDense(n, m)
-	augmented := newDense(n+m, n+m)
-	ar, br, qr := a.RawMatrix(), b.RawMatrix(), augmented.RawMatrix()
-	for i := range n {
-		for j := range n {
-			qr.Data[i*qr.Stride+j] = period * ar.Data[i*ar.Stride+j]
-		}
-		for j := range m {
-			qr.Data[i*qr.Stride+n+j] = period * br.Data[i*br.Stride+j]
-		}
-	}
-	var exp mat.Dense
-	expGuarded(&exp, augmented)
-	er := exp.RawMatrix()
-	adr, bdr := ad.RawMatrix(), bd.RawMatrix()
-	for i := range n {
-		copy(adr.Data[i*adr.Stride:i*adr.Stride+n], er.Data[i*er.Stride:i*er.Stride+n])
-		copy(bdr.Data[i*bdr.Stride:i*bdr.Stride+m], er.Data[i*er.Stride+n:i*er.Stride+n+m])
-	}
-	return ad, bd
-}
-
-func discretizeZOHExternal(cont, disc *System, dt float64) (*System, error) {
+func (use c2dUse) discretizeZOHExternal(cont, disc *System, dt float64) (*System, error) {
 	n, m, p := cont.Dims()
 	inputWhole, inputResidual, err := conversionDelayParts(cont.InputDelay, m, dt)
 	if err != nil {
@@ -190,7 +168,7 @@ func discretizeZOHExternal(cont, disc *System, dt float64) (*System, error) {
 			for i := range n {
 				column.Set(i, 0, cont.B.At(i, j))
 			}
-			_, newB := conversionZOHKernel(cont.A, column, dt-inputResidual[j])
+			_, newB := use.zohKernel(cont.A, column, dt-inputResidual[j])
 			for i := range n {
 				out.B.Set(i, j, newB.At(i, 0))
 				oldB.Set(i, j, disc.B.At(i, j)-newB.At(i, 0))
@@ -219,7 +197,7 @@ func discretizeZOHExternal(cont, disc *System, dt float64) (*System, error) {
 		h := dt - rho
 		var forwardA, forwardB *mat.Dense
 		if n > 0 {
-			forwardA, forwardB = conversionZOHKernel(cont.A, cont.B, h)
+			forwardA, forwardB = use.zohKernel(cont.A, cont.B, h)
 			for k := range n {
 				v := 0.
 				for l := range n {
@@ -247,7 +225,7 @@ func discretizeZOHExternal(cont, disc *System, dt float64) (*System, error) {
 					for k := range n {
 						column.Set(k, 0, cont.B.At(k, j))
 					}
-					_, current := conversionZOHKernel(cont.A, column, h-sigma)
+					_, current := use.zohKernel(cont.A, column, h-sigma)
 					for k := range n {
 						part += cont.C.At(i, k) * current.At(k, 0)
 					}
@@ -410,12 +388,12 @@ func copyConversionBlock(dst, src *mat.Dense, row, col int) {
 }
 
 func discretizeInternalModel(sys *System, dt float64, opts C2DOptions) (*System, error) {
-	return discretizeInternalModelRec(sys, dt, opts, nil)
+	return c2dModel.discretizeInternalModelRec(sys, dt, opts, nil)
 }
 
 // discretizeInternalModelRec is discretizeInternalModel recording, in a
 // non-nil rec, the FOH Γ1 of the augmented model's hold (c2dCoords.gamma1).
-func discretizeInternalModelRec(sys *System, dt float64, opts C2DOptions, rec *c2dCoords) (*System, error) {
+func (use c2dUse) discretizeInternalModelRec(sys *System, dt float64, opts C2DOptions, rec *c2dCoords) (*System, error) {
 	_, m, p := sys.Dims()
 	tau := make([]float64, len(sys.LFT.Tau))
 	if opts.Method == C2DMethodImpulse || opts.Method == C2DMethodMatched || opts.Method == C2DMethodLeastSquares {
@@ -430,7 +408,7 @@ func discretizeInternalModelRec(sys *System, dt float64, opts C2DOptions, rec *c
 		}
 		samples := value / dt
 		if opts.Method != C2DMethodTustin && !isIntegerSampleDelay(samples) {
-			return discretizeHoldFeedback(sys, nil, nil, dt, opts)
+			return use.discretizeHoldFeedback(sys, nil, nil, dt, opts)
 		}
 		tau[i] = math.Round(samples)
 	}
@@ -448,7 +426,7 @@ func discretizeInternalModelRec(sys *System, dt float64, opts C2DOptions, rec *c
 			disc.Dt = dt
 		}
 	case C2DMethodZOH:
-		disc, err = rational.discretizeZOH(dt)
+		disc, err = rational.discretizeZOHHold(dt, false, use != c2dResample)
 	case C2DMethodFOH:
 		var gamma1 *mat.Dense
 		disc, gamma1, err = rational.discretizeModifiedFOHGamma(dt)
@@ -671,7 +649,7 @@ func discretizeFOHFractionalChannel(cont *System, dt, tau float64) (*System, err
 	return attachConversionInputHistory(out, oldB, oldD, newDense(1, 1)), nil
 }
 
-func discretizeDelayedChannels(sys *System, dt float64, opts C2DOptions) (*System, error) {
+func (use c2dUse) discretizeDelayedChannels(sys *System, dt float64, opts C2DOptions) (*System, error) {
 	_, m, p := sys.Dims()
 	if sys.HasInternalDelay() {
 		return nil, ErrFeedbackDelay
@@ -682,7 +660,7 @@ func discretizeDelayedChannels(sys *System, dt float64, opts C2DOptions) (*Syste
 	stack := conversionChannelStack{m: m, p: p}
 	for i := range p {
 		for j := range m {
-			disc, err := discretizeConversionChannel(sys, i, j, dt, opts)
+			disc, err := use.discretizeConversionChannel(sys, i, j, dt, opts)
 			if err != nil {
 				return nil, err
 			}
@@ -699,7 +677,7 @@ func discretizeDelayedChannels(sys *System, dt float64, opts C2DOptions) (*Syste
 
 // discretizeConversionChannel discretizes the SISO path from input j to
 // output i of sys with its total I/O delay, delays pulled into LFT form.
-func discretizeConversionChannel(sys *System, i, j int, dt float64, opts C2DOptions) (*System, error) {
+func (use c2dUse) discretizeConversionChannel(sys *System, i, j int, dt float64, opts C2DOptions) (*System, error) {
 	n, _, _ := sys.Dims()
 	tau := 0.
 	if len(sys.InputDelay) > 0 {
@@ -721,10 +699,10 @@ func discretizeConversionChannel(sys *System, i, j int, dt float64, opts C2DOpti
 	var err error
 	switch opts.Method {
 	case C2DMethodZOH:
-		disc, err = cont.discretizeZOH(dt)
+		disc, err = cont.discretizeZOHHold(dt, false, use != c2dResample)
 		if err == nil {
 			cont.InputDelay = []float64{tau}
-			disc, err = discretizeZOHExternal(cont, disc, dt)
+			disc, err = use.discretizeZOHExternal(cont, disc, dt)
 		}
 	case C2DMethodFOH:
 		disc, err = discretizeFOHFractionalChannel(cont, dt, tau)

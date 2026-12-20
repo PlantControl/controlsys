@@ -402,7 +402,8 @@ func ldexpInPlace(m *mat.Dense, e int) bool {
 // ZOH model at the grid's step of each simulated part, (A, B, C, D) for a
 // forced response and (A, x0, C, 0) for a free one, passes the DC gate of
 // C2D (holdGate) against that part, with a gate bar within the 1e-7 line
-// (withinLine); a part without a finite DC gain to check is not certified.
+// (withinLine), possibly after exact row scaling of the free equations.
+// A part without a finite DC gain to check is not certified.
 // A discrete model passes here and is left to reproduced.
 func (g gradedForm) certify(t []float64, forced bool, free *mat.VecDense) error {
 	sys := ioDelayFree(g.sys)
@@ -414,14 +415,14 @@ func (g gradedForm) certify(t []float64, forced bool, free *mat.VecDense) error 
 	}
 	dt := t[1] - t[0]
 	if forced {
-		if err := holdCertified(sys, dt); err != nil {
+		if err := holdCertified(sys, dt, false); err != nil {
 			return err
 		}
 	}
 	if free != nil && !allZeroVec(free) {
 		n, _, p := sys.Dims()
 		fs := &System{A: sys.A, B: mat.NewDense(n, 1, mat.Col(nil, 0, free)), C: sys.C, D: mat.NewDense(p, 1, nil)}
-		if err := holdCertified(fs, dt); err != nil {
+		if err := holdCertified(fs, dt, true); err != nil {
 			return fmt.Errorf("free response: %w", err)
 		}
 	}
@@ -432,7 +433,7 @@ func (g gradedForm) certify(t []float64, forced bool, free *mat.VecDense) error 
 // sys at dt passes holdGate against sys. The gate reads C and D of both
 // scaled by one power of two, which leaves its verdict as it is and keeps
 // its bar in range.
-func holdCertified(sys *System, dt float64) error {
+func holdCertified(sys *System, dt float64, free bool) error {
 	sim, err := sys.c2dUnguarded(dt, C2DOptions{})
 	if err != nil {
 		return err
@@ -460,7 +461,40 @@ func holdCertified(sys *System, dt float64) error {
 	if err := gate.check(sim); err != nil {
 		return err
 	}
-	return gate.withinLine()
+	err = gate.withinLine()
+	if err != nil && free && freeHoldRowsAgree(sys, sim) {
+		return nil
+	}
+	return err
+}
+
+// At DC, scaling an equation of A·x = −x₀ by an exact power of two
+// leaves the solution unchanged. A very fast row can dominate ‖A‖
+// while slow rows dominate ‖A⁻¹‖. Require the same stored hold to pass
+// both gates, with the scaled bar inside the time-response line.
+func freeHoldRowsAgree(sys, sim *System) bool {
+	a := sys.A.RawMatrix()
+	shifts := make([]int, a.Rows)
+	e := mat.NewDense(a.Rows, a.Rows, nil)
+	er := e.RawMatrix()
+	for i := range a.Rows {
+		exp, ok := ilogbNonzero(a.Data[i*a.Stride : i*a.Stride+a.Cols])
+		if !ok {
+			return false
+		}
+		shifts[i] = min(-exp, 1023)
+		er.Data[i*er.Stride+i] = math.Ldexp(1, shifts[i])
+	}
+	ar, ok := scaleRowsCols(sys.A, shifts, false)
+	if !ok {
+		return false
+	}
+	br, ok := scaleRowsCols(sys.B, shifts, false)
+	if !ok {
+		return false
+	}
+	g := newHoldGate(&System{A: ar, B: br, C: sys.C, D: sys.D, E: e})
+	return g.gated && g.check(sim) == nil && !subnormalPeak(maxAbsDense(g.g0), a.Rows) && g.withinLine() == nil
 }
 
 // withinLine reports a gate whose descriptor bar exceeds the time-response

@@ -7,6 +7,7 @@ import (
 	"math/cmplx"
 	"slices"
 
+	"plantcontrol.org/v1/gonum/lapack"
 	"plantcontrol.org/v1/gonum/mat"
 )
 
@@ -173,6 +174,9 @@ func (sys *System) c2dExplicitGated(dt float64, opts C2DOptions, rec *c2dCoords)
 	if err != nil {
 		return out, err
 	}
+	if (opts.Method == "" || opts.Method == C2DMethodZOH) && lostZOHTransition(sys, out, dt) {
+		return out, holdUnverified("ZOH exceeds the verified range of the state and input matrices")
+	}
 	gate := newHoldGate(sys)
 	if gate.besidePole {
 		return out, nil
@@ -197,26 +201,31 @@ func (sys *System) c2dExplicitGated(dt float64, opts C2DOptions, rec *c2dCoords)
 	return sd, nil
 }
 
-// c2dUngated is c2d without the DC gate of an explicit sys, for C2DMap
-// (which gates against its caller's model), D2D (whose sys is the D2C
-// intermediate) and processResponseBasis (a simulation basis). A
-// descriptor sys is gated as in c2d.
+// c2dUngated skips the explicit DC gate for C2DMap, which checks
+// against the caller's model. A descriptor sys is gated as in c2d.
 func (sys *System) c2dUngated(dt float64, opts C2DOptions) (*System, error) {
 	return sys.c2dRecorded(dt, opts, nil)
 }
 
-// c2dBasis is C2D without the DC gate of an explicit sys (c2dUngated).
+// c2dBasis keeps process fits on the same arithmetic as resampling.
 func (sys *System) c2dBasis(dt float64, opts C2DOptions) (*System, error) {
 	if err := requireFiniteSystem("C2D", sys); err != nil {
 		return nil, err
 	}
-	return c2dExit(sys.c2dUngated(dt, opts))
+	return c2dExit(sys.c2dIntermediate(dt, opts))
 }
 
 // c2dRecorded is c2d recording, in a non-nil rec, the coordinates the
 // result was discretized in (c2dCoords), for C2DMap.
 func (sys *System) c2dRecorded(dt float64, opts C2DOptions, rec *c2dCoords) (*System, error) {
-	out, err := sys.c2dUnchecked(dt, opts, true, rec)
+	return checkedC2D(sys.c2dUnchecked(dt, opts, c2dModel, rec))
+}
+
+func (sys *System) c2dIntermediate(dt float64, opts C2DOptions) (*System, error) {
+	return checkedC2D(sys.c2dUnchecked(dt, opts, c2dResample, nil))
+}
+
+func checkedC2D(out *System, err error) (*System, error) {
 	if err != nil && !carriesModel(err) {
 		return nil, err
 	}
@@ -233,7 +242,7 @@ func (sys *System) c2dUnguarded(dt float64, opts C2DOptions) (*System, error) {
 	if err := requireFiniteSystem("C2D", sys); err != nil {
 		return nil, err
 	}
-	return c2dExit(sys.c2dUnchecked(dt, opts, false, nil))
+	return c2dExit(sys.c2dUnchecked(dt, opts, c2dSimulation, nil))
 }
 
 // stiffSplitLimit is the ζ″ limit (stiffSplit.within) at which C2D with
@@ -247,10 +256,10 @@ func stiffSplitLimit(method C2DMethod, public bool) float64 {
 	return 1
 }
 
-// c2dUnchecked is C2D without the check of its result; public reports a
-// call from C2D, C2DMap or D2D (stiffSplitLimit). A non-nil rec records
-// the coordinates of the result (c2dCoords); the result is the same.
-func (sys *System) c2dUnchecked(dt float64, opts C2DOptions, public bool, rec *c2dCoords) (*System, error) {
+// c2dUnchecked leaves the result check to the caller. A non-nil rec
+// records the coordinates of the result (c2dCoords).
+func (sys *System) c2dUnchecked(dt float64, opts C2DOptions, use c2dUse, rec *c2dCoords) (*System, error) {
+	public := use != c2dSimulation
 	if public && holdGated(sys, opts.Method) && sys.IsDescriptor() {
 		return sys.c2dDescriptorGated(dt, opts, rec)
 	}
@@ -289,9 +298,9 @@ func (sys *System) c2dUnchecked(dt float64, opts C2DOptions, public bool, rec *c
 		}
 		switch normalized.Method {
 		case C2DMethodZOH:
-			return sys.discretizeZOHHold(dt, true)
+			return sys.discretizeZOHHold(dt, true, use == c2dModel)
 		case C2DMethodTustin:
-			return sys.discretizeTustin(dt, normalized.PrewarpFrequency)
+			return use.tustin(sys, dt, normalized.PrewarpFrequency)
 		case C2DMethodFOH:
 			return sys.discretizeModifiedFOHHold(dt, true)
 		case C2DMethodImpulse:
@@ -308,6 +317,7 @@ func (sys *System) c2dUnchecked(dt float64, opts C2DOptions, public bool, rec *c
 		return nil, err
 	}
 	plan.rec = rec
+	plan.use = use
 	return plan.run()
 }
 
@@ -365,6 +375,10 @@ func (sys *System) c2dDescriptorGated(dt float64, opts C2DOptions, rec *c2dCoord
 }
 
 func (sys *System) discretizeTustin(dt, prewarp float64) (*System, error) {
+	return c2dModel.tustin(sys, dt, prewarp)
+}
+
+func (use c2dUse) tustin(sys *System, dt, prewarp float64) (*System, error) {
 	if sys.IsDiscrete() {
 		return nil, fmt.Errorf("system already discrete: %w", ErrWrongDomain)
 	}
@@ -378,6 +392,16 @@ func (sys *System) discretizeTustin(dt, prewarp float64) (*System, error) {
 	out, err := bilinear(sys, -beta, -1, 1, beta)
 	if err != nil {
 		return nil, err
+	}
+	// For a slow scalar pole, round the small change from 1 only once.
+	if n, _, _ := sys.Dims(); n == 1 && use != c2dResample {
+		a := sys.A.RawMatrix().Data[0]
+		if math.Abs(a) <= 0.5*beta {
+			den := beta - a
+			if isFinite(den) && den > 0 {
+				out.A.RawMatrix().Data[0] = 1 + 2*(a/den)
+			}
+		}
 	}
 	out.Dt = dt
 	policy := newDelayConversionPolicy(dt)
@@ -629,14 +653,15 @@ func convertSliceDelayToContinuous(delay []float64, dt float64) []float64 {
 }
 
 func (sys *System) discretizeZOH(dt float64) (*System, error) {
-	return sys.discretizeZOHHold(dt, false)
+	return sys.discretizeZOHHold(dt, false, true)
 }
 
 // discretizeZOHHold is discretizeZOH; own reports that sys is the caller's
 // explicit model itself (stiffModalHold's swapFree): C2D's direct path of
 // a delay-free explicit model, never a descriptor's fold or parts, whose
-// fold with delays takes newC2DPlan.
-func (sys *System) discretizeZOHHold(dt float64, own bool) (*System, error) {
+// fold with delays takes newC2DPlan. Time responses select their input
+// scale separately and keep the ordinary hold as their last estimate.
+func (sys *System) discretizeZOHHold(dt float64, own, scale bool) (*System, error) {
 	if sys.IsDiscrete() {
 		return nil, fmt.Errorf("system already discrete: %w", ErrWrongDomain)
 	}
@@ -675,12 +700,16 @@ func (sys *System) discretizeZOHHold(dt float64, own bool) (*System, error) {
 		return newDelayConversionPolicy(dt).applyDiscreteDelayFields(out, sys)
 	}
 
-	Ad, gammas, ok := stiffModalHold(sys.A, sys.B, dt, zohHoldLeaf, own)
+	leaf := zohHoldLeaf
+	if scale {
+		leaf = zohScaledLeaf
+	}
+	Ad, gammas, ok := stiffModalHold(sys.A, sys.B, dt, leaf, own)
 	var Bd *mat.Dense
 	if ok {
 		Bd = gammas[0]
 	} else {
-		Ad, Bd = zohAugmented(sys.A, sys.B, dt)
+		Ad, Bd = zohAugmentedMode(sys.A, sys.B, dt, scale)
 	}
 	out := &System{A: Ad, B: Bd, C: C, D: D, Dt: dt}
 	policy := newDelayConversionPolicy(dt)
@@ -692,47 +721,185 @@ func (sys *System) discretizeZOHHold(dt float64, own bool) (*System, error) {
 	return out, nil
 }
 
-// zohAugmented returns e^{a·dt} and ∫₀^dt e^{a·s} ds·b from one exponential
-// of [a b; 0 0]·dt, in the integratorOrder of a.
+// zohAugmented returns e^{a·dt} and ∫₀^dt e^{a·s} ds·b in the integratorOrder
+// of a. Scale B in the augmented exponential and recover columns
+// separately where their products can leave the normal range.
 func zohAugmented(a, b *mat.Dense, dt float64) (ad, bd *mat.Dense) {
+	return zohAugmentedMode(a, b, dt, true)
+}
+
+func zohAugmentedMode(a, b *mat.Dense, dt float64, scale bool) (ad, bd *mat.Dense) {
 	ad, gammas := integratorHold(a, b, dt, func(a, b *mat.Dense) (*mat.Dense, []*mat.Dense) {
-		ad, bd := zohAugmentedExp(a, b, dt)
+		ad, bd := zohAugmentedExp(a, b, dt, scale)
 		return ad, []*mat.Dense{bd}
 	})
 	return ad, gammas[0]
 }
 
-func zohAugmentedExp(a, b *mat.Dense, dt float64) (ad, bd *mat.Dense) {
+func zohAugmentedExp(a, b *mat.Dense, dt float64, scale bool) (ad, bd *mat.Dense) {
 	n, _ := a.Dims()
 	_, m := b.Dims()
-	nm := n + m
-	M := mat.NewDense(nm, nm, nil)
-	mRaw := M.RawMatrix()
-	aRaw := a.RawMatrix()
-	bRaw := b.RawMatrix()
+	if n == 0 {
+		return newDense(0, 0), newDense(0, m)
+	}
+	aug := mat.NewDense(n+m, n+m, nil)
+	r, ar, br := aug.RawMatrix(), a.RawMatrix(), b.RawMatrix()
+	var peak float64
+	tiny, finite := false, isFinite(dt)
 	for i := range n {
-		mRow := mRaw.Data[i*mRaw.Stride:]
-		aRow := aRaw.Data[i*aRaw.Stride : i*aRaw.Stride+n]
-		for j, v := range aRow {
-			mRow[j] = v * dt
+		row := r.Data[i*r.Stride:]
+		for j, v := range ar.Data[i*ar.Stride : i*ar.Stride+n] {
+			row[j] = v * dt
+			if i != j && v != 0 && math.Abs(row[j]) < 0x1p-480 {
+				tiny = true
+			}
 		}
-		bRow := bRaw.Data[i*bRaw.Stride : i*bRaw.Stride+m]
-		for j, v := range bRow {
-			mRow[n+j] = v * dt
+		for j, v := range br.Data[i*br.Stride : i*br.Stride+m] {
+			w := v * dt
+			row[n+j] = w
+			finite = finite && isFinite(v)
+			if v != 0 && math.Abs(w) < 0x1p-480 {
+				tiny = true
+			}
+			peak = max(peak, math.Abs(w))
 		}
 	}
-
+	var shifts []int
+	var wide []bool
+	var bands bool
+	dense := n >= 2 && n <= 16 && m <= 16 && !tiny && peak <= 0x1p480
+	if scale && m > 0 && finite && dt > 0 && (dense || tiny || (n >= 7 && peak != 0) || float64(n)*peak > 0x1p-7) {
+		// The lower block is zero. It doubles as scratch for the norms.
+		work := r.Data[n*r.Stride : n*r.Stride+max(n, m)]
+		norm := impl.Dlange(lapack.MaxColumnSum, n, n, r.Data, r.Stride, work)
+		if dense && norm >= 0x1p16 && norm <= 0x1p48 && !upperQuasiTriangular(a) {
+			if ad, bd := zohDenseHold(a, b, dt, norm); ad != nil {
+				return ad, bd
+			}
+		}
+		target := zohScaleTarget(n, norm)
+		if isFinite(norm) && (tiny || n >= 7 && norm <= 5 || impl.Dlange(lapack.MaxColumnSum, n, m, r.Data[n:], r.Stride, work) > target) {
+			bands = norm > zohWideLimit
+			shifts, wide = scaleZOHInputs(aug, a, b, dt, target)
+		}
+		clear(work)
+	}
 	var eM mat.Dense
-	expGuarded(&eM, M)
-
-	emRaw := eM.RawMatrix()
+	expGuarded(&eM, aug)
+	raw := eM.RawMatrix()
 	adData := make([]float64, n*n)
 	bdData := make([]float64, n*m)
 	for i := range n {
-		copy(adData[i*n:], emRaw.Data[i*emRaw.Stride:i*emRaw.Stride+n])
-		copy(bdData[i*m:], emRaw.Data[i*emRaw.Stride+n:i*emRaw.Stride+n+m])
+		row := raw.Data[i*raw.Stride:]
+		copy(adData[i*n:], row[:n])
+		copy(bdData[i*m:], row[n:n+m])
 	}
-	return mat.NewDense(n, n, adData), mat.NewDense(n, m, bdData)
+	for j, k := range shifts {
+		if wide[j] {
+			v := wideZOHColumn(a, b, j, dt, bands)
+			if v == nil && bands {
+				v = bandedZOHColumn(a, b, j, dt)
+			}
+			if v != nil {
+				for i := range n {
+					bdData[i*m+j], _ = v[i].Float64()
+				}
+				continue
+			}
+		}
+		if k != 0 {
+			for i := range n {
+				bdData[i*m+j] = math.Ldexp(bdData[i*m+j], k)
+			}
+		}
+	}
+	return mat.NewDense(n, n, adData), denseFromData(n, m, bdData)
+}
+
+func zohScaleTarget(n int, norm float64) float64 {
+	// Keep the Padé degree of moderate inputs. Reducing it can move
+	// a pole near one or truncate a long chain.
+	if n >= 3 {
+		return max(5, norm)
+	}
+	return max(0x1p-7, norm)
+}
+
+func zohPathFloor(a *mat.Dense, e int) int {
+	ar := a.RawMatrix()
+	path := 0
+	for i := range ar.Rows {
+		for j, v := range ar.Data[i*ar.Stride : i*ar.Stride+ar.Cols] {
+			if i != j && v != 0 {
+				path = min(path, math.Ilogb(v)+e-1)
+			}
+		}
+	}
+	return (ar.Rows - 1) * path
+}
+
+func zohInputScale(b *mat.Dense, j int, dt, target float64, path int) (int, bool) {
+	br := b.RawMatrix()
+	low, high := 1024, -1075
+	for i := range br.Rows {
+		x := br.Data[i*br.Stride+j]
+		if x != 0 {
+			ex := math.Ilogb(x)
+			low, high = min(low, ex), max(high, ex)
+		}
+	}
+	if high < -1074 {
+		return 0, false
+	}
+	f, e := math.Frexp(dt)
+	tf, te := math.Frexp(target)
+	var norm float64
+	for i := range br.Rows {
+		norm += math.Ldexp(math.Abs(br.Data[i*br.Stride+j]), -high)
+	}
+	m, adj := math.Frexp(norm * f / tf)
+	if m == .5 {
+		adj--
+	}
+	k := high + e + adj - te
+	if br.Rows < 7 || target > 5 {
+		k = max(0, k)
+	}
+	base := low + e - 1 - k
+	return k, high-low >= 53 || base+path < -970 && (base < -480 || path < -128*(br.Rows-1) || high+e > 480)
+}
+
+func zohWideBudget(n, columns int) bool {
+	return n <= 64 && columns <= 4_000_000/n/n/(n+132)
+}
+
+// Scaling the input columns by powers of two leaves Φ unchanged in
+// exact arithmetic and keeps large inputs from forcing extra squarings.
+func scaleZOHInputs(aug, a, b *mat.Dense, dt, target float64) (shifts []int, wide []bool) {
+	n, m := b.Dims()
+	br, raw := b.RawMatrix(), aug.RawMatrix()
+	shifts = make([]int, m)
+	wide = make([]bool, m)
+	f, e := math.Frexp(dt)
+	path := zohPathFloor(a, e)
+	used := 0
+	for j := range m {
+		k, risk := zohInputScale(b, j, dt, target, path)
+		if risk && zohWideBudget(n, used+1) {
+			used++
+			wide[j] = true
+		}
+		// Shifting by one bit saves at most one squaring and can move an exact integrator.
+		if k == 0 || k == 1 && !risk {
+			continue
+		}
+		shifts[j] = k
+		for i := range n {
+			x, ex := math.Frexp(br.Data[i*br.Stride+j])
+			raw.Data[i*raw.Stride+n+j] = math.Ldexp(x*f, e+ex-k)
+		}
+	}
+	return shifts, wide
 }
 
 // stiffDescriptorParts returns, for a delay-free descriptor sys with
@@ -1087,7 +1254,9 @@ type D2COptions struct {
 // bar; the model is returned with an error wrapping ErrAccuracyUnverified
 // in the cases C2D lists. An already continuous model returns
 // ErrWrongDomain; a result with an Inf or NaN entry in any matrix returns
-// ErrOverflow. Every other error comes with a nil model.
+// ErrOverflow. Folding a full-rank descriptor with an LU condition
+// estimate of E of 1e4 or more returns the converted model with
+// ErrAccuracyUnverified. Every other error comes with a nil model.
 func (sys *System) D2C(opts D2COptions) (*System, error) {
 	if err := requireFiniteSystem("D2C", sys); err != nil {
 		return nil, err
@@ -1099,7 +1268,21 @@ func (sys *System) D2C(opts D2COptions) (*System, error) {
 	if err != nil {
 		return nil, fmt.Errorf("D2C: %w", err)
 	}
-	return out, nil
+	return out, discreteFoldWarning("D2C", sys)
+}
+
+// Judge the source after conversion so a warning cannot interrupt the
+// second half of D2D or discard a state map. Singular descriptors take the reduction path.
+func discreteFoldWarning(op string, sys *System) error {
+	if !sys.IsDescriptor() {
+		return nil
+	}
+	var lu mat.LU
+	lu.Factorize(sys.E)
+	if lu.Cond() < illConditionedECond || eRankDeficient(sys.E, &lu) {
+		return nil
+	}
+	return fmt.Errorf("%s: LU condition estimate of E %.3g in discrete descriptor fold: %w", op, lu.Cond(), ErrAccuracyUnverified)
 }
 
 // d2c is the exit shared by D2C, D2CMap and D2D.
@@ -1141,7 +1324,9 @@ type D2DOptions struct {
 // converts with D2C and back with C2D using opts.Method, which must be zoh
 // (the zero-value default) or tustin; a same-rate request returns a copy.
 // The C2D of an explicit intermediate takes no DC check: D2D does not
-// certify the DC gain of its result.
+// certify the DC gain of its result. When the rate changes, folding an
+// ill-conditioned descriptor returns the resampled model with
+// ErrAccuracyUnverified under the same rule as D2C.
 func (sys *System) D2D(dt float64, opts D2DOptions) (*System, error) {
 	if err := requireFiniteSystem("D2D", sys); err != nil {
 		return nil, err
@@ -1150,7 +1335,10 @@ func (sys *System) D2D(dt float64, opts D2DOptions) (*System, error) {
 	if err == nil {
 		var out *System
 		if out, err = plan.run(); err == nil {
-			return out, nil
+			if out.Dt == sys.Dt {
+				return out, nil
+			}
+			return out, discreteFoldWarning("D2D", sys)
 		}
 	}
 	return nil, fmt.Errorf("D2D: %w", err)

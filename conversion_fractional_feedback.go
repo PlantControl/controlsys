@@ -20,10 +20,10 @@ func conversionHoldFeedbackNeedsAbsorption(sys *System, input, output []float64,
 
 // Fractional feedback is absorbed into the open-loop input ports before hold
 // discretization; closing sampled feedback then approximates intersample signals.
-func discretizeHoldFeedback(sys *System, input, output []float64, dt float64, opts C2DOptions) (*System, error) {
+func (use c2dUse) discretizeHoldFeedback(sys *System, input, output []float64, dt float64, opts C2DOptions) (*System, error) {
 	_, m, p := sys.Dims()
 	if conversionHasFractionalPathDelay(sys.Delay, dt) {
-		return discretizeHoldFeedbackPaths(sys, input, output, dt, opts)
+		return use.discretizeHoldFeedbackPaths(sys, input, output, dt, opts)
 	}
 	count := len(sys.LFT.Tau)
 	for _, value := range sys.LFT.Tau {
@@ -49,12 +49,13 @@ func discretizeHoldFeedback(sys *System, input, output []float64, dt float64, op
 	copy(rational.InputDelay, inputResidual)
 	copy(rational.InputDelay[m:], residual)
 	copy(rational.OutputDelay, outputResidual)
-	openOpts := opts
 	var disc *System
 	if opts.Method == C2DMethodFOH && !conversionHasNonzeroDelay(rational.OutputDelay) && rational.Delay == nil {
 		disc, err = discretizeFOHInputFractions(rational, dt)
+	} else if use == c2dResample {
+		disc, err = rational.c2dIntermediate(dt, opts)
 	} else {
-		disc, err = rational.c2dUnguarded(dt, openOpts)
+		disc, err = rational.c2dUnguarded(dt, opts)
 	}
 	if err != nil {
 		return nil, err
@@ -153,7 +154,7 @@ func discretizeFOHInputFractions(cont *System, dt float64) (*System, error) {
 	return attachConversionInputHistory(out, oldB, oldD, newDense(p, m)), nil
 }
 
-func discretizeHoldFeedbackPaths(sys *System, input, output []float64, dt float64, opts C2DOptions) (*System, error) {
+func (use c2dUse) discretizeHoldFeedbackPaths(sys *System, input, output []float64, dt float64, opts C2DOptions) (*System, error) {
 	n, m, p := sys.Dims()
 	stack := conversionChannelStack{m: m, p: p}
 	for i := range p {
@@ -177,7 +178,7 @@ func discretizeHoldFeedbackPaths(sys *System, input, output []float64, dt float6
 			if len(output) > 0 {
 				out += output[i]
 			}
-			disc, err := discretizeHoldFeedback(channel, []float64{in}, []float64{out}, dt, opts)
+			disc, err := use.discretizeHoldFeedback(channel, []float64{in}, []float64{out}, dt, opts)
 			if err != nil {
 				return nil, err
 			}
