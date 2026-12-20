@@ -8,17 +8,10 @@ import (
 	"plantcontrol.org/v1/gonum/mat"
 )
 
-// TestZPKModelResponseBelowTermsVerified checks ZPKModel of a discrete
-// matched C2D model with a 7-pole cluster near z = 1 and one
-// uncontrollable mode, mixed by an orthogonal similarity (census row
-// matched-hid/0-unc-true). Its response lies below √ε of its terms
-// Σ|C_l||X_l| at every axis point: the 320-bit oracle has |G| ≤ 2.5e-3·√ε·T
-// there, so the transfer function's rank floor leaves row degree 1 and
-// gain 1.6e-16, and any Z within √ε of the terms meets the within-terms
-// contract. The response is not computable in float64 near the cluster
-// (the terms bound reaches the terms), so the row verifies at the points
-// away from it; the verifier must return nil, not ErrAccuracyUnverified.
-func TestZPKModelResponseBelowTermsVerified(t *testing.T) {
+// matched-hid/0-unc-true has seven poles near z = 1 and an uncontrollable
+// mode mixed by an orthogonal similarity.
+func matchedHiddenUncontrollable(t *testing.T) *System {
+	t.Helper()
 	A := []float64{
 		-1220.7787956881002, -1487.5979923369841, -2171.7365153557917, 1578.8099206630468, 1813.6325401656609, 2807.683580097108, -1872.4303332120473, 843.9075206484545,
 		-1011.9917224602098, 1327.8091321755833, 764.6764743781586, -400.58329234453964, 60.34121755378857, -28.509918536119716, -125.16601318244409, 866.5698994114902,
@@ -35,6 +28,18 @@ func TestZPKModelResponseBelowTermsVerified(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return sys
+}
+
+// The response lies below √ε of its terms
+// Σ|C_l||X_l| at every axis point: the 320-bit oracle has |G| ≤ 2.5e-3·√ε·T
+// there, so the transfer function's rank floor leaves row degree 1 and
+// gain 1.6e-16, and any Z within √ε of the terms meets the within-terms
+// contract. The response is not computable in float64 near the cluster
+// (the terms bound reaches the terms), so the row verifies at the points
+// away from it; the verifier must return nil, not ErrAccuracyUnverified.
+func TestZPKModelResponseBelowTermsVerified(t *testing.T) {
+	sys := matchedHiddenUncontrollable(t)
 	res, err := sys.ZPKModel(nil)
 	if err != nil {
 		t.Fatal(err)

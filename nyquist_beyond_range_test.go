@@ -138,7 +138,8 @@ func TestNyquistPoleErrorsGradedSimilarity(t *testing.T) {
 // contour never evaluates the singular resolvent (PAOVL7). The closed-loop
 // pole near 0.81 lies in the widened part only within its own rounding
 // (about 3.5). That disk straddles the axis inside the base indentation, so
-// the count is returned with ErrAccuracyUnverified (K5S6VG).
+// the walk reports only one. Exact counting recovers both unstable
+// roots but the band count excludes the smaller open-loop pole.
 func TestNyquistIndentCoversPoleRounding(t *testing.T) {
 	sys, err := New(
 		mat.NewDense(2, 2, []float64{0x1.0f7503fac882dp-06, 0x1.c823a209228d1p-03, 0x0p+00, 0x1.b30c48a4e1762p+51}),
@@ -148,12 +149,10 @@ func TestNyquistIndentCoversPoleRounding(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	checkNyquistRawIndent(t, sys, 1)
 	res, err := sys.Nyquist(nil, 0)
-	if !errors.Is(err, ErrAccuracyUnverified) {
-		t.Fatalf("Nyquist: %v", err)
-	}
-	if res.RHPPoles != 1 || res.RHPZerosCL != 1 {
-		t.Fatalf("Nyquist RHPPoles=%d RHPZerosCL=%d, want 1 and 1", res.RHPPoles, res.RHPZerosCL)
+	if !errors.Is(err, ErrAccuracyUnverified) || res == nil || res.RHPPoles != 1 || res.RHPZerosCL != 2 {
+		t.Fatalf("want band P=1, strict Z=2 and warning, got %+v, %v", res, err)
 	}
 }
 

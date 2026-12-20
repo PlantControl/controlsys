@@ -46,9 +46,10 @@ type NyquistResult struct {
 // RHPZerosCL = Encirclements + RHPPoles + enclosed is the number of unstable
 // closed-loop poles under unit negative feedback, where enclosed counts the
 // boundary poles outside the stability boundary that the indentation leaves
-// uncovered (usually zero; see below). Relative to the largest pole magnitude,
-// a pole is on the boundary within sqrt(eps), or within 10*cbrt(eps) for a
-// group of two or more poles (a computed repeated boundary pole). The
+// uncovered (usually zero; see below). The boundary band scales with
+// max(1, |pole|) at sqrt(eps) for isolated poles and cbrt(eps) for
+// clusters. Pole errors may widen each band up to the corresponding
+// bound at the largest pole magnitude (at least one). The
 // indentation around a boundary pole exempts no closed-loop pole: where the
 // first-order rounding disk of a closed-loop eigenvalue reaches into the
 // indentation on the unstable side, a disk straddling the boundary
@@ -64,7 +65,8 @@ type NyquistResult struct {
 // least the closed-loop poles certainly uncovered and at most every disk
 // that reached the cut). Where the closed-loop eigenvalues are not
 // available (descriptor models, LFTs, continuous delay loops; discrete
-// delay loops use those of the loop with its delays absorbed), the
+// delay loops use those of the loop with its delays absorbed up to 256
+// states in total), the
 // indentation is kept where 1 + L has no zeros in its half on the unstable
 // side (argument principle along its edge, every boundary pole computed on
 // that side or within its rounding of the boundary counted as inside), or
@@ -75,7 +77,24 @@ type NyquistResult struct {
 // radius clears the closed-loop poles, or the cut contour fails or is not
 // corroborated, the count on the uncut indentation plus the closed-loop
 // eigenvalues certainly inside it and outside the stability boundary is
-// returned with ErrAccuracyUnverified. The indentation is widened to twice
+// returned with ErrAccuracyUnverified. For an explicit delay-free loop
+// of order at most ten, an exact Routh count can refine a flagged
+// estimate. It clears the indentation warning only when the walk agrees,
+// the open-loop count satisfies the boundary band, and no unstable
+// closed-loop pole can be hidden in the indentation.
+// A continuous walk that is singular or may hide a pole can also
+// be retried with one indentation at the origin. A clear retry
+// must reproduce both exact counts and agree with the first walk
+// whenever that walk completed.
+// For discrete explicit loops without delay, a numerically singular point
+// can be retried exactly up to order 16. On the unindented unit circle
+// the exact recount can then refine both counts. The recount must
+// establish the open-loop band verdict and reproduce the contour winding
+// Z-P to clear the retry warning.
+// For mixed paths in a discrete acyclic delay network with states,
+// an unavailable curvature bound or one requiring more than 2^15 extra
+// refinements leaves the sampled estimate with ErrAccuracyUnverified.
+// The indentation is widened to twice
 // a boundary pole's first-order rounding error, short of any other pole,
 // where the response is singular on the narrower contour (delay-free loops
 // only); a closed-loop pole in that widened part by more than its own
@@ -97,9 +116,19 @@ type NyquistResult struct {
 // open-loop pole is too near), or a widened walk that fails (the narrower
 // count is returned) comes with ErrAccuracyUnverified. A boundary pole outside the stability boundary that
 // the indentation cannot cover (another pole is too near) is enclosed by the
-// contour; it is not in RHPPoles (band verdict) but is in enclosed. The poles are those of Poles (A
+// contour; it is not in RHPPoles (band verdict) but is in enclosed. For a
+// continuous internal feedback delay the pole set can be infinite.
+// The finite contour estimate then comes with ErrAccuracyUnverified.
+// For a discrete internal delay feedback cycle the open-loop poles include those
+// of the delay network. Nyquist absorbs up to 256 states in total, or solves
+// z^d = D22 directly for a static single-delay loop up to MaxAbsorbedDelayStates
+// samples clear of the boundary band. Beyond these limits the zero-delay estimate of Poles comes with
+// ErrAccuracyUnverified. Otherwise the poles are those of Poles (A
 // balanced first where it exceeds the eigensolver's range); where even the
 // balanced A spans more than the eigensolver keeps, the result comes with
+// ErrAccuracyUnverified. When the continuous contour would overflow,
+// a power-of-two change of time units keeps the original pole bands and
+// plotted frequencies. Loss of precision in this change of units gives
 // ErrAccuracyUnverified. As for IsStable, the counts hold within rounding:
 // they are the band verdict for the poles of some matrix within K·ε·‖Â‖_F of
 // A, K = 4(n+5) and Â the diagonally balanced A, so a pole within that
@@ -129,6 +158,12 @@ type NyquistResult struct {
 // exactly singular E, if the walk is singular or disagrees with an exact
 // Routh count, the exact closed-loop count, when available, determines
 // Encirclements by subtraction and the result carries ErrAccuracyUnverified.
+// For delayed descriptors the count absorbs discrete delays of singular-E
+// loops up to 64 states in total, or folds E out of the continuous
+// rational part before bounding the delayed tail. An improper rational loop in series with a
+// continuous delay has infinitely many unstable roots (ErrDelayUnsupported).
+// Where neither the closure nor the reduction can be verified, a count
+// comes with ErrAccuracyUnverified. The display uses the original loop.
 // With nonsingular E and no dropped poles, the contour closes at D.
 // Where Poles returns fewer finite closed-loop poles than loop poles (a
 // closed-loop root too large to resolve within the rounding of E, or 1 + L
@@ -139,7 +174,8 @@ type NyquistResult struct {
 // boundary turn the winding into a negative closed-loop count (on the
 // widened contour too), RHPZerosCL is 0 and the result comes with
 // ErrAccuracyUnverified (Encirclements keeps the winding). A delay loop whose winding needs more
-// than 2^21 samples (|L| > 1 out to ω with ωτ in the millions), or where 1+L
+// than 2^21 samples (including discrete delay rotations on the unit
+// circle), or where a continuous loop's 1+L
 // vanishes within tolerance or float resolution of ω past ωτ = 1e5
 // (closed-loop roots closer to the axis than the response resolves), returns
 // ErrDelayUnsupported. A neutral delay loop, whose high-frequency gain may
@@ -173,13 +209,22 @@ func (sys *System) Nyquist(omega []float64, nPoints int) (*NyquistResult, error)
 		return nil, fmt.Errorf("Nyquist: %w", err)
 	}
 
-	poles, unverified, err := nyquistPoles(sys)
+	loop, poles, unverified, err := nyquistLoopPoles(sys)
 	if err != nil {
 		return nil, fmt.Errorf("Nyquist: %w", err)
 	}
 
-	bd := classifyNyquistBoundary(poles, func() []float64 { return nyquistPoleErrors(sys, poles) }, sys.IsContinuous(), sys.Dt)
-	if unverified == nil && descriptorClusterStraddles(sys, poles, bd) {
+	if loop.IsDescriptor() && loop.HasDelay() {
+		var issue error
+		loop, poles, issue = nyquistDelayedDescriptor(loop, poles)
+		if loop == nil {
+			return nil, issue
+		}
+		unverified = cmp.Or(unverified, issue)
+	}
+
+	bd := classifyNyquistBoundary(poles, func() []float64 { return nyquistPoleErrors(loop, poles) }, sys.IsContinuous(), sys.Dt)
+	if unverified == nil && descriptorClusterStraddles(loop, poles, bd) {
 		unverified = fmt.Errorf("Nyquist: a cluster of open-loop poles with overlapping error bounds straddles the stability boundary: %w", ErrAccuracyUnverified)
 	}
 	rhpPoles := 0
@@ -193,9 +238,14 @@ func (sys *System) Nyquist(omega []float64, nPoints int) (*NyquistResult, error)
 		omega = autoNyquistFreqs(sys, poles, bd, nPoints)
 	}
 
+	display, loop, grid, issue := bd.contourUnits(sys, loop, poles, omega)
+	if display == nil {
+		return nil, issue
+	}
+	unverified = cmp.Or(unverified, issue)
 	contour := make([]complex128, len(omega))
 	if len(omega) > 0 {
-		resp, err := sys.FreqResponse(omega)
+		resp, err := display.FreqResponse(grid)
 		if err != nil {
 			var frUnverified error
 			if resp, frUnverified = unverifiedResponse(resp, fmt.Errorf("Nyquist: %w", err)); resp == nil {
@@ -213,10 +263,28 @@ func (sys *System) Nyquist(omega []float64, nPoints int) (*NyquistResult, error)
 		contourN[k] = cmplx.Conj(contour[len(contour)-1-k])
 	}
 
-	enc, enclosed, _, cntUnverified, err := nyquistCount(sys, poles, bd, rhpPoles)
+	if loop != sys && sys.IsDiscrete() && !sys.IsDescriptor() {
+		// Walk the compact LFT, retaining delay-aware refinement.
+		loop = sys
+	}
+	enc, enclosed, walked, cntUnverified, err := nyquistCount(loop, poles, bd, rhpPoles)
 	zcl, cntUnverified, err := nyquistClosedLoopCount(enc, rhpPoles, enclosed, cntUnverified, err)
 	if err != nil {
 		return nil, err
+	}
+	if cntUnverified != nil {
+		verify := (cntUnverified == errNyquistHidden || cntUnverified == errNyquistRetry) && enclosed == 0 && !walked.grow
+		if p, z, clear, ok := nyquistExplicitProof(loop, poles, walked, rhpPoles, zcl, verify); ok {
+			changed := z != zcl || p != rhpPoles
+			if changed {
+				rhpPoles, zcl, enc = p, z, z-p-enclosed
+			}
+			if clear {
+				cntUnverified = nil
+			} else if changed {
+				cntUnverified = fmt.Errorf("Nyquist: contour does not resolve the pole counts P=%d, Z=%d: %w", p, z, ErrAccuracyUnverified)
+			}
+		}
 	}
 	unverified = cmp.Or(unverified, cntUnverified)
 
@@ -228,6 +296,92 @@ func (sys *System) Nyquist(omega []float64, nPoints int) (*NyquistResult, error)
 		RHPPoles:      rhpPoles,
 		RHPZerosCL:    zcl,
 	}, unverified
+}
+
+// nyquistDelayedDescriptor chooses the counting model. A sample delay can
+// cancel a pole at infinity. A continuous delay has no rational substitute:
+// only the plant is reduced, including its algebraic feedthrough.
+func nyquistDelayedDescriptor(sys *System, poles []complex128) (*System, []complex128, error) {
+	n, _, _ := sys.Dims()
+	unresolved := func() (*System, []complex128, error) {
+		return sys, poles, fmt.Errorf("Nyquist: delayed descriptor behavior at infinity unresolved: %w", ErrAccuracyUnverified)
+	}
+	if len(poles) == n {
+		if n <= nyquistExactEMaxOrder && exactDetIsZero(sys.E.RawMatrix()) {
+			return unresolved()
+		}
+		return sys, poles, nil
+	}
+	if sys.IsDiscrete() {
+		if float64(n)+sisoLoopDelay(sys) > nyquistExactEMaxOrder {
+			return unresolved()
+		}
+		loop, err := sys.AbsorbDelay()
+		if err != nil || loop.HasDelay() {
+			return unresolved()
+		}
+		lp, issue, err := nyquistPoles(loop)
+		if err != nil {
+			return unresolved()
+		}
+		return loop, lp, issue
+	}
+
+	if n > nyquistExactEMaxOrder || !exactDetIsZero(sys.E.RawMatrix()) {
+		return unresolved()
+	}
+	plant, gain := nyquistTransportDelay(sys)
+	if gain != 0 {
+		// det(cl)/det(ol) = 1+G without the delay. Even a tiny leading
+		// term of G makes Re s = log|G(s)|/τ positive for high roots.
+		cl, err := closedLoopPencil(plant)
+		if err != nil || exactPencilDegree(plant.A.RawMatrix(), plant.E.RawMatrix()) != len(poles) {
+			return unresolved()
+		}
+		if exactPencilDegree(cl.A.RawMatrix(), cl.E.RawMatrix()) > len(poles) {
+			return nil, nil, fmt.Errorf("Nyquist: improper loop with continuous delay has infinitely many unstable roots: %w", ErrDelayUnsupported)
+		}
+	}
+	// A nonzero factor preserves the polynomial degree. Only a unit
+	// factor can also be removed from the model used for the walk.
+	if gain != 1 {
+		plant = sys
+	}
+	loop, err := plant.properExplicitForm()
+	if err != nil || !loop.HasDelay() {
+		return unresolved()
+	}
+	lp, issue, err := nyquistPoles(loop)
+	if err != nil || len(lp) != len(poles) || gain == 1 && !plant.reductionVerified(loop, nil) {
+		return unresolved()
+	}
+	return loop, lp, issue
+}
+
+// nyquistTransportDelay recognizes a single input or output delay even
+// after PullDelaysToLFT. An improper internal channel alone does not imply
+// growth of the whole loop. A zero gain denotes no transport path.
+func nyquistTransportDelay(sys *System) (plant *System, gain float64) {
+	l := sys.LFT
+	if l == nil {
+		return sys, 1
+	}
+	if len(l.Tau) != 1 || !allZeroDense(sys.D) || !allZeroDense(l.D22) {
+		return sys, 0
+	}
+	base := *sys
+	switch {
+	case allZeroDense(sys.B) && allZeroDense(l.C2) && l.D21.At(0, 0) != 0:
+		gain = l.D21.At(0, 0)
+		base.B, base.D = l.B2, l.D12
+	case allZeroDense(sys.C) && allZeroDense(l.B2) && l.D12.At(0, 0) != 0:
+		gain = l.D12.At(0, 0)
+		base.C, base.D = l.C2, l.D21
+	default:
+		return sys, 0
+	}
+	base.InputDelay, base.OutputDelay, base.Delay, base.LFT = []float64{sisoLoopDelay(sys)}, nil, nil, nil
+	return &base, gain
 }
 
 // nyquistCount returns the winding and the enclosed count of the closed
@@ -264,7 +418,26 @@ func nyquistCount(sys *System, poles []complex128, bd nyquistBoundary, rhpPoles 
 		cl = nyquistClosedLoop(sys)
 	}
 	enc, enclosed, final, unverified, err = nyquistCountWith(sys, poles, bd, rhpPoles, cl)
-	if sys.IsDescriptor() && (errors.Is(err, ErrSingularTransform) || err == nil && unverified == nil && len(poles) < sys.E.RawMatrix().Rows) {
+	singular := errors.Is(err, ErrSingularTransform)
+	if bd.continuous && len(bd.clusters) > 0 && bd.clusters[len(bd.clusters)-1].w0 > 0 &&
+		(singular || err == nil && unverified == errNyquistHidden) &&
+		sys.n() <= 10 && !sys.IsDescriptor() && sys.LFT == nil && !sys.HasDelay() {
+		n, inside, retry, flag, problem := nyquistCountWith(sys, poles, bd.originIndent(poles), rhpPoles, cl)
+		if problem == nil {
+			if flag == nil && inside == 0 && (singular || n == enc+enclosed) && nyquistStrictMatch(sys, rhpPoles, rhpPoles+n) {
+				return n, inside, retry, nil, nil
+			}
+			if singular {
+				return n, inside, retry, cmp.Or(flag, fmt.Errorf("Nyquist: joint indentation does not certify the pole counts: %w", ErrAccuracyUnverified)), nil
+			}
+		}
+	}
+	if singular && len(bd.clusters) == 0 && enclosed == 0 {
+		if z, ok := nyquistSeparatedCount(sys); ok {
+			return z - rhpPoles, 0, final, fmt.Errorf("Nyquist: exact closed-loop count %d near a singular contour: %w", z, ErrAccuracyUnverified), nil
+		}
+	}
+	if sys.IsDescriptor() && (singular || err == nil && unverified == nil && len(poles) < sys.E.RawMatrix().Rows) {
 		if z, ok := exactNyquistZeros(sys); ok && (err != nil || z != enc+rhpPoles+enclosed) {
 			flag := fmt.Errorf("Nyquist: contour does not resolve the exact closed-loop count of %d: %w", z, ErrAccuracyUnverified)
 			return z - rhpPoles - enclosed, enclosed, final, flag, nil
@@ -272,6 +445,9 @@ func nyquistCount(sys *System, poles []complex128, bd nyquistBoundary, rhpPoles 
 	}
 	return enc, enclosed, final, unverified, err
 }
+
+var errNyquistRetry = fmt.Errorf("Nyquist: exact contour samples do not certify the winding of an ill-conditioned loop: %w", ErrAccuracyUnverified)
+var errNyquistHidden = fmt.Errorf("Nyquist: a closed-loop pole may lie inside the indentation around a boundary pole: %w", ErrAccuracyUnverified)
 
 // nyquistCountWith is nyquistCount with the closed-loop eigenvalues cl given.
 func nyquistCountWith(sys *System, poles []complex128, bd nyquistBoundary, rhpPoles int, cl closedLoopEigenvalues) (enc, enclosed int, final nyquistBoundary, unverified, err error) {
@@ -285,7 +461,7 @@ func nyquistCountWith(sys *System, poles []complex128, bd nyquistBoundary, rhpPo
 	if !cb.reached {
 		return nyquistCountOn(sys, poles, bd, rhpPoles, cl)
 	}
-	flag := fmt.Errorf("Nyquist: a closed-loop pole may lie inside the indentation around a boundary pole: %w", ErrAccuracyUnverified)
+	flag := errNyquistHidden
 	if cb.cut {
 		cEnc, cEnclosed, cFinal, cUnverified, cErr := nyquistCountOn(sys, poles, cut, rhpPoles, cl)
 		accept := func() (int, int, nyquistBoundary, error, error) {
@@ -444,6 +620,7 @@ type nyquistBoundary struct {
 	cluster    []int     // per pole: index into clusters, or -1
 	errs       []float64 // per pole: nyquistPoleErrors, nil if not computed
 	errCap     float64   // cap on errs in the indent radius, the loose band
+	unit       float64   // one rad/s in contour units (zero means one)
 	grow       bool      // indent radii cover the pole errors
 	widen      []float64 // per cluster: grown radius floor clearing closed-loop rounding disks, nil if none
 	cut        []float64 // per cluster: base radius cut below closed-loop rounding disks, 0 if not cut; nil if none
@@ -470,12 +647,16 @@ type boundaryCluster struct {
 // A cluster whose indentation would reach the real axis is centred on it.
 func classifyNyquistBoundary(poles []complex128, poleErrors func() []float64, continuous bool, dt float64) nyquistBoundary {
 	bd := nyquistBoundary{continuous: continuous, dt: dt, cluster: make([]int, len(poles))}
-	maxAbs := 1.0
-	for _, pole := range poles {
-		maxAbs = max(maxAbs, cmplx.Abs(pole))
+	// A finite pair of components can have a norm above MaxFloat64.
+	halfScale := func(p complex128) float64 {
+		return max(.5, math.Hypot(.5*real(p), .5*imag(p)))
 	}
-	single := math.Sqrt(eps()) * maxAbs
-	loose := math.Cbrt(eps()) * maxAbs
+	maxHalf := .5
+	for _, pole := range poles {
+		maxHalf = max(maxHalf, halfScale(pole))
+	}
+	sqrt, cbrt := 2*math.Sqrt(eps()), 2*math.Cbrt(eps())
+	single, loose := sqrt*maxHalf, cbrt*maxHalf
 	dist := func(p complex128) float64 {
 		if continuous {
 			return math.Abs(real(p))
@@ -487,7 +668,7 @@ func classifyNyquistBoundary(poles []complex128, poleErrors func() []float64, co
 	var errs []float64
 	computed := false
 	for _, p := range poles {
-		if d := dist(p); d < loose && d >= math.Sqrt(eps())*max(1, cmplx.Abs(p)) {
+		if d := dist(p); d < loose && d >= sqrt*halfScale(p) {
 			errs, computed = poleErrors(), true
 			break
 		}
@@ -497,9 +678,9 @@ func classifyNyquistBoundary(poles []complex128, poleErrors func() []float64, co
 			singleBand[i], looseBand[i] = single, loose
 			continue
 		}
-		scale := max(1, cmplx.Abs(p))
-		singleBand[i] = min(max(math.Sqrt(eps())*scale, errs[i]), single)
-		looseBand[i] = min(max(math.Cbrt(eps())*scale, errs[i]), loose)
+		half := halfScale(p)
+		singleBand[i] = min(max(sqrt*half, errs[i]), single)
+		looseBand[i] = min(max(cbrt*half, errs[i]), loose)
 	}
 
 	on := make([]bool, len(poles))
@@ -525,7 +706,9 @@ func classifyNyquistBoundary(poles []complex128, poleErrors func() []float64, co
 	if !continuous {
 		scale = dt
 	}
-	snap := max(loose, nyquistIndentBase)
+	// The contour uses local frequency in continuous time and angle
+	// on the unit circle. A distant pole must not move its indentations.
+	merge := 10 * math.Cbrt(eps())
 	angles := make([]float64, len(poles))
 	for i, p := range poles {
 		bd.cluster[i] = -1
@@ -537,13 +720,13 @@ func classifyNyquistBoundary(poles []complex128, poleErrors func() []float64, co
 			angle = cmplx.Phase(foldUpper(p))
 		}
 		switch {
-		case angle < snap:
+		case angle < nyquistIndentBase:
 			angle = 0
-		case !continuous && math.Pi-angle < snap:
+		case !continuous && math.Pi-angle < nyquistIndentBase:
 			angle = math.Pi
 		}
 		angles[i] = angle
-		bd.assign(i, angle/scale, 10*loose)
+		bd.assign(i, angle/scale, merge)
 	}
 	bd.updateSpreads(poles)
 
@@ -565,7 +748,7 @@ func classifyNyquistBoundary(poles []complex128, poleErrors func() []float64, co
 		bd.clusters = bd.clusters[:0]
 		for i, k := range bd.cluster {
 			if k >= 0 {
-				bd.assign(i, angles[i]/scale, 10*loose)
+				bd.assign(i, angles[i]/scale, merge)
 			}
 		}
 		bd.updateSpreads(poles)
@@ -589,6 +772,73 @@ func classifyNyquistBoundary(poles []complex128, poleErrors func() []float64, co
 		}
 	}
 	return bd
+}
+
+// contourUnits scales the continuous frequency after classification, so
+// the absolute band floor stays at its original frequency. The contour
+// extends to 1000 times the largest pole, and the solve forms n times
+// the pencil scale. G'(f s) = G(s) for A', B' = f A, f B and τ' = τ/f.
+func (bd *nyquistBoundary) contourUnits(sys, loop *System, poles []complex128, omega []float64) (display, count *System, grid []float64, issue error) {
+	if !bd.continuous || !slices.ContainsFunc(poles, func(p complex128) bool {
+		return max(math.Abs(real(p)), math.Abs(imag(p))) > math.MaxFloat64/2048
+	}) {
+		return sys, loop, omega, nil
+	}
+	const f = 0x1p-32
+	if !isFinite(sisoLoopDelay(sys) / f) {
+		return nil, nil, nil, fmt.Errorf("Nyquist: delay exceeds contour frequency range: %w", ErrDelayUnsupported)
+	}
+	down := func(x float64) float64 {
+		y := x * f
+		if y/f != x && issue == nil {
+			issue = fmt.Errorf("Nyquist: scaling the contour rounds model or frequency data: %w", ErrAccuracyUnverified)
+		}
+		return y
+	}
+	scale := func(m *mat.Dense) {
+		r := m.RawMatrix()
+		for i := range r.Rows {
+			row := r.Data[i*r.Stride:][:r.Cols]
+			for j, v := range row {
+				row[j] = down(v)
+			}
+		}
+	}
+	model := func(s *System) *System {
+		t := s.Copy()
+		scale(t.A)
+		scale(t.B)
+		floats.Scale(1/f, t.InputDelay)
+		floats.Scale(1/f, t.OutputDelay)
+		if t.Delay != nil {
+			t.Delay.Scale(1/f, t.Delay)
+		}
+		if t.LFT != nil {
+			scale(t.LFT.B2)
+			floats.Scale(1/f, t.LFT.Tau)
+		}
+		return t
+	}
+	display = model(sys)
+	count = display
+	if loop != sys {
+		count = model(loop)
+	}
+	bd.unit, bd.errCap = f, down(bd.errCap)
+	for i, c := range bd.clusters {
+		bd.clusters[i] = boundaryCluster{w0: down(c.w0), spread: down(c.spread)}
+	}
+	for i, v := range bd.errs {
+		bd.errs[i] = down(v)
+	}
+	for i, p := range poles {
+		poles[i] = complex(down(real(p)), down(imag(p)))
+	}
+	grid = make([]float64, len(omega))
+	for i, w := range omega {
+		grid[i] = down(w)
+	}
+	return display, count, grid, issue
 }
 
 // nyquistPoleErrors returns, per pole of sys.Poles(), the first-order bound
@@ -949,20 +1199,35 @@ func formationNorm(f *mat.Dense, scale []float64, ilo, ihi int) float64 {
 	return floats.Norm(v, 2)
 }
 
-// assign puts pole i in the cluster at w0, merging within tol (in angle).
+// assign puts pole i in the cluster at w0.
 func (bd *nyquistBoundary) assign(i int, w0, tol float64) {
-	scale := 1.0
-	if !bd.continuous {
-		scale = bd.dt
-	}
 	k := slices.IndexFunc(bd.clusters, func(c boundaryCluster) bool {
-		return math.Abs(c.w0-w0)*scale < tol
+		gap := math.Abs(c.w0 - w0)
+		if bd.continuous {
+			return gap < tol*max(1, c.w0, w0)
+		}
+		return gap*bd.dt < tol
 	})
 	if k < 0 {
 		k = len(bd.clusters)
 		bd.clusters = append(bd.clusters, boundaryCluster{w0: w0})
 	}
 	bd.cluster[i] = k
+}
+
+// A very short gap between local indentations can make a contour solve
+// singular. A joint detour changes the walk but preserves band membership.
+func (bd nyquistBoundary) originIndent(poles []complex128) nyquistBoundary {
+	bd.clusters = []boundaryCluster{{}}
+	bd.cluster = slices.Clone(bd.cluster)
+	for i, k := range bd.cluster {
+		if k >= 0 {
+			bd.cluster[i] = 0
+		}
+	}
+	bd.cut, bd.widen, bd.grow = nil, nil, false
+	bd.updateSpreads(poles)
+	return bd
 }
 
 func (bd *nyquistBoundary) updateSpreads(poles []complex128) {
@@ -1041,7 +1306,7 @@ func (bd nyquistBoundary) indentLimit(k int, poles []complex128) float64 {
 // indentBase is the smallest indentation radius around cluster k.
 func (bd nyquistBoundary) indentBase(k int) float64 {
 	if bd.continuous {
-		return nyquistIndentBase * math.Max(1, bd.clusters[k].w0)
+		return nyquistIndentBase * math.Max(cmp.Or(bd.unit, 1), bd.clusters[k].w0)
 	}
 	return nyquistIndentBase
 }
@@ -1177,8 +1442,12 @@ func closedLoopFormationBound(a *mat.Dense, b, c *mat.VecDense, scale, den float
 // they are not available (ok false) for a descriptor model, an LFT or a
 // continuous delay loop, whose closed-loop poles they are not.
 func nyquistClosedLoop(sys *System) closedLoopEigenvalues {
+	if sys.IsDescriptor() {
+		return closedLoopEigenvalues{}
+	}
 	if sys.HasDelay() {
-		if sys.IsContinuous() {
+		n, _, _ := sys.Dims()
+		if sys.IsContinuous() || float64(n)+sisoLoopDelay(sys) > maxAbsorbedStates {
 			return closedLoopEigenvalues{}
 		}
 		ab, err := sys.absorbDelay(AbsorbAll)
@@ -1187,7 +1456,7 @@ func nyquistClosedLoop(sys *System) closedLoopEigenvalues {
 		}
 		sys = ab
 	}
-	if sys.IsDescriptor() || sys.LFT != nil {
+	if sys.LFT != nil {
 		return closedLoopEigenvalues{}
 	}
 	return newClosedLoopEigenvalues(sys)
@@ -1782,9 +2051,12 @@ type nyquistPath struct {
 	buf   []complex128
 	vals  []complex128
 	seeds []float64
-	// tau is the total loop delay; delayAliases splits steps below wDelay.
-	tau, wDelay float64
-	tailLim     float64 // tail bound on limsup |L(jω)|, > 0 with LFT feedthrough D12·D21 even when D11 = 0
+	// tau is seconds below wDelay in continuous time, samples on the discrete contour.
+	tau, wDelay  float64
+	unitCircle   bool
+	checkChord   bool
+	dynamicChord *nyquistDynamicChord
+	tailLim      float64 // tail bound on limsup |L(jω)|, > 0 with LFT feedthrough D12·D21 even when D11 = 0
 	// envelope bounds |L| at the last sample over all delay values, from
 	// the delay-free channels; nil means |L|, exact for I/O delays.
 	envelope func() float64
@@ -1798,12 +2070,68 @@ type nyquistPath struct {
 	arcFrom   int     // first sample of the closing arc at infinity
 	// unverified is the first contour point whose value is not certified.
 	unverified error
+	retry      *loopPolys
+}
+
+// A close pair can turn a full circle between open-loop samples.
+// Use the closed-loop roots only to place samples on the original contour.
+func (p *nyquistPath) seedClosedRoots(continuous bool) {
+	sys := p.sys
+	if sys.HasDelay() {
+		if continuous || float64(sys.n())+p.tau > maxAbsorbedStates {
+			return
+		}
+		ab, err := sys.absorbDelay(AbsorbAll)
+		if err != nil || ab.HasDelay() {
+			return
+		}
+		sys = ab
+	}
+	if sys.n() < 2 || sys.LFT != nil {
+		return
+	}
+	if sys.IsDescriptor() {
+		if sys.n() > nyquistExactEMaxOrder {
+			return
+		}
+		form, err := normExplicitForm(sys, "Nyquist")
+		if err != nil || form.IsDescriptor() {
+			return
+		}
+		sys = form
+	}
+	core := structuralCore(sys)
+	if core == nil || core.n() < 2 || core.n() > maxAbsorbedStates {
+		return
+	}
+	cl := newClosedLoopEigenvalues(core)
+	if !cl.ok || !(cl.scale > 0) {
+		return
+	}
+	for _, root := range cl.vals {
+		if imag(root) < 0 {
+			continue
+		}
+		if continuous {
+			if imag(root) == 0 || math.Abs(real(root)) < imag(root)/8 {
+				p.seedBand(imag(root)/cl.scale, math.Abs(real(root))/cl.scale)
+			}
+		} else if d := math.Abs(cmplx.Abs(root) - cl.scale); d < cl.scale/8 {
+			p.seedBand(math.Abs(cmplx.Phase(root)), d/cl.scale)
+		}
+	}
 }
 
 // seedResonances adds contour parameters (ω, or θ = ωdt for discrete models)
 // around each pole, where the response varies on the scale of the pole's
 // distance to the boundary rather than of the base grid spacing.
 func (p *nyquistPath) seedResonances(poles []complex128, continuous bool) {
+	if p.tau > 0 {
+		p.seeds = append(p.seeds, nyquistGainExtrema(p.sys)...)
+	}
+	if !continuous || p.tau == 0 {
+		p.seedClosedRoots(continuous)
+	}
 	for _, pole := range poles {
 		at, d := imag(pole), math.Abs(real(pole))
 		if !continuous {
@@ -1812,13 +2140,24 @@ func (p *nyquistPath) seedResonances(poles []complex128, continuous bool) {
 		if at < 0 || d == 0 {
 			continue
 		}
-		for _, k := range []float64{-16, -8, -4, -2, -1, -0.5, -0.25, 0, 0.25, 0.5, 1, 2, 4, 8, 16} {
-			if x := at + k*d; x > 0 {
-				p.seeds = append(p.seeds, x)
-			}
-		}
+		p.seedBand(at, d)
 	}
 	sort.Float64s(p.seeds)
+	p.seeds = slices.Compact(p.seeds)
+}
+
+func (p *nyquistPath) seedBand(at, d float64) {
+	if d == 0 {
+		if at > 0 && isFinite(at) {
+			p.seeds = append(p.seeds, at)
+		}
+		return
+	}
+	for _, k := range []float64{-16, -8, -4, -2, -1, -.5, -.25, 0, .25, .5, 1, 2, 4, 8, 16} {
+		if x := at + k*d; x > 0 && isFinite(x) {
+			p.seeds = append(p.seeds, x)
+		}
+	}
 }
 
 // withSeeds merges the seeds inside (a, b), mapped through toT, into ts.
@@ -1848,11 +2187,16 @@ func (p *nyquistPath) at(s complex128) (complex128, error) {
 	if p.samples++; p.tau > 0 && p.samples > delayNyquistMaxPoints {
 		return 0, fmt.Errorf("delay loop winding needs more than %d samples: %w", delayNyquistMaxPoints, ErrDelayUnsupported)
 	}
-	if err := p.eval(pointAt(s), p.buf); err != nil {
+	pt := pointAt(s)
+	if p.unitCircle {
+		// Raising a rounded z to −tau can move even a subunit gain above one.
+		pt = newTimeDomain(1).frequencyPoint(cmplx.Phase(s))
+	}
+	if err := p.eval(pt, p.buf); err != nil {
 		return 0, err
 	}
 	if p.ioDelay != nil {
-		if err := applyIODelayMatrixAtS(p.sys, pointAt(s), p.buf, 1, 1, p.ioDelay); err != nil {
+		if err := applyIODelayMatrixAtS(p.sys, pt, p.buf, 1, 1, p.ioDelay); err != nil {
 			return 0, err
 		}
 	}
@@ -1899,7 +2243,7 @@ type nyquistSample struct {
 }
 
 func (p *nyquistPath) refine(f func(float64) complex128, a, b nyquistSample, depth int) error {
-	if p.onContour && p.tau == 0 {
+	if p.onContour && (p.tau == 0 || p.sys.IsDiscrete()) {
 		return nil
 	}
 	var rot bool
@@ -1910,7 +2254,22 @@ func (p *nyquistPath) refine(f func(float64) complex128, a, b nyquistSample, dep
 		}
 	}
 	if !rot && !(phaseStep(1+a.v, 1+b.v) > nyquistMaxPhaseStep) {
-		return nil
+		if !p.checkChord || p.delayChordClear(f, a, b) {
+			return nil
+		}
+		if d := p.dynamicChord; d != nil {
+			// A loose resolvent bound must not spend the whole walk's budget.
+			if d.splits >= nyquistChordBudget || depth >= 2*nyquistMaxDepth || p.samples >= delayNyquistMaxPoints {
+				p.unverified = cmp.Or(p.unverified, fmt.Errorf("Nyquist: delay chord unresolved: %w", ErrAccuracyUnverified))
+				p.checkChord = false
+				return nil
+			}
+			d.splits++
+		}
+		rot = true
+	}
+	if rot && depth >= 2*nyquistMaxDepth && p.sys.IsDiscrete() {
+		return fmt.Errorf("sample delay exceeds unit-circle resolution: %w", ErrDelayUnsupported)
 	}
 	if depth >= nyquistMaxDepth && !rot && p.atFloor(f(a.t), f(b.t)) || depth >= 2*nyquistMaxDepth {
 		p.markOnContour(f(a.t))
@@ -1937,23 +2296,35 @@ func (p *nyquistPath) atFloor(sa, sb complex128) bool {
 	return p.tau == 0 || !(cmplx.Abs(sb-sa) > 4*eps()*math.Max(cmplx.Abs(sa), cmplx.Abs(sb)))
 }
 
-// delayAliases reports a step from sa to sb along which e^{-sτ} turns by
+// delayAliases reports a step from sa to sb along which e^{-sτ} or z^{-τ} turns by
 // more than nyquistMaxPhaseStep while |L| may reach 1: there arg(1+L) can
 // turn by π or more between the samples, which phaseStep would alias. Where
 // |L| < 1, 1+L stays in the right half-plane and cannot wind; subunit reports
 // such a turning step, whose endpoints then give the exact arg(1+L) change.
-// The envelope ea, eb of |L| at the endpoints depends only on delay-free
-// magnitudes, smooth on the seeded base grid, so max(ea, eb) < 1/2, or
-// < 1 by more than |eb-ea|, rules |L| >= 1 out; |L| itself ripples on the
-// scale 1/τ with internal delays. Beyond wDelay the tail bound rules it out.
+// A discrete loop uses a frequency-independent bound or +Inf: even
+// identical endpoint magnitudes can hide an interior peak above one.
+// Continuous loops estimate the variation of the delay-free envelope by
+// |eb-ea| on the seeded grid. Beyond wDelay the tail bound rules |L| >= 1 out.
 func (p *nyquistPath) delayAliases(sa, sb complex128, ea, eb float64) (rot, subunit bool) {
-	if !(cmplx.Abs(sb-sa)*p.tau > nyquistMaxPhaseStep) {
+	span := cmplx.Abs(sb - sa)
+	if p.sys.IsDiscrete() {
+		span = math.Abs(cmplx.Phase(sb / sa))
+	} else if p.dynamicChord != nil && p.checkChord && real(sa) == 0 && real(sb) == 0 {
+		// A fast subunit arc needs no bisection, even when its endpoint
+		// arguments differ by more than the phase-step tolerance.
+		lo := min(math.Abs(imag(sa)), math.Abs(imag(sb)))
+		return false, p.dynamicChord.subunit(lo)
+	} else if math.Min(math.Abs(imag(sa)), math.Abs(imag(sb))) >= p.wDelay {
 		return false, false
 	}
-	if math.Min(math.Abs(imag(sa)), math.Abs(imag(sb))) >= p.wDelay {
+	if !(span*p.tau > nyquistMaxPhaseStep) {
 		return false, false
 	}
 	hi := max(ea, eb)
+	if p.sys.IsDiscrete() {
+		subunit = hi < 1-nyquistOnContourTol
+		return !subunit, subunit
+	}
 	if hi < 0.5 {
 		return false, false
 	}
@@ -1967,47 +2338,20 @@ func (p *nyquistPath) delayAliases(sa, sb complex128, ea, eb float64) (rot, subu
 // from the delay-free channels H at the last evaluation, for an acyclic delay
 // network with nd delays (H22 nilpotent), or +Inf when H was not formed.
 func lftEnvelope(ws *lftWorkspace, nd int) func() float64 {
-	k := 1 + nd
-	sum := make([]float64, nd*nd)
-	pow := make([]float64, nd*nd)
-	next := make([]float64, nd*nd)
-	h22 := make([]float64, nd*nd)
+	h := make([]float64, len(ws.h))
+	work := make([]float64, 2*nd)
+	var bound float64
+	var cached bool
 	return func() float64 {
 		if !ws.hOK {
 			return math.Inf(1)
 		}
-		h := ws.h
-		for i := range nd {
-			for j := range nd {
-				h22[i*nd+j] = cmplx.Abs(h[(1+i)*k+1+j])
+		if !cached {
+			for i, v := range ws.h {
+				h[i] = cmplx.Abs(v)
 			}
-		}
-		clear(sum)
-		clear(pow)
-		for i := range nd {
-			sum[i*nd+i], pow[i*nd+i] = 1, 1
-		}
-		for range nd - 1 {
-			clear(next)
-			for i := range nd {
-				for l := range nd {
-					if q := pow[i*nd+l]; q != 0 {
-						for j := range nd {
-							next[i*nd+j] += q * h22[l*nd+j]
-						}
-					}
-				}
-			}
-			pow, next = next, pow
-			for i := range sum {
-				sum[i] += pow[i]
-			}
-		}
-		bound := cmplx.Abs(h[0])
-		for i := range nd {
-			for j := range nd {
-				bound += cmplx.Abs(h[1+i]) * sum[i*nd+j] * cmplx.Abs(h[(1+j)*k])
-			}
+			bound = delayPathBound(h, nd, work)
+			cached = ws.bd.n == 0
 		}
 		return bound
 	}
@@ -2016,9 +2360,8 @@ func lftEnvelope(ws *lftWorkspace, nd int) func() float64 {
 // delayTailFreq returns a frequency beyond which the rational tail bound
 // certifies |L(s)| <= (1+|L(j∞)|)/2 < 1 on the closed right half-plane, or
 // +Inf when it cannot, and the bound's limit lim at j∞ (+Inf when unknown).
-func delayTailFreq(sys *System) (w, lim float64) {
-	bound, err := newRationalTailBound(sys)
-	if err != nil {
+func delayTailFreq(bound *rationalTailBound) (w, lim float64) {
+	if bound == nil {
 		return math.Inf(1), math.Inf(1)
 	}
 	lim = bound.at(math.Inf(1))
@@ -2110,22 +2453,66 @@ func newNyquistPath(sys *System) (*nyquistPath, error) {
 		return nil, err
 	}
 	path := &nyquistPath{sys: sys, buf: make([]complex128, 1), ioDelay: effectiveIODelayMatrix(sys, 1, 1, true)}
-	path.eval = nyquistPointEval(e, &path.unverified)
-	if sys.IsContinuous() {
-		if path.tau = sisoLoopDelay(sys); path.tau > 0 {
-			path.wDelay, path.tailLim = delayTailFreq(sys)
-			if n, _, _ := sys.Dims(); sys.HasInternalDelay() && lftDelayLoopAcyclic(sys, n) {
-				nd := sys.internalDelayCount()
-				ws := newLFTWorkspace(sys, n, nd, 1, 1)
-				path.eval = func(pt frequencyPoint, dst []complex128) error {
-					if err := evalFrLFTInto(ws, sys, pt, nd, 1, 1); err != nil {
-						return err
-					}
-					dst[0] = ws.g[0]
-					return nil
-				}
-				path.envelope = lftEnvelope(ws, nd)
+	path.eval = path.pointEval(e)
+	if path.tau = sisoLoopDelay(sys); path.tau > 0 {
+		tail := sys
+		if sys.IsContinuous() {
+			tail, err = normExplicitForm(sys, "Nyquist")
+			if err != nil {
+				path.unverified = fmt.Errorf("Nyquist: cannot bound delayed descriptor tail: %w", ErrAccuracyUnverified)
+				tail = sys
 			}
+			bound, berr := newRationalTailBound(tail)
+			path.wDelay, path.tailLim = delayTailFreq(bound)
+			if berr != nil {
+				path.unverified = cmp.Or(path.unverified, fmt.Errorf("Nyquist: continuous internal delay feedback can have infinitely many poles: %w", ErrAccuracyUnverified))
+			} else if tail.HasInternalDelay() && !tail.IsDescriptor() && nyquistGainPlant(tail) == nil {
+				if !delayPathMayRepeat(tail) {
+					path.dynamicChord = newNyquistDynamicChord(tail, bound)
+				}
+				if path.dynamicChord == nil {
+					path.unverified = cmp.Or(path.unverified, fmt.Errorf("Nyquist: cannot bound continuous delay chords: %w", ErrAccuracyUnverified))
+				} else {
+					path.checkChord = true
+				}
+			}
+		}
+		n, _, _ := sys.Dims()
+		cycle := sys.IsDiscrete() && sys.HasInternalDelay() && delayPathMayRepeat(sys)
+		if cycle || sys.IsDiscrete() && n > 0 && (sys.E == nil || !allZeroDense(sys.E)) {
+			limit := math.Inf(1)
+			mixed := !cycle && nyquistGainPlant(sys) == nil
+			if !cycle && !sys.IsDescriptor() && (mixed || path.tau > delayNyquistMaxPoints/8) {
+				if bound, err := newRationalTailBound(sys); err == nil {
+					limit = bound.at(1)
+					if mixed && !(limit < 1-nyquistOnContourTol) {
+						path.dynamicChord = newNyquistDynamicChord(sys, bound)
+					}
+				}
+			}
+			if d := path.dynamicChord; d != nil {
+				path.checkChord = true
+				if len(d.terms) == 0 {
+					limit = d.static
+				}
+			} else if mixed && !(limit < 1-nyquistOnContourTol) {
+				path.unverified = fmt.Errorf("Nyquist: cannot bound sample delay chords: %w", ErrAccuracyUnverified)
+			}
+			path.envelope = func() float64 { return limit }
+		} else if sys.HasInternalDelay() && lftDelayLoopAcyclic(tail, tail.n()) {
+			nd := sys.internalDelayCount()
+			ws := newLFTWorkspace(sys, n, nd, 1, 1)
+			path.eval = func(pt frequencyPoint, dst []complex128) error {
+				if err := evalFrLFTInto(ws, sys, pt, nd, 1, 1); err != nil {
+					return err
+				}
+				dst[0] = ws.g[0]
+				return nil
+			}
+			path.envelope = lftEnvelope(ws, nd)
+			path.checkChord = path.checkChord || sys.IsDiscrete() && (nd > 1 || path.ioDelay != nil)
+		} else if sys.IsDiscrete() && sys.HasInternalDelay() {
+			path.envelope = func() float64 { return math.Inf(1) }
 		}
 	}
 	return path, nil
@@ -2147,6 +2534,9 @@ func nyquistEncirclements(sys *System, poles []complex128, bd nyquistBoundary) (
 		if err := path.onContourErr(); err != nil {
 			return 0, nil, err
 		}
+		if path.retry != nil {
+			path.unverified = cmp.Or(path.unverified, errNyquistRetry)
+		}
 		enc = -windingNumber(mirrorContour(path.vals), -1)
 		if !closed {
 			return enc, cmp.Or(path.unverified, inf.unverified), nil
@@ -2159,7 +2549,7 @@ func nyquistEncirclements(sys *System, poles []complex128, bd nyquistBoundary) (
 		radius = inf.radius
 	}
 	if err := path.continuousHalf(poles, bd, closure, radius); err != nil {
-		return 0, nil, err
+		return 0, path.unverified, err
 	}
 	if err := path.onContourErr(); err != nil {
 		return 0, nil, err
@@ -2193,7 +2583,7 @@ func (p *nyquistPath) outerCircle(enc int, inf nyquistInfinity) (int, error, err
 }
 
 func (p *nyquistPath) onContourErr() error {
-	if p.onContour && p.tau > 0 && p.contourW*p.tau > nyquistDelayResolution {
+	if p.onContour && p.tau > 0 && p.sys.IsContinuous() && p.contourW*p.tau > nyquistDelayResolution {
 		return fmt.Errorf("delay loop closed-loop roots within resolution of the axis at ωτ = %.3g: %w", p.contourW*p.tau, errDelayLoopUnsupported)
 	}
 	if p.onContour {
@@ -2486,16 +2876,36 @@ func closedLoopPencil(sys *System) (*System, error) {
 	return NewDescriptor(a, mat.NewDense(N, 1, nil), mat.NewDense(1, N, nil), mat.NewDense(1, 1, nil), e, sys.Dt)
 }
 
-// nyquistPointEval is the contour's point evaluator: pointEval, which for a
-// delay-free descriptor falls back to the closed-pencil evaluation of
-// FreqResponse (descriptorPoint) where its dense solve finds the pencil
-// singular. That dense test is normwise, so on a graded pencil it can fail
-// at points well clear of every pole.
-// A fallback point left unverified keeps its value and sets *unverified.
-func nyquistPointEval(e frequencyEvaluator, unverified *error) func(frequencyPoint, []complex128) error {
+// pointEval retries a numerically singular point of the contour.
+// The normwise test can fail far from a pole or overflow on a finite
+// pencil. Small discrete delay-free explicit models retry the exact point,
+// including on indentations. Descriptors use the closed-pencil evaluation
+// of FreqResponse (descriptorPoint).
+// A fallback point left unverified keeps its value and sets p.unverified.
+func (p *nyquistPath) pointEval(e frequencyEvaluator) func(frequencyPoint, []complex128) error {
 	eval := e.pointEval()
-	if !e.sys.IsDescriptor() || e.sys.HasInternalDelay() {
+	if e.sys.HasInternalDelay() {
 		return eval
+	}
+	if !e.sys.IsDescriptor() {
+		if !e.sys.IsDiscrete() || e.sys.HasDelay() || e.n > exactDetMaxOrder {
+			return eval
+		}
+		return func(pt frequencyPoint, dst []complex128) error {
+			err := eval(pt, dst)
+			if !errors.Is(err, errSingularPencil) || !finiteComplex(pt.value()) {
+				return err
+			}
+			if p.retry == nil {
+				p.retry = loopPolysOf(e.sys)
+			}
+			g, ok := nyquistExactPoint(p.retry, pt)
+			if !ok {
+				return err
+			}
+			dst[0] = g
+			return nil
+		}
 	}
 	var dp descriptorPoint
 	return func(pt frequencyPoint, dst []complex128) error {
@@ -2505,7 +2915,7 @@ func nyquistPointEval(e frequencyEvaluator, unverified *error) func(frequencyPoi
 		}
 		err = dp.into(e, pt, dst)
 		if errors.Is(err, ErrAccuracyUnverified) {
-			*unverified = cmp.Or(*unverified, fmt.Errorf("Nyquist: contour point s = %v: %w", pt.value(), err))
+			p.unverified = cmp.Or(p.unverified, fmt.Errorf("Nyquist: contour point s = %v: %w", pt.value(), err))
 			return nil
 		}
 		return err
@@ -2522,7 +2932,7 @@ func (p *nyquistPath) continuousHalf(poles []complex128, bd nyquistBoundary, clo
 	}
 	for _, tau := range nyquistDelays(p.sys) {
 		if tau > 0 {
-			scales = append(scales, 1/tau)
+			scales = append(scales, min(1/tau, math.MaxFloat64/2048))
 		}
 	}
 	if len(scales) > 0 {
@@ -2536,18 +2946,22 @@ func (p *nyquistPath) continuousHalf(poles []complex128, bd nyquistBoundary, clo
 	axis := func(w float64) complex128 { return complex(0, w) }
 	logAxis := func(u float64) complex128 { return complex(0, math.Exp(u)) }
 	segment := func(a, b float64) error {
-		if !(b > a) {
+		if !(b > a) || !isFinite(b) {
 			return errNyquistIndent
 		}
 		if a == 0 {
-			first := min(wLo, b/10)
-			if err := p.piece(axis, []float64{0, first}); err != nil {
+			first := max(math.SmallestNonzeroFloat64, min(wLo, b/10))
+			if err := p.piece(axis, p.withSeeds([]float64{0, first}, 0, first, func(w float64) float64 { return w })); err != nil {
 				return err
 			}
 			p.vals = p.vals[:len(p.vals)-1]
 			a = first
 		}
-		n := max(int(math.Ceil(10*math.Log10(b/a))), 2)
+		decades := math.Log10(b / a)
+		if math.IsInf(decades, 1) {
+			decades = math.Log10(b) - math.Log10(a)
+		}
+		n := max(int(math.Ceil(10*decades)), 2)
 		return p.piece(logAxis, p.withSeeds(linspace(math.Log(a), math.Log(b), n), a, b, math.Log))
 	}
 
@@ -2604,6 +3018,9 @@ func (p *nyquistPath) continuousHalf(poles []complex128, bd nyquistBoundary, clo
 		}
 		wHi *= 10
 	}
+	if bd.unit != 0 && cmplx.Abs(p.vals[len(p.vals)-1]-closure) > target {
+		p.unverified = cmp.Or(p.unverified, fmt.Errorf("Nyquist: loop still far from feedthrough at the contour limit: %w", ErrAccuracyUnverified))
+	}
 	return nil
 }
 
@@ -2615,7 +3032,10 @@ func (p *nyquistPath) discreteHalf(poles []complex128, bd nyquistBoundary) error
 			return errNyquistIndent
 		}
 		n := max(int(math.Ceil((b-a)/(math.Pi/200))), 2)
-		return p.piece(circle, p.withSeeds(linspace(a, b, n), a, b, func(x float64) float64 { return x }))
+		p.unitCircle = p.tau > 0
+		err := p.piece(circle, p.withSeeds(linspace(a, b, n), a, b, func(x float64) float64 { return x }))
+		p.unitCircle = false
+		return err
 	}
 
 	cur := 0.0

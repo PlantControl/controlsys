@@ -249,8 +249,8 @@ func TestNyquistClosedLoopRingEdge(t *testing.T) {
 // (1.8) of the closed-loop pole 4.6. The radius moves past the disk, the
 // widened contour leaves the pole out and it is added back: RHPZerosCL is
 // the exact 1. With the rounding of forming A − BC/(1+D) (B ≈ 2^48) the
-// disk also reaches the base indentation across the axis, so the count is
-// flagged (K5S6VG).
+// disk reaches the base indentation and the walk is flagged. The exact
+// closed-loop polynomial has its only positive root between 4 and 5.
 func TestNyquistWidenedIndentClearsClosedLoopDisk(t *testing.T) {
 	sys, err := New(
 		mat.NewDense(2, 2, []float64{-0x1.43240f7191437p+51, 0x1.26dee34f5ea87p+48, 0x1.26dee34f5ea8ap+48, -0x1.0d12dd588e429p+45}),
@@ -260,12 +260,10 @@ func TestNyquistWidenedIndentClearsClosedLoopDisk(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	checkNyquistRawIndent(t, sys, 0)
 	res, err := sys.Nyquist(nil, 0)
-	if !errors.Is(err, ErrAccuracyUnverified) {
-		t.Fatalf("Nyquist: %v, want ErrAccuracyUnverified", err)
-	}
-	if res.RHPZerosCL != 1 {
-		t.Fatalf("RHPZerosCL=%d, want 1", res.RHPZerosCL)
+	if err != nil || res == nil || res.RHPPoles != 0 || res.RHPZerosCL != 1 || res.Encirclements != 1 {
+		t.Fatalf("want P=0, Z=1 and no warning, got %+v, %v", res, err)
 	}
 }
 
@@ -345,7 +343,7 @@ func TestNyquistWidenedIndentEdgePoleUnverified(t *testing.T) {
 		t.Fatal(err)
 	}
 	res, err := sys.Nyquist(nil, 0)
-	if !errors.Is(err, ErrAccuracyUnverified) || res == nil {
-		t.Fatalf("Nyquist: %v, want a result with ErrAccuracyUnverified", err)
+	if !errors.Is(err, ErrAccuracyUnverified) || res == nil || res.RHPZerosCL != 2 {
+		t.Fatalf("Nyquist: got %v, %v, want 2 closed-loop poles with ErrAccuracyUnverified", res, err)
 	}
 }

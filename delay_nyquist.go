@@ -269,8 +269,8 @@ type rationalTailBound struct {
 }
 
 type tailRealization struct {
-	normA float64
-	c, b  []float64 // row norms of Caug, column norms of Baug
+	normA, axisGap float64
+	c, b           []float64 // row norms of Caug, column norms of Baug
 }
 
 func newRationalTailBound(sys *System) (*rationalTailBound, error) {
@@ -347,13 +347,39 @@ func (br *balancedRealization) tailRealization() tailRealization {
 	if n == 0 {
 		return t
 	}
+	// For any unit complex x, |x*(iωI−A)x| ≥ |x*(A+Aᵀ)x|/2.
+	// Gershgorin on the symmetric part therefore bounds the gap for all ω.
+	l, u := math.Inf(1), math.Inf(-1)
+	for i := range n {
+		radius := 0.
+		for j := range n {
+			if i != j {
+				v := math.Abs(br.a[i*n+j] + br.a[j*n+i])
+				if v > 0 {
+					half := math.Nextafter(v/2, math.Inf(1))
+					radius = math.Nextafter(radius+half, math.Inf(1))
+				}
+			}
+		}
+		l = min(l, br.a[i*n+i]-radius)
+		u = max(u, br.a[i*n+i]+radius)
+	}
+	t.axisGap = max(0, math.Nextafter(max(l, -u), math.Inf(-1)))
+	// A later channel can amplify a subnormal norm rounded downward.
+	norm := func(x []float64) float64 {
+		v := mat.Norm(mat.NewVecDense(n, x), 2)
+		if v > 0 && v < 0x1p-1022 {
+			return math.Nextafter(v, math.Inf(1))
+		}
+		return v
+	}
 	col := make([]float64, n)
 	for j := range k {
 		for i := range n {
 			col[i] = br.b[i*k+j]
 		}
-		t.b[j] = mat.Norm(mat.NewVecDense(n, col), 2)
-		t.c[j] = mat.Norm(mat.NewVecDense(n, br.c[j*n:(j+1)*n]), 2)
+		t.b[j] = norm(col)
+		t.c[j] = norm(br.c[j*n : (j+1)*n])
 	}
 	return t
 }
@@ -382,7 +408,8 @@ func colNorm(m *mat.Dense, j int) float64 {
 
 func (r *rationalTailBound) at(w float64) float64 {
 	k := 1 + r.nd
-	h := make([]float64, k*k)
+	buf := make([]float64, k*k+2*r.nd)
+	h := buf[:k*k]
 	for i := range k {
 		for j := range k {
 			h[i*k+j] = r.d[i*k+j]
@@ -391,11 +418,11 @@ func (r *rationalTailBound) at(w float64) float64 {
 			}
 			best := math.Inf(1)
 			for _, t := range r.reals {
-				switch cb := t.c[i] * t.b[j]; {
-				case cb == 0:
+				switch {
+				case t.c[i] == 0 || t.b[j] == 0:
 					best = 0
 				case w > t.normA:
-					best = min(best, cb/(w-t.normA))
+					best = min(best, delayTailTerm(t.c[i], t.b[j], w-t.normA))
 				}
 			}
 			if math.IsInf(best, 1) {
@@ -404,101 +431,142 @@ func (r *rationalTailBound) at(w float64) float64 {
 			h[i*k+j] += best
 		}
 	}
-	bound := h[0]
 	if r.nd == 0 {
-		return bound
+		return h[0]
 	}
-	nd := r.nd
-	h22 := make([]float64, nd*nd)
+	return delayPathBound(h, r.nd, buf[k*k:])
+}
+
+// A nonzero c·b can vanish before division by the distance to the poles
+// or before multiplication by another delay channel's gain.
+func delayTailTerm(c, b, gap float64) float64 {
+	cb := c * b
+	if cb >= 0x1p-1022 && cb <= math.MaxFloat64 {
+		v := cb / gap
+		if v < 0x1p-1022 {
+			return math.Nextafter(v, math.Inf(1))
+		}
+		return v
+	}
+	mc, ec := math.Frexp(c)
+	mb, eb := math.Frexp(b)
+	mg, eg := math.Frexp(gap)
+	return math.Nextafter(math.Ldexp(mc*mb/mg, ec+eb-eg), math.Inf(1))
+}
+
+// delayPathBound evaluates H11 + H12·(I + H22 + … + H22^(nd−1))·H21
+// for nonnegative channel bounds H. Carry H21 through the powers and
+// round positive terms up: even a product below the subnormal range
+// can be amplified by the next channel. work holds two nd-vectors.
+func delayPathBound(h []float64, nd int, work []float64) float64 {
+	k := 1 + nd
+	x, next := work[:nd], work[nd:]
 	for i := range nd {
-		copy(h22[i*nd:(i+1)*nd], h[(1+i)*k+1:(2+i)*k])
+		x[i] = h[(i+1)*k]
 	}
-	sum := make([]float64, nd*nd)
-	pow := make([]float64, nd*nd)
-	for i := range nd {
-		sum[i*nd+i] = 1
-		pow[i*nd+i] = 1
-	}
-	next := make([]float64, nd*nd)
-	for range nd - 1 {
-		clear(next)
-		for i := range nd {
-			for l := range nd {
-				if p := pow[i*nd+l]; p != 0 {
-					for j := range nd {
-						next[i*nd+j] += p * h22[l*nd+j]
-					}
-				}
+	row := func(i int) float64 {
+		v := h[i*k]
+		for j, a := range h[i*k+1 : (i+1)*k] {
+			if a != 0 && x[j] != 0 {
+				v = math.Nextafter(math.FMA(a, x[j], v), math.Inf(1))
 			}
 		}
-		pow, next = next, pow
-		for i := range sum {
-			sum[i] += pow[i]
-		}
+		return v
 	}
-	for i := range nd {
-		for j := range nd {
-			bound += h[1+i] * sum[i*nd+j] * h[(1+j)*k]
+	for range nd - 1 {
+		changed := false
+		for i := range nd {
+			next[i] = row(i + 1)
+			changed = changed || next[i] != x[i]
 		}
+		if !changed {
+			break
+		}
+		x, next = next, x
 	}
-	return bound
+	return row(0)
 }
 
 // lftDelayLoopAcyclic reports whether the delay-to-delay transfer
 // D22 + C2(sI-A)^{-1}B2 has a nilpotent sparsity pattern, so that
 // det(I - H22(s)Δ(s)) ≡ 1 and the internal delays add no poles.
 func lftDelayLoopAcyclic(sys *System, n int) bool {
-	lft := sys.LFT
-	nd := len(lft.Tau)
-	mag := make([]float64, nd*nd)
-	if lft.D22 != nil {
-		for i := range nd {
-			for j := range nd {
-				mag[i*nd+j] = math.Abs(lft.D22.At(i, j))
-			}
-		}
-	}
-	if n > 0 && lft.B2 != nil && lft.C2 != nil {
-		x := mat.DenseCopyOf(lft.B2)
-		var markov, next mat.Dense
-		for range n {
-			markov.Mul(lft.C2, x)
-			for i := range nd {
-				for j := range nd {
-					mag[i*nd+j] += math.Abs(markov.At(i, j))
-				}
-			}
-			next.Mul(sys.A, x)
-			x.Copy(&next)
-		}
-	}
-	scale := 0.0
-	for _, v := range mag {
-		scale = max(scale, v)
-	}
-	if scale == 0 {
+	if !delayPathMayRepeat(sys) {
 		return true
 	}
-	adj := make([]bool, nd*nd)
-	for i, v := range mag {
-		adj[i] = v > 1e-12*scale
+	l := sys.LFT
+	if n == 0 || sys.IsDescriptor() || allZeroDense(l.B2) || allZeroDense(l.C2) {
+		return false
 	}
-	reach := slices.Clone(adj)
-	for range nd {
-		next := make([]bool, nd*nd)
+	// A path of arbitrarily small gain can close a cycle. Remove an
+	// edge only for a missing state path or exact Markov cancellation.
+	nd := len(l.Tau)
+	b, c, d := l.B2.RawMatrix(), l.C2.RawMatrix(), l.D22.RawMatrix()
+	active := make([]bool, n)
+	links := make([]bool, nd*nd)
+	for j := range nd {
+		for k := range n {
+			active[k] = b.Data[k*b.Stride+j] != 0
+		}
+		structuralClosure(sys.A.RawMatrix(), active, false)
 		for i := range nd {
-			for l := range nd {
-				if !reach[i*nd+l] {
-					continue
-				}
-				for j := range nd {
-					next[i*nd+j] = next[i*nd+j] || adj[l*nd+j]
+			for k, v := range c.Data[i*c.Stride:][:n] {
+				if v != 0 && active[k] {
+					links[i*nd+j] = true
+					break
 				}
 			}
 		}
-		reach = next
 	}
-	return !slices.Contains(reach, true)
+	return !delayFeedbackCycle(nd, func(i, j int) bool {
+		if d.Data[i*d.Stride+j] != 0 {
+			return true
+		}
+		if !links[i*nd+j] {
+			return false
+		}
+		a, b, c := sys.A, l.B2.Slice(0, n, j, j+1).(*mat.Dense), l.C2.Slice(i, i+1, 0, n).(*mat.Dense)
+		if n > exactZeroMaxN {
+			sub := &System{A: a, B: b, C: c}
+			keep := structuralStates(sub, true, true)
+			if len(keep) > exactZeroMaxN {
+				return true
+			}
+			if len(keep) == 0 {
+				return false
+			}
+			a, b, c = structuralSubsystem(sub, keep)
+		}
+		return exactZeroTransfer(a, b, c) != transferZero
+	})
+}
+
+func delayFeedbackCycle(nd int, edge func(i, j int) bool) bool {
+	const (
+		visiting = 1
+		visited  = 2
+	)
+	state := make([]byte, nd)
+	var cycle func(i int) bool
+	cycle = func(i int) bool {
+		if state[i] != 0 {
+			return state[i] == visiting
+		}
+		state[i] = visiting
+		for j := range nd {
+			if state[j] != visited && edge(i, j) && cycle(j) {
+				return true
+			}
+		}
+		state[i] = visited
+		return false
+	}
+	for i := range nd {
+		if cycle(i) {
+			return true
+		}
+	}
+	return false
 }
 
 // nyquist counts closed-loop RHP roots of χ by the argument principle on a

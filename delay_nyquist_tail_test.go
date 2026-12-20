@@ -108,6 +108,19 @@ func TestInternalDelayStabilityCompanionTail(t *testing.T) {
 	}
 }
 
+func TestDelayTailBoundProductRange(t *testing.T) {
+	for _, sign := range []int{-1, 1} {
+		x, w, want := math.Ldexp(1, sign*540), math.Ldexp(1, sign*1020), math.Ldexp(1, sign*60)
+		r := rationalTailBound{d: []float64{0}, reals: []tailRealization{{c: []float64{x}, b: []float64{x}}}}
+		if got := r.at(w); !(want <= got && got <= want*(1+1e-14)) {
+			t.Errorf("bound on %g²/%g = %g, want %g", x, w, got, want)
+		}
+	}
+	if v := delayTailTerm(0x1p-1020, 1, 0x1p60); v != math.SmallestNonzeroFloat64 {
+		t.Errorf("bound below range = %g, want one subnormal spacing", v)
+	}
+}
+
 // rationalTailBound must bound |L(s)| on |s| = w, Re s >= 0 for a badly
 // scaled realization with two internal delays (H22 nilpotent), and the
 // jointly balanced realization must make it finite well below the given
