@@ -259,9 +259,12 @@ func TestPolesBalancedBeyondRangeUnverified(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p, err := sys.Poles()
-	if !errors.Is(err, ErrAccuracyUnverified) {
-		t.Fatalf("poles %v err %v, want ErrAccuracyUnverified", p, err)
+	p := checkGradedPoleEstimates(t, sys, false)
+	if !polesBitsEqual(p, []complex128{1e300, 1e-300}) {
+		t.Fatalf("isolated poles %v, want [1e300 1e-300]", p)
+	}
+	if grid, err := sys.DefaultFrequencyGrid(4); grid != nil || !errors.Is(err, ErrSchurFailed) {
+		t.Fatalf("uncertified pole set used for grid: %v, %v", grid, err)
 	}
 }
 

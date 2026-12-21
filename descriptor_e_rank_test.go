@@ -123,17 +123,30 @@ func maxPencilRel(t *testing.T, oracle *System, pts []complex128, got func(s com
 	return worst
 }
 
-// checkERankAgreement asserts that ToExplicit, IsProper, Step and
-// TransferFunction follow one E-rank rule, MATLAB rank(E), and that the
-// transfer function and the Stabsep sum match the pencil of oracle.
+// Compare the stored rank with the balanced rank and certified pole count.
+// The transfer function and the Stabsep sum must still match the pencil.
 func checkERankAgreement(t *testing.T, label string, sys, oracle *System) {
 	t.Helper()
 	full := matlabRankFull(t, sys.E)
-	_, xerr := sys.ToExplicit()
+	n, _, _ := sys.Dims()
+	recovered := false
+	if !full {
+		bp, ok := newBalancedPencil(sys.A, sys.E, n)
+		poles, err := sys.Poles()
+		recovered = ok && !bp.lossy && matlabRankFull(t, bp.e) && err == nil && len(poles) == n
+	}
+	ex, xerr := sys.ToExplicit()
+	if recovered {
+		if !errors.Is(xerr, ErrAccuracyUnverified) || ex == nil || ex.E != nil || finiteSystemMatrices("test", ex, ErrOverflow) != nil {
+			t.Errorf("%s: recovered ToExplicit: model %t, err %v, want finite estimate with warning", label, ex != nil, xerr)
+		} else if !mat.Equal(ex.C, sys.C) || !mat.Equal(ex.D, sys.D) || !pencilInputSolveOK(sys.E, ex.A, sys.A) || !pencilInputSolveOK(sys.E, ex.B, sys.B) {
+			t.Errorf("%s: recovered fold changed the output or fails E·[A′ B′] = [A B]", label)
+		}
+	}
 	if full && xerr != nil {
 		t.Errorf("%s: ToExplicit of full-rank E: %v", label, xerr)
 	}
-	if !full && !errors.Is(xerr, ErrDescriptorSingular) {
+	if !full && !recovered && !errors.Is(xerr, ErrDescriptorSingular) {
 		t.Errorf("%s: ToExplicit of rank-deficient E: err %v, want ErrDescriptorSingular", label, xerr)
 	}
 	if pr, err := sys.IsProper(); valueErr(err) != nil || !pr {
@@ -156,7 +169,7 @@ func checkERankAgreement(t *testing.T, label string, sys, oracle *System) {
 		t.Errorf("%s: TransferFunction off the pencil by %.3g", label, rel)
 	}
 	sep, err := Stabsep(sys)
-	if err != nil {
+	if sep == nil || sep.Stable == nil || sep.Unstable == nil || err != nil && !(recovered && errors.Is(err, ErrAccuracyUnverified)) {
 		t.Errorf("%s: Stabsep: %v", label, err)
 		return
 	}

@@ -131,19 +131,27 @@ func seriesDelay(sys1, sys2 *System) *mat.Dense {
 	_, m1, p1 := sys1.Dims()
 	_, _, p2 := sys2.Dims()
 
-	d1 := ioDelayOrZero(sys1.Delay, p1, m1)
-	d2 := ioDelayOrZero(sys2.Delay, p2, p1)
+	d1 := ioDelayOrZero(sys1.Delay, p1, m1).RawMatrix()
+	d2 := ioDelayOrZero(sys2.Delay, p2, p1).RawMatrix()
+	discrete := sys1.IsDiscrete()
 
 	result := mat.NewDense(p2, m1, nil)
+	raw := result.RawMatrix()
 	for i := range p2 {
 		for j := range m1 {
-			ref := d1.At(0, j) + d2.At(i, 0)
-			for k := 1; k < p1; k++ {
-				if math.Abs(d1.At(k, j)+d2.At(i, k)-ref) > 1e-12 {
+			var ref float64
+			for k := range p1 {
+				delay := dd{hi: d1.Data[k*d1.Stride+j]}.addExact(d2.Data[i*d2.Stride+k])
+				if !delaySumFits(delay, discrete) {
+					return nil
+				}
+				if k == 0 {
+					ref = delay.hi
+				} else if math.Abs(delay.hi-ref) > 1e-12 {
 					return nil
 				}
 			}
-			result.Set(i, j, ref)
+			raw.Data[i*raw.Stride+j] = ref
 		}
 	}
 	return result
@@ -296,8 +304,8 @@ func parallelSimple(sys1, sys2 *System, delayPlan interconnectionDelayPlan) (*Sy
 // at the boundary and moves the rest of sys1's total delay into the I/O delay
 // matrix. Both systems must have equal total delays.
 func parallelInputOutputDelay(sys1, sys2 *System, m, p int) (inputDelay, outputDelay []float64, resultIO *mat.Dense) {
-	inputDelay = mergeParallelDelay(sys1.InputDelay, sys2.InputDelay, m)
-	outputDelay = mergeParallelDelay(sys1.OutputDelay, sys2.OutputDelay, p)
+	inputDelay = mergeParallelDelay(sys1.InputDelay, sys2.InputDelay, m, sys1.IsDiscrete())
+	outputDelay = mergeParallelDelay(sys1.OutputDelay, sys2.OutputDelay, p, sys1.IsDiscrete())
 
 	in1 := sliceOrZeros(sys1.InputDelay, m)
 	out1 := sliceOrZeros(sys1.OutputDelay, p)
@@ -331,7 +339,7 @@ func parallelInputOutputDelay(sys1, sys2 *System, m, p int) (inputDelay, outputD
 	return
 }
 
-func mergeParallelDelay(d1, d2 []float64, n int) []float64 {
+func mergeParallelDelay(d1, d2 []float64, n int, discrete bool) []float64 {
 	if d1 == nil && d2 == nil {
 		return nil
 	}
@@ -341,6 +349,10 @@ func mergeParallelDelay(d1, d2 []float64, n int) []float64 {
 	allZero := true
 	for i := range n {
 		out[i] = math.Min(s1[i], s2[i])
+		// Subtracting the common delay must leave an exact sample count.
+		if discrete && (dd{hi: max(s1[i], s2[i])}).addExact(-out[i]).lo != 0 {
+			out[i] = 0
+		}
 		if out[i] != 0 {
 			allZero = false
 		}
@@ -845,8 +857,8 @@ func seriesLFT(sys1, sys2 *System) (*System, error) {
 
 func parallelLFT(sys1, sys2 *System) (*System, error) {
 	_, m1, p1 := sys1.Dims()
-	commonIn := mergeParallelDelay(sys1.InputDelay, sys2.InputDelay, m1)
-	commonOut := mergeParallelDelay(sys1.OutputDelay, sys2.OutputDelay, p1)
+	commonIn := mergeParallelDelay(sys1.InputDelay, sys2.InputDelay, m1, sys1.IsDiscrete())
+	commonOut := mergeParallelDelay(sys1.OutputDelay, sys2.OutputDelay, p1, sys1.IsDiscrete())
 
 	s1Stripped := sys1.Copy()
 	s2Stripped := sys2.Copy()

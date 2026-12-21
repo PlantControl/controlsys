@@ -65,6 +65,9 @@ func (sys *System) Zeros() ([]complex128, error) {
 	if res == nil {
 		return nil, err
 	}
+	if res.Zeros == nil && errors.Is(err, ErrAccuracyUnverified) {
+		return []complex128{}, err
+	}
 	return res.Zeros, err
 }
 
@@ -105,18 +108,22 @@ func (sys *System) zerosDetailOpt(op string, certify, legacy bool) (*ZerosResult
 		return nil, err
 	}
 	sys, err := zeroInternalDelays(sys)
-	if err != nil {
+	if sys == nil {
 		return nil, fmt.Errorf("%s: %w", op, err)
+	}
+	var warning error
+	if certify && err != nil {
+		warning = fmt.Errorf("%s: %w", op, err)
 	}
 	n, m, p := sys.Dims()
 	var res *ZerosResult
 	switch {
 	case m == 0 || p == 0:
-		return &ZerosResult{}, nil
+		return &ZerosResult{}, warning
 	case n == 0:
 		e := &mat.Dense{}
 		_, _, _, rank, _ := zerosStaircase(e, e, e, sys.D, 0, m, p)
-		return &ZerosResult{Rank: rank}, nil
+		return &ZerosResult{Rank: rank}, warning
 	case sys.IsDescriptor():
 		res, err = descriptorZeros(sys)
 	default:
@@ -131,7 +138,7 @@ func (sys *System) zerosDetailOpt(op string, certify, legacy bool) (*ZerosResult
 		}
 		return nil, fmt.Errorf("%s: %w", op, err)
 	}
-	return res, nil
+	return res, warning
 }
 
 // zeroInternalDelays closes the internal-delay loop of sys with every delay
@@ -141,11 +148,11 @@ func zeroInternalDelays(sys *System) (*System, error) {
 		return sys, nil
 	}
 	out, err := sys.zeroDelayApprox()
-	if err != nil {
+	if out == nil {
 		return nil, err
 	}
 	out.Delay, out.InputDelay, out.OutputDelay = nil, nil, nil
-	return out, nil
+	return out, err
 }
 
 // descriptorZeros compresses E = U diag(Σ_r, 0) Vᵀ and treats the n-r

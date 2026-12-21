@@ -135,6 +135,8 @@ func h2NormRouted(sys *System, uncertified bool) (float64, hsvRoute, error) {
 		return math.Inf(1), base, nil
 	}
 
+	sys, _, _ = normIOBasis(sys, gramianIOExponents)
+	policy.sys = sys
 	B, eB := pow2Scaled(sys.B)
 	X, eC, err := policy.scaledGramian(GramObservability)
 	err, unv := unverifiedLyapunov(err)
@@ -596,6 +598,9 @@ func peakGain(sys *System, poles []complex128) (norm float64, omega float64, err
 	if scaled == nil {
 		return searchPeakGain(sys, poles)
 	}
+	if allZeroDense(scaled.B) || allZeroDense(scaled.C) {
+		return staticPeakGain(sys.D)
+	}
 	norm, omega, err = searchPeakGain(scaled, poles)
 	if err != nil {
 		return 0, 0, err
@@ -636,33 +641,44 @@ func staticPeakGain(D *mat.Dense) (float64, float64, error) {
 // untouched, since I/O scaling changes its rounding.
 const peakGainScaleLimit = 400
 
-// ioScaledSystem returns sys with B·2^−eB, C·2^(eB−s) and D·2⁻ˢ, whose
-// transfer function is 2⁻ˢ·G, and s, with 2^eB just above max|B| and 2ˢ just
-// above the larger of max|D| and max|B|·max|C|, but at most 2⁹⁶⁰·max|D| so
-// that D keeps full precision. It returns nil when every exponent is within
-// peakGainScaleLimit.
+// ioScaledSystem scales the transfer by 2⁻ˢ, returning nil when the
+// original system is already in working range.
 func ioScaledSystem(sys *System) (*System, int) {
-	_, eB := math.Frexp(maxAbsDense(sys.B))
-	_, eC := math.Frexp(maxAbsDense(sys.C))
+	src, eB, eC := normIOBasis(sys, peakIOExponents)
+	if eB == 0 && eC == 0 {
+		if src == sys {
+			return nil, 0
+		}
+		return src, 0
+	}
+	s := eB + eC
+	cp := *src
+	cp.B = ldexpCopy(src.B, -eB)
+	cp.C = ldexpCopy(src.C, -eC)
+	if src.D != nil {
+		cp.D = ldexpCopy(src.D, -s)
+	}
+	return &cp, s
+}
+
+// peakIOExponents sets 2ᵉᴮ just above max|B| and 2ˢ, s = eB+eC, just
+// above the larger of max|D| and max|B|·max|C|, capped at 2⁹⁶⁰·max|D|
+// for nonzero D to keep its precision. In working range both shifts are zero.
+func peakIOExponents(sys *System) (int, int) {
+	eB, eC := gramianIOExponents(sys)
 	var dmax float64
 	if sys.D != nil {
 		dmax = maxAbsDense(sys.D)
 	}
 	_, eD := math.Frexp(dmax)
+	if max(eB, eC, eD, eB+eC) <= peakGainScaleLimit && min(eB, eC, eD, eB+eC) >= -peakGainScaleLimit {
+		return 0, 0
+	}
 	s := eB + eC
 	if dmax > 0 {
 		s = min(max(s, eD), eD+960)
 	}
-	if max(eB, eC, eD, eB+eC) <= peakGainScaleLimit && min(eB, eC, eD, eB+eC) >= -peakGainScaleLimit {
-		return nil, 0
-	}
-	cp := *sys
-	cp.B = ldexpCopy(sys.B, -eB)
-	cp.C = ldexpCopy(sys.C, eB-s)
-	if sys.D != nil {
-		cp.D = ldexpCopy(sys.D, -s)
-	}
-	return &cp, s
+	return eB, s - eB
 }
 
 func ldexpCopy(M *mat.Dense, e int) *mat.Dense {

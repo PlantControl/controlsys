@@ -44,6 +44,8 @@ type ModsepResult struct {
 // near-defective real pair on the cutoff), or (iii) the reduction to that
 // form, including the staircase rank decisions and the stiff-mode β edit,
 // is not within the budget of an ε-rounding of (A, E).
+// An unresolved input fold can return the original descriptor unchanged
+// in one part, or an estimated split with ErrAccuracyUnverified.
 // See https://www.mathworks.com/help/control/ref/dynamicsystem.freqsep.html.
 func Modsep(sys *System, cutoff float64) (*ModsepResult, error) {
 	if err := requireFiniteSystem("Modsep", sys); err != nil {
@@ -64,9 +66,9 @@ func Modsep(sys *System, cutoff float64) (*ModsepResult, error) {
 	}
 
 	slow, fast, err := decomposeByEigenvalues("Modsep", sys, isSlow, false)
-	if err != nil {
+	if slow == nil || fast == nil {
 		return nil, err
 	}
 
-	return &ModsepResult{Slow: slow, Fast: fast}, nil
+	return &ModsepResult{Slow: slow, Fast: fast}, err
 }

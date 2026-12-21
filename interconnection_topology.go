@@ -42,24 +42,41 @@ func (t interconnectionTopology) seriesDelayPlan() interconnectionDelayPlan {
 		return interconnectionDelayPlan{inputDelay: inDel, outputDelay: outDel, ioDelay: ioDelay}
 	}
 	first := t.seriesIntermediateDelay(0)
+	if !delaySumFits(first, plan.sys1.IsDiscrete()) {
+		return interconnectionDelayPlan{requiresLFT: true}
+	}
 	for k := 1; k < plan.p1; k++ {
 		d := t.seriesIntermediateDelay(k)
-		if !delaysEqual(d, first, max(math.Abs(d), math.Abs(first))) {
+		equal := d == first
+		if plan.sys1.IsContinuous() {
+			equal = delaysEqual(d.hi, first.hi, max(math.Abs(d.hi), math.Abs(first.hi)))
+		}
+		if !equal || !delaySumFits(d, plan.sys1.IsDiscrete()) {
 			return interconnectionDelayPlan{requiresLFT: true}
+		}
+	}
+	if ioCheck != nil && first.hi != 0 {
+		raw := ioCheck.RawMatrix()
+		for i := range raw.Rows {
+			for _, d := range raw.Data[i*raw.Stride : i*raw.Stride+raw.Cols] {
+				if !delaySumFits((dd{hi: first.hi}).addExact(d), plan.sys1.IsDiscrete()) {
+					return interconnectionDelayPlan{requiresLFT: true}
+				}
+			}
 		}
 	}
 	inDel, outDel, ioDelay := seriesInputOutputDelay(plan.sys1, plan.sys2, plan.p2, plan.m1, ioCheck)
 	return interconnectionDelayPlan{inputDelay: inDel, outputDelay: outDel, ioDelay: ioDelay}
 }
 
-func (t interconnectionTopology) seriesIntermediateDelay(k int) float64 {
+func (t interconnectionTopology) seriesIntermediateDelay(k int) dd {
 	plan := t.plan
-	var delay float64
+	var delay dd
 	if plan.sys1.OutputDelay != nil {
-		delay += plan.sys1.OutputDelay[k]
+		delay.hi = plan.sys1.OutputDelay[k]
 	}
 	if plan.sys2.InputDelay != nil {
-		delay += plan.sys2.InputDelay[k]
+		delay = delay.addExact(plan.sys2.InputDelay[k])
 	}
 	return delay
 }
@@ -92,7 +109,11 @@ func (t interconnectionTopology) parallelDelayPlan() interconnectionDelayPlan {
 		return interconnectionDelayPlan{requiresLFT: true}
 	}
 	inDel, outDel, ioDelay := parallelInputOutputDelay(plan.sys1, plan.sys2, plan.m1, plan.p1)
-	return interconnectionDelayPlan{inputDelay: inDel, outputDelay: outDel, ioDelay: ioDelay}
+	result := interconnectionDelayPlan{inputDelay: inDel, outputDelay: outDel, ioDelay: ioDelay}
+	if !result.preservesTotals(plan.sys1, plan.sys2, td1) {
+		return interconnectionDelayPlan{requiresLFT: true}
+	}
+	return result
 }
 
 func (t interconnectionTopology) totalDelayOrZero(sys *System) *mat.Dense {

@@ -1,6 +1,9 @@
 package controlsys
 
-import "math/cmplx"
+import (
+	"math"
+	"math/cmplx"
+)
 
 type poleStabilityClass int
 
@@ -49,5 +52,9 @@ func poleOnStabilityBoundary(p complex128, continuous bool, tol float64) bool {
 }
 
 func poleStabilityTolerance(p complex128) float64 {
-	return 1e-10 * max(1, cmplx.Abs(p))
+	r := cmplx.Abs(p)
+	if math.IsInf(r, 1) {
+		return math.Hypot(1e-10*real(p), 1e-10*imag(p))
+	}
+	return 1e-10 * max(1, r)
 }

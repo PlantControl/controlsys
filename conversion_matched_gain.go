@@ -138,7 +138,12 @@ func newDCBar(free *System) dcBar { return newDCBarSolved(free, nil, nil, nil) }
 // factors of that same double matrix, are given (fullBar only reads them).
 func newDCBarSolved(free *System, solved []dd, lu []float64, ipiv []int) dcBar {
 	n, m, p := free.Dims()
-	slab := make([]float64, 3*p*m)
+	factored := solved != nil && lu != nil
+	size := 3*p*m + n*m
+	if !factored {
+		size += n * n
+	}
+	slab := make([]float64, size)
 	b := dcBar{m: m, u: 4 * float64(n+5) * 0x1p-52, terms: slab[: p*m : p*m], absD: slab[p*m : 2*p*m : 2*p*m]}
 	dr := free.D.RawMatrix()
 	for i := range p {
@@ -148,7 +153,7 @@ func newDCBarSolved(free *System, solved []dd, lu []float64, ipiv []int) dcBar {
 	}
 	if n == 0 {
 		copy(b.terms, b.absD)
-		b.bar = make([]float64, p*m)
+		b.bar = slab[2*p*m:]
 		for k, d := range b.absD {
 			b.bar[k] = b.u * d
 		}
@@ -158,15 +163,11 @@ func newDCBarSolved(free *System, solved []dd, lu []float64, ipiv []int) dcBar {
 		b.x0 = 1
 	}
 	b.normE = dcScale(math.Sqrt(float64(n)))
-	factored := solved != nil && lu != nil
-	var buf []float64
-	if factored {
-		buf = make([]float64, n*m)
-	} else {
-		buf = make([]float64, n*n+n*m)
-		lu = buf[:n*n]
+	end := 3*p*m + n*m
+	x := slab[3*p*m : end : end]
+	if !factored {
+		lu = slab[end:]
 	}
-	x := buf[len(buf)-n*m:]
 	ar := free.A.RawMatrix()
 	if !factored {
 		for i := range n {

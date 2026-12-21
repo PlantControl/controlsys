@@ -3,6 +3,7 @@ package controlsys
 import (
 	"errors"
 	"math"
+	"math/big"
 	"testing"
 
 	"plantcontrol.org/v1/gonum/mat"
@@ -432,5 +433,127 @@ func TestDCBarSubnormalRoundedSolve(t *testing.T) {
 	need := 830 * b.u * (eta / h)
 	if b.within(0, need, 0) || !(b.fullBar(0) < need) {
 		t.Errorf("error %g, lower bound %g, full bound %g", need, b.barLow[0], b.fullBar(0))
+	}
+}
+
+func TestWideDCInverse(t *testing.T) {
+	const eta = math.SmallestNonzeroFloat64
+	for _, tc := range []struct {
+		name string
+		dt   float64
+		a, e []float64
+	}{
+		{"pivot", 0, []float64{0, 3, -1, 2}, nil},
+		{"stride", 1, []float64{1, 2, 3, -1}, []float64{1, -2, 1, 1}},
+		{"identity", 1, []float64{0.5, 3, 0, -1}, nil},
+		{"continuous", 0, []float64{1, -2, 0, 3}, []float64{5, 2, 0, 0}},
+		{"cancellation", 1, []float64{1, -1, 1, -0x1p-53}, []float64{0, 0, 0, 1}},
+		{"graded", 0, []float64{eta, 0x1p-800, 0, -0x1p900}, nil},
+		{"wide", 1, []float64{math.MaxFloat64, -3, 1, 7}, []float64{-math.MaxFloat64, eta, 0, 0}},
+		{"singular", 0, []float64{2, 3, 4, 6}, nil},
+		{"integrator", 1, []float64{1, 2, 0, 1}, nil},
+		{"zero", 1, []float64{0, 0, 0, 0}, []float64{0, 0, 0, 0}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			padded := func(x []float64) *mat.Dense {
+				if x == nil {
+					return nil
+				}
+				a := mat.NewDense(2, 3, []float64{x[0], x[1], math.NaN(), x[2], x[3], math.NaN()})
+				return a.Slice(0, 2, 0, 2).(*mat.Dense)
+			}
+			checkWideDCInverse(t, &System{A: padded(tc.a), E: padded(tc.e), Dt: tc.dt})
+		})
+	}
+	for _, r := range explicitDCGateRows {
+		checkWideDCInverse(t, &System{A: r.A})
+	}
+	for _, r := range internalDelayDCGateRows {
+		sys, err := NewDescriptor(r.A, r.B, r.C, r.D, r.E, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := sys.SetInternalDelay(r.tau, r.B2, r.C2, r.D12, r.D21, r.D22); err != nil {
+			t.Fatal(err)
+		}
+		pencil, bar, _ := lftClosedAtDC(sys)
+		checkWideDCInverse(t, pencil)
+		checkWideDCInverse(t, bar)
+	}
+	for _, n := range []int{1, 5, exactDetMaxOrder, exactDetMaxOrder + 1} {
+		a := mat.NewDense(n, n, nil)
+		for i := range n {
+			a.Set(i, (i+1)%n, 1+float64(i))
+		}
+		checkWideDCInverse(t, &System{A: a})
+	}
+}
+
+func checkWideDCInverse(t *testing.T, s *System) {
+	t.Helper()
+	n := s.n()
+	got := wideDCInverse(s)
+	if n > exactDetMaxOrder {
+		if got != nil {
+			t.Fatalf("unexpected inverse at order %d", n)
+		}
+		return
+	}
+	p := *s
+	p.B = newDense(n, n)
+	setBlockOrIdentity(p.B, 0, nil, n)
+	if p.E == nil {
+		p.E = p.B
+	}
+	var z complex128
+	if p.IsDiscrete() {
+		z = 1
+	}
+	r, _ := exactPencilAt(&p, z)
+	if r == nil {
+		if got != nil {
+			t.Fatal("singular inverse")
+		}
+		return
+	}
+	if len(got) != n*n {
+		t.Fatalf("got %d entries at order %d", len(got), n)
+	}
+	var v, f big.Float
+	v.SetPrec(64)
+	for i, row := range r {
+		for j, x := range row {
+			e := v.SetRat(x).MantExp(&f)
+			m, _ := f.Float64()
+			want := dcMagnitude{math.Abs(m), e}
+			if got[i*n+j] != want {
+				t.Fatalf("entry %d,%d: got %v, want %v", i, j, got[i*n+j], want)
+			}
+		}
+	}
+}
+func TestZOHColumnScaleStorage(t *testing.T) {
+	a := mat.NewDense(2, 2, []float64{0, 1, 0, 0})
+	pairs := [][2]float64{{0x1p600, 0x1p-700}, {0, 0}, {-3, 2}, {0x1p-700, 0x1p-700}, {0, -0x1p200}}
+	for _, m := range []int{1, 2, 8, 9, 16, 17} {
+		b := mat.NewDense(2, m, nil)
+		for j := range m {
+			col := pairs[j%len(pairs)]
+			b.Set(0, j, col[0])
+			b.Set(1, j, col[1])
+		}
+		phi, gamma := zohAugmentedExp(a, b, 1, true)
+		if !mat.EqualApprox(phi, mat.NewDense(2, 2, []float64{1, 1, 0, 1}), 2e-14) {
+			t.Fatalf("%d inputs: transition %v", m, mat.Formatted(phi))
+		}
+		for j := range m {
+			col := pairs[j%len(pairs)]
+			for i, want := range []float64{col[0] + col[1]/2, col[1]} {
+				got := gamma.At(i, j)
+				if !(math.Abs(got-want) <= 2e-14*math.Abs(want)) {
+					t.Fatalf("%d inputs: integral %d,%d = %g, want %g", m, i, j, got, want)
+				}
+			}
+		}
 	}
 }

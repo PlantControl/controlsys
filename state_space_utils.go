@@ -67,13 +67,35 @@ func (sys *System) DescriptorE() *mat.Dense {
 
 // ToExplicit returns the equivalent explicit model (E⁻¹A, E⁻¹B, C, D) of a
 // descriptor model, or a copy of an explicit one. An E⁻¹B that overflows
-// is balanced against C by the exact state scaling x̄ = 2ᵏ·x, giving
+// or underflows is balanced against C by the exact state scaling x̄ = 2ᵏ·x,
+// when possible, giving
 // (E⁻¹A, E⁻¹B·2ᵏ, C·2⁻ᵏ, D) with the same transfer function, as MATLAB
-// ss(sys,'explicit') returns some equivalent explicit realization. A
-// numerically singular E, rank below n by MATLAB's rank (eRankDeficient),
-// returns ErrDescriptorSingular; an E⁻¹A, internal-delay E⁻¹B₂ or balanced
+// ss(sys,'explicit') returns some equivalent explicit realization.
+// An underflow retry applies the same scaling to B₂ and C₂. If a tiny
+// right-hand side cannot be resolved or E⁻¹A underflows, the explicit
+// model is returned with ErrAccuracyUnverified. A
+// stored E below MATLAB's rank tolerance is folded in the balanced
+// coordinates of Poles when Ê has full rank and Poles certifies n finite
+// poles. The balanced solve rescales tiny inputs before restoring
+// the original state coordinates. It returns ErrAccuracyUnverified if
+// the input range or solve is unresolved, cond₁(Ê) ≥ 1e4, or a
+// stored-pencil reduction certifies a polynomial part.
+// Otherwise a numerically singular E returns ErrDescriptorSingular.
+// An E⁻¹A, internal-delay E⁻¹B₂ or balanced
 // model beyond float64 range returns ErrOverflow.
 func (sys *System) ToExplicit() (*System, error) {
+	out, _, err := sys.checkedExplicit()
+	if errors.Is(err, ErrDescriptorSingular) {
+		if bp := sys.recoveredPencil(); bp != nil {
+			return bp.explicit(sys)
+		}
+	}
+	return out, err
+}
+
+// storedExplicit keeps the stored E rank test for consumers whose
+// singular-model or error contracts depend on it.
+func (sys *System) storedExplicit() (*System, error) {
 	if err := requireFiniteSystem("ToExplicit", sys); err != nil {
 		return nil, err
 	}
@@ -81,10 +103,18 @@ func (sys *System) ToExplicit() (*System, error) {
 	return out, err
 }
 
-// explicitForm is ToExplicit also returning the exponent k of the state
-// scaling x̄ = 2ᵏ·x of the result; k = 0 keeps the state coordinates. A
+// explicitForm is the stored-coordinate fold of ToExplicit, also
+// returning the exponent k of the state scaling x̄ = 2ᵏ·x of the result;
+// k = 0 keeps the state coordinates. A
 // model with a non-finite entry is folded unchecked.
 func (sys *System) explicitForm(context string) (*System, int, error) {
+	return sys.storedFold(context, false, nil)
+}
+
+// A checked fold can return an estimate with ErrAccuracyUnverified.
+// Other consumers retain their previous fallback on an unresolved retry.
+// restore holds any remaining row shifts to original state coordinates.
+func (sys *System) storedFold(context string, checked bool, restore []int) (*System, int, error) {
 	out, err := sys.foldExplicit(context)
 	if err != nil {
 		return nil, 0, err
@@ -103,7 +133,22 @@ func (sys *System) explicitForm(context string) (*System, int, error) {
 	if finiteDense(context, "E⁻¹B", out.B, ErrOverflow) == nil {
 		return out, 0, nil
 	}
-	return balancedExplicitForm(sys, context)
+	out, k, err := balancedExplicitForm(sys, context)
+	if err != nil || k >= 0 {
+		return out, k, err
+	}
+	x, shift, ok := sys.retryOverflowInputs(out, k, restore)
+	if x != nil && (ok || checked) {
+		out.B = x
+		if shift != k && !out.C.IsEmpty() {
+			ldexpInPlace(out.C, k-shift)
+		}
+		k = shift
+	}
+	if checked && !ok {
+		return out, k, fmt.Errorf("%s: input scaling lost precision: %w", context, ErrAccuracyUnverified)
+	}
+	return out, k, nil
 }
 
 // foldExplicit is the unbalanced fold (E⁻¹A, E⁻¹B, C, D) of ToExplicit.

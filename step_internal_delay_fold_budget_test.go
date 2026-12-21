@@ -1,6 +1,7 @@
 package controlsys
 
 import (
+	"errors"
 	"testing"
 
 	"plantcontrol.org/v1/gonum/mat"
@@ -85,9 +86,19 @@ func TestStepInternalDelayStiffDescriptorKeepsPartsWhenFoldChainOverBudget(t *te
 		t.Fatal(err)
 	}
 	_, m, _ := plani.sim.Dims()
-	resp, err := plani.sim.Simulate(mat.NewDense(m, plani.steps, nil), simX0, nil)
+	u := mat.NewDense(m, plani.steps, nil)
+	resp, err := plani.sim.simulate(u, simX0, nil)
 	if err != nil {
 		t.Fatal(err)
+	}
+	// Simulate can rescale a decaying tail after a subnormal product.
+	// Initial uses the unscaled recurrence of the discretized parts.
+	trial, err := plani.sim.Simulate(u, simX0, nil)
+	if err != nil && !errors.Is(err, ErrAccuracyUnverified) {
+		t.Fatal(err)
+	}
+	if trial == nil || trial.Y == nil || !allFiniteDense(trial.Y) || !mat.EqualApprox(trial.Y, resp.Y, 1e-12) {
+		t.Fatalf("Simulate disagrees with the parts: %v", err)
 	}
 	wanti := plani.response(resp.Y)
 	in, err := Initial(sys, x0, tf)

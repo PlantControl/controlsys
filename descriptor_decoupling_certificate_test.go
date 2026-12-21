@@ -401,8 +401,8 @@ func descTruncationModel(t *testing.T, sigma float64) *System {
 // the descriptor contract allows; at 0.9 of that tolerance base Stabsep
 // returned a nil split off by up to 5.5 SepTol units at ζ ≈ 0.007. The
 // measured form residual (fe ≈ 60) now rejects it, and at 0.03 of the
-// tolerance, where the truncation is rounding, the split stays nil within
-// the bar.
+// tolerance the stored split stays inside the bar. The public result
+// also checks whether balancing recovers the second stable pole.
 func TestStabsepDescriptorStaircaseTruncationErrors(t *testing.T) {
 	tol := 1e3 * 3 * eps()
 	pts := []complex128{0.07i, 0.6i, 3i, complex(0.37, 0.78), 30i, 300i, 2, 20}
@@ -411,12 +411,20 @@ func TestStabsepDescriptorStaircaseTruncationErrors(t *testing.T) {
 		t.Errorf("σ = 0.9·tol: err = %v, want ErrSchurFailed", err)
 	}
 	sys = descTruncationModel(t, 0.03*tol)
+	g1, g2, err := decomposeByEigenvalues("test", sys, func(z complex128) bool { return real(z) < 0 }, true)
+	descRequireNilWithinBar(t, "stored σ = 0.03·tol", sys, g1, g2, err, pts)
+	poles, perr := sys.Poles()
 	res, err := Stabsep(sys)
-	var g1, g2 *System
-	if err == nil {
-		g1, g2 = res.Stable, res.Unstable
+	if perr != nil || res == nil || res.Stable == nil || res.Unstable == nil {
+		t.Fatalf("σ = 0.03·tol: poles %v, %v, split %v", poles, perr, err)
 	}
-	descRequireNilWithinBar(t, "σ = 0.03·tol", sys, g1, g2, err, pts)
+	p, serr := res.Stable.Poles()
+	if serr != nil || len(poles) != 2 || len(p) != 1 || !errors.Is(err, ErrAccuracyUnverified) {
+		t.Errorf("σ = 0.03·tol: poles %v, stable %v, %v, split %v", poles, p, serr, err)
+	}
+	if r, scored := descTolRatio(t, sys, res.Stable, res.Unstable, pts); scored == 0 || !(r <= decouplingSepTol) {
+		t.Errorf("σ = 0.03·tol: %d points, %.3g SepTol units", scored, r)
+	}
 }
 
 // TestStabsepDescriptorAcceptedSumWithinSepTol: certified splits of

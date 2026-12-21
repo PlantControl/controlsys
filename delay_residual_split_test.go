@@ -366,7 +366,7 @@ func TestAbsorbIOResidualTieKeepsFewerInternalDelayCopies(t *testing.T) {
 	assertMatchesOracle(t, "io", abs, sys)
 
 	n, _, _ := sys.Dims()
-	cols, _ := residualDelayGroups(newDelayTopology(sys).totalExternal(true), false, n)
+	cols, _ := residualDelayGroups(newDelayTopology(sys).totalExternal(true), false, n, sys.IsDiscrete())
 	colAbs, err := residualDelaySplit{n: n, groups: cols}.apply(sys, absorbDecomposedDelay)
 	if err != nil {
 		t.Fatal(err)

@@ -3,6 +3,7 @@ package controlsys
 import (
 	"fmt"
 	"math"
+	"slices"
 
 	"plantcontrol.org/v1/gonum/mat"
 )
@@ -29,15 +30,15 @@ type residualDelayGroup struct {
 func newResidualDelaySplit(sys *System) residualDelaySplit {
 	n, _, _ := sys.Dims()
 	total := newDelayTopology(sys).totalExternal(true)
-	cols, colCost := residualDelayGroups(total, false, n)
-	rows, rowCost := residualDelayGroups(total, true, n)
+	cols, colCost := residualDelayGroups(total, false, n, sys.IsDiscrete())
+	rows, rowCost := residualDelayGroups(total, true, n, sys.IsDiscrete())
 	if rowCost < colCost || rowCost == colCost && sys.internalDelayCount() > 0 && len(rows) < len(cols) {
 		return residualDelaySplit{byRow: true, n: n, groups: rows}
 	}
 	return residualDelaySplit{n: n, groups: cols}
 }
 
-func residualDelayGroups(total *mat.Dense, byRow bool, n int) ([]residualDelayGroup, float64) {
+func residualDelayGroups(total *mat.Dense, byRow bool, n int, discrete bool) ([]residualDelayGroup, float64) {
 	raw := total.RawMatrix()
 	p, m := raw.Rows, raw.Cols
 	lines, width := m, p
@@ -47,7 +48,7 @@ func residualDelayGroups(total *mat.Dense, byRow bool, n int) ([]residualDelayGr
 		at = func(line, k int) float64 { return raw.Data[line*raw.Stride+k] }
 	}
 
-	keys := make([]float64, lines*width)
+	keys := make([]dd, lines*width)
 	scale := 0.0
 	for l := range lines {
 		mn := math.Inf(1)
@@ -56,7 +57,7 @@ func residualDelayGroups(total *mat.Dense, byRow bool, n int) ([]residualDelayGr
 			scale = max(scale, math.Abs(at(l, k)))
 		}
 		for k := range width {
-			keys[l*width+k] = at(l, k) - mn
+			keys[l*width+k] = dd{hi: at(l, k)}.addExact(-mn)
 		}
 	}
 
@@ -66,7 +67,7 @@ func residualDelayGroups(total *mat.Dense, byRow bool, n int) ([]residualDelayGr
 		placed := false
 		for g := range groups {
 			ref := groups[g].members[0]
-			if delayKeysEqual(key, keys[ref*width:ref*width+width], scale) {
+			if delayKeysEqual(key, keys[ref*width:ref*width+width], scale, discrete) {
 				groups[g].members = append(groups[g].members, l)
 				placed = true
 				break
@@ -79,7 +80,7 @@ func residualDelayGroups(total *mat.Dense, byRow bool, n int) ([]residualDelayGr
 
 	cost := 0.0
 	for g := range groups {
-		in, out, _ := decomposeIODelay(splitDelayBlock(total, byRow, groups[g].members))
+		in, out, _ := splitDelayMatrix(splitDelayBlock(total, byRow, groups[g].members), discrete)
 		groups[g].inputDelay, groups[g].outputDelay = in, out
 		cost += float64(n)
 		for _, v := range in {
@@ -92,9 +93,12 @@ func residualDelayGroups(total *mat.Dense, byRow bool, n int) ([]residualDelayGr
 	return groups, cost
 }
 
-func delayKeysEqual(a, b []float64, scale float64) bool {
+func delayKeysEqual(a, b []dd, scale float64, discrete bool) bool {
+	if discrete {
+		return slices.Equal(a, b)
+	}
 	for k := range a {
-		if !delaysEqual(a[k], b[k], scale) {
+		if !delaysEqual(a[k].hi, b[k].hi, scale) {
 			return false
 		}
 	}
@@ -135,10 +139,11 @@ func (s residualDelaySplit) states() float64 {
 	return total
 }
 
-// apply realizes each group, carrying only input and output delays, with
-// realize, which must leave no external delay, and reassembles the pieces.
+// apply realizes each separable group with realize, which must leave no
+// external delay, and reassembles the pieces.
 func (s residualDelaySplit) apply(sys *System, realize func(*System) (*System, error)) (*System, error) {
 	_, m, p := sys.Dims()
+	wide := sys.IsDiscrete() && sys.Delay != nil && sys.InputDelay == nil && sys.OutputDelay == nil && maxAbsDense(sys.Delay) > 1<<53
 	parts := make([]pathPart, len(s.groups))
 	for g, group := range s.groups {
 		var piece *System
@@ -147,7 +152,13 @@ func (s residualDelaySplit) apply(sys *System, realize func(*System) (*System, e
 		} else {
 			piece = pathCols(sys, group.members)
 		}
-		piece.InputDelay, piece.OutputDelay = group.inputDelay, group.outputDelay
+		if wide {
+			// Retain the stored offsets for pullWideSampleSplit. A rounded
+			// output share can be off by whole samples.
+			piece.Delay = splitDelayBlock(sys.Delay, s.byRow, group.members)
+		} else {
+			piece.InputDelay, piece.OutputDelay = group.inputDelay, group.outputDelay
+		}
 		realized, err := realize(piece)
 		if err != nil {
 			return nil, err

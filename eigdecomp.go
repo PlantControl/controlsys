@@ -36,12 +36,15 @@ func decomposeByEigenvalues(op string, sys *System, isGroup1 func(complex128) bo
 	}
 	group1, group2, err = decomposeModesCertified(sys, isGroup1, true, nil)
 	if err != nil {
-		return nil, nil, fmt.Errorf("%s: %w", op, err)
+		err = fmt.Errorf("%s: %w", op, err)
+		if group1 == nil || group2 == nil {
+			return nil, nil, err
+		}
 	}
 	if feedthroughInGroup1 {
 		group1.D, group2.D = group2.D, group1.D
 	}
-	return group1, group2, nil
+	return group1, group2, err
 }
 
 func modesAllInGroup2(policy realizationTransformPolicy, sys *System) (group1, group2 *System, err error) {
@@ -85,7 +88,15 @@ func decomposeModesCertified(sys *System, isGroup1 func(complex128) bool, certif
 	if sys.IsDescriptor() && descriptorFoldInaccurate(sys.E) {
 		return decomposeGeneralized(sys, isGroup1)
 	}
-	explicit, err := sys.ToExplicit()
+	var explicit *System
+	if certify && sys.IsDescriptor() {
+		explicit, err = sys.modalFold()
+		if explicit != nil && errors.Is(err, ErrAccuracyUnverified) {
+			return unresolvedModalFold(sys, explicit, isGroup1, err)
+		}
+	} else {
+		explicit, err = sys.storedExplicit()
+	}
 	if errors.Is(err, ErrDescriptorSingular) {
 		return decomposeGeneralized(sys, isGroup1)
 	}
@@ -156,6 +167,78 @@ func decomposeModesCertified(sys *System, isGroup1 func(complex128) bool, certif
 		return nil, nil, err
 	}
 	return sys1, sys2, nil
+}
+
+func (sys *System) modalFold() (*System, error) {
+	out, k, err := sys.checkedExplicit()
+	if k < 0 && out != nil && errors.Is(err, ErrAccuracyUnverified) {
+		// A change of state is harmless here when the overflow retry
+		// verified every input row and the state matrix needs no boost.
+		floor, hi := foldSolveFloor(sys.E)
+		if foldBoost(floor, hi, sys.A, nil, out.A, nil) == 0 {
+			out, _, err = sys.storedFold("ToExplicit", true, nil)
+		}
+	}
+	return out, err
+}
+
+// Keep the original descriptor when the entire pencil belongs to one
+// part. Otherwise prefer a split of the pencil to a rounded input fold.
+func unresolvedModalFold(sys, explicit *System, first func(complex128) bool, warn error) (*System, *System, error) {
+	if poles, err := sys.Poles(); err == nil && len(poles) == sys.n() {
+		count := 0
+		for _, p := range poles {
+			if first(p) {
+				count++
+			}
+		}
+		policy := newRealizationTransformPolicy(sys)
+		if count == 0 {
+			return modesAllInGroup2(policy, sys)
+		}
+		if count == len(poles) {
+			return modesAllInGroup1(policy, policy.copyWithZeroFeedthrough())
+		}
+		if fold := sys.balancedModalFold(); fold != nil {
+			a, b, e := decomposeModesCertified(fold, first, true, nil)
+			if e == nil && a.n() == count && b.n() == len(poles)-count {
+				return a, b, warn
+			}
+		}
+	}
+	if a, b, err := decomposeGeneralized(sys, first); err == nil {
+		return a, b, warn
+	}
+	a, b, err := decomposeModesCertified(explicit, first, true, nil)
+	if err != nil {
+		if old, e := sys.storedExplicit(); e == nil {
+			a, b, err = decomposeModesCertified(old, first, true, nil)
+		}
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+	return a, b, warn
+}
+
+// A common input scale can erase an independent state. Try an exact
+// similarity that leaves the pencil and its pole classification unchanged.
+func (sys *System) balancedModalFold() *System {
+	n, m, p := sys.Dims()
+	if m == 0 || p == 0 || sys.LFT != nil {
+		return nil
+	}
+	br := newBalancedRealization(sys, n, m, p)
+	if !br.finite() || !mat.Equal(sys.A, mat.NewDense(n, n, br.a)) || !mat.Equal(sys.E, mat.NewDense(n, n, br.e)) {
+		return nil
+	}
+	alt := *sys
+	alt.B, alt.C = mat.NewDense(n, m, br.b), mat.NewDense(p, n, br.c)
+	fold, err := alt.modalFold()
+	if err != nil {
+		return nil
+	}
+	return fold
 }
 
 // descriptorFoldInaccurate reports whether E has a 1-norm condition

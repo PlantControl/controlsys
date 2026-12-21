@@ -1545,6 +1545,7 @@ func fzAPIGeneralizedLoop(t *testing.T, in *fzAPIIn, plant, ctrl *System) {
 // whose residuals E·Ã − A and E·B̃ − B are within the LU backward-error
 // bound, with C and D unchanged.
 func FuzzAPIDescriptor(f *testing.F) {
+	fzAPIAddSeed(f, fzSeed{N: 3, M: 1, P: 1, Mag: [3]float64{-8, -8}, Damp: [3]float64{2}, Shear: -10, Out: -8}, 1, 0x24, 0)
 	for i, s := range fzAPISystemSeeds() {
 		for _, c := range [][3]uint8{{2, 0x24, 0}, {2, 0x64, 0}, {2, 0x24, 1}, {2, 0x24, 6}, {2, 0x24, 5}, {2, 0x2c, 0}, {2, 0x34, 2}} {
 			fzAPIAddSeed(f, s, c[0], c[1], c[2]+uint8(i)<<3)
@@ -1581,6 +1582,9 @@ func FuzzAPIDescriptor(f *testing.F) {
 		}
 		snap := sys.Copy()
 		ex, err := sys.ToExplicit()
+		if snap.IsDescriptor() {
+			err = valueErr(err)
+		}
 		fzAPIContract(t, in, "ToExplicit", ex != nil, err)
 		if d := systemDiff(snap, sys); d != "" {
 			t.Fatalf("ToExplicit changed its receiver (%s)\n%s", d, in)
@@ -1623,29 +1627,17 @@ func FuzzAPIDescriptor(f *testing.F) {
 		if ex.E != nil && !isIdentityDescriptor(ex.E) {
 			t.Fatalf("ToExplicit left E = %v\n%s", mat.Formatted(ex.E), in)
 		}
-		_, k, kerr := snap.explicitForm("ToExplicit")
-		if kerr != nil {
-			t.Fatalf("explicitForm: %v after ToExplicit succeeded\n%s", kerr, in)
-		}
-		wantC := snap.C
-		if k != 0 && !snap.C.IsEmpty() {
-			wantC = mat.DenseCopyOf(snap.C)
-			wantC.Apply(func(_, _ int, v float64) float64 { return math.Ldexp(v, -k) }, wantC)
-		}
-		if !fzAPISameBlock(wantC, ex.C) || !fzAPISameBlock(snap.D, ex.D) {
-			t.Fatalf("ToExplicit changed C·2^-k (k=%d) or D\n%s", k, in)
+		// For n ≤ 6, |B| ≤ 1 and this bidiagonal E (nonzero diagonal
+		// entries ≥ 1e-8), E⁻¹B fits without a change of state scale.
+		if !fzAPISameBlock(snap.C, ex.C) || !fzAPISameBlock(snap.D, ex.D) {
+			t.Fatalf("ToExplicit changed C or D\n%s", in)
 		}
 		if n == 0 || snap.E == nil || !finite {
 			return
 		}
 		fzAPIResidual(t, in, "A", snap.E, ex.A, snap.A)
 		if _, m, _ := snap.Dims(); m > 0 {
-			wantB := snap.B
-			if k != 0 {
-				wantB = mat.DenseCopyOf(snap.B)
-				wantB.Apply(func(_, _ int, v float64) float64 { return math.Ldexp(v, k) }, wantB)
-			}
-			fzAPIResidual(t, in, "B", snap.E, ex.B, wantB)
+			fzAPIResidual(t, in, "B", snap.E, ex.B, snap.B)
 		}
 	})
 }

@@ -125,7 +125,7 @@ func RootLocus(sys *System, gains []float64) (*RootLocusResult, error) {
 		sys = abs
 	}
 	if sys.IsDescriptor() {
-		exp, err := sys.ToExplicit()
+		exp, err := sys.storedExplicit()
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", op, err)
 		}
@@ -136,7 +136,7 @@ func RootLocus(sys *System, gains []float64) (*RootLocusResult, error) {
 		return nil, fmt.Errorf("%s: system has no states: %w", op, ErrDimensionMismatch)
 	}
 	if undelayed != nil && undelayed.IsDescriptor() {
-		exp, err := undelayed.ToExplicit()
+		exp, err := undelayed.storedExplicit()
 		if err != nil {
 			exp = nil
 		}
