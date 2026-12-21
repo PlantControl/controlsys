@@ -699,3 +699,61 @@
 {"version":1,"task_id":"TCT5PD","kind":"done","at":"2026-12-21T01:03:36.569233Z","agent":"coordinator@icob3c","text":"#631 Preserve resampling and process basis arithmetic. 3,840 D2D comparisons per architecture unchanged."}
 {"version":1,"task_id":"FCMHR5","kind":"done","at":"2026-12-21T01:03:36.594369Z","agent":"coordinator@icob3c","text":"#631 Keep both DC poles and residues -6 and -12. Exact integrator and near-unit regressions passed."}
 {"version":1,"task_id":"EW22VJ","kind":"done","at":"2026-12-21T01:03:36.616953Z","agent":"coordinator@icob3c","text":"#631 Checked 800,410 Step, Initial and Lsim samples across both CPUs. Short grid still requires a warning."}
+{"version":1,"task_id":"5SK6LU","kind":"created","at":"2026-12-21T01:41:26.172503Z"}
+{"version":1,"task_id":"5SK6LU","kind":"claim","at":"2026-12-21T01:41:26.219256Z","agent":"coordinator@tail-work"}
+{"version":1,"task_id":"TJX2SB","kind":"result","at":"2026-12-21T02:04:53.092901Z","agent":"coordinator@dare","text":"7873f65a checks original equations, stability and boundaries. 341 tests pass per CPU. Full replay pending."}
+{"version":1,"task_id":"5SK6LU","kind":"result","at":"2026-12-21T02:04:53.161363Z","agent":"coordinator@tail-work","text":"41c855a9 restores zero allocations per frequency for 1 and 3 delays. 288 tests pass per CPU. End-to-end timing pending."}
+{"version":1,"task_id":"N6OMBN","kind":"result","at":"2026-12-21T02:04:53.267125Z","agent":"coordinator@nycounts","text":"PR #632 covers 22 tasks. 206164 count checks and 8040 margin calls passed. CI and clean timing pending."}
+{"version":1,"task_id":"KLVJDJ","kind":"result","at":"2026-12-21T02:04:53.35056Z","agent":"coordinator@delay","text":"PR #632. Verified 398-sample alias, 1592 repeated roots and the delay sweeps on arm64 and amd64."}
+{"version":1,"task_id":"TJX2SB","kind":"result","at":"2026-12-21T02:16:12.980295Z","agent":"coordinator@dare","text":"a5bf9ca4 restored 45 hard errors to stable warnings on 15 models, all 180 gains stable. Full BN4LWB next."}
+{"version":1,"task_id":"VYGD5R","kind":"result","at":"2026-12-21T02:16:13.093143Z","agent":"coordinator@care","text":"rv48/3032 stays warned. rv39/3424 arm and rv48/2635 amd retain the .25 solver warnings, W(X) indefinite."}
+{"version":1,"task_id":"5SK6LU","kind":"result","at":"2026-12-21T02:16:13.21813Z","agent":"coordinator@tail-work","text":"41c855a9 stack buffer. 0 allocs/frequency at 1 and 3 delays. Both CPU suites passed. Timing pending."}
+{"version":1,"task_id":"KWYKIQ","kind":"result","at":"2026-12-21T02:16:13.336484Z","agent":"coordinator@descriptor","text":"bcad2322 replayed 23,348 descriptor calls, 86 suspect responses now warn. No other change. 407 tests/CPU."}
+{"version":1,"task_id":"LXZZVX","kind":"result","at":"2026-12-21T02:16:13.437545Z","agent":"coordinator@pin25","text":"a5bf9ca4 206-model trial on .25 fixes 14 arm64 and 12 amd64 wrong answers. No lost return. Full validation next."}
+{"version":1,"task_id":"H7DA5Z","kind":"created","at":"2026-12-21T02:36:37.56508Z"}
+{"version":1,"task_id":"H7DA5Z","kind":"claim","at":"2026-12-21T02:36:37.620677Z","agent":"coordinator@dare"}
+{"version":1,"task_id":"H7DA5Z","kind":"result","at":"2026-12-21T02:49:55.607141Z","agent":"coordinator@dare","text":"Pencil kept a weak X/K when its warning bypassed the extended retry. Arm64 tests fail before, pass after."}
+{"version":1,"task_id":"YRDATK","kind":"result","at":"2026-12-21T02:49:55.689624Z","agent":"coordinator@pid","text":"19 false zero-at-integrator reports per CPU corrected. Exact DC nonzero in 17 finite and 2 overflow cases."}
+{"version":1,"task_id":"H7DA5Z","kind":"result","at":"2026-12-21T03:08:31.897424Z","agent":"coordinator@dare","text":"035873a1 retry recovers 811 arm64 and 636 amd64 estimates in 197 cases. 342 tests per CPU. Full sweep running."}
+{"version":1,"task_id":"LXZZVX","kind":"result","at":"2026-12-21T03:08:31.965946Z","agent":"coordinator@pin25","text":"4794cca7 folds warning recovery into v0.20.25. Full comparison in progress on 111601 models."}
+{"version":1,"task_id":"FELUCW","kind":"created","at":"2026-12-21T03:10:48.199052Z"}
+{"version":1,"task_id":"FELUCW","kind":"claim","at":"2026-12-21T03:10:48.265409Z","agent":"coordinator@unit"}
+{"version":1,"task_id":"FELUCW","kind":"result","at":"2026-12-21T03:33:31.922183Z","agent":"coordinator@unit","text":"324 exact unit-circle obstructions. 3888 default calls agree across both CPUs. NoCertificate mode under test."}
+{"version":1,"task_id":"VYGD5R","kind":"result","at":"2026-12-21T03:33:31.993301Z","agent":"coordinator@care","text":"Rechecked against the stored pencil. 11 of 15 combined cases are impossible. Preserve the four feasible ones."}
+{"version":1,"task_id":"TJX2SB","kind":"result","at":"2026-12-21T03:33:32.062783Z","agent":"coordinator@dare","text":"Exact proofs correct 132 calls. All 48 feasible estimates are stable with positive W and residual below 1.6e-13."}
+{"version":1,"task_id":"4YJLCB","kind":"claim","at":"2026-12-21T04:43:35.541063Z","agent":"coordinator@dare"}
+{"version":1,"task_id":"4YJLCB","kind":"result","at":"2026-12-21T04:43:35.755268Z","agent":"coordinator@dare","text":"a38343cc exact amd64 literals. K errors 4.07 and 0.093 become zero on both CPUs, all six modes. CI running."}
+{"version":1,"task_id":"Y3MHLA","kind":"created","at":"2026-12-21T04:50:39.569976Z"}
+{"version":1,"task_id":"Y3MHLA","kind":"claim","at":"2026-12-21T04:50:39.635534Z","agent":"coordinator@care"}
+{"version":1,"task_id":"Y3MHLA","kind":"result","at":"2026-12-21T05:06:39.9708Z","agent":"coordinator@care","text":"4cf66ca8 pairs X and K. 169 tests per CPU. All 524 changed X outputs match the oracle, 32 independent checks."}
+{"version":1,"task_id":"FELUCW","kind":"result","at":"2026-12-21T05:06:40.047103Z","agent":"coordinator@unit","text":"fa6ad0e3. Exact proofs for all 324 models, 7776 calls with both certificate settings. Full paired replay running."}
+{"version":1,"task_id":"H7DA5Z","kind":"result","at":"2026-12-21T05:11:58.752402Z","agent":"coordinator@dare","text":"Full replay also found rv49/1599 amd64. A rounded reference gain is unstable. Some adjacent roundings stabilize it."}
+{"version":1,"task_id":"34BGB7","kind":"created","at":"2026-12-21T05:13:30.811962Z"}
+{"version":1,"task_id":"34BGB7","kind":"claim","at":"2026-12-21T05:13:30.876142Z","agent":"coordinator@round"}
+{"version":1,"task_id":"CLLTXE","kind":"created","at":"2026-12-21T05:19:49.514479Z"}
+{"version":1,"task_id":"CLLTXE","kind":"claim","at":"2026-12-21T05:19:49.570854Z","agent":"coordinator@race-budget"}
+{"version":1,"task_id":"N6OMBN","kind":"done","at":"2026-12-21T05:56:51.735069Z","agent":"coordinator@nycounts","text":"#632 206,164 exact or joint-witness comparisons. No new wrong or lost value. 34,645 additional exact returns."}
+{"version":1,"task_id":"BI5VWI","kind":"done","at":"2026-12-21T05:56:51.773535Z","agent":"coordinator@nycounts","text":"#632 All 30 original outer-edge plants return the exact Z. 28 retain an accuracy warning."}
+{"version":1,"task_id":"NRZYZA","kind":"done","at":"2026-12-21T05:56:51.802701Z","agent":"coordinator@nycounts","text":"#632 19,209 previously flagged results are now exact without warning. Remaining ambiguity stays flagged."}
+{"version":1,"task_id":"YISCKN","kind":"done","at":"2026-12-21T05:56:51.831528Z","agent":"coordinator@nycounts","text":"#632 Finite large complex poles no longer overflow the boundary test. Both architecture regressions passed."}
+{"version":1,"task_id":"XONGR6","kind":"done","at":"2026-12-21T05:56:51.856922Z","agent":"coordinator@nycounts","text":"#632 Check between delay samples near narrow gain crossings. Both gain dips and peaks covered."}
+{"version":1,"task_id":"4F57LR","kind":"done","at":"2026-12-21T05:56:51.883537Z","agent":"coordinator@nycounts","text":"#632 Bound delay grids for huge poles and tiny transport delays. Both architecture regressions passed."}
+{"version":1,"task_id":"KHD6VW","kind":"done","at":"2026-12-21T05:56:51.912023Z","agent":"coordinator@nycounts","text":"#632 Recognize scaled transport paths in delayed improper loops. Input and output delay tests passed."}
+{"version":1,"task_id":"V4KYKK","kind":"done","at":"2026-12-21T05:56:51.93821Z","agent":"coordinator@nycounts","text":"#632 Check gain extrema between samples of continuous transport delays. Narrow peak and dip tests passed."}
+{"version":1,"task_id":"HXM6WD","kind":"done","at":"2026-12-21T05:56:51.969058Z","agent":"coordinator@nycounts","text":"#632 All 32,000 matched-hid cases return values. Removed 21,218 prior singular errors. Both CPU checks passed."}
+{"version":1,"task_id":"2KQUY3","kind":"done","at":"2026-12-21T05:56:52.002354Z","agent":"coordinator@nycounts","text":"#632 EvalFr, FreqResponse and Nyquist matched the formula at four scales and six frequencies on both CPUs."}
+{"version":1,"task_id":"DVSY7H","kind":"done","at":"2026-12-21T05:56:52.042481Z","agent":"coordinator@nycounts","text":"#632 Exact retry recovered the tight cluster. All 2,424 remaining singular walks exceeded output range."}
+{"version":1,"task_id":"YHRA4Y","kind":"done","at":"2026-12-21T05:56:52.06999Z","agent":"coordinator@nycounts","text":"#632 Detect dynamic internal feedback. The continuous-cycle cases preserve the documented tuning behavior."}
+{"version":1,"task_id":"RFCBY4","kind":"done","at":"2026-12-21T05:56:52.098501Z","agent":"coordinator@nycounts","text":"#632 Check feedback reachability before dropping weak paths. Both CPU regressions and PI comparison passed."}
+{"version":1,"task_id":"3KTXAU","kind":"done","at":"2026-12-21T05:56:52.125735Z","agent":"coordinator@nyquist","text":"#632 Cover discrete doublets with small cyclic feedback. Checked both boundaries of the root split."}
+{"version":1,"task_id":"KLVJDJ","kind":"done","at":"2026-12-21T05:56:52.154489Z","agent":"coordinator@delay","text":"#632 Gain 2 and a delay of 398 samples return Z 398. Tiny intermediate paths and repeated roots covered."}
+{"version":1,"task_id":"SB7V3Z","kind":"done","at":"2026-12-21T05:56:52.1835Z","agent":"coordinator@delay","text":"#632 Handle delayed singular E at infinity. Both delay placements and improper continuous cases checked."}
+{"version":1,"task_id":"IAWISX","kind":"done","at":"2026-12-21T05:56:52.212916Z","agent":"coordinator@delaychord","text":"#632 Repeated poles near the discrete boundary checked between samples. Both CPU regressions passed."}
+{"version":1,"task_id":"7HOF2F","kind":"done","at":"2026-12-21T05:56:52.242257Z","agent":"coordinator@delaychord","text":"#632 Bound graded internal paths before endpoint amplification. Subnormal path regressions passed."}
+{"version":1,"task_id":"HYEMSJ","kind":"done","at":"2026-12-21T05:56:52.27257Z","agent":"coordinator@pid","text":"#632 Keep the winding bound with a parallel state. Recover the repeated-root count on both architectures."}
+{"version":1,"task_id":"U5BPOT","kind":"done","at":"2026-12-21T05:56:52.30418Z","agent":"coordinator@pid","text":"#632 Accumulate large unit-circle phase factors without intermediate overflow. Both architectures passed."}
+{"version":1,"task_id":"ASRKWA","kind":"done","at":"2026-12-21T05:56:52.331595Z","agent":"coordinator@pid","text":"#632 Count delayed feedback poles and preserve their winding. Cyclic cases checked on both CPUs."}
+{"version":1,"task_id":"Y6IL3S","kind":"done","at":"2026-12-21T05:56:52.359091Z","agent":"coordinator@nycounts","text":"#632 Use local frequency and phase tolerances. Preserve distinct boundary pairs beside a distant pole."}
+{"version":1,"task_id":"34BGB7","kind":"result","at":"2026-12-21T05:57:14.503821Z","agent":"coordinator@round","text":"0e4a5299. Gains on rv49 585/771/1599 stable, within 3.2e-16 of reference, all 36 calls. Full replay in progress."}
+{"version":1,"task_id":"CLLTXE","kind":"result","at":"2026-12-21T05:57:14.661269Z","agent":"coordinator@race-budget","text":"7b6f593c. Per CPU, 544 exact matches incl. 51 singular. 200 cases 105 to 43s arm64, 235 to 86s amd64."}
+{"version":1,"task_id":"LXZZVX","kind":"result","at":"2026-12-21T05:57:14.7469Z","agent":"coordinator@pin25","text":"0e4a5299. v0.20.25 verified. 8,040 margin checks, 200 recovered with no lost values. Full tests next."}
