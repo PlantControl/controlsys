@@ -819,3 +819,104 @@
 {"version":1,"task_id":"Y3MHLA","kind":"done","at":"2026-12-21T11:25:53.874303Z","agent":"coordinator@care","text":"#633 Retained refined X with K. Both fuzz inputs pass, and all 524 changed costs match the high-precision reference."}
 {"version":1,"task_id":"34BGB7","kind":"done","at":"2026-12-21T11:25:53.916301Z","agent":"coordinator@round","text":"#633 Round gain entries jointly and verify both equations and stability. Six flagged models rechecked on both CPUs."}
 {"version":1,"task_id":"CLLTXE","kind":"done","at":"2026-12-21T11:25:53.965522Z","agent":"coordinator@race-budget","text":"#633 Reuse the integer solve for exact descriptor transfers. All 200 race cases retained, 544 matches per CPU."}
+{"version":1,"task_id":"HQYJWL","kind":"created","at":"2026-12-21T11:43:12.901474Z"}
+{"version":1,"task_id":"F4RNYV","kind":"created","at":"2026-12-21T11:59:55.970083Z"}
+{"version":1,"task_id":"F4RNYV","kind":"claim","at":"2026-12-21T11:59:56.126775Z","agent":"coordinator@history"}
+{"version":1,"task_id":"F4RNYV","kind":"result","at":"2026-12-21T12:15:09.224693Z","agent":"coordinator@history","text":"Reuse Γ₀ with Ad. 432 calls/CPU, 3 warnings removed, none added. 96 feedback DC references/CPU at 148 digits."}
+{"version":1,"task_id":"QZVZZK","kind":"result","at":"2026-12-21T12:15:09.303163Z","agent":"coordinator@history","text":"Gonum 65FLLT restores the K=64 driven response. New Step/Lsim input-decay tests pass on arm64 with the fix."}
+{"version":1,"task_id":"7K43AJ","kind":"result","at":"2026-12-21T12:15:09.378567Z","agent":"coordinator@history","text":"204 runs/CPU against two PI oracles. Peak 1.054565626298593 at 24 s for both 400 and 500 s."}
+{"version":1,"task_id":"UNVT3J","kind":"result","at":"2026-12-21T12:15:09.454116Z","agent":"coordinator@history","text":"History limits include drive, excitation and readout. 64 delayed pulse checks/CPU, max error 2.86e-15."}
+{"version":1,"task_id":"HQYJWL","kind":"claim","at":"2026-12-21T12:45:19.456546Z","agent":"coordinator@history"}
+{"version":1,"task_id":"HQYJWL","kind":"result","at":"2026-12-21T13:24:15.93424Z","agent":"coordinator@history","text":"Reprojected accepted slow dynamics. 96 reexpressions, 163/164 bad to 0/0 of 172 accepted per CPU. Max error 4.78e-11."}
+{"version":1,"task_id":"BCBN7O","kind":"result","at":"2026-12-21T13:24:16.318159Z","agent":"coordinator@balance","text":"Main+heldout 11834 models. All 370 extra Step/Impulse checks have witnesses. 11 prior split misses/CPU unchanged."}
+{"version":1,"task_id":"566JRY","kind":"created","at":"2026-12-21T13:34:38.643503Z"}
+{"version":1,"task_id":"WHAEL3","kind":"result","at":"2026-12-21T13:34:59.887472Z","agent":"coordinator@history","text":"U4=A documented. 67 changed same-grid holds within 7.57e-12 of baseline. Growing responses tracked in 566JRY."}
+{"version":1,"task_id":"QZVZZK","kind":"result","at":"2026-12-21T13:35:00.126685Z","agent":"coordinator@history","text":"Gonum #61 released v0.20.26 aa047caa. Both CPUs pass the 2^80 input regression and 250 excitation/readout examples."}
+{"version":1,"task_id":"CG3W27","kind":"claim","at":"2026-12-21T13:43:45.487037Z","agent":"coordinator@holds"}
+{"version":1,"task_id":"LJKKDY","kind":"claim","at":"2026-12-21T13:43:45.654252Z","agent":"coordinator@holds"}
+{"version":1,"task_id":"Y3UNFZ","kind":"claim","at":"2026-12-21T13:43:45.858581Z","agent":"coordinator@holds"}
+{"version":1,"task_id":"BNBHEN","kind":"created","at":"2026-12-21T14:22:25.740732Z"}
+{"version":1,"task_id":"BNBHEN","kind":"claim","at":"2026-12-21T14:22:26.016127Z","agent":"coordinator@history"}
+{"version":1,"task_id":"BNBHEN","kind":"result","at":"2026-12-21T14:27:48.049687Z","agent":"coordinator@history","text":"Gonum FDRPHF. At 2^80, an unreachable state gets 7.34e7 arm64 and 6.32e7 Intel. Both C2D paths lose the pole."}
+{"version":1,"task_id":"QZVZZK","kind":"result","at":"2026-12-21T14:27:48.126365Z","agent":"coordinator@history","text":"Pin pending Gonum FDRPHF. Controlsys BNBHEN reproduces a lost DC pole before any descriptor hold changes."}
+{"version":1,"task_id":"BNBHEN","kind":"result","at":"2026-12-21T14:39:59.523563Z","agent":"coordinator@history","text":"FDRPHF candidate restores 10/16 missing poles on each CPU. Independent FOH scaling defect at 2^40 remains."}
+{"version":1,"task_id":"TUGOGZ","kind":"created","at":"2026-12-21T14:40:10.548367Z"}
+{"version":1,"task_id":"TUGOGZ","kind":"claim","at":"2026-12-21T14:55:08.4505Z","agent":"coordinator@holds"}
+{"version":1,"task_id":"D32QOZ","kind":"created","at":"2026-12-21T15:15:51.424196Z"}
+{"version":1,"task_id":"DJBGFL","kind":"created","at":"2026-12-21T15:15:51.452964Z"}
+{"version":1,"task_id":"SMF3X7","kind":"created","at":"2026-12-21T15:15:51.485321Z"}
+{"version":1,"task_id":"D32QOZ","kind":"claim","at":"2026-12-21T15:15:51.745209Z","agent":"coordinator@cost"}
+{"version":1,"task_id":"DJBGFL","kind":"claim","at":"2026-12-21T15:15:51.806141Z","agent":"coordinator@cost"}
+{"version":1,"task_id":"SMF3X7","kind":"claim","at":"2026-12-21T15:15:51.87082Z","agent":"coordinator@cost"}
+{"version":1,"task_id":"ES5LHX","kind":"claim","at":"2026-12-21T15:35:39.747626Z","agent":"coordinator@scales"}
+{"version":1,"task_id":"GWV7YO","kind":"created","at":"2026-12-21T15:55:22.075394Z"}
+{"version":1,"task_id":"GWV7YO","kind":"claim","at":"2026-12-21T15:55:22.352851Z","agent":"coordinator@cost"}
+{"version":1,"task_id":"C46A4Z","kind":"created","at":"2026-12-21T16:04:48.17299Z"}
+{"version":1,"task_id":"C46A4Z","kind":"claim","at":"2026-12-21T16:04:48.482528Z","agent":"coordinator@cost"}
+{"version":1,"task_id":"XGYTZV","kind":"created","at":"2026-12-21T16:14:15.771811Z"}
+{"version":1,"task_id":"XGYTZV","kind":"claim","at":"2026-12-21T16:14:16.019878Z","agent":"coordinator@cost"}
+{"version":1,"task_id":"XGYTZV","kind":"result","at":"2026-12-21T16:19:42.470861Z","agent":"coordinator@cost","text":"Both CPUs panic in exact PID check for E=A=MaxFloat64, Kp=D=1, B=C=0. Public Pidtune returned errors."}
+{"version":1,"task_id":"ES5LHX","kind":"result","at":"2026-12-21T16:19:42.57583Z","agent":"coordinator@scales","text":"Exact PI checks pass 68/68 designs each CPU. mixC and balanced tiny B,C differ at auto wc despite same transfer."}
+{"version":1,"task_id":"D32QOZ","kind":"result","at":"2026-12-21T16:19:42.668756Z","agent":"coordinator@cost","text":"42k delayed sums per CPU match exact. Third residual still spends 708k allocations on dio108 Step. Testing bounds."}
+{"version":1,"task_id":"NE2BDL","kind":"created","at":"2026-12-21T16:24:18.845637Z"}
+{"version":1,"task_id":"NE2BDL","kind":"claim","at":"2026-12-21T16:24:19.264785Z","agent":"coordinator@history"}
+{"version":1,"task_id":"IIT274","kind":"claim","at":"2026-12-21T16:28:48.54854Z","agent":"coordinator@scales"}
+{"version":1,"task_id":"6I64LC","kind":"claim","at":"2026-12-21T16:28:48.579075Z","agent":"coordinator@scales"}
+{"version":1,"task_id":"NE2BDL","kind":"result","at":"2026-12-21T16:31:38.369852Z","agent":"coordinator@history","text":"Both targets. At 2^1020 seed 225 reaches 24.09x max. 112/164-digit modal and 154-digit Taylor agree. 2^1015 fits."}
+{"version":1,"task_id":"IIT274","kind":"result","at":"2026-12-21T16:31:38.462919Z","agent":"coordinator@scales","text":"Arm64 graded axis-kept/6-unc, eb -75 ec 78, TF nil 9.63871 times the response budget. Intel 0.00049. Verify points."}
+{"version":1,"task_id":"TUGOGZ","kind":"result","at":"2026-12-21T16:31:38.544957Z","agent":"coordinator@holds","text":"Both CPUs fail all three FOH regressions. Input 2^40 changes Ad. Extreme case has NaN integrals and transition."}
+{"version":1,"task_id":"2DI4ZN","kind":"done","at":"2026-12-21T16:43:16.19928Z","agent":"coordinator@contracts","text":"#634 FuzzAPIDescriptor accepts a recovered fold and checks residuals independently."}
+{"version":1,"task_id":"2MNLRQ","kind":"done","at":"2026-12-21T16:43:16.226093Z","agent":"coordinator@contracts","text":"#634 Discrete auto horizons use finite log radii even when the modulus overflows."}
+{"version":1,"task_id":"3D6TUX","kind":"done","at":"2026-12-21T16:43:16.253729Z","agent":"coordinator@descriptor","text":"#634 A finite feedback product with an overflowing closed pole now returns ErrOverflow."}
+{"version":1,"task_id":"4JIBHI","kind":"done","at":"2026-12-21T16:43:16.279402Z","agent":"coordinator@split","text":"#634 Replay preserves the original drive and initial state with overlapping workspace."}
+{"version":1,"task_id":"5VZPM4","kind":"done","at":"2026-12-21T16:43:16.307249Z","agent":"coordinator@contracts","text":"#634 D2C rejects delay metadata that overflows when converted to seconds."}
+{"version":1,"task_id":"7EV3YJ","kind":"done","at":"2026-12-21T16:43:16.331801Z","agent":"coordinator@pid","text":"#634 Series and parallel delay paths preserve distinct sample counts or flag loss."}
+{"version":1,"task_id":"7FRU3M","kind":"done","at":"2026-12-21T16:43:16.357764Z","agent":"coordinator@split","text":"#634 Smaller state scales recover finite final Step and Impulse samples."}
+{"version":1,"task_id":"B4IF24","kind":"done","at":"2026-12-21T16:43:16.384065Z","agent":"coordinator@contracts","text":"#634 Stability and damping handle finite complex poles beyond the magnitude range."}
+{"version":1,"task_id":"BCBN7O","kind":"done","at":"2026-12-21T16:43:16.410067Z","agent":"coordinator@balance","text":"#634 Balanced E rank drives damping, reduction, properness, pole details and response horizons."}
+{"version":1,"task_id":"BOD6SQ","kind":"done","at":"2026-12-21T16:43:16.435688Z","agent":"coordinator@split","text":"#634 Replay protects finite descriptor outputs and requested final states across delays."}
+{"version":1,"task_id":"CI5MFX","kind":"done","at":"2026-12-21T16:43:16.461489Z","agent":"coordinator@contracts","text":"#634 A finite descriptor pole outside float64 range now reports ErrOverflow."}
+{"version":1,"task_id":"EGIIP7","kind":"done","at":"2026-12-21T16:43:16.486814Z","agent":"coordinator@split","text":"#634 Replay handles the final descriptor update separately when no single scale fits."}
+{"version":1,"task_id":"EIQQUM","kind":"done","at":"2026-12-21T16:43:16.512749Z","agent":"coordinator@contracts","text":"#634 Balanced descriptor solves check coupled drives, including internal inputs."}
+{"version":1,"task_id":"FYJDSK","kind":"done","at":"2026-12-21T16:43:16.53933Z","agent":"coordinator@drive","text":"#634 Simulate preserves tiny products on explicit models and matches Lsim."}
+{"version":1,"task_id":"G6UT7D","kind":"done","at":"2026-12-21T16:43:16.564946Z","agent":"coordinator@split","text":"#634 Scaled feedback solves recover invertible loops and retain singular refusals."}
+{"version":1,"task_id":"GHTNZE","kind":"done","at":"2026-12-21T16:43:16.59172Z","agent":"coordinator@contracts","text":"#634 Pole queries retain usable graded values and report failure when no estimate fits."}
+{"version":1,"task_id":"H3IFQP","kind":"done","at":"2026-12-21T16:43:16.618376Z","agent":"coordinator@split","text":"#634 Static pole queries check zero-delay feedback for singularity."}
+{"version":1,"task_id":"HI3PJS","kind":"done","at":"2026-12-21T16:43:16.645197Z","agent":"coordinator@contracts","text":"#634 Modal separation checks subnormal fold accuracy and warns on uncertain estimates."}
+{"version":1,"task_id":"I2C4D2","kind":"done","at":"2026-12-21T16:43:16.669971Z","agent":"coordinator@drive","text":"#634 Stored-coordinate replay preserves growing responses after input scaling."}
+{"version":1,"task_id":"IGZ5JM","kind":"done","at":"2026-12-21T16:43:16.695331Z","agent":"coordinator@contracts","text":"#634 Mixed-range input columns retain small representable contributions."}
+{"version":1,"task_id":"IOSD5A","kind":"done","at":"2026-12-21T16:43:16.722009Z","agent":"coordinator@split","text":"#634 Extended accumulation preserves direct terms through internal feedback cancellation."}
+{"version":1,"task_id":"JK4W45","kind":"done","at":"2026-12-21T16:43:16.749944Z","agent":"coordinator@split","text":"#634 Large feedback systems guard inverse underflow and retain their finite poles."}
+{"version":1,"task_id":"JVUULG","kind":"done","at":"2026-12-21T16:43:16.77576Z","agent":"coordinator@contracts","text":"#634 GenSig reduces large phases before trigonometric and pulse evaluation."}
+{"version":1,"task_id":"JX2P5W","kind":"done","at":"2026-12-21T16:43:16.801028Z","agent":"coordinator@descriptor","text":"#634 Subnormal grids bound relative endpoint drift without rounding the tolerance to a tick."}
+{"version":1,"task_id":"JXWRTR","kind":"done","at":"2026-12-21T16:43:16.826689Z","agent":"coordinator@contracts","text":"#634 Norm and modal consumers handle nonzero transfer after a subnormal fold."}
+{"version":1,"task_id":"KESPOG","kind":"done","at":"2026-12-21T16:43:16.853192Z","agent":"coordinator@delay","text":"#634 Discrete delay lifting preserves the one-sample phase beside a large delay."}
+{"version":1,"task_id":"LT43PV","kind":"done","at":"2026-12-21T16:43:16.878969Z","agent":"coordinator@descriptor","text":"#634 Zero-delay closure retains the active pole through cancellation, including sign variants."}
+{"version":1,"task_id":"MMVK7L","kind":"done","at":"2026-12-21T16:43:16.905427Z","agent":"coordinator@delay","text":"#634 TotalDelay and delay lifting reject unrepresentable totals with ErrOverflow."}
+{"version":1,"task_id":"MSGVDV","kind":"done","at":"2026-12-21T16:43:16.931046Z","agent":"coordinator@split","text":"#634 Feedback multiplication protects representable results from intermediate range loss."}
+{"version":1,"task_id":"MU7GHU","kind":"done","at":"2026-12-21T16:43:16.956924Z","agent":"coordinator@pid","text":"#634 A large discrete lag no longer suppresses a separate one-sample delay."}
+{"version":1,"task_id":"OFUJBE","kind":"done","at":"2026-12-21T16:43:16.984018Z","agent":"coordinator@balance","text":"#634 Modal separation retains an estimate with a warning when no exact common scale fits."}
+{"version":1,"task_id":"OSFELX","kind":"done","at":"2026-12-21T16:43:17.010559Z","agent":"coordinator@contracts","text":"#634 Response and signal grids guard sample and allocation bounds before construction."}
+{"version":1,"task_id":"OXAS5N","kind":"done","at":"2026-12-21T16:43:17.036694Z","agent":"coordinator@drive","text":"#634 Direct simulation protects repeated weak updates and warns on unresolved loss."}
+{"version":1,"task_id":"Q63I44","kind":"done","at":"2026-12-21T16:43:17.063376Z","agent":"coordinator@contracts","text":"#634 Delayed responses check the visible sample range before integer conversion."}
+{"version":1,"task_id":"Q7STWK","kind":"done","at":"2026-12-21T16:43:17.089379Z","agent":"coordinator@contracts","text":"#634 Descriptor simulation preserves weak drives, initial state and final state units."}
+{"version":1,"task_id":"QAFIYC","kind":"done","at":"2026-12-21T16:43:17.114983Z","agent":"coordinator@split","text":"#634 Replay keeps finite final outputs across residual input and output delays."}
+{"version":1,"task_id":"QDBA5W","kind":"done","at":"2026-12-21T16:43:17.142114Z","agent":"coordinator@contracts","text":"#634 Automatic time grids retain fast discrete modes when a per-second rate overflows."}
+{"version":1,"task_id":"QH6PZT","kind":"done","at":"2026-12-21T16:43:17.168677Z","agent":"coordinator@contracts","text":"#634 Tustin conversion checks representability of delay sample counts."}
+{"version":1,"task_id":"SVURFV","kind":"done","at":"2026-12-21T16:43:17.195342Z","agent":"coordinator@contracts","text":"#634 ToExplicit checks for input loss and recovers representable transfer with scaling."}
+{"version":1,"task_id":"TDTO3H","kind":"done","at":"2026-12-21T16:43:17.220889Z","agent":"coordinator@descriptor","text":"#634 Static feedback checks exact rank when both modular tests are inconclusive."}
+{"version":1,"task_id":"TK2PGR","kind":"done","at":"2026-12-21T16:43:17.246356Z","agent":"coordinator@balance","text":"#634 Balanced solves protect tiny right-hand sides before undoing the scale."}
+{"version":1,"task_id":"TWJXMD","kind":"done","at":"2026-12-21T16:43:17.27244Z","agent":"coordinator@pid","text":"#634 Damp preserves representable discrete time constants near the reciprocal limit."}
+{"version":1,"task_id":"UUUXWW","kind":"done","at":"2026-12-21T16:43:17.298178Z","agent":"coordinator@contracts","text":"#634 Pole queries reject nil and malformed models with typed errors."}
+{"version":1,"task_id":"VEZAWZ","kind":"done","at":"2026-12-21T16:43:17.323837Z","agent":"coordinator@pid","text":"#634 Damping resolves small complex radius defects while preserving the unit-circle convention."}
+{"version":1,"task_id":"VRN3G2","kind":"done","at":"2026-12-21T16:43:17.35159Z","agent":"coordinator@drive","text":"#634 Internal delay signals survive tiny input and state products in Simulate and Lsim."}
+{"version":1,"task_id":"WTUTSA","kind":"done","at":"2026-12-21T16:43:17.378152Z","agent":"coordinator@contracts","text":"#634 MinimalLFT preserves distinct delay dynamics and weak active paths."}
+{"version":1,"task_id":"X7NLDR","kind":"done","at":"2026-12-21T16:43:17.404561Z","agent":"coordinator@descriptor","text":"#634 Zeros returns an empty non-nil set with a static feedback warning."}
+{"version":1,"task_id":"ZVQXRS","kind":"done","at":"2026-12-21T16:43:17.430909Z","agent":"coordinator@pid","text":"#634 Norm scaling retains small active channels and still checks hidden unstable modes."}
+{"version":1,"task_id":"3POIWP","kind":"done","at":"2026-12-21T16:43:17.456598Z","agent":"coordinator@descriptor","text":"#634 Long descriptor trajectories retain finite values and warn on accumulated rounding."}
+{"version":1,"task_id":"TIYI26","kind":"done","at":"2026-12-21T16:43:17.483784Z","agent":"coordinator@descriptor","text":"#634 A cancelling DC gain no longer masks a transient accuracy failure."}
+{"version":1,"task_id":"FO36KN","kind":"done","at":"2026-12-21T16:43:17.510969Z","agent":"coordinator@inverse","text":"#634 The exact DC inverse uses a real integer solve. Both architectures preserve entries and warning decisions."}
+{"version":1,"task_id":"JO25V7","kind":"done","at":"2026-12-21T16:43:17.538055Z","agent":"coordinator@inverse","text":"#634 Reused DC solve storage and kept short ZOH column records on the stack. Tested mixed widths and dynamic range."}
+{"version":1,"task_id":"5X5OJB","kind":"done","at":"2026-12-21T16:43:17.564757Z","agent":"coordinator@descriptor","text":"#634 Check Stabsep against descriptor poles and retain the full one-sided system when a split disagrees."}
+{"version":1,"task_id":"FA7DQI","kind":"done","at":"2026-12-21T16:43:17.591282Z","agent":"coordinator@descriptor","text":"#634 Replay the fast time scale on capped automatic grids. Flag vanishing samples that hide a transient."}
+{"version":1,"task_id":"KWYKIQ","kind":"done","at":"2026-12-21T16:43:17.617948Z","agent":"coordinator@descriptor","text":"#634 Verify the original transfer and exact rank threshold before accepting reduced Step and Impulse results."}
