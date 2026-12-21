@@ -29,6 +29,7 @@ type delayChain struct {
 	out                     []*mat.Dense
 	prop                    []*mat.Dense
 	expCache                map[float64][]*mat.Dense
+	substeps                int
 }
 
 // chainSource is a train of jumps amp[k]·dir at shift + k·dt in the
@@ -68,10 +69,8 @@ func delayChainModel(sys *System) (*System, float64, bool) {
 // none at an order already over budget; callers then fall back to the
 // approximate ZOH discretization.
 func newDelayChain(sys *System, tau float64, inputs []int, dt float64, steps, shifts int) (*delayChain, bool) {
-	n, _, p := sys.Dims()
-	q := len(sys.LFT.Tau)
-	k := len(inputs)
-	na := n + k
+	n, _, _ := sys.Dims()
+	na := n + len(inputs)
 	if na == 0 {
 		return nil, false
 	}
@@ -80,6 +79,29 @@ func newDelayChain(sys *System, tau float64, inputs []int, dt float64, steps, sh
 		return nil, false
 	}
 	K := max(int(blocks)-1, 0)
+	var c *delayChain
+	order := min(K, 4)
+	for {
+		if (order+1)*na > delayChainMaxExpm || delayChainWork(blocks, float64(steps), float64(order), float64(na), float64(shifts)) > delayChainMaxWork {
+			return nil, false
+		}
+		if c == nil {
+			c = delayBlocks(sys, tau, inputs, dt, steps, K)
+		}
+		c.order = order
+		c.prop = c.expBlocks(dt)
+		if order == K || maxAbsDense(c.prop[order]) <= delayChainTruncTol*math.Max(1, maxAbsDense(c.prop[0])) {
+			break
+		}
+		order = min(2*order, K)
+	}
+	return c, true
+}
+
+func delayBlocks(sys *System, tau float64, inputs []int, dt float64, steps, K int) *delayChain {
+	n, _, p := sys.Dims()
+	q := len(sys.LFT.Tau)
+	na := n + len(inputs)
 	c := &delayChain{n: n, na: na, p: p, blocks: K + 1, tau: tau, dt: dt, steps: steps, expCache: make(map[float64][]*mat.Dense)}
 
 	left := mat.NewDense(q, na, nil)
@@ -136,19 +158,7 @@ func newDelayChain(sys *System, tau float64, inputs []int, dt float64, steps, sh
 		}
 	}
 
-	order := min(K, 4)
-	for {
-		if (order+1)*na > delayChainMaxExpm || delayChainWork(float64(c.blocks), float64(steps), float64(order), float64(na), float64(shifts)) > delayChainMaxWork {
-			return nil, false
-		}
-		c.order = order
-		c.prop = c.expBlocks(dt)
-		if order == K || maxAbsDense(c.prop[order]) <= delayChainTruncTol*math.Max(1, maxAbsDense(c.prop[0])) {
-			break
-		}
-		order = min(2*order, K)
-	}
-	return c, true
+	return c
 }
 
 // delayChainWork is the work newDelayChain bounds by delayChainMaxWork for a
@@ -336,6 +346,10 @@ func (c *delayChain) injections(sources []chainSource) []chainInjection {
 // plain block recurrence next_i = Σ_j F_j·ξ_{i+j}, y = Σ_i out_i·ξ_i, so
 // results do not depend on the kernel chosen for na.
 func (c *delayChain) simulate(sources []chainSource, Y *mat.Dense, rowOffset int, rows []int) {
+	if c.substeps > 0 {
+		c.simulateHistory(sources, Y, rowOffset, rows)
+		return
+	}
 	na := c.na
 	yRaw := Y.RawMatrix()
 	injections := c.injections(sources)
@@ -1079,7 +1093,11 @@ func delayChainStandardResponse(sys *System, t []float64, dt float64, kind stand
 	steps := len(t)
 	Y := mat.NewDense(p*m, steps, nil)
 	if kind == impulseResponse {
-		c, ok := newDelayChain(explicit, tau, nil, dt, steps, delayShiftCount(sys))
+		magnitude := 1.
+		if n > 0 {
+			magnitude = maxAbsDense(explicit.B)
+		}
+		c, ok := responseChain(sys, explicit, tau, nil, dt, steps, magnitude)
 		if !ok {
 			return nil, false
 		}
@@ -1095,7 +1113,7 @@ func delayChainStandardResponse(sys *System, t []float64, dt float64, kind stand
 		return Y, true
 	}
 	for in := range m {
-		c, ok := newDelayChain(explicit, tau, []int{in}, dt, steps, delayShiftCount(sys))
+		c, ok := responseChain(sys, explicit, tau, []int{in}, dt, steps, 1)
 		if !ok {
 			return nil, false
 		}
@@ -1129,7 +1147,14 @@ func delayChainForcedResponse(sys *System, x0 *mat.VecDense, u *mat.Dense, dt fl
 			inputs[i] = i
 		}
 	}
-	c, ok := newDelayChain(explicit, tau, inputs, dt, steps, delayShiftCount(sys))
+	magnitude := 1.
+	if x0 != nil {
+		magnitude = max(magnitude, mat.Norm(x0, math.Inf(1)))
+	}
+	if u != nil {
+		magnitude = max(magnitude, maxAbsDense(u))
+	}
+	c, ok := responseChain(sys, explicit, tau, inputs, dt, steps, magnitude)
 	if !ok {
 		return nil, false, nil
 	}

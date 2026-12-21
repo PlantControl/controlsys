@@ -295,6 +295,12 @@ func TestC2DInternalDelayDescriptorDCGateRows(t *testing.T) {
 				}
 			}
 			dm, g, merr := sys.C2DMap(dt, opts)
+			if opts.Method == C2DMethodFOH && conversionInitialMapHasFraction(sys, dt) {
+				if dm != nil || g != nil || !errors.Is(merr, ErrOptionUnsupported) {
+					t.Errorf("%s: fractional FOH map got model %v, map %v, err %v", name, dm != nil, g != nil, merr)
+				}
+				continue
+			}
 			if dm == nil || g == nil {
 				t.Errorf("%s: C2DMap: %v", name, merr)
 				continue

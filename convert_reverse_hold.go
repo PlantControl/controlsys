@@ -152,23 +152,30 @@ func (sys *System) discretizeModifiedFOHGamma(dt float64) (*System, *mat.Dense, 
 }
 
 func (sys *System) discretizeModifiedFOHGammaHold(dt float64, own bool) (*System, *mat.Dense, error) {
+	out, _, g1, err := sys.discretizeFOHIntegrals(dt, own)
+	return out, g1, err
+}
+
+// discretizeFOHIntegrals also returns both input integrals used to
+// form the discrete state and input matrices.
+func (sys *System) discretizeFOHIntegrals(dt float64, own bool) (*System, *mat.Dense, *mat.Dense, error) {
 	if sys.IsDiscrete() {
-		return nil, nil, fmt.Errorf("system already discrete: %w", ErrWrongDomain)
+		return nil, nil, nil, fmt.Errorf("system already discrete: %w", ErrWrongDomain)
 	}
 	if dt <= 0 || math.IsInf(dt, 0) || math.IsNaN(dt) {
-		return nil, nil, ErrInvalidSampleTime
+		return nil, nil, nil, ErrInvalidSampleTime
 	}
 	if sys.HasInternalDelay() {
-		return nil, nil, fmt.Errorf("foh: internal delays not supported: %w", ErrFeedbackDelay)
+		return nil, nil, nil, fmt.Errorf("foh: internal delays not supported: %w", ErrFeedbackDelay)
 	}
 	n, m, p := sys.Dims()
 	out := sys.Copy()
 	out.Dt = dt
-	var g1 *mat.Dense
+	var g0, g1 *mat.Dense
 	if n > 0 {
 		ad, gamma0, gamma1 := fohInputIntegralsHold(sys.A, sys.B, dt, own)
 		if m > 0 {
-			g1 = gamma1
+			g0, g1 = gamma0, gamma1
 		}
 		out.A = ad
 		if m > 0 {
@@ -188,9 +195,9 @@ func (sys *System) discretizeModifiedFOHGammaHold(dt float64, own bool) (*System
 	policy := newDelayConversionPolicy(dt)
 	var err error
 	if out, err = policy.applyDiscreteDelayFields(out, sys); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
-	return out, g1, nil
+	return out, g0, g1, nil
 }
 
 func (sys *System) d2cFOH() (*System, error) {

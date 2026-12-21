@@ -3358,20 +3358,21 @@ func Damp(sys *System) ([]DampInfo, error) {
 // generalized Schur form zeroes the stiff part's E, is simulated by the LU
 // fold and returns its response with an error wrapping
 // ErrAccuracyUnverified: no certificate covers that route, and the
-// explicit fold holds the slow modes only to cond(E)·ε. Continuous models
-// with internal delays of one common length are sampled exactly (method of
-// steps) while the chain fits its size and work budget; past it, and for
-// other internal-delay models, they are simulated through the approximate
-// ZOH discretization of the delay channels, as MATLAB does, with O(dt) error.
-// A continuous descriptor with internal delays whose E is too
-// ill-conditioned for E⁻¹A (LU condition estimate 1e6 or more) takes that
-// discretization, of its generalized Schur parts with the delay feedback
-// kept (as C2D), instead of the exact chain of E⁻¹A when the fold's
-// cond(E)·ε error exceeds the discretization's dt·ρ on the automatic grid,
-// ρ the largest slow pole modulus of the pencil, or that chain cannot fit
-// its work budget. A fast mode feeding the delay channel makes the held
-// response wrong by the size of its jump at the sample after each delay
-// event. From a condition estimate of 1e6 only the certified parts return
+// explicit fold holds the slow modes only to cond(E)·ε.
+// Continuous models with equal internal delays use the method of
+// steps within the chain budget. For delayed state feedback with D22 = 0
+// and no external shifts, a short history of earlier samples
+// can replace the full chain on long horizons. Other cases beyond the
+// budget and models with unequal delays use a zero-order hold (ZOH)
+// on the delay channels. This approximation has O(dt) error for smooth
+// signals. Feedback can amplify it far beyond dt·ρ, where ρ is the
+// largest slow pole modulus of the pencil. A fast mode feeding the
+// delay channel can shift a sample by the size of its jump just after
+// a delay event. A nil error on the hold gives no bound on that bias.
+// A continuous descriptor with internal delays and LU condition
+// estimate of E at least 1e6 uses the hold of its generalized Schur
+// parts when cond(E)·ε exceeds dt·ρ on the automatic grid or the fold
+// fails its work budget check. From 1e6 only the certified parts return
 // a nil error: the fold's exact chain, and the fold wherever the parts do
 // not apply (a diagonal E included), return the response with an error
 // wrapping ErrAccuracyUnverified; a refused split returns ErrSchurFailed.
@@ -4213,10 +4214,11 @@ func delayChainAuto(sys *System, tFinal float64, kind standardInputResponse) (*T
 // split is refused, and the reverse; a refused split, and parts that do
 // not apply at a condition estimate of 1e4 or more (a badly scaled
 // diagonal E), return as in Step.
-// Continuous models without internal delays, or whose internal delays share
-// one length (within the chain budget, see Step), are sampled exactly; other
-// internal-delay models use the approximate ZOH discretization of the delay
-// channels, as MATLAB does. A stiff-E descriptor with internal delays takes
+// Delay-free continuous models are sampled exactly. Equal internal delays
+// use the method of steps within the chain budget (see Step).
+// Other internal-delay models use a zero-order hold on the delay
+// channels, with the same feedback and event errors as Step.
+// A stiff-E descriptor with internal delays takes
 // that discretization of its parts where Step does on the automatic grid,
 // from x0 mapped to the parts' coordinates. From a condition estimate of
 // 1e6 only the certified parts return a nil error, and only where the DC
@@ -4617,15 +4619,15 @@ func (sys *System) continuousFreeSamples(x0 *mat.VecDense, steps int, dt float64
 // returns ErrDescriptorInitialState, as in MATLAB, and a nonzero x0 of a
 // model Step simulates by the pencil adds its free response as Initial
 // does. x0 with Delay follows Simulate.
-// Continuous models with internal delays of one common length are sampled
-// exactly within the chain budget (see Step); other internal-delay models use
-// the approximate ZOH discretization of the delay channels, as MATLAB does.
-// A continuous descriptor with internal delays whose E is too
-// ill-conditioned for E⁻¹A (LU condition estimate 1e6 or more) takes that
-// discretization of its generalized Schur parts, from x0 mapped to the
-// parts' coordinates, instead of the exact chain of E⁻¹A when the fold's
-// cond(E)·ε error exceeds the discretization's dt·ρ on the grid t, ρ the
-// largest slow pole modulus of the pencil. From a condition estimate of
+// Continuous models with equal internal delays use the method of steps
+// within the chain budget (see Step). Other internal-delay models use a
+// zero-order hold on the delay channels. Feedback can amplify the O(dt)
+// error far beyond dt·ρ, with ρ the largest slow pole modulus. A nil
+// error on the hold gives no bound on that bias.
+// For continuous descriptors with internal delays and LU condition
+// estimate of E at least 1e6, cond(E)·ε > dt·ρ on the grid t selects
+// the hold of the generalized Schur parts with x0 mapped to their
+// coordinates. From a condition estimate of
 // 1e6 only the certified parts return a nil error, with or without x0: the
 // fold's exact chain, and the fold wherever the parts do not apply (a
 // diagonal E included), return the response with an error wrapping
