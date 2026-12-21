@@ -37,8 +37,8 @@ func cheapControlCare(rng *rand.Rand) (A, B, Q, R *mat.Dense) {
 // ignores R, so under cheap control its T leaves no cost scale that
 // deflates the Hamiltonian or the pencil ("modeOnly" on arm64: every
 // scale fails) and Care leaned on the NoScaling retry. Balanced with B·U⁻¹ at ‖C‖,
-// the scaled mode itself certifies modeOnly, to the X of the unscaled
-// mode, and most of the sweep (3000 trials: 1888 certified with B, 2616
+// the scaled mode itself certifies modeOnly to the 320-bit reference,
+// and most of the sweep (3000 trials: 1888 certified with B, 2616
 // with the proxy); Care, which falls back to B, certifies every trial
 // either mode does.
 func TestCare_CostProxyScaling(t *testing.T) {
@@ -47,15 +47,22 @@ func TestCare_CostProxyScaling(t *testing.T) {
 	if err != nil || res.accuracy != 0 {
 		t.Fatalf("modeOnly scaled: %v, %+v", err, res)
 	}
-	ref, err := care(A, B, Q, R, &RiccatiOpts{NoScaling: true})
-	if err != nil || ref.accuracy != 0 {
-		t.Fatalf("modeOnly unscaled: %v", err)
+	ref := riccatiExactReference(true, A, B, Q, R, nil, nil, riccatiExactPrec)
+	if !ref.OK {
+		t.Fatal("modeOnly: missing reference")
 	}
-	var d mat.Dense
-	d.Sub(res.X, ref.X)
-	if rel := mat.Norm(&d, 2) / mat.Norm(ref.X, 2); !(rel <= 1e-8) {
-		t.Errorf("modeOnly: scaled X off the unscaled one by %.3g", rel)
+	check := func(mode string, r *RiccatiResult) {
+		t.Helper()
+		if x, k := relErr(r.X, ref.X), relErr(r.K, ref.K); !(x <= newtonTol && k <= gainTol) {
+			t.Errorf("modeOnly %s: X error %g, K error %g", mode, x, k)
+		}
 	}
+	check("scaled", res)
+	unscaled, err := Care(A, B, Q, R, &RiccatiOpts{NoScaling: true})
+	if err != nil {
+		t.Fatalf("modeOnly NoScaling: %v", err)
+	}
+	check("NoScaling", unscaled)
 
 	const trials = 300
 	var plain, proxy int

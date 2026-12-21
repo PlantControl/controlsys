@@ -1635,94 +1635,97 @@ func belowLadderFloor(sys *System) float64 {
 	return math.Max(floor, 0x1p-1022)
 }
 
-// exactPencilAt returns U = (sE − A)⁻¹B at s exactly, s's parts and the
-// data taken as the rationals they are, by fraction-free Gauss–Jordan
-// elimination (Bareiss) on the real 2n×2n embedding scaled to integers by
-// one power of two; nil when sE − A is singular.
+// exactPencilAt solves (sE − A)U = B over the exact stored rationals.
+// A singular pencil at s gives nil.
 func exactPencilAt(sys *System, s complex128) (ur, ui [][]*big.Rat) {
+	return solveExactPencil(sys, s, nil)
+}
+
+// solveExactPencil optionally fills inv with the rounded inverse. Solve
+// [B I] together, keeping the inverse columns over the common determinant
+// until rounding. Only the columns of U need reduced fractions.
+func solveExactPencil(sys *System, s complex128, inv []complex128) (ur, ui [][]*big.Rat) {
+	if cmplx.IsInf(s) || cmplx.IsNaN(s) {
+		return nil, nil
+	}
 	n, m, _ := sys.Dims()
-	N := 2 * n
-	M := make([][]*big.Rat, N)
-	for i := range N {
-		M[i] = make([]*big.Rat, N+2*m)
-		for j := range M[i] {
-			M[i][j] = new(big.Rat)
-		}
+	if n == 0 {
+		return [][]*big.Rat{}, [][]*big.Rat{}
 	}
-	sr, si := new(big.Rat).SetFloat64(real(s)), new(big.Rat).SetFloat64(imag(s))
-	var t big.Rat
+	N, rhs := n, m
+	if imag(s) != 0 {
+		N += n
+	}
+	if inv != nil {
+		rhs += n
+	}
+	w := N + rhs
+	ss := floatScale([]float64{real(s), imag(s)})
+	shift := ss
 	for i := range n {
+		shift = max(shift, ss+floatScale(sys.E.RawRowView(i)))
+		shift = max(shift, floatScale(sys.A.RawRowView(i)))
+		if m != 0 {
+			shift = max(shift, floatScale(sys.B.RawRowView(i)))
+		}
+	}
+	sr, si := scaledInt(real(s), ss), scaledInt(imag(s), ss)
+	a := make([]*big.Int, N*w)
+	slab := make([]big.Int, N*(w+rhs))
+	for i := range a {
+		a[i] = &slab[i]
+	}
+	for i := range n {
+		ar, er := sys.A.RawRowView(i), sys.E.RawRowView(i)
 		for j := range n {
-			e, a := new(big.Rat).SetFloat64(sys.E.At(i, j)), new(big.Rat).SetFloat64(sys.A.At(i, j))
-			re := new(big.Rat).Sub(t.Mul(sr, e), a)
-			im := new(big.Rat).Mul(si, e)
-			M[i][j].Set(re)
-			M[n+i][n+j].Set(re)
-			M[i][n+j].Neg(im)
-			M[n+i][j].Set(im)
-		}
-		for j := range m {
-			M[i][N+j].SetFloat64(sys.B.At(i, j))
-		}
-	}
-	shift := 0
-	for i := range N {
-		for _, v := range M[i] {
-			if v.Sign() != 0 {
-				shift = max(shift, v.Denom().BitLen()-1)
+			re := a[i*w+j]
+			e := scaledInt(er[j], shift-ss)
+			re.Mul(sr, e)
+			re.Sub(re, scaledInt(ar[j], shift))
+			if N != n {
+				im := a[(n+i)*w+j]
+				im.Mul(si, e)
+				a[i*w+n+j].Neg(im)
+				a[(n+i)*w+n+j].Set(re)
 			}
 		}
-	}
-	Z := make([][]*big.Int, N)
-	for i := range N {
-		Z[i] = make([]*big.Int, len(M[i]))
-		for j, v := range M[i] {
-			z := new(big.Int).Lsh(v.Num(), uint(shift-(v.Denom().BitLen()-1)))
-			Z[i][j] = z
-		}
-	}
-	var u, w big.Int
-	prev := big.NewInt(1)
-	for col := range N {
-		piv := -1
-		for r := col; r < N; r++ {
-			if Z[r][col].Sign() != 0 {
-				piv = r
-				break
+		if m != 0 {
+			for j, b := range sys.B.RawRowView(i) {
+				a[i*w+N+j] = scaledInt(b, shift)
 			}
 		}
-		if piv < 0 {
-			return nil, nil
+		if inv != nil {
+			unit := a[i*w+N+m+i]
+			unit.SetBit(unit, shift, 1)
 		}
-		Z[col], Z[piv] = Z[piv], Z[col]
-		pk := Z[col][col]
-		for r := range N {
-			if r == col {
-				continue
-			}
-			ark := new(big.Int).Set(Z[r][col])
-			for j := range Z[r] {
-				if j == col {
-					continue
-				}
-				u.Mul(pk, Z[r][j])
-				w.Mul(ark, Z[col][j])
-				Z[r][j].Quo(u.Sub(&u, &w), prev)
-			}
-			Z[r][col].SetInt64(0)
-		}
-		prev = new(big.Int).Set(pk)
 	}
-	for i := range N {
-		for j := N; j < len(M[i]); j++ {
-			M[i][j].SetFrac(Z[i][j], Z[i][i])
-		}
+	y := make([]*big.Int, N*rhs)
+	for i := range y {
+		y[i] = &slab[N*w+i]
+	}
+	det, ok := bareissSolve(a, y, N, rhs, new(big.Int))
+	if !ok {
+		return nil, nil
 	}
 	ur, ui = make([][]*big.Rat, n), make([][]*big.Rat, n)
 	for i := range n {
 		ur[i], ui[i] = make([]*big.Rat, m), make([]*big.Rat, m)
 		for j := range m {
-			ur[i][j], ui[i][j] = M[i][N+j], M[n+i][N+j]
+			ur[i][j] = new(big.Rat).SetFrac(y[i*rhs+j], det)
+			ui[i][j] = new(big.Rat)
+			if N != n {
+				ui[i][j].SetFrac(y[(i+n)*rhs+j], det)
+			}
+		}
+		if inv != nil {
+			for j := range n {
+				re := dyadicQuoFloat64(y[i*rhs+m+j], det, 0, 0)
+				im := 0.0
+				if N != n {
+					im = dyadicQuoFloat64(y[(i+n)*rhs+m+j], det, 0, 0)
+				}
+				inv[i*n+j] = complex(re, im)
+			}
 		}
 	}
 	return ur, ui

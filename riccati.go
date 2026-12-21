@@ -148,7 +148,7 @@ type RiccatiOpts struct {
 	// precision) keeps its nil error: under
 	// NoCertificate a nil error still means X is certified. Dare and the discrete solves built on it (Dlqr, Lqi,
 	// Lqrd, Kalman, Kalmd) honour it; Care, Lqr, Lqe and the continuous
-	// solves ignore it.
+	// solves ignore it. Exact nonexistence checks remain enabled.
 	NoCertificate bool
 	// plainScaling balances Care's state scaling with B in place of its
 	// cost proxy (scale): otherScaling's last resort.
@@ -295,6 +295,11 @@ func riccatiArgs(op string, A, B, Q, R *mat.Dense, opts *RiccatiOpts) error {
 	return nil
 }
 
+func canRefineRiccati(B, Q, R *mat.Dense) bool {
+	n, m := B.Dims()
+	return n > 0 && m > 0 && 2*n+m <= exactPencilMaxDim && exactlySymmetric(Q) && exactlySymmetric(R)
+}
+
 func (ws *RiccatiWorkspace) fits(n, m int) error {
 	if ws.n < n || ws.m < m {
 		return fmt.Errorf("workspace sized for n=%d m=%d, need n=%d m=%d: %w", ws.n, ws.m, n, m, ErrDimensionMismatch)
@@ -349,7 +354,10 @@ func (ws *RiccatiWorkspace) fits(n, m int) error {
 // (a step within 1e-10); when that fails (or A − BK is unstable, or the
 // Hamiltonian solve fails, or E is given) Care solves the extended pencil
 // of MATLAB icare, verified the same way at each of its cost scales. A
-// certified X comes with a nil error. With E, where K and EᵀXE formed from X ~
+// small explicit problem (2n+m ≤ 40) whose Newton step moves K by more
+// than 1e-8 relative needs a converged extended-precision Kleinman gain
+// agreeing with X within 1e-8, else Care returns ErrAccuracyUnverified.
+// With E, where K and EᵀXE formed from X ~
 // 1/σ_min(E) cancel (beyond nearSingularCancelLimit), or the Newton step
 // of X moves K or EᵀXE beyond 1e-10 (a step of 1.7e-9 left K off by
 // 9.2e-7), K and the EᵀXE of Lqr are those of P = XE refined by Newton's
@@ -360,7 +368,7 @@ func (ws *RiccatiWorkspace) fits(n, m int) error {
 // MATLAB icare with Report 1, the stabilizing solution (A − BK stable in
 // float64) of smallest first Newton step (or, without one, a stabilizing
 // X whose Lyapunov equation is singular) with ErrAccuracyUnverified,
-// unrefined:
+// keeping X even if the gain can be refined in extended precision:
 // under cheap control with weak actuation Newton has no quadratic region
 // (its first step from an X accurate to 1e-11 can be 1e-6), and such an
 // X may be accurate or off by far more than its step; when (A, B) has a
@@ -371,7 +379,9 @@ func (ws *RiccatiWorkspace) fits(n, m int) error {
 // returned. A solve that finds no stabilizing solution, or only an
 // uncertified one, is retried with NoScaling flipped and then state-scaled
 // balancing B in place of BR⁻¹Bᵀ: the first certified X is returned, else
-// the uncertified X of smallest first Newton step; with none Care returns
+// the uncertified X of smallest first Newton step. For explicit systems
+// with symmetric Q and R and 2n+m ≤ 40, competing finite steps are
+// compared in extended precision when possible. With none Care returns
 // the error of the first: ErrNotConverged (no candidate passed
 // verification, which proves nothing), ErrSchurFailed (itself an
 // ErrNotConverged) or ErrSingularEquation (Report 2). RiccatiResult lists
@@ -399,7 +409,10 @@ func careCore(A, B, Q, R *mat.Dense, opts *RiccatiOpts) (*RiccatiResult, error) 
 		err = fmt.Errorf("Care: %w", err)
 	}
 	res, err = nearSingularEGate("Care", true, A, B, R, opts, res, err)
-	if err == nil && res.accuracy == 0 && res.gainUncertified {
+	if err == nil && res.accuracy != 0 && isFinite(res.step) && (opts == nil || isIdentityDescriptor(opts.E)) {
+		refineCareGain(A, B, Q, R, crossTerm(opts), res)
+	}
+	if err == nil && res.gainUncertified {
 		res.accuracy = 1
 	}
 	if err == nil {
@@ -604,7 +617,8 @@ func otherScaling(solve func(A, B, Q, R *mat.Dense, opts *RiccatiOpts) (*Riccati
 	if !continuous {
 		retries = retries[:1]
 	}
-	for _, o := range retries {
+	tries := [3]*RiccatiResult{res}
+	for i, o := range retries {
 		if res != nil {
 			o.Workspace = nil
 		}
@@ -613,6 +627,9 @@ func otherScaling(solve func(A, B, Q, R *mat.Dense, opts *RiccatiOpts) (*Riccati
 			if berr := boundaryVerdict(continuous, A, B, Q, R, opts, r, false); berr != nil {
 				r, e = nil, berr
 			}
+		}
+		if e == nil {
+			tries[i+1] = r
 		}
 		unscaled = unscaled || unscaledVerdict(r, e)
 		switch {
@@ -631,6 +648,9 @@ func otherScaling(solve func(A, B, Q, R *mat.Dense, opts *RiccatiOpts) (*Riccati
 		return nil, boundary
 	}
 	if res != nil {
+		if continuous && isIdentityDescriptor(base.E) {
+			res = careRetry(A, B, Q, R, base.S, res, tries)
+		}
 		res.unscaledBoundary = unscaled
 		return res, nil
 	}
@@ -710,6 +730,18 @@ func boundaryVerdict(continuous bool, A, B, Q, R *mat.Dense, opts *RiccatiOpts, 
 }
 
 func care(A, B, Q, R *mat.Dense, opts *RiccatiOpts) (*RiccatiResult, error) {
+	r, err := careSolve(A, B, Q, R, opts)
+	if err == nil && r.gainUncertified && (opts == nil || isIdentityDescriptor(opts.E)) {
+		if refineCareGain(A, B, Q, R, crossTerm(opts), r) {
+			r.gainUncertified = false
+		} else {
+			r.accuracy = 1
+		}
+	}
+	return r, err
+}
+
+func careSolve(A, B, Q, R *mat.Dense, opts *RiccatiOpts) (*RiccatiResult, error) {
 	problem, err := newRiccatiProblem(A, B, Q, R, opts)
 	if err != nil {
 		return nil, err
@@ -1081,6 +1113,15 @@ func hamiltonianNorms(n int, a, q, g []float64) riccatiNorms {
 // (descriptorGainCertified) is returned unchanged with
 // ErrAccuracyUnverified.
 //
+// On small problems where rounding X can erase an input cost in
+// R + BᵀXB, Dare retries an uncertified float64 estimate in extended
+// precision. If all candidates fail, it may return an estimate from a
+// regularized cost with ErrAccuracyUnverified.
+// Its gain must stabilize the original model and both original equations
+// must have small scaled residuals. The gain may still be ill-conditioned.
+// Where cheap control leaves an unconfirmed estimate, an exact unit-circle
+// root rules out a stabilizing solution. Dare then returns ErrNoStabilizing.
+//
 // A nil error certifies X within about 1e-8 of the stabilizing solution
 // of the stored data. A float64 Newton step alone cannot certify it where
 // the Stein operator of A − BK maps rounding beyond that (‖E⁻¹(A − BK)‖
@@ -1091,8 +1132,8 @@ func hamiltonianNorms(n int, a, q, g []float64) riccatiNorms {
 // precision Hewer fixed point, else to the extended-precision solve, each
 // at its own certificate, else returned with ErrAccuracyUnverified. How
 // far eps perturbations of the data move X is not reported.
-// opts.NoCertificate skips that enclosure and its fallbacks, returning
-// such an X with ErrAccuracyUnverified at the cost of the float64 solve.
+// opts.NoCertificate skips that enclosure and its fallbacks. The exact
+// unit-circle check on unresolved cheap-control problems still applies.
 func Dare(A, B, Q, R *mat.Dense, opts *RiccatiOpts) (*RiccatiResult, error) {
 	res, err := dareFor(A, B, Q, R, opts, false)
 	descriptorClosedLoopEig(false, A, B, opts, res, err)
@@ -1124,8 +1165,10 @@ func dareFor(A, B, Q, R *mat.Dense, opts *RiccatiOpts, explicit bool) (*RiccatiR
 		if r, e := dareInputs(A, B, Q, R, &o); e == nil {
 			res, err = r, nil
 		}
-	} else if r, ok := lostCandidateDare(A, B, Q, R, opts, err); ok {
+	} else if r, ok := retryDareCandidate(A, B, Q, R, opts, res, err); ok {
 		r.confirm()
+		res, err = r, nil
+	} else if r := regularizedDare(A, B, Q, R, opts, err); r != nil {
 		res, err = r, nil
 	}
 	res, err = nearSingularEGate("Dare", false, A, B, R, opts, res, err)
@@ -1137,6 +1180,9 @@ func dareFor(A, B, Q, R *mat.Dense, opts *RiccatiOpts, explicit bool) (*RiccatiR
 	}
 	if err == nil && res.accuracy == 0 {
 		res = dareGate(A, B, Q, R, opts, res)
+	}
+	if unresolvedDareBoundary(A, B, Q, R, opts, res, err) {
+		return nil, errUnitCircleEigenvalue
 	}
 	return res, err
 }
@@ -1906,6 +1952,13 @@ func gainOfX(A, B, Q, R *mat.Dense, opts *RiccatiOpts, red *reducedInputs, res *
 		}
 		return resolvedGain(A, B, Q, R, opts, res, d)
 	}
+	// With unresolved reduced gains, refining X first can make its
+	// rounded gain look self-consistent while losing the accurate K.
+	if red != nil && !rot && d.tol > gainFloor {
+		if h, y, ok := hewerSolution(A, B, Q, R, opts, red, res); ok {
+			return withY(h, y), 0, true
+		}
+	}
 	if rot && math.IsInf(d.d, 1) {
 		return nil, math.Inf(1), false
 	}
@@ -1927,8 +1980,8 @@ func gainOfX(A, B, Q, R *mat.Dense, opts *RiccatiOpts, red *reducedInputs, res *
 			return c, cd.units(gainFloor), false
 		}
 		if red != nil && cd.tol > gainFloor {
-			if h, _, ok := hewerSolution(A, B, Q, R, opts, red, c); ok {
-				return h, 0, true
+			if h, y, ok := hewerSolution(A, B, Q, R, opts, red, c); ok {
+				return withY(h, y), 0, true
 			}
 			return c, cd.units(gainFloor), false
 		}
@@ -4129,6 +4182,9 @@ func (problem *riccatiProblem) newtonCost(continuous bool, K *mat.Dense, xData [
 		return nil, err
 	}
 	problem.newtonDelta(x1)
+	if continuous && problem.E == nil && 2*problem.n+problem.m <= exactPencilMaxDim {
+		problem.gainUncertified = problem.careGainMoves(K, x1)
+	}
 	if !continuous && !problem.noDelta {
 		problem.lastDelta = append(problem.lastDelta[:0], x1...)
 	}
@@ -4306,10 +4362,10 @@ func explicitUncertified(X, E *mat.Dense) bool {
 // (1-ulp moves of X left it 9e-10 to 1.9e-7 with X 4.3e-8 off the 320-bit
 // solution); Dare returns it unchanged with Accuracy 1.
 func (problem *riccatiProblem) descriptorGainCertified(continuous bool, K *mat.Dense, xData, x1 []float64, eig []complex128) bool {
-	problem.xe, problem.xeStep, problem.xeX, problem.xeLoose, problem.gainUncertified = nil, 0, 0, false, false
 	if problem.E == nil {
 		return true
 	}
+	problem.xe, problem.xeStep, problem.xeX, problem.xeLoose, problem.gainUncertified = nil, 0, 0, false, false
 	var cE, cK float64
 	if continuous {
 		cE = problem.descriptorCancellation(xData)

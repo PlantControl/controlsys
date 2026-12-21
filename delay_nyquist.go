@@ -408,7 +408,12 @@ func colNorm(m *mat.Dense, j int) float64 {
 
 func (r *rationalTailBound) at(w float64) float64 {
 	k := 1 + r.nd
-	buf := make([]float64, k*k+2*r.nd)
+	need := k*k + 2*r.nd
+	var small [32]float64
+	buf := small[:]
+	if need > len(buf) {
+		buf = make([]float64, need)
+	}
 	h := buf[:k*k]
 	for i := range k {
 		for j := range k {
@@ -434,7 +439,7 @@ func (r *rationalTailBound) at(w float64) float64 {
 	if r.nd == 0 {
 		return h[0]
 	}
-	return delayPathBound(h, r.nd, buf[k*k:])
+	return delayPathBound(h, r.nd, buf[k*k:need])
 }
 
 // A nonzero c·b can vanish before division by the distance to the poles

@@ -2386,6 +2386,7 @@ func residueSum(sum *big.Int, scratch []big.Int, adj, c, b []*big.Int, j, m int)
 func bareissSolve(a, y []*big.Int, n, m int, t *big.Int) (det *big.Int, ok bool) {
 	w := n + m
 	prev := big.NewInt(1)
+	var u big.Int
 	neg := false
 	for k := range n {
 		if a[k*w+k].Sign() == 0 {
@@ -2407,9 +2408,12 @@ func bareissSolve(a, y []*big.Int, n, m int, t *big.Int) (det *big.Int, ok bool)
 		for i := k + 1; i < n; i++ {
 			for j := k + 1; j < w; j++ {
 				x := a[i*w+j]
-				x.Mul(x, a[k*w+k])
-				x.Sub(x, t.Mul(a[i*w+k], a[k*w+j]))
-				x.Quo(x, prev)
+				if x.Sign() == 0 && (a[i*w+k].Sign() == 0 || a[k*w+j].Sign() == 0) {
+					continue
+				}
+				u.Mul(x, a[k*w+k])
+				u.Sub(&u, t.Mul(a[i*w+k], a[k*w+j]))
+				x.Quo(&u, prev)
 			}
 		}
 		prev = a[k*w+k]

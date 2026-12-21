@@ -3,8 +3,6 @@ package controlsys
 import (
 	"math"
 	"math/cmplx"
-
-	"plantcontrol.org/v1/gonum/mat"
 )
 
 // Second tier of the descriptor TF certificate (judgeDescriptorPoints): a
@@ -476,18 +474,12 @@ func (f *ddPencilLU) solveBounded(u []ddComplex, m int) (absUh, du []float64, ok
 }
 
 // pencilTier2Exact is the exact stage of pencilTier2At: U and R from one
-// exact elimination of sE − A against [B I] (exactPencilAt), η_d, G and T
+// exact elimination of sE − A against [B I] (solveExactPencil), η_d, G and T
 // exact (exactEntry) and δ_data from the exact R and U rounded.
 func pencilTier2Exact(sys *System, x *tier2Data, s complex128) tier2Point {
 	n, m, p := x.n, x.m, x.p
-	bi := mat.NewDense(n, m+n, nil)
-	for i := range n {
-		for j := range m {
-			bi.Set(i, j, x.b[i*m+j])
-		}
-		bi.Set(i, m+i, 1)
-	}
-	ur, ui := exactPencilAt(&System{A: sys.A, E: sys.E, B: bi, C: sys.C, D: sys.D, Dt: sys.Dt}, s)
+	r := make([]complex128, n*n)
+	ur, ui := solveExactPencil(sys, s, r)
 	if ur == nil {
 		return tier2Point{kind: tier2Undetermined, exact: true, etaLo: math.Inf(1), etaHi: math.Inf(1)}
 	}
@@ -505,12 +497,10 @@ func pencilTier2Exact(sys *System, x *tier2Data, s complex128) tier2Point {
 			md[i] += pd[i*n+j]
 		}
 	}
-	r := make([]complex128, n*n)
 	etaD := 0.0
 	for i := range n {
 		v := 0.0
 		for l := range n {
-			r[i*n+l] = at(i, m+l)
 			v += cmplx.Abs(r[i*n+l]) * md[l]
 		}
 		etaD = math.Max(etaD, v)

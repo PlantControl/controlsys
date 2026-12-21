@@ -1675,7 +1675,7 @@ var dareGateHook func(res *RiccatiResult)
 // does not bound: Dlqr formed EᵀXE from the corrected X and E carried X's
 // 4.3e-9 into a Y 1.78e-8 off (rv49 3641). Without an
 // enclosure, tier 2: hewerSolution, then the extended solve as
-// lostCandidateDare runs it, each accepted only at Accuracy 0 (the
+// retryDareCandidate runs it, each accepted only at Accuracy 0 (the
 // extended pair replacing X and K unless X is within newtonTol and K
 // within gainFloor of it), else Accuracy 1. With opts.NoCertificate it
 // does none of this and returns the result at Accuracy 1.
@@ -1745,12 +1745,19 @@ func dareTier2(A, B, Q, R *mat.Dense, opts *RiccatiOpts, res *RiccatiResult) *Ri
 		return res
 	}
 	r, ok := extendedDareSolve(A, B, Q, R, &o, cond)
+	if ok && plain {
+		r.xe = nil
+	}
 	if !ok || r.accuracy != 0 {
+		// A cheap-control estimate can first lose its certificate here.
+		// Keep a stabilizing extended gain as in retryDareCandidate.
+		if ok && !res.xeCertified && !r.xeCertified && !o.augmentedE && canRefineRiccati(B, Q, R) &&
+			rLost(B, R, res.X) && rLost(B, R, r.X) && len(r.Eig) == n && lostCandidateKept(r) &&
+			closedLoopStable(A, B, r.K, o.E, make([]complex128, n)) {
+			return r
+		}
 		res.accuracy = 1
 		return res
-	}
-	if plain {
-		r.xe = nil
 	}
 	var dx mat.Dense
 	dx.Sub(res.X, r.X)
