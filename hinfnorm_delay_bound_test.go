@@ -139,3 +139,24 @@ func TestRationalTailBoundUsesSpectralNormA(t *testing.T) {
 		t.Fatalf("normA = %v, want ‖A‖₂ = √2", r.reals[0].normA)
 	}
 }
+
+func TestRationalTailBoundWorkspace(t *testing.T) {
+	for _, nd := range []int{1, 3, 5} {
+		k := 1 + nd
+		c, b := make([]float64, k), make([]float64, k)
+		c[0], b[0] = 2, 1
+		r := rationalTailBound{nd: nd, d: make([]float64, k*k), reals: []tailRealization{{normA: 1, c: c, b: b}}}
+		r.d[0], r.d[1], r.d[nd*k] = 1, 2, 3
+		for i := 1; i < nd; i++ {
+			r.d[i*k+i+1] = 1
+		}
+		var v float64
+		allocs := testing.AllocsPerRun(10, func() { v = r.at(3) })
+		if !(v >= 8 && v <= 8+1e-13) {
+			t.Errorf("%d delays: upper bound = %g, want 8 rounded up", nd, v)
+		}
+		if nd <= 3 && allocs != 0 {
+			t.Errorf("%d delays: %g allocations per frequency, want 0", nd, allocs)
+		}
+	}
+}

@@ -68,8 +68,8 @@ type riccatiProblem struct {
 	// xeLoose reports an xe whose next Newton step exceeds
 	// newtonRefineTol: the iteration met it at its noise floor.
 	xeLoose bool
-	// gainUncertified reports a continuous descriptor K whose refinement
-	// failed while the Newton step of X moves it beyond newtonTol, or a
+	// gainUncertified reports a continuous K the Newton step moves
+	// beyond newtonTol without a successful refinement, or a
 	// discrete X certified on its K alone whose EᵀXE step exceeds
 	// newtonTol.
 	gainUncertified bool

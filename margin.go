@@ -912,6 +912,70 @@ func Bandwidth(sys *System, dbDrop float64) (float64, error) {
 	return bw, nil
 }
 
+// A power-of-two change of external units leaves the bandwidth unchanged.
+// Recompute a certified DC gain after scaling to recover bits rounded away
+// in the subnormal range. At large gain, avoid overflow in the pencil
+// and DC error bound. With a DC warning, keep the supplied reference level.
+func bandwidthUnits(sys *System, dc float64, certified bool) (*System, float64, error) {
+	scaled := sys.Copy()
+	var d21, d12 *mat.Dense
+	if scaled.LFT != nil {
+		d21, d12 = scaled.LFT.D21, scaled.LFT.D12
+	}
+	exponent := func(ms ...*mat.Dense) int {
+		var peak float64
+		for _, m := range ms {
+			if m != nil {
+				peak = max(peak, maxAbsDense(m))
+			}
+		}
+		if peak == 0 {
+			return -1074
+		}
+		_, e := math.Frexp(peak)
+		return e
+	}
+	eb, ec := exponent(scaled.B, d21), exponent(scaled.C, d12)
+	_, edc := math.Frexp(dc)
+	k := min(-edc, 1024-exponent(scaled.D), 2048-eb-ec)
+	if k == 0 {
+		return nil, 0, fmt.Errorf("cannot scale the bandwidth level into range: %w", ErrAccuracyUnverified)
+	}
+	// Split the shift between the external ports. Downscaling must
+	// preserve every entry, including weak paths in the delay loop.
+	b := min(max((k+ec-eb)/2, min(0, k)), max(0, k))
+	scale := func(e int, ms ...*mat.Dense) bool {
+		for _, m := range ms {
+			if m == nil || e == 0 {
+				continue
+			}
+			a := m.RawMatrix()
+			for i := range a.Rows {
+				row := a.Data[i*a.Stride : i*a.Stride+a.Cols]
+				for j, x := range row {
+					v, ok := scaledExact(x, e)
+					if !ok {
+						return false
+					}
+					row[j] = v
+				}
+			}
+		}
+		return true
+	}
+	if !scale(b, scaled.B, d21) || !scale(k-b, scaled.C, d12) || !scale(k, scaled.D) {
+		return sys, dc, nil
+	}
+	if !certified || k < 0 {
+		return scaled, math.Ldexp(dc, k), nil
+	}
+	gain, err := scaled.DCGain()
+	if err != nil {
+		return nil, 0, err
+	}
+	return scaled, gain.At(0, 0), nil
+}
+
 // bandwidth is Bandwidth for the DC gain dc, which DCGain returned with a
 // nil error when certified is set: a certified zero is the model's exact
 // gain (UP7H7O, OECG2I, KQVXXL).
@@ -924,6 +988,21 @@ func bandwidth(sys *System, dc, dbDrop float64, certified bool) (float64, error)
 		return 0, fmt.Errorf("DC gain is %g, bandwidth undefined: %w", dc, ErrInvalidArgument)
 	}
 	threshold := 20*math.Log10(dcMag) + dbDrop
+	gamma := math.Pow(10, threshold/20)
+	const normal = 0x1p-1022
+	if dcMag < normal || dcMag < 0.5 && gamma < normal || gamma >= 0x1p512 {
+		var err error
+		sys, dc, err = bandwidthUnits(sys, dc, certified)
+		if err != nil {
+			return 0, err
+		}
+		dcMag = math.Abs(dc)
+		threshold = 20*math.Log10(dcMag) + dbDrop
+		gamma = math.Pow(10, threshold/20)
+		if !(gamma >= normal && isFinite(gamma)) {
+			return 0, fmt.Errorf("bandwidth level outside normal range: %w", ErrAccuracyUnverified)
+		}
+	}
 
 	loop, err := newRationalLoop(sys)
 	if err != nil && !errors.Is(err, ErrContinuousInternalDelay) {
@@ -934,7 +1013,6 @@ func bandwidth(sys *System, dc, dbDrop float64, certified bool) (float64, error)
 		if certified && loop.eval.sys == sys && !newDescriptorPolicy(sys).isDescriptor() {
 			loop.dcGain, loop.dcDone, loop.dcOK = dcMag, true, true
 		}
-		gamma := math.Pow(10, threshold/20)
 		if bw, err, ok := loop.coarsePencilBandwidth(dc, dbDrop, certified); ok {
 			return bw, err
 		}
@@ -1415,6 +1493,9 @@ const marginBoundaryBand = 1e-2
 // frequencies in (0, ∞) or (0, π/Dt], merging those that agree to rounding.
 func (r *rationalLoop) boundaryRoots(m, k []float64, N int, ref float64) ([]float64, error) {
 	scaleInputRowCol(m, k, N, ref)
+	if !allFinite(m) || !allFinite(k) {
+		return nil, fmt.Errorf("QZ pencil: %w", ErrOverflow)
+	}
 	kNorm := frobenius(k)
 	alphar, alphai, beta := make([]float64, N), make([]float64, N), make([]float64, N)
 	work := make([]float64, 8*N)
@@ -1512,15 +1593,28 @@ func frobenius(a []float64) float64 {
 // any exact search of the caller resumes after it.
 func (r *rationalLoop) gainCrossings(gamma float64) ([]float64, error) {
 	cands, err := r.gainCandidates(gamma)
-	if err != nil {
-		return nil, err
-	}
 	lg := math.Log(gamma)
-	f := r.gainLog(lg)
 	r.gamma = gamma
 	r.eval.extended = true
 	r.pairExact = r.exactGainLog(lg)
 	defer func() { r.eval.extended, r.pairExact = false, nil }()
+	if err != nil {
+		// The pencil squares the scaled output. Even when it overflows,
+		// the exact crossing polynomial can isolate all finite roots.
+		r.gainRejected = false
+		if r.staticCore() {
+			return nil, nil
+		}
+		cc, ok := r.crossingCounter()
+		if !ok {
+			return nil, err
+		}
+		if len(cc.p) == 0 {
+			return nil, nil
+		}
+		return r.endCrossings(nil, lg, 1e-9)
+	}
+	f := r.gainLog(lg)
 	out := r.polish(cands, f, 1e-9, false)
 	r.gainRejected = len(out) < len(cands)
 	if len(out) < len(cands) || len(cands) == 0 {

@@ -51,8 +51,9 @@ func hewerGainConverged(A, B, Q, R *mat.Dense, opts *RiccatiOpts, red *reducedIn
 // gainFloor of that solution, the extended Hewer fixed point certifying
 // them: near a stability boundary (closed-loop margin 7.9e-11) the
 // rounded Hewer gain failed stableLoop where the K of res, 4.8e-12 off,
-// was stabilizing. Otherwise it takes one Hewer step on and replaces K by
-// that iterate's, and X and EᵀXE (xe) too unless res.X is within
+// was stabilizing. Both moves must stay small one step on. Otherwise
+// a transient dip can certify a diverging iteration. For a new K it
+// replaces X and EᵀXE (xe) too unless res.X is within
 // newtonTol of it, rounded once, rather than failing: res.X need not be
 // within newtonTol of the solution where newtonUnproven voids its
 // certificate. Under cheap control K converged within newtonTol while Y
@@ -88,7 +89,15 @@ func hewerGain(A, B, Q, R *mat.Dense, opts *RiccatiOpts, red *reducedInputs, res
 	} else {
 		model = eyeDense(n)
 	}
-	prec := uint(min(extendedPrecMax, max(hewerGainPrecMin, math.Log2(cond)+96)))
+	bits := math.Log2(cond)
+	if red != nil && red.exact {
+		// The reduced gain omits the cancellation in the null space of
+		// B. Hewer solves with the full R + BᵀXB and must resolve R.
+		if spread := 2*math.Log2(red.sigma) + math.Log2(maxAbsDense(res.X)) - math.Log2(maxAbsDense(R)); spread > bits {
+			bits = spread
+		}
+	}
+	prec := uint(min(extendedPrecMax, max(hewerGainPrecMin, math.Ceil(bits)+96)))
 	d := extendedDare{A: A, B: B, Q: Q, R: R, S: crossTerm(opts), E: model}
 	sol, ok := d.model(prec, nil)
 	if !ok {
@@ -130,14 +139,17 @@ func hewerGain(A, B, Q, R *mat.Dense, opts *RiccatiOpts, red *reducedInputs, res
 		last = move
 	}
 	if takeX {
+		y1, ok := sol.hewer(k)
+		if !ok || !(xRel(y1, y) <= newtonTol) {
+			return nil, nil, false
+		}
+		k1, ok := d.gain(sol, y1)
+		if !ok || !(xRel(k1, k) <= newtonTol) {
+			return nil, nil, false
+		}
+		y, k = y1, k1
 		if x, ok := sol.xOf(y); ok && xRel(x, xFrom(res.X, prec)) <= newtonTol && xRel(xFrom(res.K, prec), k) <= gainFloor {
 			return res, roundedY(y, E), true
-		}
-		if y, ok = sol.hewer(k); !ok {
-			return nil, nil, false
-		}
-		if k, ok = d.gain(sol, y); !ok {
-			return nil, nil, false
 		}
 	}
 	K := k.dense()

@@ -82,6 +82,31 @@ func boundaryEigenvalueProved(continuous bool, A, B, Q, R *mat.Dense, opts *Ricc
 	if !boundaryCandidate(continuous, L, M, N) {
 		return false
 	}
+	return exactBoundaryRoot(continuous, L, M, n, N)
+}
+
+// Under cheap control rounding BᵀXB can erase R. The float64 QZ screen
+// can then miss a unit-circle pair, and a nearby cost can give a stable
+// feedback even though the original pencil precludes a solution.
+func unresolvedDareBoundary(A, B, Q, R *mat.Dense, opts *RiccatiOpts, res *RiccatiResult, err error) bool {
+	x := Q
+	if err == nil {
+		if res.accuracy == 0 || res.xeCertified || res.xConfirmed() {
+			return false
+		}
+		x = res.X
+	} else if !candidateLost(err) {
+		return false
+	}
+	if !canRefineRiccati(B, Q, R) || !rLost(B, R, x) {
+		return false
+	}
+	n, m := B.Dims()
+	l, h := extendedPencil(false, A, B, Q, R, opts)
+	return exactBoundaryRoot(false, l, h, n, 2*n+m)
+}
+
+func exactBoundaryRoot(continuous bool, L, M []float64, n, N int) bool {
 	li, mi, ok := integerPencil(L, M)
 	if !ok {
 		return false

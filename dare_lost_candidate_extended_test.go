@@ -14,7 +14,7 @@ import (
 // only to the rounding of the float64 X, so its Cholesky failed at every
 // pencil X and Hewer iterate and Dare returned ErrNotConverged natively,
 // a value under gonum v0.20.10 or on amd64 (TXU6AT). The extended solve
-// (lostCandidateDare; boundaryExtendedDare for the descriptor row, cond(E)
+// (retryDareCandidate; boundaryExtendedDare for the descriptor row, cond(E)
 // 3.8e6) returns X and K matching the 320-bit reference, at Accuracy 1:
 // K moves by up to 3.7e-5 under eps perturbations of the data, so an
 // Accuracy 1 K is held to 1e-4 (the amd64 float64 path returns K 8e-6

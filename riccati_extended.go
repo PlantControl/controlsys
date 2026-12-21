@@ -262,7 +262,7 @@ func candidateLost(err error) bool {
 	return noSolution(err) || errors.Is(err, ErrSchurFailed)
 }
 
-// lostCandidateKept reports an extended solve kept after candidateLost:
+// lostCandidateKept reports whether to keep an extended solution:
 // certified, or with Eig, its extended-precision closed loop rounded
 // once, inside the unit circle. stableLoop proves the exact loop of the
 // rounded K stable, but with ‖K‖ 1.4e11 and B, K cancelling in A − BK
@@ -280,21 +280,27 @@ func lostCandidateKept(r *RiccatiResult) bool {
 	return true
 }
 
-// lostCandidateDare is extendedDareSolve, on E = I when E is nil or the
-// identity, for a Dare whose float64 solves lost every candidate
-// (candidateLost) where nearSingularDare and boundaryExtendedDare do not
-// run: E = I, or ErrSchurFailed below nearSingularDare's gate. Under cheap
-// control R + BᵀXB keeps its smallest eigenvalues only to the rounding
-// eps·|B|ᵀ|X||B| of the float64 X, so whether its Cholesky factor exists
-// at a pencil X or a Hewer iterate, and so whether Dare returned a value
-// or ErrNotConverged, turned on the rounding of the U11 solve (TXU6AT: 264
+// retryDareCandidate runs extendedDareSolve after all float64 candidates
+// fail. It also retries an uncertified candidate on a small problem
+// when rounding X can erase the cost of an input. The resulting gain
+// can have order-one error even when the residual is small.
+// Under cheap control the smallest eigenvalues of R + BᵀXB are subject
+// to a rounding error of eps·|B|ᵀ|X||B| from X. Whether Cholesky succeeds
+// at a pencil X or a Hewer iterate, and thus whether Dare returned a value
+// or ErrNotConverged, depended on rounding in the U11 solve (TXU6AT: 264
 // of 10000 rv48 rows flipped between gonum v0.20.10 and v0.20.12, every
 // sampled error at that Cholesky). The extended solve never forms it in
 // float64; its result keeps its certificate (Accuracy 0 only with Y, K and
 // X within newtonTol under perturbation), else Accuracy 1. Xe is nil
 // without a descriptor.
-func lostCandidateDare(A, B, Q, R *mat.Dense, opts *RiccatiOpts, err error) (*RiccatiResult, bool) {
-	if !candidateLost(err) {
+func retryDareCandidate(A, B, Q, R *mat.Dense, opts *RiccatiOpts, res *RiccatiResult, err error) (*RiccatiResult, bool) {
+	if err == nil {
+		if !dareUncertified(res, err) || res.xeCertified || res.xConfirmed() ||
+			opts != nil && (opts.NoCertificate || opts.augmentedE) ||
+			!canRefineRiccati(B, Q, R) || !rLost(B, R, res.X) {
+			return nil, false
+		}
+	} else if !candidateLost(err) {
 		return nil, false
 	}
 	n, m := B.Dims()
@@ -311,7 +317,7 @@ func lostCandidateDare(A, B, Q, R *mat.Dense, opts *RiccatiOpts, err error) (*Ri
 		o.E = eyeDense(n)
 	} else {
 		c, ok := extendedDareCond(B, &o)
-		if !ok || !errors.Is(err, ErrSchurFailed) || c*eps() > newtonTol {
+		if !ok || err != nil && (!errors.Is(err, ErrSchurFailed) || c*eps() > newtonTol) {
 			return nil, false
 		}
 		cond = c
@@ -368,7 +374,11 @@ func extendedDareSolve(A, B, Q, R *mat.Dense, opts *RiccatiOpts, cond float64) (
 	K := sol.k.dense()
 	acl := d.closedLoop(sol, K)
 	if !stableLoop(acl) {
-		return nil, false
+		if cond*eps() > newtonTol || opts.augmentedE || !canRefineRiccati(B, Q, R) {
+			return nil, false
+		}
+		r := d.roundedWarning(opts, sol, K)
+		return r, r != nil
 	}
 	eig := loopEig(acl)
 	x, ok := sol.xOf(sol.y)

@@ -235,7 +235,7 @@ func (r *rationalLoop) dcPinned(res dcResolvent, tol float64) float64 {
 			lo = hi
 		} else if bound(lo) <= half {
 			for range 64 {
-				x := math.Sqrt(lo * hi)
+				x := geoMean(lo, hi)
 				if x <= lo || x >= hi {
 					break
 				}
@@ -390,7 +390,7 @@ func (r *rationalLoop) gainDropScan(gamma, h0, wLo, upTo float64) float64 {
 	}
 	bisect := func(lo, hi float64) float64 {
 		for hi > lo*(1+1e-12) {
-			m := math.Sqrt(lo * hi)
+			m := geoMean(lo, hi)
 			if m <= lo || m >= hi {
 				break
 			}
@@ -403,14 +403,18 @@ func (r *rationalLoop) gainDropScan(gamma, h0, wLo, upTo float64) float64 {
 				return m
 			}
 		}
-		return math.Sqrt(lo * hi)
+		return geoMean(lo, hi)
 	}
 	ratio := math.Pow(10, 1.0/gainScanPerDecade)
 	w0, g0 := wLo, h0
 	w1, g1 := wLo, h0
 	above := wLo
 	for w := wLo; w < top; {
-		w = min(w*ratio, top)
+		next := min(w*ratio, top)
+		if next <= w {
+			next = math.Nextafter(w, top)
+		}
+		w = next
 		g, st := eval(w)
 		if st < 0 {
 			return bisect(above, w)

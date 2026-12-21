@@ -92,7 +92,8 @@ func TestDare_CheapControlGainWithinItsUlpMove(t *testing.T) {
 // on base as well). K must lie within max(newtonTol, 4× the move of the
 // 320-bit gain per ulp of its X) of the 320-bit gain. Under gonum 30740af
 // (HF5PTS) the E case is Accuracy 1 on every platform (K 0.06 to 1 off;
-// owner 2ARMRV), and S NoScaling false natively is Accuracy 0 with K
+// owner 2ARMRV). A certified E gain must now agree with both oracles
+// to 1e-12. S NoScaling false natively is Accuracy 0 with K
 // 1.14e-8 off: held there to the band max(gainFloor, 4·sens.K) of the
 // 320-bit reference only (owner BBN22I).
 func TestDare_GainResolvedAtNewtonIterate(t *testing.T) {
@@ -102,7 +103,7 @@ func TestDare_GainResolvedAtNewtonIterate(t *testing.T) {
 		a, b, q, r, s, e []float64
 		kTol             float64
 		mustCertify      bool
-		acc1             bool
+		checkGain        bool
 		nativeBand       []bool
 	}{
 		{"E", 3, 3,
@@ -149,9 +150,6 @@ func TestDare_GainResolvedAtNewtonIterate(t *testing.T) {
 				t.Errorf("%s: %v", name, err)
 				continue
 			}
-			if c.acc1 && res.accuracy != 1 {
-				t.Errorf("%s: Accuracy %d, want 1", name, res.accuracy)
-			}
 			if res.accuracy != 0 {
 				if c.mustCertify {
 					t.Errorf("%s: Accuracy %d, want 0 (‖K − K*‖/‖K*‖ = %.3g)", name, res.accuracy, relErr(res.K, wantK))
@@ -162,6 +160,16 @@ func TestDare_GainResolvedAtNewtonIterate(t *testing.T) {
 				t.Errorf("%s: Accuracy 0 with ‖X − X*‖/‖X*‖ = %.3g", name, rel)
 			}
 			tol := kTol
+			if c.checkGain {
+				ref := riccatiExactReference(false, A, B, Q, R, S, E, riccatiExactPrec)
+				if !ref.OK {
+					t.Fatalf("%s: no 320-bit reference", name)
+				}
+				tol = min(tol, 1e-12)
+				if x, k := relErr(res.X, ref.X), relErr(res.K, ref.K); !(x <= newtonTol && k <= tol) {
+					t.Errorf("%s: certified X error %g, K error %g", name, x, k)
+				}
+			}
 			if runtime.GOARCH == "arm64" && !raceEnabled && slices.Contains(c.nativeBand, ns) {
 				ref := riccatiExactReference(false, A, B, Q, R, S, E, riccatiExactPrec)
 				sens, ok := riccatiExactSensitivity(false, A, B, Q, R, S, E, ref, "ABQRSE")
