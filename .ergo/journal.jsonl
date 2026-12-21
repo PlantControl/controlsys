@@ -775,3 +775,47 @@
 {"version":1,"task_id":"ZVTSIP","kind":"created","at":"2026-12-21T07:52:08.671058Z"}
 {"version":1,"task_id":"ZVTSIP","kind":"claim","at":"2026-12-21T07:52:08.795511Z","agent":"coordinator@delay"}
 {"version":1,"task_id":"7K43AJ","kind":"created","at":"2026-12-21T08:26:38.025617Z"}
+{"version":1,"task_id":"XEAS4P","kind":"result","at":"2026-12-21T08:50:04.929329Z","agent":"coordinator@splitfreq","text":"Split delayed phase at rational axes and turn points. Matched 1243 analytic cases per CPU and 8040 delay-free checks."}
+{"version":1,"task_id":"ZVTSIP","kind":"result","at":"2026-12-21T08:50:05.135546Z","agent":"coordinator@delay","text":"Kept exact X through both margins. Fixed all 155 phase errors per CPU. Warn on coincident reported frequencies."}
+{"version":1,"task_id":"FA7DQI","kind":"result","at":"2026-12-21T08:50:05.392189Z","agent":"coordinator@descriptor","text":"Disabling the peak check lost a 1.007 early peak on both CPUs. Auto samples below 1.2e-15. Verified warning."}
+{"version":1,"task_id":"KWYKIQ","kind":"result","at":"2026-12-21T08:50:05.683953Z","agent":"coordinator@descriptor","text":"Verified exact rank-floor checks against stored perturbations. Removing the check gave 2.1157 instead of 0.40236."}
+{"version":1,"task_id":"5X5OJB","kind":"result","at":"2026-12-21T08:50:06.012529Z","agent":"coordinator@descriptor","text":"Verified 1056 arm and 1152 Intel accepted permutations at 320 bits. Forced wrong-count recovery tested on both CPUs."}
+{"version":1,"task_id":"CLLTXE","kind":"result","at":"2026-12-21T08:50:06.310311Z","agent":"coordinator@race-budget","text":"All 200 perturbations passed. Local race 202.53 s vs prior 510.66 s. Native 53.66 s and amd64 124.04 s."}
+{"version":1,"task_id":"7K43AJ","kind":"claim","at":"2026-12-21T08:57:05.03155Z","agent":"coordinator@history"}
+{"version":1,"task_id":"WHAEL3","kind":"claim","at":"2026-12-21T08:57:05.230284Z","agent":"coordinator@history"}
+{"version":1,"task_id":"LXZZVX","kind":"result","at":"2026-12-21T09:25:10.622236Z","agent":"coordinator@pin25","text":"#633 draft. Local matrix passed 4738 arm, 4738 x86, 4593 race. 297 evidence files verified. CI and bench pending."}
+{"version":1,"task_id":"7K43AJ","kind":"result","at":"2026-12-21T09:25:10.752008Z","agent":"coordinator@history","text":"Trial h3. Studio Lsim at dt=1 peak 1.0545656263 both 400s and 500s. 204 PI cases per CPU vs 108-digit samples."}
+{"version":1,"task_id":"WHAEL3","kind":"result","at":"2026-12-21T09:25:10.889887Z","agent":"coordinator@history","text":"Short history replaces hold for some equal delays. Both CPUs pass 704 Taylor comparisons. Active-hold docs pending."}
+{"version":1,"task_id":"NWKRIH","kind":"result","at":"2026-12-21T09:25:11.023417Z","agent":"coordinator@pid","text":"58456227. All 294 calls per CPU match hidden-mode verdicts. Baseline false accepts 102 arm, 128 Intel."}
+{"version":1,"task_id":"FYZKXR","kind":"result","at":"2026-12-21T09:25:11.142476Z","agent":"coordinator@pid","text":"58456227. Checked 188 descriptor designs per CPU. 96 returned, 84 require rank checks. No unsafe acceptance."}
+{"version":1,"task_id":"UNVT3J","kind":"created","at":"2026-12-21T09:31:35.146981Z"}
+{"version":1,"task_id":"UNVT3J","kind":"claim","at":"2026-12-21T09:31:35.205622Z","agent":"coordinator@history"}
+{"version":1,"task_id":"TUL6D3","kind":"created","at":"2026-12-21T10:48:24.262Z"}
+{"version":1,"task_id":"UNVT3J","kind":"result","at":"2026-12-21T10:52:21.139585Z","agent":"coordinator@history","text":"Both CPUs, n=6, A=-I, B2=2^-40 shift, C2=I, C=2^200 e6, x0=e1, τ=dt=1. Lsim y(6)=0 vs exp(-1)/120."}
+{"version":1,"task_id":"QZVZZK","kind":"created","at":"2026-12-21T11:09:40.119674Z"}
+{"version":1,"task_id":"QZVZZK","kind":"claim","at":"2026-12-21T11:09:40.169717Z","agent":"coordinator@history"}
+{"version":1,"task_id":"LXZZVX","kind":"done","at":"2026-12-21T11:25:52.996256Z","agent":"coordinator@pin25","text":"#633 Pinned Gonum v0.20.25 from verified tag 0940ae73. Validated both targets and race build."}
+{"version":1,"task_id":"KWZEZY","kind":"done","at":"2026-12-21T11:25:53.033122Z","agent":"coordinator@margin","text":"#633 Normalize bandwidth units exactly. Subnormal DC and finite first-order crossings verified on both targets."}
+{"version":1,"task_id":"O3PXDS","kind":"done","at":"2026-12-21T11:25:53.066056Z","agent":"coordinator@margin","text":"#633 Start above zero with a representable frequency. Zero-start sweep terminates on both targets."}
+{"version":1,"task_id":"6XVHYU","kind":"done","at":"2026-12-21T11:25:53.097415Z","agent":"coordinator@margin","text":"#633 Use safe geometric means in dcPinned and gainDropScan. Extreme frequency regressions pass."}
+{"version":1,"task_id":"K5AVOU","kind":"done","at":"2026-12-21T11:25:53.132547Z","agent":"coordinator@margin","text":"#633 Keep the exact crossing when the QZ pencil overflows. Replayed axis-hid/5-unc on both targets."}
+{"version":1,"task_id":"CAVKMK","kind":"done","at":"2026-12-21T11:25:53.167733Z","agent":"coordinator@margin","text":"#633 AllMargin flags the unrepresentable crossing at B=C=1e200 without feeding infinities to QZ."}
+{"version":1,"task_id":"OTFZE5","kind":"done","at":"2026-12-21T11:25:53.201587Z","agent":"coordinator@margin","text":"#633 Reversible external scaling protects the DC error bound. Replayed 920 large-gain cases per target."}
+{"version":1,"task_id":"GLFUCG","kind":"done","at":"2026-12-21T11:25:53.248774Z","agent":"coordinator@pin25","text":"#633 Check the Hewer solution before refinement. rw59/79 gain passes the original sensitivity limit."}
+{"version":1,"task_id":"N7NOQ2","kind":"done","at":"2026-12-21T11:25:53.298483Z","agent":"coordinator@pin25","text":"#633 Preserve verified empty margins and unresolved Nyquist warnings when the gain pencil overflows."}
+{"version":1,"task_id":"LRGMNA","kind":"done","at":"2026-12-21T11:25:53.339459Z","agent":"coordinator@pin25","text":"#633 Extended Newton iteration restores the original ch360 error bound in both scaling modes."}
+{"version":1,"task_id":"RSUPXO","kind":"done","at":"2026-12-21T11:25:53.37809Z","agent":"coordinator@care","text":"#633 Check gain movement alongside the state cost. Replayed the cheap-control sweep on both targets."}
+{"version":1,"task_id":"C3VMP6","kind":"done","at":"2026-12-21T11:25:53.408111Z","agent":"coordinator@care","text":"#633 Added extended Newton–Kleinman and Cayley/Smith for small explicit Care and verified the rounded gain."}
+{"version":1,"task_id":"IGLUD4","kind":"done","at":"2026-12-21T11:25:53.440379Z","agent":"coordinator@care","text":"#633 Propagate explicit descriptor cost through all gainOfX callers. Covered reduced-input regression."}
+{"version":1,"task_id":"IAXDTV","kind":"done","at":"2026-12-21T11:25:53.475049Z","agent":"coordinator@care","text":"#633 Include the R solve residual in the gain check. Analytic zero-actuation case recovers K=(1,0)."}
+{"version":1,"task_id":"VYGD5R","kind":"done","at":"2026-12-21T11:25:53.509298Z","agent":"coordinator@care","text":"#633 Retain feasible wide-input estimates. Reject exact unit-circle roots in the original pencil."}
+{"version":1,"task_id":"JNTHDO","kind":"done","at":"2026-12-21T11:25:53.540878Z","agent":"coordinator@care","text":"#633 Checked the three race-build verdicts against independent references and public tolerances."}
+{"version":1,"task_id":"XE4EAV","kind":"done","at":"2026-12-21T11:25:53.573404Z","agent":"coordinator@care","text":"#633 Account for loss of R in precision selection. rv49/3925 verified on all three APIs and both targets."}
+{"version":1,"task_id":"TJX2SB","kind":"done","at":"2026-12-21T11:25:53.619974Z","agent":"coordinator@dare","text":"#633 Keep feasible estimates across input shapes. Independently proved which models require ErrNoStabilizing."}
+{"version":1,"task_id":"5SK6LU","kind":"done","at":"2026-12-21T11:25:53.711044Z","agent":"coordinator@tail-work","text":"#633 Reuse stack storage in the delay tail calculation. Confirmed zero allocations for one and three delays."}
+{"version":1,"task_id":"H7DA5Z","kind":"done","at":"2026-12-21T11:25:53.757303Z","agent":"coordinator@dare","text":"#633 Retry uncertified cheap-control gains. Verified 197 hard models across Dare, Dlqr and Kalman."}
+{"version":1,"task_id":"FELUCW","kind":"done","at":"2026-12-21T11:25:53.79244Z","agent":"coordinator@unit","text":"#633 Check cheap-control unit-circle roots exactly. Both CPUs match all 324 proofs with both certificate settings."}
+{"version":1,"task_id":"4YJLCB","kind":"done","at":"2026-12-21T11:25:53.837249Z","agent":"coordinator@dare","text":"#633 Retried lost gains. rv49 107 and 4917 literals now match the oracle on both CPUs, all three APIs and both scalings."}
+{"version":1,"task_id":"Y3MHLA","kind":"done","at":"2026-12-21T11:25:53.874303Z","agent":"coordinator@care","text":"#633 Retained refined X with K. Both fuzz inputs pass, and all 524 changed costs match the high-precision reference."}
+{"version":1,"task_id":"34BGB7","kind":"done","at":"2026-12-21T11:25:53.916301Z","agent":"coordinator@round","text":"#633 Round gain entries jointly and verify both equations and stability. Six flagged models rechecked on both CPUs."}
+{"version":1,"task_id":"CLLTXE","kind":"done","at":"2026-12-21T11:25:53.965522Z","agent":"coordinator@race-budget","text":"#633 Reuse the integer solve for exact descriptor transfers. All 200 race cases retained, 544 matches per CPU."}
