@@ -129,8 +129,12 @@ const (
 // ErrPIDTuningTargetUnattainable.
 // A family with an integral term on a plant with a zero at the integrator
 // (s = 0, z = 1, up to rounding) leaves a closed-loop pole there at any
-// gain and also returns ErrPIDTuningTargetUnattainable; a zero strictly
-// inside the stability region does not, unless it leaves that pole within
+// gain and also returns ErrPIDTuningTargetUnattainable. On delay-free
+// explicit plants of order below 16 a nonzero DC gain can resolve a
+// zero near the integrator. A gain within the regular solve's rounding
+// bound still counts as zero. The design must also pass the exact
+// closed-loop stability test.
+// A zero strictly inside the stability region can leave a pole within
 // the stability screen's tolerance of the boundary. TunePID offers bounded search with
 // achieved-target evidence.
 // Where the search finds no design and a rejection rests on evidence the
@@ -210,7 +214,8 @@ func (pidtuneIntegratorZeroError) Unwrap() error { return ErrPIDTuningTargetUnat
 // wc, phase margin pm (explicit when set by the options) and pidType.
 func pidtuneExplicit(plant *System, pidType PidtuneType, wc, pm float64, explicit bool) (*PID, error) {
 	_, hasI, _, _, _ := pidTuningTerms(pidType)
-	if hasI && pidtuneZeroAtIntegrator(plant) {
+	verifyIntegral := hasI && pidtuneZeroAtIntegrator(plant)
+	if verifyIntegral && !pidtuneResolvedDC(plant) {
 		return nil, fmt.Errorf("Pidtune: %s: a plant zero at the integrator cancels the integral term, leaving a closed-loop pole on the stability boundary: %w", pidType, pidtuneIntegratorZeroError{})
 	}
 	auto := wc == 0
@@ -231,6 +236,7 @@ func pidtuneExplicit(plant *System, pidType PidtuneType, wc, pm float64, explici
 	if err != nil {
 		return nil, fmt.Errorf("Pidtune: %w", err)
 	}
+	screen.verifyIntegral = verifyIntegral
 	screen.uncertified = screen.uncertified || searched
 	run := &pidtuneRun{plant: plant, screen: screen, loop: newPidtuneLoop(screen.model), eval: eval, pidType: pidType, pm: pm, explicit: explicit, auto: auto, wc: wc, src: src, fromPole: src != pidtuneCrossGain, mirror: rule != pidtuneSignFixed, rule: rule, pd: pidtunePDPlaced}
 
@@ -918,6 +924,29 @@ func pidtuneNearIntegrator(plant *System, wc float64) bool {
 	return near > 0
 }
 
+func pidtuneResolvedDC(plant *System) bool {
+	if n := plant.n(); n == 0 || n >= pidTuningExactOrder || plant.HasDelay() || plant.IsDescriptor() {
+		return false
+	}
+	x := 0.0
+	if plant.IsDiscrete() {
+		x = 1
+	}
+	r := solveDCRegular(nil, plant.A, plant.B, plant.C, plant.D, x, false)
+	if r.certified && !r.overflow && r.solveErr == nil {
+		g := r.g.At(0, 0)
+		return g != 0 && dcZeroRule(g, r.tau[0])
+	}
+	return pidtuneNonzeroDC(plant)
+}
+
+// Compute both constants before cancelling common factors or rounding
+// their ratio to float64. In the bilinear variable, z = 1 maps to 0.
+func pidtuneNonzeroDC(plant *System) bool {
+	lp := loopPolysOf(plant)
+	return lp != nil && len(lp.num) != 0 && lp.num[0].Sign() != 0 && len(lp.den) != 0 && lp.den[0].Sign() != 0
+}
+
 // pidtuneZeroAtIntegrator returns whether plant has more zeros than poles at
 // s = 0 (z = 1) up to rounding, counted as pidtuneIntegratorCluster does
 // with the root scale of poles and zeros together: G vanishes there, and an
@@ -1081,6 +1110,9 @@ func newPidtuneGate(plant, model *System, eval *sisoEval, wc, floor float64) *pi
 	}
 	gate := &pidtuneGate{p: p, at: at, plant: plant}
 	gate.sens.dt = plant.Dt
+	if !pidSensitivityBand(lo, hi, tau) {
+		return gate
+	}
 	for w := lo; ; {
 		gate.sens.w = append(gate.sens.w, w)
 		gate.sens.g = append(gate.sens.g, at(w))
@@ -1093,6 +1125,10 @@ func newPidtuneGate(plant, model *System, eval *sisoEval, wc, floor float64) *pi
 		}
 		for _, m := range p.modes {
 			step = math.Min(step, math.Max(math.Max(math.Abs(real(m)), math.Abs(w-imag(m))), 1e-6*w)/4)
+		}
+		if len(gate.sens.w) >= pidSensitivityLimit || !(w+step > w) {
+			gate.sens = pidtuneGrid{dt: plant.Dt}
+			return gate
 		}
 		w = math.Min(w+step, hi)
 	}
@@ -1172,7 +1208,7 @@ func (g *pidtuneGate) crossing(pid *PID, pidType PidtuneType, wc float64) ([]flo
 // rotates), crosses (−∞, −1) only clockwise there, so 1+L turns back by less
 // than 2π; a turn short of the stable one by over 2.5π is then unstable.
 func (g *pidtuneGate) winds(c PID2) bool {
-	if g.plant.Dt != 0 || c.Tf < 0 || c.Kd != 0 && c.Tf == 0 {
+	if len(g.sens.w) == 0 || g.plant.Dt != 0 || c.Tf < 0 || c.Kd != 0 && c.Tf == 0 {
 		return false
 	}
 	g0 := g.at(0)
@@ -1265,6 +1301,9 @@ var errPidtuneReflected = fmt.Errorf("classical margin met at every gain crossov
 // sensitive rejects pid when |S| exceeds the bound, on the band, above it
 // as far as beyond reaches, or as ω → ∞ on a loop whose gain levels off.
 func (g *pidtuneGate) sensitive(pid *PID, pidType PidtuneType, wc float64) error {
+	if len(g.sens.w) == 0 {
+		return fmt.Errorf("%s design at wc=%g has an unresolved sensitivity grid: %w", pidType, wc, ErrAccuracyUnverified)
+	}
 	c := pidtuneGateController(pid)
 	above, level := g.beyond(&c)
 	ms := max(g.sensitivityOver(c, g.p.maxSensitivity), level)
@@ -1281,6 +1320,8 @@ func (g *pidtuneGate) sensitive(pid *PID, pidType PidtuneType, wc float64) error
 // bound, stopping by reach instead of pidTuningTailReach times the top (bit
 // for bit when both stop by the bound), sampling the plant on its grid once
 // for all designs: the grid does not depend on c, only where the scan stops.
+// A delay needs linear steps and keeps the sample cap. Without one the
+// logarithmic grid can follow the bound even across widely separated modes.
 func (g *pidtuneGate) tailPeak(c PID2, reach float64) float64 {
 	s := func(gw complex128, w float64) float64 { return 1 / cmplx.Abs(1+gw*pidTuningFeedback(c, w)) }
 	refine := func(w float64) float64 { return s(g.at(w), w) }
@@ -1290,6 +1331,9 @@ func (g *pidtuneGate) tailPeak(c PID2, reach float64) float64 {
 	for k := 0; ; k++ {
 		g.tailGrid(k)
 		w := g.tailW[k]
+		if k > 0 && !(w > w1) {
+			return math.Inf(1)
+		}
 		v := s(g.tailG[k], w)
 		if k >= 2 && v1 >= v0 && v1 >= v && v1 >= .8*math.Max(peak, v) {
 			_, r := pidTuningGoldenMax(refine, w0, w)
@@ -1297,7 +1341,7 @@ func (g *pidtuneGate) tailPeak(c PID2, reach float64) float64 {
 		}
 		peak = math.Max(peak, v)
 		w0, v0, w1, v1 = w1, v1, w, v
-		if k >= pidTuningTailPoints {
+		if g.p.tau > 0 && k >= pidTuningTailPoints {
 			return peak
 		}
 		if g.tailTop[k] && (w >= reach || g.tail(&c, w) <= bound) {
@@ -1316,7 +1360,7 @@ func (g *pidtuneGate) tailGrid(k int) {
 		} else {
 			w = g.tailW[n-1]
 			if g.tailTop[n-1] {
-				g.tailHigh = math.Min(2*w, p.high*pidtuneGateReach)
+				g.tailHigh = math.Min(2*w, math.MaxFloat64)
 			}
 			step := .01 * w
 			if p.tau > 0 {
@@ -1332,9 +1376,9 @@ func (g *pidtuneGate) tailGrid(k int) {
 	}
 }
 
-// pidtuneGateReach caps, as a multiple of the band's top, how far beyond
-// extends the gate's scans.
-const pidtuneGateReach = 1e12
+// pidtuneGateReach caps the scans on delayed loops at the first doubling
+// past 1e12 times the band's top, matching tailGrid's octave endpoints.
+const pidtuneGateReach = 1 << 40
 
 // beyond returns a log grid from the top of a continuous gate's band up to
 // where no crossover or |S| excess lies further up, and, for a loop whose
@@ -1344,8 +1388,8 @@ const pidtuneGateReach = 1e12
 // pushes it; one leveling off ends where asymptote keeps L within half the
 // distance its limit leaves to |L| = 1 and to |1+L| = 1/maxSensitivity. The
 // grid is nil when the top already ends it, the bound is unknown (discrete
-// bands reach π/Dt, ideal derivatives), or it does not end within
-// pidtuneGateReach times the top, left to the band as before.
+// bands reach π/Dt, ideal derivatives), or no finite endpoint is found
+// within the scan limit. Only delayed loops have a fixed reach.
 func (g *pidtuneGate) beyond(c *PID2) (grid []float64, level float64) {
 	grid, level, _ = g.beyondLevel(c)
 	return grid, level
@@ -1362,15 +1406,18 @@ func (g *pidtuneGate) beyondLevel(c *PID2) (grid []float64, level, lim float64) 
 	}
 	lim = math.NaN()
 	top, bound := g.p.high, 1-1/g.p.maxSensitivity
-	if g.tail == nil || g.tail(c, top) <= bound {
+	if g.tail == nil || !(top > 0) || !finitePID(top) || g.tail(c, top) <= bound {
 		return nil, 0, lim
 	}
-	end, reach := top, top*pidtuneGateReach
+	end, reach := top, math.MaxFloat64
+	if g.p.tau > 0 {
+		reach = min(reach, top*pidtuneGateReach)
+	}
 	if g.tail(c, math.Inf(1)) <= bound {
-		for end < reach && g.tail(c, end) > bound {
-			end *= 2
+		for end < reach && !(g.tail(c, end) <= bound) {
+			end = min(2*end, reach)
 		}
-		if g.tail(c, end) > bound {
+		if !(g.tail(c, end) <= bound) {
 			return nil, 0, lim
 		}
 	} else {
@@ -1394,7 +1441,7 @@ func (g *pidtuneGate) beyondLevel(c *PID2) (grid []float64, level, lim float64) 
 			return nil, level, lim
 		}
 		for end < reach && !(dev(end) <= gap/2) {
-			end *= 2
+			end = min(2*end, reach)
 		}
 		if !(dev(end) <= gap/2) {
 			return nil, level, lim
@@ -1402,6 +1449,12 @@ func (g *pidtuneGate) beyondLevel(c *PID2) (grid []float64, level, lim float64) 
 		if end == top {
 			return nil, level, lim
 		}
+	}
+	if math.IsInf(end/top, 1) {
+		lo, hi := math.Log10(top), math.Log10(end)
+		grid = logspace(lo, hi, int(math.Ceil((hi-lo)*pidtuneGatePerDecade))+1)
+		grid[0], grid[len(grid)-1] = top, end
+		return grid, level, lim
 	}
 	n := int(math.Ceil(math.Log10(end/top)*pidtuneGatePerDecade)) + 1
 	grid = make([]float64, n)
@@ -1571,10 +1624,32 @@ func checkPidtuneStability(screen *pidStabilityScreen, loop *pidtuneLoop, eval *
 	if err != nil {
 		return err
 	}
+	if ok && screen.verifyIntegral {
+		var known bool
+		ok, known = pidtuneExactIntegralStable(screen.model, pid)
+		if !known {
+			return fmt.Errorf("closed-loop stability near a rounded integrator zero: %w", ErrAccuracyUnverified)
+		}
+	}
 	if !ok {
 		return &pidtuneUnstableError{pidType: pidType, wc: wc}
 	}
 	return nil
+}
+
+func pidtuneExactIntegralStable(plant *System, pid *PID) (bool, bool) {
+	if pid.Ki == 0 {
+		return false, false
+	}
+	if pid.Dt == 0 && pid.Kd != 0 && pid.Tf == 0 {
+		c := pidtuneGateController(pid)
+		return pidTuningIdealExact(plant, &c, 0)
+	}
+	c, err := pid.explicitSystem()
+	if err != nil {
+		return false, false
+	}
+	return pidTuningExactStable(plant, c)
 }
 
 // pidtuneUnstableError reports an unstable closed loop; most are dropped

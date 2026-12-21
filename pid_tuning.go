@@ -90,9 +90,9 @@ type PIDTuningOptions struct {
 	// MaxEvaluations bounds candidate evaluations of each TunePID search,
 	// 1..4096; 0 means 4096. The ±3° attempt and each moved crossover are
 	// searches; the floor bands at one crossover share one, as do all
-	// backed-off crossovers, and all raised ones. A search that verifies its design under the
-	// refined crossing check and searches again spends one budget. Evidence
-	// counts the whole call.
+	// backed-off crossovers, and all raised ones. Retries for the refined
+	// crossing check or a single PIDF crossover share the search's budget.
+	// Evidence counts the whole call.
 	MaxEvaluations int
 	// UnstablePoles is optional user knowledge for TunePIDFRD; nil means
 	// unknown. TunePID rejects it with ErrOptionUnsupported.
@@ -263,6 +263,8 @@ type pidTuningPlant struct {
 	zeroLow float64
 	// crossScan selects the margin check of a search outside the floor.
 	crossScan pidCrossScan
+	// coordinateOnly omits coupled Kd/Tf steps and the fixed-phase polish.
+	coordinateOnly bool
 	// floorRungs, if positive, caps the floor bands tried; minTfSeed seeds
 	// a filtered family at its least admissible Tf when no other seed is
 	// feasible. A backed-off crossover's probes set both; TunePID retries
@@ -482,6 +484,9 @@ type pidStabilityScreen struct {
 	eval         *sisoEval
 	hiddenStable func() (bool, error)
 	maxTail      float64
+	// verifyIntegral requires an exact stability verdict after a
+	// clustered zero at the integrator proved nonzero on the stored data.
+	verifyIntegral bool
 	// uncertified records a rejection the screen cannot resolve: a
 	// continuous loop failed with every pole below the tolerance's
 	// absolute floor poleStabilityTolerance(0) = 1e-10, so the boundary
@@ -654,8 +659,9 @@ const (
 // cluster of poles near the boundary, as a slow plant pole and a tiny-gain
 // integrator give near z = 1, carries eigenvalue errors far above the
 // margin the gains leave; so does a slow pole beside a fast one of a
-// high-gain loop, whose errors scale with ‖A‖. The loop's A is
-// then built from the realizations in exact integer arithmetic, and its
+// high-gain loop, whose errors scale with ‖A‖. In the exact test's order
+// range, non-normality can also require a check by eigenvalue discs.
+// Failing that, the loop's A is built in exact integer arithmetic, and its
 // characteristic polynomial must have every root at |z| < 1−1e-10, or
 // Re s < −1e-10, as poleStabilityTolerance asks of a pole with |p| <= 1.
 // A descriptor plant's loop takes the exact test whenever the float test
@@ -663,12 +669,30 @@ const (
 // poles of a badly scaled pencil far beyond that error estimate (BAGNEY).
 // Loops outside the exact test's scope keep the float verdict.
 func pidTuningPolesStable(poles []complex128, a *mat.Dense, plant, c *System) bool {
-	if len(poles) == 0 {
+	if len(poles) == 0 && !plant.IsDescriptor() {
 		return true
 	}
-	stable, decided := pidTuningFloatVerdict(poles, plant.Dt == 0, mat.Norm(a, math.Inf(1)))
+	continuous := plant.Dt == 0
+	norm := mat.Norm(a, math.Inf(1))
+	stable, decided := pidTuningPolynomialVerdict(poles, continuous, norm)
 	if decided && !(stable && plant.IsDescriptor()) {
-		return stable
+		if pidTuningResolventClear(poles, continuous, stable, norm) {
+			return stable
+		}
+		if !plant.IsDescriptor() {
+			// Two strictly proper systems keep their diagonal blocks.
+			// A positive trace beyond summation error proves instability
+			// even if the individual poles are poorly conditioned.
+			n := float64(len(poles))
+			if !stable && continuous && plant.D.At(0, 0) == 0 && c.D.At(0, 0) == 0 &&
+				a.Trace() > n*n*0x1p-52*norm {
+				return false
+			}
+			eta := pidTuningPoleErrorScale * n * 0x1p-52 * mat.Norm(a, 2)
+			if verdict, ok := pidTuningEigenDiscVerdict(a, continuous, eta); ok && verdict == stable {
+				return stable
+			}
+		}
 	}
 	exact, ok := pidTuningExactStable(plant, c)
 	if !ok {
@@ -678,9 +702,68 @@ func pidTuningPolesStable(poles []complex128, a *mat.Dense, plant, c *System) bo
 }
 
 // pidTuningFloatVerdict is the float half of pidTuningPolesStable for
-// poles of a matrix of norm anorm: decided is false when the exact test
-// must settle the verdict.
+// poles of a matrix of infinity norm anorm. A doubtful verdict needs
+// eigenvalue discs or the exact test.
 func pidTuningFloatVerdict(poles []complex128, continuous bool, anorm float64) (stable, decided bool) {
+	stable, decided = pidTuningPolynomialVerdict(poles, continuous, anorm)
+	return stable, decided && pidTuningResolventClear(poles, continuous, stable, anorm)
+}
+
+func pidTuningResolventClear(poles []complex128, continuous, stable bool, anorm float64) bool {
+	n := len(poles)
+	if n < 2 || n > pidTuningExactOrder || anorm == 0 {
+		return true
+	}
+	// Well-separated roots can still be ill-conditioned eigenvalues.
+	// Compare |det(zI-A)| with a cofactor bound for the resolvent.
+	// Every cofactor is at most (|z|+||A||∞)^(n-1) by Hadamard.
+	eta := pidTuningPoleErrorScale * float64(n) * 0x1p-52 * anorm
+	threshold := float64(n) * eta
+	margin := func(p complex128) float64 {
+		if continuous {
+			return -1e-10 - real(p)
+		}
+		return 1 - 1e-10 - cmplx.Abs(p)
+	}
+	if stable {
+		// At a boundary point nearest p, |z-q| is at least both
+		// the margin of p and half the distance from p to q.
+		bound := 2*anorm + eta
+		for i, p := range poles {
+			d := margin(p)
+			b := d
+			for j, q := range poles {
+				if j != i {
+					b *= max(d, cmplx.Abs(p-q)/2) / bound
+				}
+			}
+			if !(b > threshold) || !finitePID(b) {
+				return false
+			}
+		}
+		return true
+	}
+	// Enclose an outside pole by a circle wholly beyond the boundary.
+	// A perturbation too small to cross the circle leaves a pole outside.
+	k, outside := 0, margin(poles[0])
+	for j := 1; j < n; j++ {
+		if d := margin(poles[j]); d < outside {
+			k, outside = j, d
+		}
+	}
+	p := poles[k]
+	radius := -outside / 2
+	bound := anorm + cmplx.Abs(p) + radius
+	b := radius
+	for j, q := range poles {
+		if j != k {
+			b *= math.Abs(cmplx.Abs(p-q)-radius) / bound
+		}
+	}
+	return b > threshold && finitePID(b)
+}
+
+func pidTuningPolynomialVerdict(poles []complex128, continuous bool, anorm float64) (stable, decided bool) {
 	stable, doubt := true, false
 	eta := pidTuningPoleErrorScale * float64(len(poles)) * 0x1p-52 * anorm
 	for i, p := range poles {
@@ -776,7 +859,7 @@ func pidTuningExactPencilStable(plant, c *System, n1, n2 int) (stable, ok bool) 
 	}
 	continuous := plant.Dt == 0
 	one := big.NewInt(1)
-	p0, _ := pidTuningExactPencilPolys(ent, delta, plant.E, nil, n1, n2)
+	p0, _ := pidTuningExactPencilPolys(ent, delta, plant.E, nil, nil, n1, n2)
 	if p0 == nil {
 		return false, false
 	}
@@ -796,18 +879,17 @@ func pidTuningExactPencilStable(plant, c *System, n1, n2 int) (stable, ok bool) 
 	svd.UTo(&U)
 	svd.VTo(&V)
 	k := n1 - 1
-	P := mat.NewDense(n1, n1, nil)
+	ur, vr := U.RawMatrix(), V.RawMatrix()
+	u, v := make([]dyadic, n1), make([]dyadic, n1)
 	nu, nv := 0.0, 0.0
 	for i := range n1 {
-		nu = math.Hypot(nu, U.At(i, k))
-		nv = math.Hypot(nv, V.At(i, k))
-		for j := range n1 {
-			P.Set(i, j, U.At(i, k)*V.At(j, k))
-		}
+		ui, vi := ur.Data[i*ur.Stride+k], vr.Data[i*vr.Stride+k]
+		u[i], v[i] = newDyadic(ui), newDyadic(vi)
+		nu, nv = math.Hypot(nu, ui), math.Hypot(nv, vi)
 	}
-	// χ(t) = p0 + t·(p1 − p0) for the witness E1 + t·P, affine in t
-	// as P has rank one; t* zeroes χ's leading coefficient.
-	p0, p1 := pidTuningExactPencilPolys(ent, delta, plant.E, P, n1, n2)
+	// Keeping u·vᵀ exactly rank one makes χ(t) = p0 + t·(p1 − p0).
+	// Rounding its entries independently can flip a finite pole's sign.
+	p0, p1 := pidTuningExactPencilPolys(ent, delta, plant.E, u, v, n1, n2)
 	if p0 == nil || len(p1) != len(p0) {
 		return false, true
 	}
@@ -840,10 +922,10 @@ func pidTuningExactPencilStable(plant, c *System, n1, n2 int) (stable, ok bool) 
 // first and trimmed of exactly zero leading coefficients, for the
 // closed-loop pencil (E, A) of a descriptor plant with E1 and an explicit
 // controller, E = δ·diag(E1, I) and δA of pidTuningExactLoopEntries, both
-// times one power of two; with P non-nil, also that of E1 + P (P's entries
-// exact as stored), under the same power. Nil for a singular pencil
+// times one power of two. With u and v non-nil it also returns that of
+// E1 + u·vᵀ under the same power. Nil for a singular pencil
 // (det ≡ 0) or integers past exactPencilBitBudget.
-func pidTuningExactPencilPolys(ent [][]dyadic, delta dyadic, E1, P *mat.Dense, n1, n2 int) (p0, p1 []*big.Int) {
+func pidTuningExactPencilPolys(ent [][]dyadic, delta dyadic, E1 *mat.Dense, u, v []dyadic, n1, n2 int) (p0, p1 []*big.Int) {
 	n := n1 + n2
 	e0, e1 := make([]dyadic, n*n), make([]dyadic, n*n)
 	lo := delta.e
@@ -857,9 +939,9 @@ func pidTuningExactPencilPolys(ent [][]dyadic, delta dyadic, E1, P *mat.Dense, n
 			}
 			e0[i*n+j] = delta.mul(e)
 			lo = min(lo, e0[i*n+j].e, ent[i][j].e)
-			if P != nil {
+			if u != nil {
 				if i < n1 && j < n1 {
-					e = e.add(newDyadic(P.At(i, j)))
+					e = e.add(u[i].mul(v[j]))
 				}
 				e1[i*n+j] = delta.mul(e)
 				lo = min(lo, e1[i*n+j].e)
@@ -896,7 +978,7 @@ func pidTuningExactPencilPolys(ent [][]dyadic, delta dyadic, E1, P *mat.Dense, n
 		return p
 	}
 	p0 = det(e0)
-	if P != nil && p0 != nil {
+	if u != nil && p0 != nil {
 		p1 = det(e1)
 	}
 	return p0, p1
@@ -1245,14 +1327,13 @@ func pidTuningSignConsistent(c PID2, want float64) bool {
 // at the default crossover fail, to where it is 7.5° or 2.5° below if that is
 // within an octave of a lightly damped mode, since on a resonance, where the
 // phase swings fast, only a small lead can leave the crossings on the peak
-// clear of −1. Likewise, when a default PI
-// design fails at the default crossover, also under the margin floor, unless the
-// delayed stable plant's back-off below handles it, the crossover moves to
-// the frequency nearest the default, on either side, where the plant phase
-// is 15°, 30°, 45° or 60° above −180°+PM, the lag PI gains supply (for an
-// unknown gain sign, of either sign·G); this is how an unstable or
-// integrating plant needing lead at its own crossover gets a PI design that
-// still meets PM±3°, where Pidtune keeps the crossover and gives up margin.
+// clear of −1. A default PI design can move to the nearest frequency
+// on either side where the plant phase is 15°, 30°, 45° or 60° above
+// −180°+PM, the lag PI gains supply (for an unknown gain sign, of either
+// sign·G). For a delay-free continuous plant the nearest and then the
+// next nearest crossings are tried before accepting a higher margin at
+// the default crossover. Other PI designs try the floor before moving
+// to the nearest crossing or backing off as described below.
 // A default or moved-crossover design must keep |S| <= 4 (2.5 dB gain
 // margin) at every sampled frequency, since a margin met at the crossover
 // alone does not bound it there; an explicit-crossover design is not bound
@@ -1293,6 +1374,15 @@ func pidTuningSignConsistent(c PID2, want float64) bool {
 // Nyquist frequency, within one more budget, and returns the first design,
 // as Pidtune does: an unstable pole above the default, as on 1/(s(s−1)),
 // needs crossovers past it.
+//
+// On a delay-free discrete plant, a balanced PIDF with no setpoint weights
+// can improve disturbance rejection by crossing 0 dB again at the cost of
+// tracking. When the initial default-crossover design has several crossings
+// and meets the sensitivity bound, TunePID also tries coordinate steps alone
+// within the remaining budget. It prefers a single crossover at the same
+// target with lower tracking error and no increase in effort or sampled
+// peak |S|. The evidence reports that design's objective and warns of the
+// tradeoff.
 //
 // Another gain crossover whose wrapped margin is −floor or below has ∠L in
 // (0°, 180° − floor], at least the floor from −1 the other way round: it
@@ -1460,6 +1550,7 @@ func tunePIDSystem(ctx context.Context, plant *System, family PidtuneType, opts 
 	// lastPlant is the last search's plant, for the explicit-crossover
 	// |S| warning.
 	var lastPlant pidTuningPlant
+	fam := PidtuneType(strings.ToUpper(string(family)))
 	var tuneAt func(wc, gainSign float64, bound pidSBound, floor bool) (*PIDTuningResult, error)
 	tuneAt = func(wc, gainSign float64, bound pidSBound, floor bool) (*PIDTuningResult, error) {
 		opts.CrossoverFrequency, fellBack = wc, false
@@ -1529,17 +1620,23 @@ func tunePIDSystem(ctx context.Context, plant *System, family PidtuneType, opts 
 				}
 			}
 		}
+		if bound == pidSCheck && err == nil {
+			wide.maxSensitivity, wide.loopTail = pidTuningMaxSensitivity, loopTail()
+			peak := pidTuningSensitivityPeak(wide, *res.Controller)
+			if peak > pidTuningMaxSensitivity {
+				used += res.Evidence.Evaluations
+				return tuneAt(wc, gainSign, pidSSearch, floor)
+			}
+			if !floor && fam == PidtunePIDF && plant.Dt > 0 && !plant.HasDelay() &&
+				opts.Weights == nil && (opts.Focus == "" || opts.Focus == PIDFocusBalanced) && len(res.Evidence.GainCrossovers) > 1 {
+				res, err = pidTuningSingleCrossing(ctx, wide, opts, eval, res, peak)
+			}
+		}
 		if te, ok := errors.AsType[*PIDTuningError](err); ok {
 			used += te.Evidence.Evaluations
 			sRejected = sRejected || te.excess > 0
 		} else if err == nil {
 			used += res.Evidence.Evaluations
-		}
-		if bound == pidSCheck && err == nil {
-			wide.maxSensitivity, wide.loopTail = pidTuningMaxSensitivity, loopTail()
-			if pidTuningSensitivityPeak(wide, *res.Controller) > pidTuningMaxSensitivity {
-				return tuneAt(wc, gainSign, pidSSearch, floor)
-			}
 		}
 		return res, err
 	}
@@ -1842,7 +1939,6 @@ func tunePIDSystem(ctx context.Context, plant *System, family PidtuneType, opts 
 		}
 		return stamp(res, err)
 	}
-	fam := PidtuneType(strings.ToUpper(string(family)))
 	zero, blocked := pidTuningIntegralZero(screen.model, fam)
 	// integralBlocked tunes once at wc, as the full search finds nothing.
 	integralBlocked := func(wc, gainSign float64) (*PIDTuningResult, error) {
@@ -1910,13 +2006,13 @@ func tunePIDSystem(ctx context.Context, plant *System, family PidtuneType, opts 
 		return backOff(wc0, gainSign, pm, res, err)
 	}
 	if fam == PidtunePI {
-		res, err = withFloor(wc0, gainSign, defaultBound, res, err)
-		if !errors.As(err, new(*PIDTuningError)) {
-			return res, err
+		moveFirst := plant.Dt == 0 && !plant.HasDelay()
+		if !moveFirst {
+			res, err = withFloor(wc0, gainSign, defaultBound, res, err)
 		}
-		// PI gains of one sign add lag in (0°, 90°) only, so retry where
-		// the plant phase leaves a moderate lag to supply, on either side
-		// of wc0.
+		if !errors.As(err, new(*PIDTuningError)) {
+			return stamp(res, err)
+		}
 		signs := []float64{gainSign}
 		if gainSign == 0 {
 			signs = []float64{1, -1}
@@ -1925,24 +2021,42 @@ func tunePIDSystem(ctx context.Context, plant *System, family PidtuneType, opts 
 		if plant.Dt > 0 {
 			wHi = math.Min(wHi, .98*math.Pi/plant.Dt)
 		}
+		type phaseTarget struct{ sign, phase, skip float64 }
+		targets := make([]phaseTarget, 0, 16)
 		for _, lag := range []float64{15, 30, 45, 60} {
 			for _, sign := range signs {
-				wc, ok := pidTuningNearestPhase(resp, sign, -180+pm+lag, wc0, wLo, wHi, tau)
-				if evalFailed() || !ok || math.Abs(math.Log(wc/wc0)) < 1e-9 {
-					continue
-				}
-				r, e := tuneAt(wc, gainSign, pidSSearch, false)
-				if skipped(e) {
-					continue
-				}
-				if e == nil {
-					r.Evidence.Warnings = append(r.Evidence.Warnings, fmt.Sprintf("Default crossover %.4g moved to %.4g rad/s, where PI gains can meet the phase margin.", wc0, wc))
-					return stamp(r, nil)
-				}
-				if !errors.As(e, new(*PIDTuningError)) {
-					return nil, e
-				}
+				targets = append(targets, phaseTarget{sign: sign, phase: -180 + pm + lag})
 			}
+		}
+		for i := 0; i < len(targets); i++ {
+			t := targets[i]
+			wc, ok := pidTuningPhaseExcept(resp, t.sign, t.phase, wc0, wLo, wHi, tau, t.skip)
+			if evalFailed() || !ok {
+				continue
+			}
+			// On a resonance the same phase can occur twice, with a
+			// stable loop only at the farther crossing.
+			if moveFirst && t.skip == 0 {
+				t.skip = wc
+				targets = append(targets, t)
+			}
+			if math.Abs(math.Log(wc/wc0)) < 1e-9 {
+				continue
+			}
+			r, e := tuneAt(wc, gainSign, pidSSearch, false)
+			if skipped(e) {
+				continue
+			}
+			if e == nil {
+				r.Evidence.Warnings = append(r.Evidence.Warnings, fmt.Sprintf("Default crossover %.4g moved to %.4g rad/s, where PI gains can meet the phase margin.", wc0, wc))
+				return stamp(r, nil)
+			}
+			if !errors.As(e, new(*PIDTuningError)) {
+				return nil, e
+			}
+		}
+		if moveFirst {
+			return withFloor(wc0, gainSign, defaultBound, res, err)
 		}
 		return stamp(res, err)
 	}
@@ -2066,6 +2180,42 @@ func tunePIDSystem(ctx context.Context, plant *System, family PidtuneType, opts 
 	return undelayed(stamp(res, err))
 }
 
+// pidTuningSingleCrossing repeats the default PIDF search with independent
+// coordinate steps. Both searches check the wide sensitivity bound after
+// ranking by score. A failed alternative leaves the first design available.
+func pidTuningSingleCrossing(ctx context.Context, wide pidTuningPlant, opts PIDTuningOptions, eval *sisoEval, best *PIDTuningResult, peak float64) (*PIDTuningResult, error) {
+	budget := opts.MaxEvaluations
+	if budget == 0 {
+		budget = 4096
+	}
+	spent := best.Evidence.Evaluations
+	if spent >= budget {
+		return best, nil
+	}
+	opts.MaxEvaluations = budget - spent
+	p := wide
+	p.coordinateOnly, p.maxSensitivity = true, 0
+	alt, err := pidTuningSearch(ctx, p, PidtunePIDF, opts, false, opts.CrossoverFrequency, eval)
+	if te, ok := errors.AsType[*PIDTuningError](err); ok {
+		spent += te.Evidence.Evaluations
+	} else if err != nil {
+		return nil, err
+	} else {
+		spent += alt.Evidence.Evaluations
+		a, b := alt.Evidence.Components, best.Evidence.Components
+		if len(alt.Evidence.GainCrossovers) == 1 && a.Tracking < b.Tracking && a.Effort <= b.Effort &&
+			pidTuningSensitivityPeak(wide, *alt.Controller) <= peak {
+			alt.Evidence.Warnings = append(alt.Evidence.Warnings, fmt.Sprintf("Preferred a single gain crossover for better tracking. Disturbance rejection cost changed from %.4g to %.4g.", b.Rejection, a.Rejection))
+			best = alt
+		}
+	}
+	best.Evidence.Evaluations = spent
+	if spent >= budget {
+		best.Evidence.Termination = PIDTerminationEvaluationLimit
+	}
+	return best, nil
+}
+
 // pidTuningSearch runs TunePID's search for p, the floor's when floor. A
 // design whose controller zeros notch |L| through 1 below the band, as tiny
 // Kp and Ki against Kd do, is searched for again with every candidate so
@@ -2136,7 +2286,7 @@ func pidTuningResolvedFloor(try func(float64) (complex128, bool), lo, wc float64
 		return lo
 	}
 	step := math.Pow(1e4, 1./240)
-	for w := lo * step; w*step < wc/2; w *= step {
+	for w := lo * step; w*step > w && w*step < wc/2; w *= step {
 		if ok(w) && ok(w*step) {
 			return w * step
 		}
@@ -2158,6 +2308,13 @@ func pidTuningPhaseCrossing(at func(float64) complex128, sign, target, wLo, wHi,
 // samples within 90° of the target, so a wrap at ±180° away from it is not
 // one.
 func pidTuningNearestPhase(at func(float64) complex128, sign, target, wc0, wLo, wHi, tau float64) (float64, bool) {
+	return pidTuningPhaseExcept(at, sign, target, wc0, wLo, wHi, tau, 0)
+}
+
+func pidTuningPhaseExcept(at func(float64) complex128, sign, target, wc0, wLo, wHi, tau, skip float64) (float64, bool) {
+	distinct := func(w float64) bool {
+		return skip == 0 || math.Abs(math.Log(w/skip)) >= 1e-9
+	}
 	dev := func(w float64) (float64, bool) {
 		g := complex(sign, 0) * at(w)
 		if !pidFiniteComplex(g) || g == 0 {
@@ -2171,7 +2328,7 @@ func pidTuningNearestPhase(at func(float64) complex128, sign, target, wc0, wLo, 
 		if !ok {
 			return 0, false
 		}
-		if d == 0 {
+		if d == 0 && distinct(w) {
 			return w, true
 		}
 		for range 1 << 16 {
@@ -2194,7 +2351,7 @@ func pidTuningNearestPhase(at func(float64) complex128, sign, target, wc0, wLo, 
 			if math.Signbit(d) != math.Signbit(nd) && math.Abs(d) < 90 && math.Abs(nd) < 90 {
 				a, b, da := w, next, d
 				for range 60 {
-					m := math.Sqrt(a * b)
+					m := geoMean(a, b)
 					dm, ok := dev(m)
 					if !ok {
 						return 0, false
@@ -2205,7 +2362,9 @@ func pidTuningNearestPhase(at func(float64) complex128, sign, target, wc0, wLo, 
 						b = m
 					}
 				}
-				return math.Sqrt(a * b), true
+				if root := geoMean(a, b); distinct(root) {
+					return root, true
+				}
 			}
 			w, d = next, nd
 		}
@@ -2273,7 +2432,7 @@ func pidTuningPhaseWalk(at func(float64) complex128, sign, target, wLo, wHi, tau
 		if phase+step <= target && bisect {
 			a, b := w, next
 			for range 60 {
-				m := math.Sqrt(a * b)
+				m := geoMean(a, b)
 				gm := complex(sign, 0) * at(m)
 				if !pidFiniteComplex(gm) || gm == 0 {
 					return 0, 0, false
@@ -2284,7 +2443,7 @@ func pidTuningPhaseWalk(at func(float64) complex128, sign, target, wLo, wHi, tau
 					b = m
 				}
 			}
-			return math.Sqrt(a * b), target * 180 / math.Pi, true
+			return geoMean(a, b), target * 180 / math.Pi, true
 		}
 		if phase+step <= target {
 			return w + (next-w)*(phase-target)/(-step), target * 180 / math.Pi, true
@@ -2493,8 +2652,9 @@ func tunePIDScanOnce(ctx context.Context, op string, p pidTuningPlant, family Pi
 	}
 	const points = 241
 	omega, plant := make([]float64, points), make([]complex128, points)
+	span := pidLogSpan(p.low, p.high)
 	for k := range omega {
-		omega[k] = math.Exp(math.Log(p.low) + float64(k)*math.Log(p.high/p.low)/float64(points-1))
+		omega[k] = math.Exp(math.Log(p.low) + float64(k)*span/float64(points-1))
 		plant[k] = p.at(omega[k])
 		if !pidFiniteComplex(plant[k]) {
 			// A sample exactly on a jω-axis mode, as 10^0.4 on the grid
@@ -2545,7 +2705,7 @@ func tunePIDScanOnce(ctx context.Context, op string, p pidTuningPlant, family Pi
 			}
 			return cmplx.Inf()
 		}
-		step := math.Log(p.high/p.low) / (points - 1)
+		step := span / (points - 1)
 		gridFor = func(c PID2, grid []float64) []float64 { return pidTuningZeroGrid(p, c, grid, step, cache) }
 	}
 	components := func(c PID2) PIDTuningObjective {
@@ -2672,13 +2832,10 @@ func tunePIDScanOnce(ctx context.Context, op string, p pidTuningPlant, family Pi
 			signRejected = true
 			return nil
 		}
-		mag := cmplx.Abs(h * pidTuningFeedback(candidate, wc))
-		if !finitePID(mag) || mag < 1e-15*cmplx.Abs(h) {
+		candidate, ok := pidTuningUnitLoop(candidate, h, wc)
+		if !ok {
 			return nil
 		}
-		candidate.Kp /= mag
-		candidate.Ki /= mag
-		candidate.Kd /= mag
 		if pidPhaseDistance(h*pidTuningFeedback(candidate, wc), o.PhaseMargin) > 3 {
 			phaseRejected = true
 			return nil
@@ -2837,6 +2994,7 @@ func tunePIDScanOnce(ctx context.Context, op string, p pidTuningPlant, family Pi
 		// steps with Kp and Ki re-solved to hold C(jwc), as the coordinate
 		// steps leave the phase band there; the polish reaches loops whose
 		// resonances sparse frequency data do not resolve.
+		coupled := p.stable != nil && !p.coordinateOnly
 		for restart := range 3 {
 			current := c
 			if restart == 1 {
@@ -2845,7 +3003,7 @@ func tunePIDScanOnce(ctx context.Context, op string, p pidTuningPlant, family Pi
 				}
 				current = nearest
 			}
-			if restart == 2 && !(hasP && hasI && hasD && filtered && p.stable != nil && finitePID(incumbentScore)) {
+			if restart == 2 && !(hasP && hasI && hasD && filtered && coupled && finitePID(incumbentScore)) {
 				break
 			}
 			step := .5
@@ -2867,7 +3025,7 @@ func tunePIDScanOnce(ctx context.Context, op string, p pidTuningPlant, family Pi
 				for axis := range 6 {
 					diagonal := axis == 3 && current.Kd == 0
 					if (restart == 2) != (axis >= 4) || axis == 0 && !hasP || axis == 1 && !hasI || axis == 2 && !hasD ||
-						axis == 3 && (!filtered || diagonal && p.stable == nil) || axis == 5 && current.Kd == 0 {
+						axis == 3 && (!filtered || diagonal && !coupled) || axis == 5 && current.Kd == 0 {
 						continue
 					}
 					kdSigns := []float64{0}
@@ -3158,6 +3316,42 @@ func pidTuningBasis(c PID2, w float64) (integral, derivative complex128) {
 // inverse of the derivative formula's integrator.
 func pidTuningDiscreteDerivative(c PID2, d complex128) complex128 {
 	return d / (1 + complex(c.Tf, 0)*d)
+}
+
+// Scale the loop to unit magnitude at crossover. Cancellation in the
+// controller depends on its terms, which all scale inversely with the plant.
+func pidTuningUnitLoop(c PID2, h complex128, wc float64) (PID2, bool) {
+	i, d := pidTuningBasis(c, wc)
+	i = complex(c.Ki, 0) * i
+	d = complex(c.Kd, 0) * d
+	f := complex(c.Kp, 0) + i + d
+	mag := cmplx.Abs(h * f)
+	if h == 0 || f == 0 || !pidFiniteComplex(h) || !pidFiniteComplex(f) || cmplx.Abs(f) < 1e-15*max(math.Abs(c.Kp), cmplx.Abs(i), cmplx.Abs(d)) {
+		return PID2{}, false
+	}
+	hasI := c.Ki != 0
+	if mag >= 0x1p-1022 && finitePID(mag) {
+		c.Kp /= mag
+		c.Ki /= mag
+		c.Kd /= mag
+	} else {
+		// A finite gain can survive even when the loop product does not.
+		split := func(z complex128) (float64, int) {
+			_, e := math.Frexp(max(math.Abs(real(z)), math.Abs(imag(z))))
+			return math.Hypot(math.Ldexp(real(z), -e), math.Ldexp(imag(z), -e)), e
+		}
+		a, k := split(h)
+		b, l := split(f)
+		normalize := func(v float64) float64 {
+			m, e := math.Frexp(v)
+			return math.Ldexp(m/(a*b), e-k-l)
+		}
+		c.Kp, c.Ki, c.Kd = normalize(c.Kp), normalize(c.Ki), normalize(c.Kd)
+	}
+	if !finitePID(c.Kp) || !finitePID(c.Ki) || !finitePID(c.Kd) || !pidTuningKeepsIntegral(c, hasI) || c.Kp == 0 && c.Ki == 0 && c.Kd == 0 {
+		return PID2{}, false
+	}
+	return c, true
 }
 
 func pidTuningFeedback(c PID2, w float64) complex128 {
@@ -3673,7 +3867,7 @@ func pidTuningIdealFloat(characteristic Poly, continuous bool) (stable, decided 
 	for _, v := range characteristic[1:] {
 		norm += math.Abs(v / characteristic[0])
 	}
-	stable, decided = pidTuningFloatVerdict(poles, continuous, norm)
+	stable, decided = pidTuningPolynomialVerdict(poles, continuous, norm)
 	return stable, decided, nil
 }
 
@@ -3921,6 +4115,36 @@ func pidTuningDynamicsSpan(plant *System) (lo, hi float64) {
 	return lo, hi
 }
 
+// pidLogSpan keeps the log spacing finite even when hi/lo overflows.
+func pidLogSpan(lo, hi float64) float64 {
+	if r := hi / lo; !math.IsInf(r, 1) {
+		return math.Log(r)
+	}
+	return (math.Log2(hi) - math.Log2(lo)) * math.Ln2
+}
+
+// A near-zero band width must not force arbitrarily fine spacing
+// outside it. 65536 samples cover the float64 range at 100 per decade.
+const pidExtensionLimit = 1 << 16
+
+func pidExtension(lo, hi, step float64) (int, float64) {
+	if !(lo > 0 && hi > lo && step > 0) || !finitePID(hi) || !finitePID(step) {
+		return 0, step
+	}
+	span := pidLogSpan(lo, hi)
+	if count := math.Ceil(span / step); count <= pidExtensionLimit {
+		return int(count), step
+	}
+	return pidExtensionLimit, span / pidExtensionLimit
+}
+
+func pidLogOffset(w, delta float64) float64 {
+	if math.Abs(delta) < 700 {
+		return w * math.Exp(delta)
+	}
+	return math.Exp2(math.Log2(w) + delta*math.Log2E)
+}
+
 // pidTuningCrossGrid extends the log grid omega at its own step over
 // [p.crossLow, p.crossHigh] under the floor, a bound unset (≤ 0 or +Inf)
 // widening nothing, and adds points within 4|σ| of
@@ -3931,23 +4155,20 @@ func pidTuningDynamicsSpan(plant *System) (lo, hi float64) {
 // keep |L| ≫ 1.
 func pidTuningCrossGrid(p pidTuningPlant, omega []float64) []float64 {
 	n := len(omega)
-	step := math.Log(omega[n-1]/omega[0]) / float64(n-1)
-	below, above := 0., 0.
-	if p.hasCrossFloor && step > 0 && !math.IsInf(step, 0) {
-		if p.crossLow > 0 {
-			below = math.Ceil(math.Log(omega[0]/p.crossLow) / step)
-		}
-		if p.crossHigh < math.Inf(1) {
-			above = math.Ceil(math.Log(p.crossHigh/omega[n-1]) / step)
-		}
-	}
+	step := pidLogSpan(omega[0], omega[n-1]) / float64(n-1)
 	var grid []float64
-	for k := below; k >= 1; k-- {
-		grid = append(grid, omega[0]*math.Exp(-k*step))
+	if p.hasCrossFloor {
+		count, d := pidExtension(p.crossLow, omega[0], step)
+		for k := count; k >= 1; k-- {
+			grid = append(grid, max(math.SmallestNonzeroFloat64, pidLogOffset(omega[0], -float64(k)*d)))
+		}
 	}
 	grid = append(grid, omega...)
-	for k := 1.; k <= above; k++ {
-		grid = append(grid, math.Min(omega[n-1]*math.Exp(k*step), p.crossHigh))
+	if p.hasCrossFloor {
+		count, d := pidExtension(omega[n-1], p.crossHigh, step)
+		for k := 1; k <= count; k++ {
+			grid = append(grid, min(pidLogOffset(omega[n-1], float64(k)*d), p.crossHigh))
+		}
 	}
 	lo, hi := grid[0], grid[len(grid)-1]
 	for _, m := range p.modes {
@@ -3995,6 +4216,10 @@ func pidTuningCrossGrid(p pidTuningPlant, omega []float64) []float64 {
 // dropped; cache keeps the samples of the
 // extensions, whose points recur.
 func pidTuningZeroGrid(p pidTuningPlant, c PID2, grid []float64, step float64, cache map[float64]complex128) []float64 {
+	if !(step > 0) || !finitePID(step) {
+		return grid
+	}
+	step = max(step, math.Log(1e6)/pidExtensionLimit)
 	a, b, k := c.Kp*c.Tf+c.Kd, c.Kp+c.Ki*c.Tf, c.Ki
 	var zeros []complex128
 	if a != 0 {
@@ -4033,8 +4258,10 @@ func pidTuningZeroGrid(p pidTuningPlant, c PID2, grid []float64, step float64, c
 	if w, ok := pidTuningDCCrossingFloor(p, c, lo, step, cache); ok {
 		floor = math.Min(floor, w)
 	}
-	for j := 1.; j <= math.Ceil(math.Log(lo/floor)/step); j++ {
-		extra = append(extra, lo*math.Exp(-j*step))
+	floor = max(floor, math.SmallestNonzeroFloat64)
+	below, down := pidExtension(floor, lo, step)
+	for j := 1; j <= below; j++ {
+		extra = append(extra, lo*math.Exp(-float64(j)*down))
 	}
 	bottom := math.Min(lo, floor*math.Exp(-step))
 	sample := func(w float64) (complex128, bool) {
@@ -4060,14 +4287,15 @@ func pidTuningZeroGrid(p pidTuningPlant, c PID2, grid []float64, step float64, c
 				modal = append(modal, w)
 			} else if w > hi {
 				modal = append(modal, w)
-				if p.loopTail == nil && p.dt == 0 && w <= hi*pidTuningTailReach {
+				if p.loopTail == nil && p.dt == 0 && w <= min(hi*pidTuningTailReach, math.MaxFloat64) {
 					top = math.Max(top, w)
 				}
 			}
 		}
 	}
-	for j := 1.; j <= math.Ceil(math.Log(top/hi)/step); j++ {
-		extra = append(extra, math.Min(hi*math.Exp(j*step), top))
+	above, up := pidExtension(hi, top, step)
+	for j := 1; j <= above; j++ {
+		extra = append(extra, min(pidLogOffset(hi, float64(j)*up), top))
 	}
 	extra = append(extra, modal...)
 	extra = slices.DeleteFunc(extra, func(w float64) bool {
@@ -4104,20 +4332,20 @@ func pidTuningZeroGrid(p pidTuningPlant, c PID2, grid []float64, step float64, c
 // pidTuningZeroGridTop returns the top of c's zero grid, hi or above it:
 // discrete, pidTuningSensNyquist·π/Dt; continuous, the first point of
 // hi·e^{j·step} where p.loopTail bounds |L| below 1 beyond, or, without
-// it, where |L| − 1 turns negative, at most pidTuningTailReach·hi. Where
-// p.loopTail has no bound there yet, as its Markov bound holds only above
-// ‖A‖, far above the band of a slow crossover, the grid walks on to the
-// first point it bounds, at most pidTuningTailReach²·hi. Past the band a
-// large Kd keeps |L| over 1 or lifts it back to 1, so 0 dB crossings can
+// it, where |L| − 1 turns negative, at most pidTuningTailReach·hi.
+// The Markov bound holds only above ‖A‖ and may still exceed unity
+// there. With a bound, continue to at most pidTuningTailReach²·hi.
+// Past the band a large Kd keeps |L| over 1 or lifts it back to 1, so 0 dB crossings can
 // lie above the band's top. sample gives G.
 func pidTuningZeroGridTop(p pidTuningPlant, c PID2, hi, step float64, sample func(float64) (complex128, bool)) float64 {
 	if !(step > 0) || !finitePID(hi) || hi <= 0 {
 		return hi
 	}
 	if p.dt > 0 {
-		return math.Max(hi, pidTuningSensNyquist*math.Pi/p.dt)
+		return min(math.MaxFloat64, math.Max(hi, pidTuningSensNyquist*math.Pi/p.dt))
 	}
-	reach := hi * pidTuningTailReach
+	step = max(step, math.Log(pidTuningTailReach)/pidExtensionLimit)
+	reach := min(hi*pidTuningTailReach, math.MaxFloat64)
 	for j := 0.; ; j++ {
 		w := math.Min(hi*math.Exp(j*step), reach)
 		if p.loopTail != nil {
@@ -4134,9 +4362,9 @@ func pidTuningZeroGridTop(p pidTuningPlant, c PID2, hi, step float64, sample fun
 	if p.loopTail == nil {
 		return reach
 	}
-	last := reach * pidTuningTailReach
+	last := min(reach*pidTuningTailReach, math.MaxFloat64)
 	for w := reach; ; w = math.Min(w*math.Exp(step), last) {
-		if !math.IsInf(p.loopTail(&c, w), 1) || w >= last {
+		if p.loopTail(&c, w) < 1 || w >= last {
 			return w
 		}
 	}
@@ -4220,6 +4448,9 @@ func pidTuningIntegralZero(plant *System, family PidtuneType) (float64, bool) {
 // discrete ones mapped by s = ln(z)/dt, for the |S| grid; nil when unknown.
 // Better damped modes never cut its 1% step.
 func pidTuningModes(plant *System) []complex128 {
+	// Scaling a graded A into the eigensolver's range can erase the
+	// smaller coupling of a resonant pair before balancing.
+	plant = pidTuningBalancedPlant(plant)
 	var modes []complex128
 	poles, err := plant.timeResponsePoles()
 	if err != nil {
@@ -4238,6 +4469,14 @@ func pidTuningModes(plant *System) []complex128 {
 		}
 	}
 	return modes
+}
+
+// The full float64 range takes fewer than 150000 one-percent
+// steps. Bound the additional work for delays and sharp modes.
+const pidSensitivityLimit = 1 << 18
+
+func pidSensitivityBand(lo, hi, tau float64) bool {
+	return lo > 0 && hi >= lo && finitePID(hi) && (hi-lo)*tau <= (math.Pi/16)*pidSensitivityLimit
 }
 
 // pidTuningSensitivityPeak returns max |1/(1+L(jω))| over [min(p.low,
@@ -4259,6 +4498,9 @@ func pidTuningSensitivityPeak(p pidTuningPlant, c PID2) float64 {
 	top, start := math.Max(band, p.sensHigh), p.low
 	if p.sensLow > 0 {
 		start = math.Min(start, p.sensLow)
+	}
+	if !pidSensitivityBand(start, top, p.tau) {
+		return math.Inf(1)
 	}
 	outside := func(w float64) bool { return p.try != nil && (w < p.low || w > band && w <= p.sensHigh) }
 	sample := func(w float64, cached bool) float64 {
@@ -4314,6 +4556,9 @@ func pidTuningSensitivityPeak(p pidTuningPlant, c PID2) float64 {
 		}
 		for _, m := range p.modes {
 			step = math.Min(step, math.Max(math.Max(math.Abs(real(m)), math.Abs(w-imag(m))), 1e-6*w)/4)
+		}
+		if k >= pidSensitivityLimit || !(w+step > w) || !(high > w) {
+			return math.Inf(1)
 		}
 		w = math.Min(w+step, high)
 	}
@@ -4427,21 +4672,13 @@ func pidTuningCrossingsOn(p pidTuningPlant, c PID2, omega []float64, wc float64,
 	if grid == nil {
 		grid = func(k int) float64 { return excess(omega[k]) }
 	}
-	add := func(lo, hi, lowSign float64) {
-		for range 24 {
-			mid := math.Sqrt(lo * hi)
-			v := excess(mid)
-			if lowSign*v <= 0 {
-				hi = mid
-			} else {
-				lo = mid
-				lowSign = v
-			}
-		}
-		w := math.Sqrt(lo * hi)
+	record := func(w float64) {
 		if !slices.ContainsFunc(crossings, func(x float64) bool { return math.Abs(math.Log(w/x)) <= 1e-6 }) {
 			crossings = append(crossings, w)
 		}
+	}
+	add := func(lo, hi, lowSign float64) {
+		record(bisectCrossing(lo, hi, lowSign, 24, excess))
 	}
 	// |L(wc)| = 1 hides the sign of the grid sample at wc, so a crossover
 	// paired with wc inside an adjacent interval is sought by golden section
@@ -4460,12 +4697,14 @@ func pidTuningCrossingsOn(p pidTuningPlant, c PID2, omega []float64, wc float64,
 			}
 		}
 	}
-	var before float64
+	var before, intoZero float64
 	previous := grid(0)
 	for k := 1; k < len(omega); k++ {
 		next := grid(k)
 		if previous*next < 0 {
 			add(omega[k-1], omega[k], previous)
+		} else if previous == 0 && intoZero*next < 0 {
+			record(omega[k-1])
 		} else if k >= 2 && before*previous > 0 && previous*next > 0 &&
 			(previous < 0 && previous > -.5 && previous >= before && previous >= next ||
 				previous > 0 && previous < 1 && previous <= before && previous <= next) {
@@ -4474,6 +4713,14 @@ func pidTuningCrossingsOn(p pidTuningPlant, c PID2, omega []float64, wc float64,
 			if v > 0 {
 				add(omega[k-2], w, previous)
 				add(w, omega[k], -v*sign)
+			}
+		}
+		if next == 0 {
+			if previous != 0 {
+				intoZero = previous
+			}
+			if omega[k] == wc {
+				intoZero = 0
 			}
 		}
 		before, previous = previous, next
@@ -4513,25 +4760,25 @@ func pidTuningArcCrossingsOf(p pidTuningPlant, c PID2) (crossings, margins []flo
 // bisecting each.
 func pidTuningCoarseCrossings(p pidTuningPlant, c PID2, omega []float64, wc float64) (crossings, margins []float64) {
 	crossings = []float64{wc}
-	previous := cmplx.Abs(p.at(omega[0])*pidTuningFeedback(c, omega[0])) - 1
+	var intoZero float64
+	excess := func(w float64) float64 { return cmplx.Abs(p.at(w)*pidTuningFeedback(c, w)) - 1 }
+	previous := excess(omega[0])
 	for k := 1; k < len(omega); k++ {
-		next := cmplx.Abs(p.at(omega[k])*pidTuningFeedback(c, omega[k])) - 1
+		next := excess(omega[k])
 		if previous*next < 0 {
-			lo, hi := omega[k-1], omega[k]
-			lowSign := previous
-			for range 24 {
-				mid := math.Sqrt(lo * hi)
-				v := cmplx.Abs(p.at(mid)*pidTuningFeedback(c, mid)) - 1
-				if lowSign*v <= 0 {
-					hi = mid
-				} else {
-					lo = mid
-					lowSign = v
-				}
-			}
-			w := math.Sqrt(lo * hi)
+			w := bisectCrossing(omega[k-1], omega[k], previous, 24, excess)
 			if math.Abs(math.Log(w/wc)) > 1e-6 {
 				crossings = append(crossings, w)
+			}
+		} else if previous == 0 && intoZero*next < 0 && math.Abs(math.Log(omega[k-1]/wc)) > 1e-6 {
+			crossings = append(crossings, omega[k-1])
+		}
+		if next == 0 {
+			if previous != 0 {
+				intoZero = previous
+			}
+			if omega[k] == wc {
+				intoZero = 0
 			}
 		}
 		previous = next
@@ -4608,7 +4855,11 @@ func newPIDMarkovRealization(a, b, c *mat.Dense) pidMarkovRealization {
 	ca := mat.DenseCopyOf(c)
 	var next, v mat.Dense
 	for k := range n + 1 {
-		r.rem[k] = spectralNorm(ca) * normB
+		normCA := spectralNorm(ca)
+		r.rem[k] = normCA * normB
+		if normCA != 0 && normB != 0 && r.rem[k] < 0x1p-1022 {
+			r.rem[k] = math.Inf(1)
+		}
 		if k == n {
 			break
 		}
@@ -4640,11 +4891,21 @@ func (t *pidMarkovRealization) at(w float64, p int) float64 {
 	}
 	best, sum, f := math.Inf(1), 0.0, math.Pow(w, float64(p-1))
 	for k := range t.rem {
-		switch {
-		case t.rem[k] == 0:
-			best = min(best, sum)
-		case w > t.normA:
-			best = min(best, sum+t.rem[k]*f*w/(w-t.normA))
+		// A rounded-away power of 1/w makes higher terms look like zero
+		// even when their coefficients are large.
+		if k > 0 && (f < 0x1p-1022 || !finitePID(f) || !finitePID(t.rem[k-1])) {
+			break
+		}
+		if t.rem[k] == 0 {
+			if sum < best {
+				best = sum
+			}
+			break
+		}
+		if w > t.normA {
+			if bound := sum + t.rem[k]*f*w/(w-t.normA); bound < best {
+				best = bound
+			}
 		}
 		if k < len(t.markov) {
 			sum += t.markov[k] * f

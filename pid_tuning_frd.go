@@ -405,16 +405,7 @@ func pidTuningFRDStepReading(p pidTuningPlant, c PID2, w float64) (v, pm float64
 			wb := a * math.Pow(b/a, float64(i)/pieces)
 			eb := e(wb)
 			if ea*eb < 0 {
-				x, y, sx := wa, wb, ea
-				for range 60 {
-					mid := math.Sqrt(x * y)
-					if v := e(mid); sx*v <= 0 {
-						y = mid
-					} else {
-						x = mid
-					}
-				}
-				if v := math.Sqrt(x * y); !found || math.Abs(math.Log(v/w)) < math.Abs(math.Log(best/w)) {
+				if v := bisectCrossing(wa, wb, ea, 60, e); !found || math.Abs(math.Log(v/w)) < math.Abs(math.Log(best/w)) {
 					best, found = v, true
 				}
 			}
@@ -513,16 +504,7 @@ func pidTuningFRDFitCrossings(p pidTuningPlant, c PID2) (crossings, margins []fl
 			for _, hi := range grid[1:] {
 				ehi := e(hi)
 				if elo*ehi < 0 {
-					x, y, sx := lo, hi, elo
-					for range 60 {
-						mid := math.Sqrt(x * y)
-						if v := e(mid); sx*v <= 0 {
-							y = mid
-						} else {
-							x = mid
-						}
-					}
-					w := math.Sqrt(x * y)
+					w := bisectCrossing(lo, hi, elo, 60, e)
 					pm := 180 + cmplx.Phase(l(w))*180/math.Pi
 					if pm > 180 {
 						pm -= 360
@@ -558,16 +540,7 @@ func pidTuningFRDLowCrossings(p pidTuningPlant, c PID2) (crossings, margins []fl
 		}
 		ehi := e(hi)
 		if elo*ehi < 0 || ehi == 0 {
-			x, y, sx := lo, hi, elo
-			for range 60 {
-				mid := math.Sqrt(x * y)
-				if v := e(mid); sx*v <= 0 {
-					y = mid
-				} else {
-					x = mid
-				}
-			}
-			w := math.Sqrt(x * y)
+			w := bisectCrossing(lo, hi, elo, 60, e)
 			pm := 180 + cmplx.Phase(l(w))*180/math.Pi
 			if pm > 180 {
 				pm -= 360
@@ -1457,7 +1430,10 @@ func pidTuningFRDNyquistVerdict(c PID2, p pidTuningPlant) (stable, known, top bo
 		if depth == 30 {
 			return 0, false
 		}
-		wm := math.Sqrt(wa * wb)
+		wm := geoMean(wa, wb)
+		if !(wm > wa && wm < wb) {
+			return 0, false
+		}
 		fm := at(wm)
 		d1, ok := walk(wa, wm, fa, fm, depth+1)
 		if !ok {
@@ -1825,16 +1801,9 @@ func pidTuningFRDArcCrossings(arcs [][]pidTuningFRDMode, samples []float64, at f
 		}
 		for _, m := range modes {
 			l := func(w float64) complex128 { return m.at(w) * pidTuningFeedback(c, w) }
+			excess := func(w float64) float64 { return cmplx.Abs(l(w)) - 1 }
 			cross := func(lo, hi, lowSign float64) {
-				for range 40 {
-					mid := math.Sqrt(lo * hi)
-					if v := cmplx.Abs(l(mid)) - 1; lowSign*v <= 0 {
-						hi = mid
-					} else {
-						lo = mid
-					}
-				}
-				w := math.Sqrt(lo * hi)
+				w := bisectCrossing(lo, hi, lowSign, 40, excess)
 				pm := 180 + cmplx.Phase(l(w))*180/math.Pi
 				if pm > 180 {
 					pm -= 360
