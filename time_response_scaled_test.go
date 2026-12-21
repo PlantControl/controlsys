@@ -736,15 +736,29 @@ func TestTimeResponseScaledExactZeros(t *testing.T) {
 	}
 }
 
-func TestTimeResponseScaledRetainStored(t *testing.T) {
+func TestTimeResponseScaledStiffRange(t *testing.T) {
 	_, twin := nearSingularEFold(t, 225)
-	sys := twin.Copy()
-	sys.B.Scale(0x1p510, twin.B)
-	sys.C.Scale(0x1p510, twin.C)
-	sys.D.Scale(0x1p1020, twin.D)
-	got, err := Step(sys, 0)
-	if got == nil || !errors.Is(err, ErrAccuracyUnverified) || !allFiniteDense(got.Y) {
-		t.Fatalf("Step: response %t err %v, want finite estimate with warning", got != nil, err)
+	// At the last automatic sample, t = 7/λmax, the triangular
+	// step is 385.4674482811024. Multiplying by 2^1016 overflows.
+	const want = 385.4674482811024
+	for _, k := range []int{1015, 1016, 1020} {
+		sys := twin.Copy()
+		sys.B.Scale(0x1p510, twin.B)
+		sys.C.Scale(math.Ldexp(1, k-510), twin.C)
+		sys.D.Scale(math.Ldexp(1, k), twin.D)
+		r, err := Step(sys, 0)
+		if k >= 1016 {
+			if r != nil || !errors.Is(err, ErrOverflow) {
+				t.Fatalf("2^%d: response %t, error %v", k, r != nil, err)
+			}
+			continue
+		}
+		if r == nil || err != nil || !allFiniteDense(r.Y) {
+			t.Fatalf("2^%d: response %t, error %v", k, r != nil, err)
+		}
+		if got := math.Ldexp(r.Y.At(0, len(r.T)-1), -k); !(math.Abs(got-want) <= 1e-7*want) {
+			t.Fatalf("2^%d: scaled final sample %g, want %g", k, got, want)
+		}
 	}
 }
 
@@ -1197,23 +1211,33 @@ func TestInitialScaledUnusedDrive(t *testing.T) {
 }
 
 func TestTimeResponseScaledOverflowInOrdinaryHold(t *testing.T) {
-	// The true peak at t=3 exceeds MaxFloat64. The unscaled augmented
-	// exponential still supplies a finite, inaccurate estimate.
-	s := mustNew(t, mat.NewDense(2, 2, []float64{1, 0, .25, -2}), mat.NewDense(2, 1, []float64{0x1p510, 0}), mat.NewDense(1, 2, []float64{0x1p511, 0}), mat.NewDense(1, 1, nil), 0)
 	for _, op := range []string{"Step", "Impulse", "Lsim"} {
 		t.Run(op, func(t *testing.T) {
-			var r *TimeResponse
-			var err error
-			switch op {
-			case "Step":
-				r, err = Step(s, 3)
-			case "Impulse":
-				r, err = Impulse(s, 3)
-			case "Lsim":
-				r, err = Lsim(s, mat.NewDense(4, 1, []float64{1, 1, 1, 1}), []float64{0, 1, 2, 3}, nil)
+			s := mustNew(t, mat.NewDense(2, 2, []float64{1, 0, .25, -2}), mat.NewDense(2, 1, []float64{0x1p510, 0}), mat.NewDense(1, 2, []float64{0x1p511, 0}), mat.NewDense(1, 1, nil), 0)
+			run := func() (*TimeResponse, error) {
+				switch op {
+				case "Step":
+					return Step(s, 3)
+				case "Impulse":
+					return Impulse(s, 3)
+				default:
+					return Lsim(s, mat.NewDense(4, 1, []float64{1, 1, 1, 1}), []float64{0, 1, 2, 3}, nil)
+				}
 			}
-			if !errors.Is(err, ErrAccuracyUnverified) || r == nil || r.Y == nil || !allFiniteDense(r.Y) || maxAbsDense(r.Y) < 0x1p520 || r.T[len(r.T)-1] < 2.99 {
-				t.Fatalf("response %v, error %v", r, err)
+			if r, err := run(); r != nil || !errors.Is(err, ErrOverflow) {
+				t.Fatalf("2^1021: response %t, error %v", r != nil, err)
+			}
+			s.C.Scale(.25, s.C)
+			r, err := run()
+			if r == nil || err != nil || !allFiniteDense(r.Y) {
+				t.Fatalf("2^1019: response %t, error %v", r != nil, err)
+			}
+			want := math.Expm1(3)
+			if op == "Impulse" {
+				want = math.Exp(3)
+			}
+			if got := math.Ldexp(r.Y.At(0, len(r.T)-1), -1019); !(math.Abs(got-want) <= 1e-7*want) {
+				t.Fatalf("2^1019: scaled final sample %g, want %g", got, want)
 			}
 		})
 	}

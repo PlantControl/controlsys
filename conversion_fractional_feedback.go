@@ -110,7 +110,9 @@ func discretizeFOHInputFractions(cont *System, dt float64) (*System, error) {
 	}
 	ordinary := *cont
 	ordinary.InputDelay, ordinary.OutputDelay, ordinary.Delay = nil, nil, nil
-	out, err := ordinary.discretizeModifiedFOH(dt)
+	// Keep the full-period integral paired with its state transition.
+	// A separate ZOH solve can round the two inconsistently on stiff splits.
+	out, total, _, err := ordinary.discretizeFOHIntegrals(dt, false)
 	if err != nil {
 		return nil, err
 	}
@@ -126,7 +128,6 @@ func discretizeFOHInputFractions(cont *System, dt float64) (*System, error) {
 		}
 		var plus, minus mat.Dense
 		if n > 0 {
-			_, total := conversionZOHKernel(cont.A, column, dt)
 			_, k0r, k1r := fohKernel(cont.A, rho)
 			ef, _, k1f := fohKernel(cont.A, dt-rho)
 			var weighted, kernel, adplus mat.Dense
@@ -138,7 +139,7 @@ func discretizeFOHInputFractions(cont *System, dt float64) (*System, error) {
 			plus.Scale((dt-rho)/dt, &plus)
 			adplus.Mul(out.A, &plus)
 			for i := range n {
-				out.B.Set(i, j, total.At(i, 0)+adplus.At(i, 0)-plus.At(i, 0)-minus.At(i, 0))
+				out.B.Set(i, j, total.At(i, j)+adplus.At(i, 0)-plus.At(i, 0)-minus.At(i, 0))
 				oldB.Set(i, j, minus.At(i, 0))
 			}
 		}

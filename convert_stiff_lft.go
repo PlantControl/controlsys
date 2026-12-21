@@ -57,13 +57,12 @@ func stiffLFTBand(sys *System) bool {
 }
 
 // stiffLFTSampled is stiffLFTExplicitState for a response sampled at the
-// spacing dt (Lsim). ok is false, so the caller samples the LU fold E⁻¹A by
-// the exact delay chain, when the fold's error cond(E)·ε is at most the
-// error dt·ρ of the ZOH discretization of the parts' delay channels, ρ the
-// spectral radius of the slow part: over one sample the held delay signal
-// moves by up to dt·ρ relative. Internal delays of different lengths have
-// no exact chain, so their fold takes the ZOH discretization too and the
-// parts are kept. The gate decides before the parts are assembled.
+// spacing dt (Lsim). For a common delay outside the band, the gate
+// selects the LU fold E⁻¹A (ok false) when cond(E)·ε ≤ dt·ρ, with ρ the
+// spectral radius of the slow part. This compares two error estimates.
+// An active feedback loop can amplify the O(dt) hold error far beyond
+// dt·ρ. With unequal delays both routes use the hold, so the parts are
+// kept. The gate decides before the parts are assembled.
 func stiffLFTSampled(sys *System, x0 *mat.VecDense, dt float64) (*System, *mat.VecDense, bool) {
 	out, xt, ok, _, err := stiffLFTSampledWithin(sys, x0, dt)
 	return out, xt, ok && err == nil
@@ -87,10 +86,9 @@ func stiffLFTSampledWithin(sys *System, x0 *mat.VecDense, dt float64) (*System, 
 // stiffLFTSampledAuto is stiffLFTSampled for a response sampled at the
 // spacing dtOf(out) of the automatic grid of the returned model out (Step,
 // Initial), so the parts are assembled before the gate decides. The fold
-// also needs chainFits: its exact delay chain, on the fold's own automatic
-// grid, within the chain budget (delayChainWithinBudget). Over budget the
-// fold takes the ZOH discretization too, after the rejected chain's cost,
-// so the parts are kept. A split of G that is not certified returns its
+// also needs chainFits on its automatic grid (delayChainWithinBudget).
+// When the full chain already exceeds the work budget at its initial
+// order, keep the parts. A split of G that is not certified returns its
 // error; with ok false, fold is the verdict on the LU fold's response.
 func stiffLFTSampledAuto(sys *System, x0 *mat.VecDense, dtOf func(out *System) float64, chainFits func() bool) (*System, *mat.VecDense, bool, foldVerdict, error) {
 	sp, ok, err := newStiffLFTSplitWithin(sys, x0, 1)
@@ -110,6 +108,7 @@ func stiffLFTSampledAuto(sys *System, x0 *mat.VecDense, dtOf func(out *System) f
 // sampledParts is explicit for a sampled response: where the parts cannot
 // be assembled, ok is false with the verdict on the LU fold's response.
 func (sp *stiffLFTSplit) sampledParts() (*System, *mat.VecDense, bool, foldVerdict) {
+	sp.refineSampledSlow()
 	out, xt, ok := sp.explicit()
 	if !ok {
 		return nil, nil, false, sp.foldVerdict(false)
@@ -150,11 +149,9 @@ func delayChainWithinBudget(sys *System, dt float64, steps, k, shifts int) bool 
 	return delayChainWork(blocks, float64(steps), math.Min(blocks-1, 4), float64(n+k), float64(shifts)) <= delayChainMaxWork
 }
 
-// foldAccurate reports whether the exact delay chain of the LU fold E⁻¹A,
-// with error cond(E)·ε, is at least as accurate on the spacing dt as the
-// ZOH discretization of the parts, with error dt·ρ (see stiffLFTSampled).
-// Not consulted in the band (stiffLFTSplit.band): the fold's error follows
-// ε·‖E⁻¹A‖ there, which cond(E) does not bound.
+// foldAccurate applies the dt·ρ heuristic in stiffLFTSampled.
+// In the band the fold's error depends on ε·‖E⁻¹A‖, which can exceed
+// cond(E)·ε, so the band always uses the parts where available.
 func (sp *stiffLFTSplit) foldAccurate(dt float64) bool {
 	_, _, chain := delayChainModel(sp.sys)
 	return chain && sp.cond*0x1p-52 <= dt*schurSpectralRadius(sp.parts[0].A)
@@ -348,4 +345,68 @@ func splitFreeShareColumns(parts []*System, cols, n int) (*mat.VecDense, []*Syst
 		trimmed[i] = &c
 	}
 	return mat.NewVecDense(len(shares), shares), trimmed
+}
+
+// In a well-separated pencil the normwise error of the Schur split
+// can dominate the slow block. Reproject the original pencil in the
+// accepted coordinates, keeping the original decision and input shares.
+func (sp *stiffLFTSplit) refineSampledSlow() {
+	if !sp.band() || len(sp.parts) != 2 {
+		return
+	}
+	n, _, _ := sp.sys.Dims()
+	if n > 24 {
+		return
+	}
+	norm := func(a mat.Matrix) float64 { return mat.Norm(a, math.Inf(1)) }
+	slow := sp.parts[0]
+	r, _, _ := slow.Dims()
+	scale := norm(slow.A)
+	if !(scale > 0 && scale < math.Sqrt(eps())*norm(sp.parts[1].A)) {
+		return
+	}
+
+	var rec c2dCoords
+	ref, ok, err := newStiffLFTSplitRiders(sp.sys, sp.x0, 1, rec.riders(sp.sys))
+	if !ok || err != nil || len(ref.pre) != 2 || !mat.Equal(slow.A, ref.parts[0].A) {
+		return
+	}
+	rec.setSchurParts(stiffSplit{parts: ref.pre, riders: ref.riders}, ref.zs)
+	if !allFiniteDense(rec.t) {
+		return
+	}
+
+	// T maps descriptor states to the split coordinates. Compute
+	// H = T (E⁻¹ A) T⁻¹ before rounding any of the factors.
+	ar := encArenas.Get().(*encArena)
+	ar.reset()
+	defer encArenas.Put(ar)
+	t := encBigOf(ar, rec.t)
+	a, ok := encBigOf(ar, sp.sys.E).solve(encBigOf(ar, sp.sys.A))
+	if !ok {
+		return
+	}
+	ht, ok := t.t().solve(t.mul(a, false).t())
+	if !ok {
+		return
+	}
+	h := ht.t().round()
+	if !allFiniteDense(h) {
+		return
+	}
+	// Only keep the slow diagonal block when the off-diagonal
+	// feedback through the fast block is below roundoff.
+	fast := h.Slice(r, n, r, n)
+	sf := norm(h.Slice(0, r, r, n))
+	fs := norm(h.Slice(r, n, 0, r))
+	inv := mat.Cond(fast, math.Inf(1)) / norm(fast)
+	if !(inv*(scale+sf+fs) < math.Sqrt(eps()) && sf*inv*fs <= float64(n)*eps()*scale) {
+		return
+	}
+
+	p := *slow
+	p.A = mat.DenseCopyOf(h.Slice(0, r, 0, r))
+	if refined, _, ok := realSchurPartZ(&p); ok {
+		sp.parts[0] = refined
+	}
 }
