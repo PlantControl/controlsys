@@ -332,16 +332,9 @@ func (r *rationalLoop) exactPhaseCrossings() (ws []float64, ok bool, err error) 
 // mantAt is p(m/2^q)·2^(q·deg p), exact, as its sign and |·| = f·2^e
 // (mantExp).
 func (p ipoly) mantAt(m *big.Int, q int, s *signScratch) (f float64, e, sign int) {
-	acc, mul := &s.acc, &s.mul
-	acc.SetInt64(0)
-	d := len(p) - 1
-	for i := d; i >= 0; i-- {
-		mul.Mul(acc, m)
-		acc, mul = mul, acc
-		acc.Add(acc, s.t.Lsh(p[i], uint(q*(d-i))))
-	}
-	f, e = mantExp(acc)
-	return f, e, acc.Sign()
+	v := p.scaledValue(m, q, s)
+	f, e = mantExp(v)
+	return f, e, v.Sign()
 }
 
 // mantExp is |x| = m·2^e, m in [0.5, 1), from its leading 64 bits
@@ -536,17 +529,26 @@ func (pc *phaseCounter) gainMargin(w float64) (float64, bool) {
 // arg(R(X) + j·√X·Q(X)), Q unreduced, its scaled values carried as
 // float64 mantissas and integer exponents.
 func (pc *phaseCounter) phaseMarginAt(m *big.Int, q int) float64 {
+	p := pc.vectorAt(m, q)
+	ang := math.Atan2(imag(p), real(p))
+	pm := 180 + ang*180/math.Pi
+	if pm > 180 {
+		pm -= 360
+	}
+	return pm
+}
+
+func (pc *phaseCounter) vectorAt(m *big.Int, q int) complex128 {
 	my, ey, sy := pc.im.mantAt(m, q, &pc.lp.sc)
 	mx, ex, sx := pc.re.mantAt(m, q, &pc.lp.sc)
 	if sx == 0 && sy == 0 {
-		return math.NaN()
+		return complex(math.NaN(), math.NaN())
 	}
-	var ang float64
 	switch {
 	case sy == 0:
-		ang = math.Atan2(0, float64(sx))
+		return complex(float64(sx), 0)
 	case sx == 0:
-		ang = math.Atan2(float64(sy), 0)
+		return complex(0, float64(sy))
 	default:
 		mX, eX := mantExp(m)
 		eX -= q
@@ -560,13 +562,8 @@ func (pc *phaseCounter) phaseMarginAt(m *big.Int, q int) float64 {
 		} else {
 			vy = math.Ldexp(vy, e)
 		}
-		ang = math.Atan2(float64(sy)*vy, float64(sx)*vx)
+		return complex(float64(sx)*vx, float64(sy)*vy)
 	}
-	pm := 180 + ang*180/math.Pi
-	if pm > 180 {
-		pm -= 360
-	}
-	return pm
 }
 
 // nyquistCrossing is −20·log10|L(−1)| of the stored loop, its (z+1)

@@ -227,7 +227,7 @@ func FuzzAllMargin(f *testing.F) {
 		l, sys := fzMgSetup(t, s, true)
 		res, err := AllMargin(sys)
 		fzContract(t, s, "AllMargin", res != nil, err)
-		fzErr(t, s, "AllMargin", err)
+		fzErrModel(t, s, "AllMargin", err)
 		fzMgCheckAllMargin(t, l, res, s.String())
 	})
 }
@@ -243,7 +243,7 @@ func FuzzMargin(f *testing.F) {
 		l, sys := fzMgSetup(t, s, true)
 		m, err := Margin(sys)
 		fzContract(t, s, "Margin", m != nil, err)
-		fzErr(t, s, "Margin", err)
+		fzErrModel(t, s, "Margin", err)
 		ctx := s.String()
 		gc, gzero, ok := l.gainCross(1)
 		if !ok {

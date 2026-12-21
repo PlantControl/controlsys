@@ -151,8 +151,8 @@ func pidtuneDelayedRHPRoots(num, den Poly, k *PID2, tau float64) int {
 }
 
 // The zero grid's top: π/Dt discrete; continuous, the first step where the
-// loop tail bound drops under 1, or, without one, where |L| does; past
-// 1e4·hi, while the tail bound is infinite, the first step it is finite.
+// loop tail bound drops under 1, or, without one, where |L| does.
+// A finite bound above unity can still hide a later crossover.
 func TestPIDTuningZeroGridTop(t *testing.T) {
 	g := func(w float64) complex128 { return 1 / complex(1, w) }
 	sample := func(w float64) (complex128, bool) { return g(w), true }
@@ -176,8 +176,20 @@ func TestPIDTuningZeroGridTop(t *testing.T) {
 			if w < 1e6 {
 				return math.Inf(1)
 			}
-			return 2
+			return .5
 		}}, 1e6, 1e6 * math.Exp(step)},
+		{pidTuningPlant{loopTail: func(_ *PID2, w float64) float64 {
+			if w < 1e6 {
+				return math.Inf(1)
+			}
+			return 2e6 / w
+		}}, 2e6, 2e6 * math.Exp(step)},
+		{pidTuningPlant{loopTail: func(_ *PID2, w float64) float64 {
+			if w < 1e6 {
+				return math.Inf(1)
+			}
+			return 2
+		}}, 1e8, 1e8},
 	} {
 		if top := pidTuningZeroGridTop(x.p, c, 1, step, sample); top < x.lo*(1-1e-12) || top > x.high*(1+1e-12) {
 			t.Errorf("dt %g tail %v: top %g, want [%g, %g]", x.p.dt, x.p.loopTail != nil, top, x.lo, x.high)

@@ -431,3 +431,56 @@ func TestTuningGoalDefaultGridOnDelayedLoop(t *testing.T) {
 		t.Errorf("f = %g, want just under 1/6", res.Value)
 	}
 }
+
+func TestLoopShapeGoalFrequencyRange(t *testing.T) {
+	loop, err := makeIdentityGain(1, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, band := range [][]float64{{1e155}, {1e-165}, {1, 4}, {1e155, 4e155}, {1e-165, 4e-165}, {1e-200, 1e200}} {
+		g, err := NewLoopShapeGoalWc("L", band)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tol := 1.
+		if len(band) == 1 {
+			tol = math.Pow(10, .1)
+		}
+		for _, factor := range []float64{1.5, 4} {
+			focused, err := g.WithFocus(band[0]/factor, band[len(band)-1]*factor)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := focused.Evaluate(loop)
+			want := factor / (2 * tol)
+			if err != nil || !(math.Abs(got.Value-want) < 1e-12) || got.Pass != (want <= 1) {
+				t.Errorf("band %v, factor %g: value %g, pass %t, err %v, want %g", band, factor, got.Value, got.Pass, err, want)
+			}
+		}
+	}
+}
+
+func TestLoopShapeGoalScalesGainBeforeOverflow(t *testing.T) {
+	loop, err := makeIdentityGain(1, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const large = 1.6e308
+	for _, tc := range []struct{ wc, lo, hi float64 }{
+		{large, .5, 1},
+		{.5, 1, large},
+	} {
+		g, err := NewLoopShapeGoalWc("L", []float64{tc.wc, tc.wc})
+		if err != nil {
+			t.Fatal(err)
+		}
+		g, err = g.WithFocus(tc.lo, tc.hi)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := g.Evaluate(loop)
+		if err != nil || !(math.Abs(got.Value/large-1) < 1e-12) {
+			t.Errorf("wc %g: value %g, err %v, want %g", tc.wc, got.Value, err, large)
+		}
+	}
+}

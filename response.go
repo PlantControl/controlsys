@@ -735,7 +735,8 @@ func (sys *System) DCGain() (*mat.Dense, error) {
 // integratingDCGain is DCGain with an ill-conditioned DC solve always
 // resolved by the transfer limit, whose coefficient tolerance takes a pole
 // rounded off DC for the integrator it stands for; Pidtune's integrator
-// classification relies on it.
+// classification relies on it. An uncertain finite nonzero SISO
+// limit on a nonsingular pencil takes the exact gain where available.
 func (sys *System) integratingDCGain() (*mat.Dense, error) {
 	return sys.dcGain(false)
 }
@@ -768,7 +769,8 @@ func (sys *System) dcGain(offPole bool) (*mat.Dense, error) {
 		return sys.dcGainOffPole(offPole, r.solveErr)
 	case r.overflow:
 		return sys.dcGainOverflowed(x0)
-	case r.certified:
+	// The termwise DC error can cross zero. PID uses the sign.
+	case r.certified && (offPole || len(r.tau) != 1 || dcZeroRule(r.g.At(0, 0), r.tau[0])):
 		return r.g, nil
 	case n > exactDetMaxOrder:
 		return r.g, fmt.Errorf("DCGain: ill-conditioned DC solve beyond the exact check (order %d > %d); Reduce the model for a certified gain: %w", n, exactDetMaxOrder, ErrAccuracyUnverified)
@@ -1253,6 +1255,19 @@ func (sys *System) dcGainOffPole(offPole bool, solveErr error) (*mat.Dense, erro
 	}
 	r := sys.dcGainByTransferFunctionLimit(offPole)
 	if !offPole {
+		// Preserve the transfer limit's Inf and zero readings of displaced
+		// integrators. A small discarded term can reverse a finite sign.
+		n, m, p := sys.Dims()
+		if n <= exactDetMaxOrder && m == 1 && p == 1 && !r.certain && !r.singular && r.err == nil && r.g != nil {
+			if v := r.g.At(0, 0); v != 0 && isFinite(v) {
+				if g, overflow, ok := exactDCGainAtNonsingular(nil, sys.A, sys.B, sys.C, sys.D, real(s0)); ok {
+					if overflow {
+						return nil, fmt.Errorf("DCGain: gain overflows float64: %w", ErrOverflow)
+					}
+					return g, nil
+				}
+			}
+		}
 		return r.g, r.err
 	}
 	return sys.dcGainCertified(r)

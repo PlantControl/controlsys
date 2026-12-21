@@ -412,10 +412,10 @@ func extendMarginRange(w, factor float64, logMag func(float64) float64) float64 
 	return w
 }
 
-func marginGrid(sys *System, eval *sisoEval) ([]float64, []complex128, error) {
+func marginFrequencyRange(sys *System, eval *sisoEval) (float64, float64, error) {
 	poles, err := sys.storedPencilPoles()
 	if err != nil {
-		return nil, nil, err
+		return 0, 0, err
 	}
 	wMin, wMax := autoFreqRange(sys, poles, nil)
 	discrete := sys.IsDiscrete() && sys.Dt > 0
@@ -432,11 +432,20 @@ func marginGrid(sys *System, eval *sisoEval) ([]float64, []complex128, error) {
 		wMax = extendMarginRange(wMax, 10, logMag)
 	}
 
+	return wMin, wMax, nil
+}
+
+func marginGrid(sys *System, eval *sisoEval) ([]float64, []complex128, error) {
+	wMin, wMax, err := marginFrequencyRange(sys, eval)
+	if err != nil {
+		return nil, nil, err
+	}
+	tau := marginLoopDelay(sys)
 	n := max(1000, int(100*math.Log10(wMax/wMin))+1)
 	base := logspace(math.Log10(wMin), math.Log10(wMax), n)
 	if tau > 0 {
-		step := math.Pi / (8 * tau)
-		nl := min(int((wMax-wMin)/step), marginMaxDelayPoints)
+		step := (math.Pi / 8) / tau
+		nl := int(min((wMax-wMin)/step, float64(marginMaxDelayPoints)))
 		for k := 1; k <= nl; k++ {
 			base = append(base, wMin+float64(k)*step)
 		}
@@ -455,7 +464,10 @@ func marginGrid(sys *System, eval *sisoEval) ([]float64, []complex128, error) {
 		if depth >= marginMaxRefineDepth || !marginNeedsSplit(h0, h1) {
 			return
 		}
-		wm := math.Sqrt(w0 * w1)
+		wm := geoMean(w0, w1)
+		if !(wm > w0 && wm < w1) {
+			return
+		}
 		hm := eval.at(wm)
 		split(w0, wm, h0, hm, depth+1)
 		omega = append(omega, wm)
@@ -557,10 +569,13 @@ func interpCrossing(omega []float64, k int, a, b float64) crossing {
 }
 
 func refineCrossing(wLo, wHi float64, evalFn func(float64) float64) float64 {
-	fLo := evalFn(wLo)
-	for range 64 {
+	return bisectCrossing(wLo, wHi, evalFn(wLo), 64, evalFn)
+}
+
+func bisectCrossing(wLo, wHi, fLo float64, steps int, evalFn func(float64) float64) float64 {
+	for range steps {
 		wMid := geoMean(wLo, wHi)
-		if wMid <= wLo || wMid >= wHi {
+		if !(wMid > min(wLo, wHi) && wMid < max(wLo, wHi)) {
 			break
 		}
 		fMid := evalFn(wMid)
@@ -622,8 +637,12 @@ func phaseMarginDeg(h complex128) float64 {
 // too wide), the pencil search's crossovers and margins are returned with
 // ErrAccuracyUnverified: it does not prove it found every crossover.
 // Continuous delays keep |L(jω)| rational, so gain crossovers stay exact;
-// phase crossovers of continuous delayed loops, and both kinds for continuous
-// internal delays, come from a delay-aware adaptive frequency search. A loop
+// for continuous input or output delays, split the phase search at turns
+// of the total phase and axes of the rational part when its polynomials
+// are available. The search has a finite horizon. If a full sweep to
+// that horizon would exceed the delay grid limit, the estimate comes
+// with ErrAccuracyUnverified. Continuous internal delays use an adaptive
+// frequency grid for both kinds of crossing. A loop
 // whose gain stays at 1 or whose phase stays at −180° has no isolated
 // crossings and reports none; ω = 0 is never reported.
 func AllMargin(sys *System) (*AllMarginResult, error) {
@@ -685,7 +704,18 @@ func allMargin(sys *System, descriptor bool) (*AllMarginResult, error) {
 	} else if eval, err = newSISOEval(sys); err != nil {
 		return nil, err
 	}
-	if loop == nil || loop.delayed {
+	if loop != nil && loop.delayed && loop.corePolys() != nil {
+		eval.extended = true
+		_, top, err := marginFrequencyRange(sys, eval)
+		eval.extended = false
+		if err != nil {
+			return nil, err
+		}
+		p := delayedPhase{phaseCounter: loop.corePolys().phaseCounter(), tau: ioDelaySum(sys, 0, 0)}
+		if !p.search(top, res) {
+			outside = fmt.Errorf("delayed loop %w", errOutsideExact)
+		}
+	} else if loop == nil || loop.delayed {
 		// Next to an origin pole cluster the double solve fails off every
 		// pole; the grid walk needs the double-double response there.
 		eval.extended = true
@@ -706,43 +736,47 @@ func allMargin(sys *System, descriptor bool) (*AllMarginResult, error) {
 		pc = loop.exactPhaseCounter()
 	}
 	var unresolved error
-	for i, w := range res.GainCrossFreqs {
-		if pc != nil {
-			if i > 0 && w == res.GainCrossFreqs[i-1] || i+1 < len(res.GainCrossFreqs) && w == res.GainCrossFreqs[i+1] {
+	if res.PhaseMargins == nil {
+		for i, w := range res.GainCrossFreqs {
+			if pc != nil {
+				if i > 0 && w == res.GainCrossFreqs[i-1] || i+1 < len(res.GainCrossFreqs) && w == res.GainCrossFreqs[i+1] {
+					unresolved = errMarginValue
+				} else if v, ok := pc.phaseMargin(w); ok {
+					res.PhaseMargins = append(res.PhaseMargins, v)
+					continue
+				}
 				unresolved = errMarginValue
-			} else if v, ok := pc.phaseMargin(w); ok {
-				res.PhaseMargins = append(res.PhaseMargins, v)
-				continue
 			}
-			unresolved = errMarginValue
+			res.PhaseMargins = append(res.PhaseMargins, phaseMarginDeg(eval.at(w)))
 		}
-		res.PhaseMargins = append(res.PhaseMargins, phaseMarginDeg(eval.at(w)))
 	}
-	for i, w := range res.PhaseCrossFreqs {
-		nyquist := loop != nil && loop.discrete() && w == loop.nyquist()
-		if pc != nil {
-			gm, ok := 0.0, false
-			switch {
-			case nyquist:
-				gm, ok = pc.nyquistCrossing()
-			case loop.phaseExact:
-				gm, ok = pc.rootGainMargin(i)
-			default:
-				gm, ok = pc.gainMargin(w)
+	if res.GainMargins == nil {
+		for i, w := range res.PhaseCrossFreqs {
+			nyquist := loop != nil && loop.discrete() && w == loop.nyquist()
+			if pc != nil {
+				gm, ok := 0.0, false
+				switch {
+				case nyquist:
+					gm, ok = pc.nyquistCrossing()
+				case loop.phaseExact:
+					gm, ok = pc.rootGainMargin(i)
+				default:
+					gm, ok = pc.gainMargin(w)
+				}
+				if ok {
+					res.GainMargins = append(res.GainMargins, gm)
+					continue
+				}
+				unresolved = errMarginValue
 			}
-			if ok {
-				res.GainMargins = append(res.GainMargins, gm)
-				continue
+			h := eval.at(w)
+			if nyquist {
+				if hn, _, _, ok := loop.nyquistResponse(); ok {
+					h = hn
+				}
 			}
-			unresolved = errMarginValue
+			res.GainMargins = append(res.GainMargins, -20*math.Log10(cmplx.Abs(h)))
 		}
-		h := eval.at(w)
-		if nyquist {
-			if hn, _, _, ok := loop.nyquistResponse(); ok {
-				h = hn
-			}
-		}
-		res.GainMargins = append(res.GainMargins, -20*math.Log10(cmplx.Abs(h)))
 	}
 	eval.extended, eval.exact = false, false
 	if overflow == nil {

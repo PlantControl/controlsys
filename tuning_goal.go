@@ -91,7 +91,8 @@ type TuningGoal struct {
 	responseTime, dcError float64
 	peakError, gainValue  float64
 	wl, wr, profile       *System
-	wc, crossTol          float64
+	wc                    [2]float64
+	crossTol              float64
 	gainMargin            float64
 	phaseMargin           float64
 	minDecay, minDamping  float64
@@ -253,11 +254,11 @@ func NewLoopShapeGoalWc(location string, wc []float64) (TuningGoal, error) {
 	if !(lo > 0) || !(hi >= lo) || math.IsInf(hi, 0) {
 		return TuningGoal{}, fmt.Errorf("%s: crossover band [%g, %g] must be positive, finite and ordered: %w", op, lo, hi, ErrInvalidArgument)
 	}
-	crossTol := 0.1
-	if len(wc) == 2 {
-		crossTol = math.Log10(hi/lo) / 2
+	g := TuningGoal{typ: TuningGoalLoopShape, location: location, wc: [2]float64{lo, hi}}
+	if len(wc) == 1 {
+		g.crossTol = .1
 	}
-	return TuningGoal{typ: TuningGoalLoopShape, location: location, wc: math.Sqrt(lo * hi), crossTol: crossTol}, nil
+	return g, nil
 }
 
 // NewMarginsGoal returns MATLAB TuningGoal.Margins(location, gainmargin,
@@ -692,10 +693,9 @@ func (g TuningGoal) evaluateTracking(sys *System) (TuningGoalResult, error) {
 		return TuningGoalResult{}, err
 	}
 	wc := 2 / g.responseTime
-	scale := make([]float64, len(omega))
-	for k, w := range omega {
-		s := complex(0, w)
-		scale[k] = cmplx.Abs((s + complex(wc, 0)) / (complex(g.peakError, 0)*s + complex(wc*g.dcError, 0)))
+	scale := func(k int, sigma float64) float64 {
+		s := complex(0, omega[k])
+		return sigma * cmplx.Abs((s+complex(wc, 0))/(complex(g.peakError, 0)*s+complex(wc*g.dcError, 0)))
 	}
 	f, at, err := gainSweep{minusIdentity: true, scale: scale}.peak(sys, omega)
 	var unverified unverifiedSlot
@@ -746,7 +746,7 @@ func (g TuningGoal) evaluateSensitivity(sys *System) (TuningGoalResult, error) {
 			scale[k] = 1 / scale[k]
 		}
 	}
-	f, at, err := gainSweep{scale: scale}.peak(sys, omega)
+	f, at, err := gainSweep{scale: func(k int, sigma float64) float64 { return sigma * scale[k] }}.peak(sys, omega)
 	if err := unverified.keep(err); err != nil {
 		return TuningGoalResult{}, err
 	}
@@ -774,23 +774,27 @@ func (g TuningGoal) evaluateLoopShape(loop *System) (TuningGoalResult, error) {
 	if err != nil {
 		return TuningGoalResult{}, err
 	}
-	var target []float64
 	var unverified unverifiedSlot
+	tol := math.Pow(10, g.crossTol)
+	var sScale, tScale func(int, float64) float64
 	if g.profile != nil {
-		target, err = profileMagnitude(g.profile, omega)
+		target, err := profileMagnitude(g.profile, omega)
 		if err := unverified.keep(err); err != nil {
 			return TuningGoalResult{}, err
 		}
+		sScale = func(k int, sigma float64) float64 { return sigma * (target[k] / tol) }
+		tScale = func(k int, sigma float64) float64 { return sigma * (1 / (target[k] * tol)) }
 	} else {
-		target = make([]float64, len(omega))
-		for k, w := range omega {
-			target[k] = g.wc / w
+		// A crossover band gives weights lo/ω and ω/hi. Either ratio can
+		// overflow before the measured gain brings it back into range.
+		weight := func(sigma, x, y float64) float64 {
+			g, eg := math.Frexp(sigma)
+			a, ea := math.Frexp(x)
+			b, eb := math.Frexp(y)
+			return math.Ldexp(g*a/(b*tol), eg+ea-eb)
 		}
-	}
-	tol := math.Pow(10, g.crossTol)
-	sScale, tScale := make([]float64, len(omega)), make([]float64, len(omega))
-	for k, gk := range target {
-		sScale[k], tScale[k] = gk/tol, 1/(gk*tol)
+		sScale = func(k int, sigma float64) float64 { return weight(sigma, g.wc[0], omega[k]) }
+		tScale = func(k int, sigma float64) float64 { return weight(sigma, omega[k], g.wc[1]) }
 	}
 	fs, _, err := gainSweep{scale: sScale}.peak(S, omega)
 	if err := unverified.keep(err); err != nil {
@@ -874,11 +878,11 @@ func (g TuningGoal) evaluateOvershoot(sys *System) (TuningGoalResult, error) {
 	return g.result(overshoot/g.maxPercent, map[string]float64{"overshoot_percent": overshoot}), nil
 }
 
-// gainSweep measures max over the grid of scale[k]·σmax(WL·(H − I?)·WR).
+// gainSweep measures the weighted peak of σmax(WL·(H − I?)·WR) over the grid.
 type gainSweep struct {
 	outputWeight, inputWeight *System
 	minusIdentity             bool
-	scale                     []float64
+	scale                     func(k int, sigma float64) float64
 }
 
 // peak returns the peak with the first ErrAccuracyUnverified of the
@@ -958,7 +962,7 @@ func (s gainSweep) peak(sys *System, omega []float64) (peak, at float64, err err
 			return 0, 0, err
 		}
 		if s.scale != nil {
-			sigma *= s.scale[k]
+			sigma = s.scale(k, sigma)
 		}
 		if sigma > peak {
 			peak, at = sigma, w

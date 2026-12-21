@@ -186,6 +186,11 @@ func (p ipoly) signAtScratch(num *big.Int, q int, s *signScratch) int {
 	if len(p) == 0 {
 		return 0
 	}
+	return p.scaledValue(num, q, s).Sign()
+}
+
+// scaledValue returns 2^(q·deg p) p(num/2^q) in s until the next evaluation.
+func (p ipoly) scaledValue(num *big.Int, q int, s *signScratch) *big.Int {
 	d := len(p) - 1
 	acc, mul := &s.acc, &s.mul
 	acc.SetInt64(0)
@@ -194,7 +199,7 @@ func (p ipoly) signAtScratch(num *big.Int, q int, s *signScratch) int {
 		acc, mul = mul, acc
 		acc.Add(acc, s.t.Lsh(p[i], uint(q*(d-i))))
 	}
-	return acc.Sign()
+	return acc
 }
 
 func signVariations(p ipoly) int {
