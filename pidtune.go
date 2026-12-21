@@ -141,10 +141,14 @@ const (
 // screen cannot resolve (every closed-loop pole of a continuous loop
 // within the tolerance's absolute floor, or a plant response beyond
 // float64 range), the result is ErrAccuracyUnverified, not
-// ErrPIDTuningTargetUnattainable; like every Pidtune error it comes with
-// no controller. So is it where the automatic crossover rests on the
-// frequency search's gain crossings rather than exact ones (descriptor
-// plants, or loops beyond AllMargin's exact scope).
+// ErrPIDTuningTargetUnattainable. The same holds when the automatic
+// crossover rests on a frequency search and no design passes.
+// A design that passes on computed descriptor poles outside the exact
+// stability check's limits is returned with ErrAccuracyUnverified.
+// Within E's numerical rank tolerance the stability check accepts a
+// stable singular witness, even if the stored E produces a fast unstable
+// pole. A continuous ideal derivative outside the descriptor polynomial
+// limits returns ErrDescriptorUnsupported. All other errors come with no controller.
 // The design reads the eigenvalues of A as stored, which xGEEV computes
 // wrongly where A's entries span beyond its unscaled range (2⁴⁵⁹), as on a
 // graded realization. Where that design fails, a plant whose power-of-two
@@ -185,6 +189,11 @@ func pidtune(plant *System, pidType PidtuneType, wc float64, opts *PidtuneOption
 	case PidtuneP, PidtuneI, PidtunePI, PidtunePD, PidtunePDF, PidtunePID, PidtunePIDF:
 	default:
 		return nil, fmt.Errorf("Pidtune: unsupported type %q: %w", pidType, ErrInvalidArgument)
+	}
+	if bal := sisoBalancedIO(plant); bal != plant {
+		if pid, err := pidtuneExplicit(bal, pidType, wc, pm, explicit); err == nil {
+			return pid, nil
+		}
 	}
 	pid, err := pidtuneExplicit(plant, pidType, wc, pm, explicit)
 	if err == nil {
@@ -242,14 +251,14 @@ func pidtuneExplicit(plant *System, pidType PidtuneType, wc, pm float64, explici
 
 	pid, first := run.pipeline(sign)
 	if first == nil {
-		return pid, nil
+		return screen.pidtuneVerdict(pid)
 	}
 	// The selection's alternate crossover, tried only where the primary has
 	// no design that passes, under the same exact checks (A2OX65 ruling (c)).
 	if alt != nil && errors.Is(first, ErrPIDTuningTargetUnattainable) {
 		if w, s, ok := alt(screen.nonFinite); ok {
 			if pid, err := pidtuneAt(plant, eval, screen, pidType, pm, explicit, w, s, hasI); err == nil {
-				return pid, nil
+				return screen.pidtuneVerdict(pid)
 			}
 		}
 	}
@@ -991,6 +1000,7 @@ func pidtuneZeroDC(plant *System) bool {
 // 0 dB included. The plant response and the discrete controller terms on
 // both grids are computed once.
 type pidtuneGate struct {
+	polys *loopPolys
 	p     pidTuningPlant
 	sens  pidtuneGrid
 	cross pidtuneGrid
@@ -1086,7 +1096,9 @@ func newPidtuneGate(plant, model *System, eval *sisoEval, wc, floor float64) *pi
 		if eval.err != nil {
 			g = cmplx.NaN()
 		}
-		if !pidFiniteComplex(g) {
+		// A finite pole limit can still miss a slow mode of a stiff
+		// plant. A spurious crossing there rejects a valid controller.
+		if !pidFiniteComplex(g) || eval.limited && !eval.diskExact && w > 0 && plant.internalDelayCount() == 0 {
 			if h, ok := eval.resolve(w); ok && (pidFiniteComplex(h) || cmplx.IsNaN(g)) {
 				g = h
 			}
@@ -1164,6 +1176,9 @@ func (g *pidtuneGate) check(pid *PID, pidType PidtuneType, wc, pm float64, certi
 	}
 	if !math.IsNaN(short) {
 		return fmt.Errorf("%s design at wc=%g has phase margin %.3g° at a gain crossover: %w", pidType, wc, short, errPidtuneReflected)
+	}
+	if pidType == PidtunePI {
+		return g.checkResonantPI(pid, floor)
 	}
 	return nil
 }

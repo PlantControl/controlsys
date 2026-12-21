@@ -115,7 +115,7 @@ func (tf *TransferFunc) eval(s complex128) [][]complex128 {
 			if tf.Delay != nil && tf.Delay[i][j] != 0 {
 				tau := tf.Delay[i][j]
 				if tf.Dt == 0 {
-					h *= cmplx.Exp(-s * complex(tau, 0))
+					h *= delayFactor(s, tau)
 				} else {
 					h *= cmplx.Pow(s, complex(-tau, 0))
 				}
@@ -174,7 +174,9 @@ func copyFloatTensor(src [][][]float64) [][][]float64 {
 // power of two toward ‖A‖, which removes accuracy loss caused by poor state
 // or I/O scaling (a tiny but nonzero B or C is not dropped as
 // uncontrollable) and makes the orders nearly independent of I/O scaling
-// (rounding noise near the rank floor aside). When that scaling overflows
+// (rounding noise near the rank floor aside). For small continuous models,
+// a retained simple pole near the origin may be refined from the characteristic
+// polynomial of the stored A. When the balancing overflows
 // a coefficient the unscaled realization is used, and when coefficients
 // overflow float64 regardless the error is ErrOverflow. The polynomial form
 // itself stays ill-conditioned for high order or wide dynamic range:
@@ -353,6 +355,8 @@ func (sys *System) transferRationalRoute(opts *TransferFuncOpts) (*TransferFuncR
 		route = tfRouteStiff
 	case sys.IsDescriptor():
 		route = tfRouteFold
+	case opts == nil || *opts == (TransferFuncOpts{}):
+		sys.refineOriginPole(res.TF)
 	}
 	return res, route, nil
 }

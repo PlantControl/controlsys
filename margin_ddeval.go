@@ -212,6 +212,7 @@ func ddSISOSolveNoise(sys *System, pt frequencyPoint, withNoise, scaledNorms boo
 			x[i] = x[i].sub(f.mul(x[k]))
 		}
 	}
+	var tiny bool
 	var y ddComplex
 	for i := n - 1; i >= 0; i-- {
 		s := x[i]
@@ -219,7 +220,16 @@ func ddSISOSolveNoise(sys *System, pt frequencyPoint, withNoise, scaledNorms boo
 			s = s.sub(m[i*n+j].mul(x[j]))
 		}
 		x[i] = s.div(m[i*n+i])
+		if max(math.Abs(x[i].re.hi), math.Abs(x[i].im.hi)) < 0x1p-1022 {
+			tiny = true
+		}
 		y = y.add(ddComplex{re: dd{cr.Data[i], 0}}.mul(x[i]))
+	}
+	if tiny && ddSISOStateLost(sys, pt, x) {
+		if bal := sisoBalancedIO(sys); bal != sys {
+			return ddSISOSolveNoise(bal, pt, withNoise, scaledNorms)
+		}
+		return 0, 0, 0, false
 	}
 	q := ddComplex{dd{-qr, 0}, dd{-qi, 0}}
 	h = y.mul(q).add(ddComplex{re: dd{d, 0}}).complex128()
@@ -269,6 +279,26 @@ func ddSISOSolveNoise(sys *System, pt frequencyPoint, withNoise, scaledNorms boo
 		return 0, 0, 0, false
 	}
 	return h, solve, coeffs, true
+}
+
+// A lost state may feed another state even when its own C entry is zero.
+func ddSISOStateLost(sys *System, pt frequencyPoint, x []ddComplex) bool {
+	n := len(x)
+	br := newRealizationCopy(sys, n, 1, 1)
+	v := make([]complex128, n)
+	for i, z := range x {
+		v[i] = z.complex128()
+	}
+	sc := ddScaled{br: &br, pr: real(pt.p), pi: imag(pt.p), qr: real(pt.q), qi: imag(pt.q), sigma: 1, bExp: []int{0}, x: v}
+	for i, z := range v {
+		if max(math.Abs(real(z)), math.Abs(imag(z))) >= 0x1p-1022 || z == 0 && !br.drives(v, i, 0, 1, 1) {
+			continue
+		}
+		if sc.columnFails(i, 0) {
+			return true
+		}
+	}
+	return false
 }
 
 // ddFallbackSystem is sys with its states permuted so that the pattern of A

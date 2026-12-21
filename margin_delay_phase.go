@@ -51,7 +51,7 @@ func (pc *delayedPhase) root(s ipoly, r rootInterval) (phasePoint, bool) {
 	if exact {
 		return point(lo, q), true
 	}
-	sl := s.signAt(lo, q)
+	sl := s.signAtScratch(lo, q, &pc.cc.s)
 	m := new(big.Int)
 	// The ends of the bracket can have the same phase on opposite
 	// sides of an arbitrarily narrow resonance. Resolve the two squared
@@ -75,7 +75,7 @@ func (pc *delayedPhase) root(s ipoly, r rootInterval) (phasePoint, bool) {
 		lo.Lsh(lo, 1)
 		hi.Lsh(hi, 1)
 		q++
-		switch s.signAt(m, q) {
+		switch s.signAtScratch(m, q, &pc.cc.s) {
 		case 0:
 			return point(m, q), true
 		case sl:
@@ -91,7 +91,7 @@ func (pc *delayedPhase) roots(p ipoly) ([]phasePoint, bool) {
 	for len(p) > 0 && p[0].Sign() == 0 {
 		p = p[1:]
 	}
-	if len(p) <= 1 {
+	if len(p) <= 1 || signVariations(p) == 0 {
 		return nil, true
 	}
 	p = ipolyPrimitive(p)
@@ -112,7 +112,7 @@ func (pc *delayedPhase) roots(p ipoly) ([]phasePoint, bool) {
 			if !cc.oddMultiplicityAt(r.lo, r.q) {
 				continue
 			}
-		} else if p.signAt(r.lo, r.q) == p.signAt(r.hi, r.q) {
+		} else if p.signAtScratch(r.lo, r.q, &pc.cc.s) == p.signAtScratch(r.hi, r.q, &pc.cc.s) {
 			continue
 		}
 		a, ok := pc.root(s, r)

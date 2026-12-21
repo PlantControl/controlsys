@@ -18,6 +18,14 @@ const tfNormalizeMinExp = 64
 // moves the windows of tf's roots only at their edges.
 const tfStiffMinExp = 32
 
+type tfTimeScale uint8
+
+const (
+	tfLargestScale tfTimeScale = iota
+	tfSlowScale
+	tfOriginalScale
+)
+
 // pow2NormalizedTF carries the explicit model sys and its transfer function
 // tf exactly to coordinates of unit scale for the certificate: a
 // power-of-two diagonal similarity Â = T⁻¹AT balancing A
@@ -25,7 +33,9 @@ const tfStiffMinExp = 32
 // continuous model the time scaling A′ = 2⁻ᵃÂ, 2ᵃ about the largest
 // entry of Â or, when slow, the least |λ| of Â beyond its componentwise
 // rounding bound (eigenRoundingBounds), when 2^tfStiffMinExp below the
-// largest entry, and the input and output
+// largest entry. Near an integrator a further image retains the original
+// time unit when it is already moderate: changing the time unit moves
+// the coefficient-based pole windows. The input and output
 // scalings B′ = 2⁻ᵝT⁻¹B, C′ = 2⁻ᵞCT, D′ = 2⁻ᵏD, κ = β + γ − a, so that
 // G′(s) = 2⁻ᵏG(2ᵃs), and tf's coefficients alike. Every value is
 // multiplied by a power of two and must round-trip, so the response, its
@@ -35,7 +45,7 @@ const tfStiffMinExp = 32
 // which are not invariant under these scalings, then read the model at
 // unit scale. False when sys is within 2^±tfNormalizeMinExp of unit scale
 // (balancing spread, a, β and γ) or a value does not round-trip.
-func pow2NormalizedTF(sys *System, tf *TransferFunc, slow bool) (*System, *TransferFunc, bool) {
+func pow2NormalizedTF(sys *System, tf *TransferFunc, frame tfTimeScale) (*System, *TransferFunc, bool) {
 	n, m, p := sys.Dims()
 	if n == 0 || m == 0 || p == 0 || sys.E != nil {
 		return nil, nil, false
@@ -89,7 +99,13 @@ func pow2NormalizedTF(sys *System, tf *TransferFunc, slow bool) (*System, *Trans
 	if hi-lo < tfNormalizeMinExp && !far(ta) && !far(beta) && !far(gamma) {
 		return nil, nil, false
 	}
-	if slow && sys.Dt == 0 {
+	if frame == tfOriginalScale {
+		if ta == 0 || far(ta) {
+			return nil, nil, false
+		}
+		ta = 0
+	}
+	if frame == tfSlowScale && sys.Dt == 0 {
 		evals, beta, ok := eigenRoundingBounds(mat.NewDense(n, n, slices.Clone(bal)))
 		if !ok {
 			return nil, nil, false

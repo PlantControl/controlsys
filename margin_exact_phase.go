@@ -55,16 +55,21 @@ func (lp *loopPolys) phaseCounter() *phaseCounter {
 var errPhaseUnresolved = fmt.Errorf("phase crossings: exact crossings not resolved in float64: %w", ErrAccuracyUnverified)
 
 // crossings returns the phase crossings in (0, wTop), ascending, each the
-// float ω its root rounds to (roundRoot): two within one ulp share it.
+// float ω its root rounds to (roundRoot). A discrete root rounding
+// to the Nyquist frequency or higher is reported there.
 // ok is false where they are not resolved.
 func (pc *phaseCounter) crossings(wTop float64) ([]float64, bool) {
+	pc.roots = pc.roots[:0]
 	q := pc.cc.p
 	if len(q) <= 1 {
 		return nil, true
 	}
 	S := q
-	if dp := ipolyDeriv(q); !squarefreeModPrime(q) {
-		if g := ipolyGCD(q, dp); len(g) > 1 {
+	if signVariations(q) == 0 {
+		return nil, true
+	}
+	if !squarefreeModPrime(q) {
+		if g := ipolyGCD(q, ipolyDeriv(q)); len(g) > 1 {
 			S = ipolyExactQuo(q, g)
 		}
 	}
@@ -89,14 +94,16 @@ func (pc *phaseCounter) crossings(wTop float64) ([]float64, bool) {
 			if !pc.cc.oddMultiplicityAt(r.lo, r.q) {
 				continue
 			}
-		} else if q.signAt(r.lo, r.q) == q.signAt(r.hi, r.q) {
+		} else if q.signAtScratch(r.lo, r.q, &pc.cc.s) == q.signAtScratch(r.hi, r.q, &pc.cc.s) {
 			continue
 		}
 		w, ok := pc.cc.roundRoot(S, r)
 		if !ok || w == 0 || math.IsInf(w, 0) || len(ws) > 0 && w < ws[len(ws)-1] {
 			return nil, false
 		}
-		if !(w < wTop) {
+		if pc.cc.dt > 0 {
+			w = min(w, wTop)
+		} else if !(w < wTop) {
 			continue
 		}
 		ws = append(ws, w)
@@ -112,24 +119,26 @@ func (cc *crossingCounter) roundRoot(S ipoly, r rootInterval) (float64, bool) {
 		return cc.omegaOf(r.lo, r.q), true
 	}
 	lo, hi, q := new(big.Int).Set(r.lo), new(big.Int).Set(r.hi), r.q
-	sl := S.signAt(lo, q)
+	sl := S.signAtScratch(lo, q, &cc.s)
+	wl, wh := cc.omegaOf(lo, q), cc.omegaOf(hi, q)
+	m := new(big.Int)
 	for range 4096 {
-		wl, wh := cc.omegaOf(lo, q), cc.omegaOf(hi, q)
 		if wl == wh {
 			return wl, true
 		}
+		m.Add(lo, hi)
 		lo.Lsh(lo, 1)
 		hi.Lsh(hi, 1)
 		q++
-		m := new(big.Int).Add(lo, hi)
-		m.Rsh(m, 1)
-		switch sm := S.signAt(m, q); {
+		switch sm := S.signAtScratch(m, q, &cc.s); {
 		case sm == 0:
 			return cc.omegaOf(m, q), true
 		case sm == sl:
-			lo = m
+			lo, m = m, lo
+			wl = cc.omegaOf(lo, q)
 		default:
-			hi = m
+			hi, m = m, hi
+			wh = cc.omegaOf(hi, q)
 		}
 	}
 	return 0, false
@@ -144,7 +153,7 @@ func (pc *phaseCounter) side(S ipoly, r rootInterval) (rootInterval, int, bool) 
 		return r, 0, true
 	}
 	if r.exact {
-		s := pc.re.signAt(r.lo, r.q)
+		s := pc.re.signAtScratch(r.lo, r.q, &pc.cc.s)
 		return r, s, s != 0
 	}
 	lo, hi, q, exact, ok := interior(S, r)
@@ -152,30 +161,30 @@ func (pc *phaseCounter) side(S ipoly, r rootInterval) (rootInterval, int, bool) 
 		return r, 0, false
 	}
 	if exact {
-		s := pc.re.signAt(lo, q)
+		s := pc.re.signAtScratch(lo, q, &pc.cc.s)
 		return rootInterval{lo: lo, q: q, exact: true}, s, s != 0
 	}
-	sl := S.signAt(lo, q)
+	sl := S.signAtScratch(lo, q, &pc.cc.s)
+	m := new(big.Int)
 	for range 4096 {
 		if descartesIn(pc.re, lo, q, hi, q) == 0 {
-			m := new(big.Int).Add(lo, hi)
-			s := pc.re.signAt(m, q+1)
+			m.Add(lo, hi)
+			s := pc.re.signAtScratch(m, q+1, &pc.cc.s)
 			return rootInterval{lo: lo, hi: hi, q: q}, s, s != 0
 		}
+		m.Add(lo, hi)
 		lo.Lsh(lo, 1)
 		hi.Lsh(hi, 1)
 		q++
-		m := new(big.Int).Add(lo, hi)
-		m.Rsh(m, 1)
-		switch sm := S.signAt(m, q); {
+		switch sm := S.signAtScratch(m, q, &pc.cc.s); {
 		case sm == 0:
 			x := rootInterval{lo: m, q: q, exact: true}
-			s := pc.re.signAt(m, q)
+			s := pc.re.signAtScratch(m, q, &pc.cc.s)
 			return x, s, s != 0
 		case sm == sl:
-			lo = m
+			lo, m = m, lo
 		default:
-			hi = m
+			hi, m = m, hi
 		}
 	}
 	return r, 0, false
@@ -185,37 +194,38 @@ func (pc *phaseCounter) side(S ipoly, r rootInterval) (rootInterval, int, bool) 
 // squarefree S until S vanishes at neither end; exact where a midpoint is
 // the root.
 func interior(S ipoly, r rootInterval) (lo, hi *big.Int, q int, exact, ok bool) {
+	var sc signScratch
 	lo, hi, q = new(big.Int).Set(r.lo), new(big.Int).Set(r.hi), r.q
+	m := new(big.Int)
 	for range 4096 {
-		sl, sh := S.signAt(lo, q), S.signAt(hi, q)
+		sl, sh := S.signAtScratch(lo, q, &sc), S.signAtScratch(hi, q, &sc)
 		if sl != 0 && sh != 0 {
 			return lo, hi, q, false, true
 		}
+		m.Add(lo, hi)
 		lo.Lsh(lo, 1)
 		hi.Lsh(hi, 1)
 		q++
-		m := new(big.Int).Add(lo, hi)
-		m.Rsh(m, 1)
-		sm := S.signAt(m, q)
+		sm := S.signAtScratch(m, q, &sc)
 		switch {
 		case sm == 0:
 			return m, nil, q, true, true
 		case sl == 0 && sh != 0:
 			if sm != sh {
-				lo = m
+				lo, m = m, lo
 			} else {
-				hi = m
+				hi, m = m, hi
 			}
 		case sh == 0 && sl != 0:
 			if sm != sl {
-				hi = m
+				hi, m = m, hi
 			} else {
-				lo = m
+				lo, m = m, lo
 			}
 		case descartesIn(S, lo, q, m, q) == 1:
-			hi = m
+			hi, m = m, hi
 		case descartesIn(S, m, q, hi, q) == 1:
-			lo = m
+			lo, m = m, lo
 		default:
 			return nil, nil, 0, false, false
 		}

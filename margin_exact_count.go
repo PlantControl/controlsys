@@ -31,9 +31,9 @@ func (p ipoly) trim() ipoly {
 }
 
 func (p ipoly) clone() ipoly {
-	q := make(ipoly, len(p))
+	q := newIpoly(len(p))
 	for i, v := range p {
-		q[i] = new(big.Int).Set(v)
+		q[i].Set(v)
 	}
 	return q
 }
@@ -86,7 +86,10 @@ func ipolyDeriv(p ipoly) ipoly {
 func ipolyContent(p ipoly) *big.Int {
 	g := new(big.Int)
 	for _, v := range p {
-		g.GCD(nil, nil, g, new(big.Int).Abs(v))
+		g.GCD(nil, nil, g, v)
+		if g.BitLen() == 1 {
+			break
+		}
 	}
 	return g
 }
@@ -96,9 +99,9 @@ func ipolyPrimitive(p ipoly) ipoly {
 	if g.Sign() == 0 || g.Cmp(big.NewInt(1)) == 0 {
 		return p
 	}
-	o := make(ipoly, len(p))
+	o := newIpoly(len(p))
 	for i, v := range p {
-		o[i] = new(big.Int).Quo(v, g)
+		o[i].Quo(v, g)
 	}
 	return o
 }
@@ -109,13 +112,13 @@ func ipolyPseudoRem(a, b ipoly) ipoly {
 	lb := b[len(b)-1]
 	t := new(big.Int)
 	for len(r) >= len(b) && len(r) > 0 {
-		lr := new(big.Int).Set(r[len(r)-1])
+		lr := r[len(r)-1]
 		sh := len(r) - len(b)
-		for i := range r {
-			r[i].Mul(r[i], lb)
+		for _, c := range r[:len(r)-1] {
+			c.Mul(c, lb)
 		}
-		for i := range b {
-			r[sh+i].Sub(r[sh+i], t.Mul(lr, b[i]))
+		for i, v := range b[:len(b)-1] {
+			r[sh+i].Sub(r[sh+i], t.Mul(lr, v))
 		}
 		r = r[:len(r)-1].trim()
 	}
@@ -142,30 +145,19 @@ func ipolyExactQuo(a, b ipoly) ipoly {
 	if n <= 0 {
 		return nil
 	}
-	num := make([]*big.Rat, len(a))
-	for i, v := range a {
-		num[i] = new(big.Rat).SetInt(v)
-	}
-	lb := new(big.Rat).SetInt(b[len(b)-1])
-	q := make([]*big.Rat, n)
-	t := new(big.Rat)
+	// By Gauss's lemma the primitive divisor gives an integer quotient.
+	b = ipolyPrimitive(b)
+	d := len(b) - 1
+	r := a.clone()
+	q := make(ipoly, n)
+	t := new(big.Int)
 	for k := n - 1; k >= 0; k-- {
-		q[k] = new(big.Rat).Quo(num[k+len(b)-1], lb)
-		for i := range b {
-			num[k+i].Sub(num[k+i], t.Mul(q[k], new(big.Rat).SetInt(b[i])))
+		q[k] = r[k+d].Quo(r[k+d], b[d])
+		for i, v := range b[:d] {
+			r[k+i].Sub(r[k+i], t.Mul(q[k], v))
 		}
 	}
-	den := big.NewInt(1)
-	for _, v := range q {
-		d := v.Denom()
-		g := new(big.Int).GCD(nil, nil, den, d)
-		den.Mul(den, new(big.Int).Quo(d, g))
-	}
-	o := newIpoly(n)
-	for i, v := range q {
-		o[i].Mul(v.Num(), new(big.Int).Quo(den, v.Denom()))
-	}
-	return ipolyPrimitive(o.trim())
+	return ipolyPrimitive(q.trim())
 }
 
 // signAt is the sign of p at num/2^q.
@@ -318,10 +310,10 @@ func isolatePositive(p ipoly) ([]rootInterval, bool) {
 			left[i].Lsh(c, uint(d-i))
 		}
 		k2 := new(big.Int).Lsh(j.k, 1)
-		if left.signAt(big.NewInt(1), 0) == 0 {
+		right := taylorShift1(left)
+		if right[0].Sign() == 0 {
 			out = append(out, rootInterval{lo: new(big.Int).Add(k2, big.NewInt(1)), q: den + 1, exact: true})
 		}
-		right := taylorShift1(left)
 		stack = append(stack, job{left, j.depth + 1, k2}, job{right, j.depth + 1, new(big.Int).Add(k2, big.NewInt(1))})
 	}
 	for i := range out {
@@ -652,7 +644,7 @@ func (cc *crossingCounter) omegaOf(num *big.Int, q int) float64 {
 func (cc *crossingCounter) oddMultiplicityAt(num *big.Int, q int) bool {
 	p := cc.p
 	m := 0
-	for len(p) > 0 && p.signAt(num, q) == 0 {
+	for len(p) > 0 && p.signAtScratch(num, q, &cc.s) == 0 {
 		p = ipolyDeriv(p)
 		m++
 	}
@@ -672,8 +664,11 @@ func (cc *crossingCounter) oddMultiplicityAt(num *big.Int, q int) bool {
 func (cc *crossingCounter) crossings(wTop float64, first bool) (ws []float64, ok bool) {
 	P := cc.p
 	S := P
-	if dp := ipolyDeriv(P); len(dp) > 0 && !squarefreeModPrime(P) {
-		if g := ipolyGCD(P, dp); len(g) > 1 {
+	if len(P) > 0 && signVariations(P) == 0 {
+		return nil, true
+	}
+	if len(P) > 1 && !squarefreeModPrime(P) {
+		if g := ipolyGCD(P, ipolyDeriv(P)); len(g) > 1 {
 			S = ipolyExactQuo(P, g)
 		}
 	}
@@ -696,7 +691,7 @@ func (cc *crossingCounter) crossings(wTop float64, first bool) (ws []float64, ok
 			w := cc.omegaOf(r.lo, r.q)
 			lo, hi = w, w
 		} else {
-			sl, sh := P.signAt(r.lo, r.q), P.signAt(r.hi, r.q)
+			sl, sh := P.signAtScratch(r.lo, r.q, &cc.s), P.signAtScratch(r.hi, r.q, &cc.s)
 			if sl == sh {
 				continue
 			}
