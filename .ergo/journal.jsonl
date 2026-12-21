@@ -986,3 +986,50 @@
 {"version":1,"task_id":"BEITRR","kind":"done","at":"2026-12-21T19:00:55.642719Z","agent":"coordinator@splitfreq","text":"#635 Bound adaptive margin midpoints. Tested strict ordering and the delayed phase crossing on both CPUs."}
 {"version":1,"task_id":"XEAS4P","kind":"done","at":"2026-12-21T19:00:55.672084Z","agent":"coordinator@splitfreq","text":"#635 Split at phase reversals and rational axes. Both CPUs found the narrow resonances and crossing pairs."}
 {"version":1,"task_id":"ZVTSIP","kind":"done","at":"2026-12-21T19:00:55.699803Z","agent":"coordinator@delay","text":"#635 Keep exact brackets for gain crossings. Verified phase on both CPUs and warn when reported frequencies coincide."}
+{"version":1,"task_id":"AGXYSL","kind":"result","at":"2026-12-21T19:03:44.195179Z","agent":"coordinator@scales","text":"Both CPUs, nsd/23 frozen hex: TunePID PID still reaches TransferFunction ErrDescriptor instead of a stability check."}
+{"version":1,"task_id":"SXOBT6","kind":"result","at":"2026-12-21T19:03:44.301612Z","agent":"coordinator@scales","text":"Both CPUs: 9/60 high-order cases retain E. Unverified QZ alone gives 9 Pidtune and 7 TunePID success results."}
+{"version":1,"task_id":"J6Y73S","kind":"result","at":"2026-12-21T19:03:44.395587Z","agent":"coordinator@scales","text":"32x: delayed Margin 2824 to 1661 allocs, PI 4252 to 2824, O2 2798 to 2059. Remaining cost: polynomial reductions."}
+{"version":1,"task_id":"H7XSSY","kind":"result","at":"2026-12-21T19:03:44.483622Z","agent":"coordinator@scales","text":"Both CPUs 138 margin tests pass with sign scratch reuse. Checking Nyquist crossings against corrected 6KWGJ3."}
+{"version":1,"task_id":"SXOBT6","kind":"result","at":"2026-12-21T19:12:32.924148Z","agent":"coordinator@scales","text":"Exact determinant samples + Routh at 1e-10 verify all 32 PI designs. Preserve results and signal outside pencil scope."}
+{"version":1,"task_id":"J6Y73S","kind":"result","at":"2026-12-21T19:12:33.036911Z","agent":"coordinator@scales","text":"Gauss lemma exact division, primitive and sign shortcuts. ARM: delayed Margin 2824 to 909 allocs, PI 4252 to 2249."}
+{"version":1,"task_id":"ZGNTW7","kind":"claim","at":"2026-12-21T19:17:04.046495Z","agent":"coordinator@scales"}
+{"version":1,"task_id":"AGXYSL","kind":"result","at":"2026-12-21T19:23:18.117662Z","agent":"coordinator@scales","text":"nsd/23 settles at Kd=0. Stored E positive root (2^52,2^53). One-entry singular witness under 0.21 floor passes Routh."}
+{"version":1,"task_id":"IIT274","kind":"result","at":"2026-12-21T19:31:06.09105Z","agent":"coordinator@scales","text":"4,410 ARM / 4,412 Intel transfer replays. 10/8 silent errors fixed and 8/15 warnings clear. No regressions."}
+{"version":1,"task_id":"ZGNTW7","kind":"result","at":"2026-12-21T19:31:06.178557Z","agent":"coordinator@scales","text":"Both CPUs, 3 examples return 0 at DC with nil. Lost-state check restores 2^-700, 2^-100 and 2^-574 via fallback."}
+{"version":1,"task_id":"J6Y73S","kind":"result","at":"2026-12-21T19:32:02.949074Z","agent":"coordinator@scales","text":"3,426/3,428 cases incl 3,040 frozen each. All signatures match pre-change. Delayed Margin 2,824 to 909 allocs on ARM."}
+{"version":1,"task_id":"H7XSSY","kind":"result","at":"2026-12-21T19:32:03.032189Z","agent":"coordinator@scales","text":"2,074 ARM and 2,085 Intel checked results per API. Zero changed or wrong, incl 56/54 independent extra Nyquist roots."}
+{"version":1,"task_id":"54T3LI","kind":"result","at":"2026-12-21T19:49:06.669148Z","agent":"coordinator@oracle","text":"Stationary nonroot and representable-root tests fail before. New residual and set checks pass in six historical builds."}
+{"version":1,"task_id":"MYRRCC","kind":"result","at":"2026-12-21T19:49:06.761286Z","agent":"coordinator@oracle","text":"Exact zero spectra fail before and pass in all six test binaries. Retain original reports and rescore both A5 versions."}
+{"version":1,"task_id":"VY4SOR","kind":"result","at":"2026-12-21T19:49:06.842105Z","agent":"coordinator@oracle","text":"Unavailable bound and zero-gain regressions fail before. Both pass on each CPU in both Q snapshots."}
+{"version":1,"task_id":"HRPG4E","kind":"claim","at":"2026-12-21T19:52:41.7418Z","agent":"coordinator@holds"}
+{"version":1,"task_id":"HRPG4E","kind":"result","at":"2026-12-21T19:52:41.898414Z","agent":"coordinator@holds","text":"PR 636 redoes the split to carry coordinates. Three ARM pairs Lsim dt=1 +64%, dt=.01 +21%. Reuse with same checks."}
+{"version":1,"task_id":"AAT6H2","kind":"claim","at":"2026-12-21T20:22:17.325809Z","agent":"coordinator@replay"}
+{"version":1,"task_id":"OSG24R","kind":"claim","at":"2026-12-21T20:22:17.375563Z","agent":"coordinator@replay"}
+{"version":1,"task_id":"EO2WBX","kind":"claim","at":"2026-12-21T20:22:17.425015Z","agent":"coordinator@replay"}
+{"version":1,"task_id":"3ICY3D","kind":"created","at":"2026-12-21T20:32:18.872696Z"}
+{"version":1,"task_id":"HRPG4E","kind":"result","at":"2026-12-21T20:32:19.043976Z","agent":"coordinator@holds","text":"#636 12 pairs. Band Lsim 175.6→293.7 µs at dt 1, 644→765 µs at dt .01. Check second split in refineSampledSlow."}
+{"version":1,"task_id":"54T3LI","kind":"result","at":"2026-12-21T20:38:06.106849Z","agent":"coordinator@oracle","text":"EX3u rows 11322 and 13309 each lost a conjugate before. Both now abstain instead of reporting incomplete roots."}
+{"version":1,"task_id":"ES5LHX","kind":"result","at":"2026-12-21T20:50:21.288159Z","agent":"coordinator@scales","text":"Both CPUs: tiny-channel cases 68→78 of 91 verified. Found false 44.1° rejection in a neutral B,C rescaling on ARM."}
+{"version":1,"task_id":"H7XSSY","kind":"result","at":"2026-12-21T20:50:21.38178Z","agent":"coordinator@scales","text":"11 tests fail before on both CPUs. All 22 new checks and 385 focused tests pass combined with v0.20.27."}
+{"version":1,"task_id":"IIT274","kind":"result","at":"2026-12-21T20:50:21.473166Z","agent":"coordinator@scales","text":"147 targeted TF checks per CPU on v0.20.27. Cleared eight silent misses per CPU and 8/15 warnings. No value lost."}
+{"version":1,"task_id":"SXOBT6","kind":"result","at":"2026-12-21T20:50:21.561305Z","agent":"coordinator@scales","text":"Integrated v0.20.27. Exact determinant checks confirm all 32 high-order designs, with gains preserved and flagged."}
+{"version":1,"task_id":"GGCWW4","kind":"result","at":"2026-12-21T20:50:21.647819Z","agent":"coordinator@scales","text":"Coupled two-delay transfer, determinant and derivatives at 10^4 to 1.23e17 rad/s pass on both CPUs."}
+{"version":1,"task_id":"AAT6H2","kind":"done","at":"2026-12-21T20:57:45.980077Z","agent":"coordinator@replay","text":"b8567f89 ARM/Intel. All 9 refused cases agree. Every finite fold returns that value and ErrAccuracyUnverified."}
+{"version":1,"task_id":"EO2WBX","kind":"done","at":"2026-12-21T20:57:46.00986Z","agent":"coordinator@replay","text":"b8567f89 ARM/Intel. All 4 delayed band and routing tests pass. #605 already covers these rows and the reference."}
+{"version":1,"task_id":"4JKRD2","kind":"claim","at":"2026-12-21T21:09:45.972758Z","agent":"coordinator@replay"}
+{"version":1,"task_id":"C5FXQC","kind":"claim","at":"2026-12-21T21:09:46.039162Z","agent":"coordinator@replay"}
+{"version":1,"task_id":"AGUN4V","kind":"claim","at":"2026-12-21T21:09:46.091292Z","agent":"coordinator@replay"}
+{"version":1,"task_id":"5R73BC","kind":"claim","at":"2026-12-21T21:09:46.138759Z","agent":"coordinator@replay"}
+{"version":1,"task_id":"6U7K7Y","kind":"claim","at":"2026-12-21T21:09:46.187986Z","agent":"coordinator@replay"}
+{"version":1,"task_id":"AHWPJ6","kind":"created","at":"2026-12-21T21:17:30.448086Z"}
+{"version":1,"task_id":"AHWPJ6","kind":"claim","at":"2026-12-21T21:17:30.50355Z","agent":"coordinator@crossings"}
+{"version":1,"task_id":"AGUN4V","kind":"done","at":"2026-12-21T21:25:03.412295Z","agent":"coordinator@replay","text":"b8567f89 ARM/Intel Covar W=I: exact zero cross terms at six scales incl 1e100, 1e155, MaxFloat64. Repro passes."}
+{"version":1,"task_id":"5R73BC","kind":"done","at":"2026-12-21T21:25:03.443096Z","agent":"coordinator@replay","text":"b8567f89 both CPUs 8182 FOH cases: Bd=dt*B*(expm1(x)/x)^2. Only true overflow rejected. No finite loss."}
+{"version":1,"task_id":"7K43AJ","kind":"done","at":"2026-12-21T21:35:20.53998Z","agent":"coordinator@history","text":"#636 Reuse delayed history across long grids. Studio Lsim peak 1.0545656263 at 400s and 500s."}
+{"version":1,"task_id":"WHAEL3","kind":"done","at":"2026-12-21T21:35:20.585409Z","agent":"coordinator@history","text":"#636 Reserve holds for fallback and document the active-loop error. Growing cases in 566JRY."}
+{"version":1,"task_id":"UNVT3J","kind":"done","at":"2026-12-21T21:35:20.621233Z","agent":"coordinator@history","text":"#636 Bound the omitted history using excitation and readout. All 64 late-term checks pass per CPU."}
+{"version":1,"task_id":"QZVZZK","kind":"done","at":"2026-12-21T21:35:20.651777Z","agent":"coordinator@history","text":"#636 Gonum v0.20.27 keeps decay under large inputs. 250 excitation and readout checks per CPU."}
+{"version":1,"task_id":"F4RNYV","kind":"done","at":"2026-12-21T21:35:20.681798Z","agent":"coordinator@history","text":"#636 Reuse FOH state transition and input integral. Three DC warnings cleared per CPU."}
+{"version":1,"task_id":"HQYJWL","kind":"done","at":"2026-12-21T21:35:20.711182Z","agent":"coordinator@history","text":"#636 Reproject accepted slow blocks. All 344 accepted coordinate variants are within tolerance."}
+{"version":1,"task_id":"BNBHEN","kind":"done","at":"2026-12-21T21:35:20.742803Z","agent":"coordinator@history","text":"#636 Exact DC pole restored at all eight scales for ZOH and FOH. TUGOGZ tracks FOH magnitude."}
+{"version":1,"task_id":"NE2BDL","kind":"done","at":"2026-12-21T21:35:20.772705Z","agent":"coordinator@history","text":"#636 Both builds report overflow for three APIs and preserve the finite range, including seed 225 at 2^1015."}
