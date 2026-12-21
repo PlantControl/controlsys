@@ -1107,7 +1107,7 @@ func (d *ddLFTSampler) lftInto(pt frequencyPoint, dst []complex128) bool {
 	s := pt.value()
 	for j, tau := range lft.Tau {
 		if sys.IsContinuous() {
-			delta[j] = cmplx.Exp(-s * complex(tau, 0))
+			delta[j] = delayFactor(s, tau)
 		} else {
 			delta[j] = pt.delayFactor(tau)
 		}

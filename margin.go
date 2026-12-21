@@ -216,7 +216,7 @@ func (e *sisoEval) ioAt(pt frequencyPoint) (complex128, bool) {
 // within 90° of −180°, as a phase crossing there could be: the double solve
 // of the I/O normalisation resolves L·2^−k, 2^k times it does not.
 func (e *sisoEval) overflowCrossing(w float64) bool {
-	if e.io == nil {
+	if e.io == nil || e.io.k <= 0 {
 		return false
 	}
 	pt := e.td.frequencyPoint(w)
@@ -627,9 +627,10 @@ func phaseMarginDeg(h complex128) float64 {
 // polynomials, each phase crossover the float
 // its root rounds to (for discrete loops within a few ulps, ω = 2·atan(·)/Ts
 // being formed in float64), each gain crossover within 1e-9 of its root
-// (the float it rounds to where two lie within an ulp). A discrete gain
+// (the float it rounds to where two lie within an ulp). A discrete
 // crossover just below the exact Nyquist frequency that rounds to
-// fl(π)/Ts is reported there. Where float64 cannot resolve a margin (two
+// fl(π)/Ts is reported there. A phase crossover there and a distinct
+// one at Nyquist retain their separate gain margins. Where float64 cannot resolve a margin (two
 // gain crossovers at one float ω) or a crossover (the exact polynomial's
 // roots not separated, or subnormal), or a gain crossover lies above
 // math.MaxFloat64, the result is ErrAccuracyUnverified.
@@ -756,10 +757,10 @@ func allMargin(sys *System, descriptor bool) (*AllMarginResult, error) {
 			if pc != nil {
 				gm, ok := 0.0, false
 				switch {
+				case loop.phaseExact && i < len(pc.roots):
+					gm, ok = pc.rootGainMargin(i)
 				case nyquist:
 					gm, ok = pc.nyquistCrossing()
-				case loop.phaseExact:
-					gm, ok = pc.rootGainMargin(i)
 				default:
 					gm, ok = pc.gainMargin(w)
 				}

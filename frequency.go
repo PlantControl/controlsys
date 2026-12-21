@@ -838,18 +838,7 @@ func logspace(start, stop float64, n int) []float64 {
 }
 
 func ioDelayTotal(sys *System, i, j int) float64 {
-	var tau float64
-	if sys.InputDelay != nil {
-		tau += sys.InputDelay[j]
-	}
-	if sys.OutputDelay != nil {
-		tau += sys.OutputDelay[i]
-	}
-	if sys.Delay != nil {
-		dRaw := sys.Delay.RawMatrix()
-		tau += dRaw.Data[i*dRaw.Stride+j]
-	}
-	return tau
+	return ioDelaySum(sys, i, j).hi
 }
 
 // applyIODelayPhase applies the I/O delays at each ω (applyIODelayMatrixAtS)
@@ -1199,7 +1188,7 @@ func evalFrLFTInto(ws *lftWorkspace, sys *System, pt frequencyPoint, N, p, m int
 	cont := sys.IsContinuous()
 	for j, tau := range sys.LFT.Tau {
 		if cont {
-			ws.delta[j] = cmplx.Exp(-s * complex(tau, 0))
+			ws.delta[j] = delayFactor(s, tau)
 		} else {
 			ws.delta[j] = pt.delayFactor(tau)
 		}

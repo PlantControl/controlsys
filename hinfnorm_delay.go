@@ -278,10 +278,10 @@ func (e *delayLFT) d22Complex() []complex128 {
 func (e *delayLFT) loopDet(s complex128, h []complex128) complex128 {
 	nd := e.nd
 	if nd == 1 {
-		return 1 + -h[0]*cmplx.Exp(-s*complex(e.tau[0], 0))
+		return 1 - h[0]*delayFactor(s, e.tau[0])
 	}
 	for j := range nd {
-		dj := cmplx.Exp(-s * complex(e.tau[j], 0))
+		dj := delayFactor(s, e.tau[j])
 		for i := range nd {
 			e.lu[i*nd+j] = -h[i*nd+j] * dj
 		}

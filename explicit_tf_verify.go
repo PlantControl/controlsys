@@ -4,6 +4,7 @@ import (
 	"math"
 	"math/cmplx"
 	"runtime"
+	"slices"
 
 	"plantcontrol.org/v1/gonum/mat"
 )
@@ -69,8 +70,11 @@ func explicitRouteJudgeWhy(sys *System, route tfRoute, tf *TransferFunc, c *penc
 // pencil judge took, −1 where it took every point.
 func explicitRouteJudge(sys *System, route tfRoute, tf *TransferFunc, c *pencilCache) (bool, []int, string, int) {
 	if route == tfRouteExplicit {
-		for _, slow := range []bool{false, true} {
-			if ns, ntf, ok := pow2NormalizedTF(sys, tf, slow); ok {
+		for _, frame := range [...]tfTimeScale{tfLargestScale, tfSlowScale, tfOriginalScale} {
+			if frame == tfOriginalScale && (sys.Dt != 0 || !slices.ContainsFunc(tf.Den, tfNearOrigin)) {
+				continue
+			}
+			if ns, ntf, ok := pow2NormalizedTF(sys, tf, frame); ok {
 				if v, ref, why, np := explicitTFJudge(identityPencil(ns), ns, nil, ntf, nil, true); !v {
 					return false, ref, "unit scale: " + why, np
 				}

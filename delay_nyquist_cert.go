@@ -338,7 +338,7 @@ func (c *detCertifier) chiModel(w float64) (loopModel, bool) {
 			r.unit[i] = complex(0, 1)
 			lu[i*size+i] += complex(0, w)
 		} else {
-			e := cmplx.Exp(complex(0, w*r.tau[i-n]))
+			e := delayFactor(complex(0, -w), r.tau[i-n])
 			r.unit[i] = complex(0, r.tau[i-n]) * e
 			lu[i*size+i] += e
 		}
@@ -433,7 +433,7 @@ func (c *detCertifier) detRho(nu, hF float64) float64 {
 func (c *detCertifier) relative(w float64, h, h1 []complex128, nu, normY *float64, trY *complex128) (complex128, bool) {
 	nd := c.e.nd
 	for k, t := range c.e.tau {
-		d := cmplx.Exp(complex(0, -w*t))
+		d := delayFactor(complex(0, w), t)
 		for i := range nd {
 			h1[i*nd+k] = (h1[i*nd+k] - complex(0, t)*h[i*nd+k]) * d
 			h[i*nd+k] *= d

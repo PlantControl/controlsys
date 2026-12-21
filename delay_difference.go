@@ -582,19 +582,22 @@ func steinBound(m *mat.Dense) float64 {
 
 // expPoly is det(I − D22·Δ(s)) = Σ_S c_S·e^{−s·τ_S} over the subsets S of
 // the delays, with c_S = (−1)^|S|·det(D22[S,S]) and τ_S = Σ_{k∈S} τ_k.
-type expPoly struct{ c, tau []float64 }
+type expPoly struct {
+	c   []float64
+	tau []dd
+}
 
 func newExpPoly(d22 *mat.Dense, tau []float64) expPoly {
 	nd := len(tau)
-	p := expPoly{c: make([]float64, 0, 1<<nd), tau: make([]float64, 0, 1<<nd)}
+	p := expPoly{c: make([]float64, 0, 1<<nd), tau: make([]dd, 0, 1<<nd)}
 	idx := make([]int, 0, nd)
 	for mask := range 1 << nd {
 		idx = idx[:0]
-		ts := 0.0
+		var ts dd
 		for k := range nd {
 			if mask&(1<<k) != 0 {
 				idx = append(idx, k)
-				ts += tau[k]
+				ts = ts.addExact(tau[k])
 			}
 		}
 		c := 1.0
@@ -621,10 +624,10 @@ func newExpPoly(d22 *mat.Dense, tau []float64) expPoly {
 // rounding error.
 func (p expPoly) at(s complex128) (f, df complex128, scale float64) {
 	for i, c := range p.c {
-		v := complex(c, 0) * cmplx.Exp(-s*complex(p.tau[i], 0))
+		v := complex(c, 0) * delayFactorSum(s, p.tau[i])
 		f += v
-		df -= v * complex(p.tau[i], 0)
-		scale += math.Abs(c) * math.Exp(-real(s)*p.tau[i]) * (1 + p.tau[i])
+		df -= v * complex(p.tau[i].hi, 0)
+		scale += math.Abs(c) * math.Exp(-real(s)*p.tau[i].hi) * (1 + p.tau[i].hi)
 	}
 	return f, df, scale
 }
@@ -641,7 +644,7 @@ func (p expPoly) certifiedRoot(s0 complex128) bool {
 	f, df, scale := p.at(s0)
 	k := 0.0
 	for i, c := range p.c {
-		k += math.Abs(c) * p.tau[i] * p.tau[i] * math.Exp(-sigma/2*p.tau[i])
+		k += math.Abs(c) * p.tau[i].hi * p.tau[i].hi * math.Exp(-sigma/2*p.tau[i].hi)
 	}
 	a := cmplx.Abs(f) + 1e-12*scale
 	b := cmplx.Abs(df) - 1e-12*scale
@@ -660,8 +663,8 @@ func (p expPoly) certifiedRoot(s0 complex128) bool {
 func (p expPoly) rhpRoot(d22 *mat.Dense, tau []float64) bool {
 	tmin, sum := math.Inf(1), 0.0
 	for i, c := range p.c {
-		if p.tau[i] > 0 {
-			tmin = min(tmin, p.tau[i])
+		if p.tau[i].hi > 0 {
+			tmin = min(tmin, p.tau[i].hi)
 			sum += math.Abs(c)
 		}
 	}

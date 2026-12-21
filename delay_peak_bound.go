@@ -255,7 +255,7 @@ func (r *descriptorResponse) sampleInto(s *descriptorSample, w float64) *descrip
 			unit[i] = 1
 			r.lu[i*size+i] += complex(0, w)
 		} else {
-			unit[i] = cmplx.Exp(complex(0, w*r.tau[i-n]))
+			unit[i] = delayFactor(complex(0, -w), r.tau[i-n])
 			r.lu[i*size+i] += unit[i]
 		}
 	}

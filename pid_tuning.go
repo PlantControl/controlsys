@@ -135,7 +135,7 @@ type PIDTuningEvidence struct {
 type PIDTuningResult struct {
 	Controller *PID2
 	Evidence   PIDTuningEvidence
-	// unverified names what TunePIDFRD's checks left uncertified.
+	// unverified names the checks left uncertified.
 	unverified pidTuningUnverified
 }
 
@@ -505,6 +505,7 @@ type pidStabilityScreen struct {
 	// TransferFunction and the exact test's order cap.
 	rational *System
 	lag      int
+	pencil   *pidIdealPencil
 	// transferRes caches rational's transfer function for ideal-derivative
 	// screens; transferErr its failure.
 	transferRes *TransferFuncResult
@@ -563,6 +564,9 @@ func newPIDStabilityScreen(plant *System, eval *sisoEval, maxTail float64) (*pid
 // the scope of both certificates.
 func (s *pidStabilityScreen) at(wc float64, family PidtuneType) (func(*PID2) (bool, error), PIDStabilityEvidence, error) {
 	if !s.model.HasDelay() {
+		if s.model.Dt == 0 && s.model.IsDescriptor() && pidTuningIdealDerivative(family) && len(s.idealPencil().den) == 0 {
+			return nil, "", fmt.Errorf("ideal derivative outside exact pencil limits: %w", ErrDescriptorUnsupported)
+		}
 		return s.closedLoopPoles, PIDStabilityClosedLoopPoles, nil
 	}
 	stable, ok, err := pidTuningDelayStability(s.plant, s.eval, wc, pidTuningIdealDerivative(family), s.maxTail)
@@ -579,7 +583,12 @@ func (s *pidStabilityScreen) returnSensitivity(c *PID2) float64 {
 	if c.Kd == 0 || c.Tf != 0 || c.Dt != 0 || s.model.Dt != 0 || s.model.HasDelay() {
 		return 0
 	}
-	r := pidTuningIdealReturn(s.model, c.Kd)
+	var r float64
+	if s.model.IsDescriptor() {
+		r = s.idealPencil().highReturn(c.Kd)
+	} else {
+		r = pidTuningIdealReturn(s.model, c.Kd)
+	}
 	if !(r >= pidTuningIdealReturnTol) {
 		return math.Inf(1)
 	}
@@ -591,12 +600,15 @@ func (s *pidStabilityScreen) closedLoopPoles(c *PID2) (bool, error) {
 		s.uncertified, s.nonFinite = true, true
 		return false, errPidtuneNonFiniteLoop
 	}
-	controller := &PID{Kp: c.Kp, Ki: c.Ki, Kd: c.Kd, Tf: c.Tf, Dt: c.Dt, IFormula: c.IFormula, DFormula: c.DFormula}
+	controller := pidFeedbackController(c)
 	cs, err := controller.explicitSystem()
 	if err != nil {
 		if c.Kd != 0 && c.Tf == 0 {
 			if math.IsInf(s.returnSensitivity(c), 1) {
 				return false, nil
+			}
+			if s.model.IsDescriptor() {
+				return s.idealPencil().stable(c, s.lag)
 			}
 			if ok, err := s.hiddenStable(); !ok || err != nil {
 				return false, err
@@ -819,17 +831,23 @@ func pidTuningPoleUncertain(poles []complex128, i int, e, eta float64) bool {
 // pidTuningExactStable is pidTuningPolesStable's exact test; ok is false
 // when the loop is outside its scope.
 func pidTuningExactStable(plant, c *System) (stable, ok bool) {
+	stable, ok, _ = pidTuningExactEvidence(plant, c)
+	return stable, ok
+}
+
+// rankWitness reports that only the nearby singular pencil passed.
+func pidTuningExactEvidence(plant, c *System) (stable, ok, rankWitness bool) {
 	if c.IsDescriptor() || plant.HasDelay() || c.HasDelay() || c.Dt != plant.Dt {
-		return false, false
+		return false, false, false
 	}
 	n1, m1, p1 := plant.Dims()
 	n2, m2, p2 := c.Dims()
 	if m1 != 1 || p1 != 1 || m2 != 1 || p2 != 1 || n1+n2 == 0 || n1+n2 > pidTuningExactOrder {
-		return false, false
+		return false, false, false
 	}
 	for _, a := range []*mat.Dense{plant.A, plant.B, plant.C, plant.D, c.A, c.B, c.C, c.D} {
 		if a != nil && requireFiniteDense("", "", a) != nil {
-			return false, false
+			return false, false, false
 		}
 	}
 	if plant.IsDescriptor() {
@@ -837,9 +855,9 @@ func pidTuningExactStable(plant, c *System) (stable, ok bool) {
 	}
 	m, ln, ld := pidTuningExactClosedLoop(plant, c, n1, n2)
 	if m == nil {
-		return false, false
+		return false, false, false
 	}
-	return pidTuningExactRootsStable(intCharPoly(m), ln, ld, plant.Dt == 0), true
+	return pidTuningExactRootsStable(intCharPoly(m), ln, ld, plant.Dt == 0), true, false
 }
 
 // pidTuningExactPencilStable is pidTuningExactStable for a descriptor
@@ -852,28 +870,28 @@ func pidTuningExactStable(plant, c *System) (stable, ok bool) {
 // root along E's near-null direction to infinity: it stands for the
 // E-singular model within the floor. ok is false outside the exact test's
 // scope.
-func pidTuningExactPencilStable(plant, c *System, n1, n2 int) (stable, ok bool) {
+func pidTuningExactPencilStable(plant, c *System, n1, n2 int) (stable, ok, rankWitness bool) {
 	ent, delta := pidTuningExactLoopEntries(plant, c, n1, n2)
 	if ent == nil {
-		return false, false
+		return false, false, false
 	}
 	continuous := plant.Dt == 0
 	one := big.NewInt(1)
 	p0, _ := pidTuningExactPencilPolys(ent, delta, plant.E, nil, nil, n1, n2)
 	if p0 == nil {
-		return false, false
+		return false, false, false
 	}
 	if pidTuningExactRootsStable(p0, one, one, continuous) {
-		return true, true
+		return true, true, false
 	}
 	var svd mat.SVD
 	if !svd.Factorize(plant.E, mat.SVDThin) {
-		return false, true
+		return false, true, false
 	}
 	sv := svd.Values(nil)
 	floor := float64(n1) * (math.Nextafter(sv[0], math.Inf(1)) - sv[0])
 	if !descriptorWithinRankFloor(plant.E, floor) {
-		return false, true
+		return false, true, false
 	}
 	var U, V mat.Dense
 	svd.UTo(&U)
@@ -891,20 +909,20 @@ func pidTuningExactPencilStable(plant, c *System, n1, n2 int) (stable, ok bool) 
 	// Rounding its entries independently can flip a finite pole's sign.
 	p0, p1 := pidTuningExactPencilPolys(ent, delta, plant.E, u, v, n1, n2)
 	if p0 == nil || len(p1) != len(p0) {
-		return false, true
+		return false, true, false
 	}
 	h := make([]*big.Int, len(p1))
 	for i := range p1 {
 		h[i] = new(big.Int).Sub(p1[i], p0[i])
 	}
 	if h[0].Sign() == 0 {
-		return false, true
+		return false, true, false
 	}
 	// The computed pair is exact only to rounding, which moves t* off
 	// σ_min by up to about one floor.
 	t, _ := new(big.Rat).SetFrac(new(big.Int).Abs(p0[0]), new(big.Int).Abs(h[0])).Float64()
 	if !(t*nu*nv <= 2*floor) {
-		return false, true
+		return false, true, false
 	}
 	// h[0]·p0 − p0[0]·h is h[0] times χ(t*).
 	w := make([]*big.Int, len(p0))
@@ -915,7 +933,8 @@ func pidTuningExactPencilStable(plant, c *System, n1, n2 int) (stable, ok bool) 
 	for len(w) > 1 && w[0].Sign() == 0 {
 		w = w[1:]
 	}
-	return w[0].Sign() != 0 && pidTuningExactRootsStable(w, one, one, continuous), true
+	stable = w[0].Sign() != 0 && pidTuningExactRootsStable(w, one, one, continuous)
+	return stable, true, stable
 }
 
 // pidTuningExactPencilPolys returns det(s·E − A), leading coefficient
@@ -1407,9 +1426,13 @@ func pidTuningSignConsistent(c PID2, want float64) bool {
 //
 // A nil error means the design is certified: its closed-loop stability is
 // proved by its poles or a Nyquist count (Evidence.Stability). A design
-// checked only at sampled frequencies (PIDStabilitySampledOnly) is returned
-// in full with an error wrapping ErrAccuracyUnverified; MATLAB pidtune
-// returns it without one. A search stopped at its round or evaluation limit
+// checked only at sampled frequencies (PIDStabilitySampledOnly) or by
+// descriptor poles outside the exact check's limits is returned in full
+// with ErrAccuracyUnverified. For E within the numerical rank tolerance,
+// a stable singular witness within that tolerance also qualifies.
+// Evidence.Warnings identifies this case. A
+// continuous ideal derivative outside the descriptor polynomial limits
+// returns ErrDescriptorUnsupported. A search stopped at its round or evaluation limit
 // still returns a certified design with a nil error, as Evidence.Termination
 // records the budget, not the certificate. An unattainable target returns a
 // *PIDTuningError (wrapping ErrPIDTuningTargetUnattainable) carrying the
@@ -1429,7 +1452,10 @@ func TunePID(ctx context.Context, plant *System, family PidtuneType, opts PIDTun
 		res, err := tunePIDSystem(ctx, p, family, o)
 		var u pidTuningUnverified
 		if err == nil {
-			u.stability = res.Evidence.Stability == PIDStabilitySampledOnly
+			u.stability = res.Evidence.Stability == PIDStabilitySampledOnly || res.unverified.stability
+			if res.unverified.stability {
+				res.Evidence.Warnings = append(res.Evidence.Warnings, "The computed descriptor poles lack an exact stability certificate.")
+			}
 		}
 		return pidTuningVerdict("TunePID", res, err, u)
 	}
@@ -1661,6 +1687,13 @@ func tunePIDSystem(ctx context.Context, plant *System, family PidtuneType, opts 
 		var ev *PIDTuningEvidence
 		if err == nil {
 			ev = &res.Evidence
+			if screen.model.IsDescriptor() && res.Controller != nil {
+				var witness bool
+				res.unverified.stability, witness = screen.descriptorEvidence(pidFeedbackController(res.Controller))
+				if witness {
+					ev.Warnings = append(ev.Warnings, "The stored descriptor loop fails the stability test. A singular E within the numerical rank tolerance passes.")
+				}
+			}
 		} else if te, ok := errors.AsType[*PIDTuningError](err); ok {
 			ev = &te.Evidence
 		} else {
@@ -3939,6 +3972,9 @@ func pidTuningIdealCharacteristicIn(model *System, c *PID2, lag int) []dyadic {
 	}
 	delta := dyadicCharPoly(a)
 	num := dyadicPolyAdd(dyadicCharPoly(abc), dyadicPolyScale(delta, at(model.D, 0, 0).sub(newDyadic(1))))
+	return pidIdealClosedLoop(delta, num, c, lag)
+}
+func pidIdealClosedLoop(delta, num []dyadic, c *PID2, lag int) []dyadic {
 
 	one, zero, dt := newDyadic(1), newDyadic(0), newDyadic(c.Dt)
 	minus := newDyadic(-1)
