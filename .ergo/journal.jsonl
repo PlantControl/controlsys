@@ -757,3 +757,21 @@
 {"version":1,"task_id":"34BGB7","kind":"result","at":"2026-12-21T05:57:14.503821Z","agent":"coordinator@round","text":"0e4a5299. Gains on rv49 585/771/1599 stable, within 3.2e-16 of reference, all 36 calls. Full replay in progress."}
 {"version":1,"task_id":"CLLTXE","kind":"result","at":"2026-12-21T05:57:14.661269Z","agent":"coordinator@race-budget","text":"7b6f593c. Per CPU, 544 exact matches incl. 51 singular. 200 cases 105 to 43s arm64, 235 to 86s amd64."}
 {"version":1,"task_id":"LXZZVX","kind":"result","at":"2026-12-21T05:57:14.7469Z","agent":"coordinator@pin25","text":"0e4a5299. v0.20.25 verified. 8,040 margin checks, 200 recovered with no lost values. Full tests next."}
+{"version":1,"task_id":"WAMLAE","kind":"created","at":"2026-12-21T06:04:42.810536Z"}
+{"version":1,"task_id":"WAMLAE","kind":"claim","at":"2026-12-21T06:04:42.898224Z","agent":"coordinator@frd"}
+{"version":1,"task_id":"FGXFSU","kind":"created","at":"2026-12-21T06:13:48.129522Z"}
+{"version":1,"task_id":"FGXFSU","kind":"claim","at":"2026-12-21T06:13:48.376855Z","agent":"coordinator@wc"}
+{"version":1,"task_id":"BEITRR","kind":"created","at":"2026-12-21T06:13:49.588552Z"}
+{"version":1,"task_id":"BEITRR","kind":"claim","at":"2026-12-21T06:13:49.783636Z","agent":"coordinator@splitfreq"}
+{"version":1,"task_id":"WAMLAE","kind":"result","at":"2026-12-21T06:33:28.935121Z","agent":"coordinator@frd","text":"Reproduced 4 false crossings (+Inf or 0, NaN margin) and false Nyquist rejection at 1e155 and 1e-165."}
+{"version":1,"task_id":"XEAS4P","kind":"claim","at":"2026-12-21T06:39:10.243313Z","agent":"coordinator@splitfreq"}
+{"version":1,"task_id":"FGXFSU","kind":"result","at":"2026-12-21T06:39:53.27778Z","agent":"coordinator@wc","text":"Wide band scored 0 instead of 2. Endpoints and normalized gain now pass single, narrow and wide tests on both."}
+{"version":1,"task_id":"BEITRR","kind":"result","at":"2026-12-21T06:39:53.379873Z","agent":"coordinator@splitfreq","text":"Grid inserted 0/Inf and missed the first crossing at resonance. Strict ordering and analytic phase now pass."}
+{"version":1,"task_id":"WAMLAE","kind":"result","at":"2026-12-21T06:39:53.517059Z","agent":"coordinator@frd","text":"Shared PID and margin bisection restores all 5 sampled paths on both CPUs. Verified reverse scan too."}
+{"version":1,"task_id":"XEAS4P","kind":"result","at":"2026-12-21T06:39:53.605627Z","agent":"coordinator@splitfreq","text":"Delayed 2-state grid missed phase at resonance and reported 4.00003 times the frequency. Testing public APIs."}
+{"version":1,"task_id":"XEAS4P","kind":"result","at":"2026-12-21T06:46:59.057215Z","agent":"coordinator@splitfreq","text":"#632 both CPUs at s=1e-165 delayed oscillator gave 103.522 dB, nil vs true 6.0206. Midpoint fix 32/32 per CPU."}
+{"version":1,"task_id":"XEAS4P","kind":"result","at":"2026-12-21T07:01:49.188338Z","agent":"coordinator@splitfreq","text":"Midpoint alone still misses 72/112 per CPU. At s=1 zeta=1e-12 the depth cap gives 263.52 dB, nil vs 6.02."}
+{"version":1,"task_id":"XEAS4P","kind":"result","at":"2026-12-21T07:36:10.873675Z","agent":"coordinator@splitfreq","text":"Rational axes, phase reversals and gain refinement before frequency rounding pass 112/112 per CPU. More cases pending."}
+{"version":1,"task_id":"ZVTSIP","kind":"created","at":"2026-12-21T07:52:08.671058Z"}
+{"version":1,"task_id":"ZVTSIP","kind":"claim","at":"2026-12-21T07:52:08.795511Z","agent":"coordinator@delay"}
+{"version":1,"task_id":"7K43AJ","kind":"created","at":"2026-12-21T08:26:38.025617Z"}
