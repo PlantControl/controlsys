@@ -789,7 +789,7 @@ func pidTuningExactPencilStable(plant, c *System, n1, n2 int) (stable, ok bool) 
 	}
 	sv := svd.Values(nil)
 	floor := float64(n1) * (math.Nextafter(sv[0], math.Inf(1)) - sv[0])
-	if !pidTuningWithinRankFloor(plant.E, floor) {
+	if !descriptorWithinRankFloor(plant.E, floor) {
 		return false, true
 	}
 	var U, V mat.Dense
@@ -834,46 +834,6 @@ func pidTuningExactPencilStable(plant, c *System, n1, n2 int) (stable, ok bool) 
 		w = w[1:]
 	}
 	return w[0].Sign() != 0 && pidTuningExactRootsStable(w, one, one, continuous), true
-}
-
-// pidTuningWithinRankFloor reports whether σ_min(E) ≤ floor exactly:
-// whether EᵀE − floor²·I, built in big.Rat from the stored entries, fails
-// to be positive definite (a nonpositive pivot of its elimination).
-func pidTuningWithinRankFloor(E *mat.Dense, floor float64) bool {
-	n, _ := E.Dims()
-	f := new(big.Rat).SetFloat64(floor)
-	f.Mul(f, f)
-	e := make([]*big.Rat, n*n)
-	for i := range e {
-		e[i] = new(big.Rat).SetFloat64(E.At(i/n, i%n))
-	}
-	g := make([][]*big.Rat, n)
-	var t big.Rat
-	for i := range n {
-		g[i] = make([]*big.Rat, n)
-		for j := range n {
-			v := new(big.Rat)
-			for r := range n {
-				v.Add(v, t.Mul(e[r*n+i], e[r*n+j]))
-			}
-			if i == j {
-				v.Sub(v, f)
-			}
-			g[i][j] = v
-		}
-	}
-	for k := range n {
-		if g[k][k].Sign() <= 0 {
-			return true
-		}
-		for i := k + 1; i < n; i++ {
-			m := new(big.Rat).Quo(g[i][k], g[k][k])
-			for j := k; j < n; j++ {
-				g[i][j].Sub(g[i][j], t.Mul(m, g[k][j]))
-			}
-		}
-	}
-	return false
 }
 
 // pidTuningExactPencilPolys returns det(s·E − A), leading coefficient

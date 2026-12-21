@@ -121,8 +121,8 @@ func exactMATLABFullRank(t *testing.T, E *mat.Dense) bool {
 
 // polesUncertifiedOracle evaluates the rule of PolesDetail independently
 // of it: certified (false) for E nil or exactly the identity, else
-// certified iff E has full MATLAB rank (exact arithmetic) and Poles returns
-// n poles.
+// certified iff the balanced E has full MATLAB rank (exact arithmetic)
+// and Poles returns n poles.
 func polesUncertifiedOracle(t *testing.T, sys *System) bool {
 	t.Helper()
 	if sys.LFT != nil {
@@ -151,7 +151,14 @@ func polesUncertifiedOracle(t *testing.T, sys *System) bool {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return !(len(p) == n && exactMATLABFullRank(t, sys.E))
+	e := sys.E
+	if bp, ok := newBalancedPencil(sys.A, e, n); ok {
+		if bp.lossy {
+			return true
+		}
+		e = bp.e
+	}
+	return !(len(p) == n && exactMATLABFullRank(t, e))
 }
 
 func boolToInt(b bool) int {
@@ -175,7 +182,7 @@ func polesDetailContractBreach(sys *System, poles []complex128, err error) strin
 		return ""
 	}
 	want, perr := sys.Poles()
-	if perr != nil {
+	if perr != nil && !(unverified && want != nil && errors.Is(perr, ErrAccuracyUnverified)) {
 		return fmt.Sprintf("PolesDetail %v where Poles fails with %v", err, perr)
 	}
 	if !polesBitsEqual(poles, want) {

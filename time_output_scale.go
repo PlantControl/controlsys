@@ -89,6 +89,9 @@ func timeScale(sys *System, x0 *mat.VecDense, forced bool) (beta, gamma int, ok 
 // intermediate products, replay in stored coordinates. Only accept a
 // resolved response reproduced to a quarter of the line.
 func scaledTimeRun(op string, sys *System, x0 *mat.VecDense, tFinal float64, forced bool, u *mat.Dense, simulate timeRun) (*TimeResponse, error) {
+	if op == "Lsim" && sys.IsDescriptor() && sys.IsDiscrete() && allZeroDense(u) {
+		forced = false
+	}
 	driven := allInputs
 	if !forced {
 		driven = noInputs
@@ -96,6 +99,17 @@ func scaledTimeRun(op string, sys *System, x0 *mat.VecDense, tFinal float64, for
 		driven = lsimDriven(u)
 	}
 	beta, gamma, normalize := timeScale(sys, x0, forced)
+	// A short horizon can put the whole integral below normal range
+	// in steady-state coordinates. Keep B·dt resolved on the finest grid.
+	if op == "Step" && tFinal > 0 && sys.n() > 0 && sys.IsContinuous() && !sys.IsDescriptor() && !sys.HasDelay() {
+		lo, hi := foldExponents(sys.B)
+		e := math.Ilogb(tFinal)
+		if lo != math.MaxInt && lo+e-beta-math.Ilogb(autoMaxSamples) <= -1022 {
+			if c := maxAbsDense(sys.C); c > 0 {
+				beta, gamma, normalize = hi-min(timeScaleSpan, max(0, -e)), math.Ilogb(c), true
+			}
+		}
+	}
 	// Test products in the coordinates used for simulation. Grading
 	// alone can make a balanced model look like it underflows.
 	checked := func(model *System, from *mat.VecDense, tf float64) (*TimeResponse, error) {
@@ -157,8 +171,10 @@ func scaledTimeRun(op string, sys *System, x0 *mat.VecDense, tFinal float64, for
 		return resp, nil
 	}
 	scaled, sx0, ok := scaledTimeModel(sys, x0, beta, gamma)
-	if !ok && !forced && !sys.IsDescriptor() && requireFiniteSystem(op, sys) == nil {
-		// Initial never drives B or D. Their scale need not fit the free response.
+	if !ok && !forced && requireFiniteSystem(op, sys) == nil &&
+		(!sys.IsDescriptor() || sys.IsDiscrete() && !descriptorERankDeficient(sys.E)) {
+		// B and D are dormant. Keep them for a singular-E reduction,
+		// where they determine whether the model is proper.
 		free := *sys
 		free.B, free.D = newDense(n, m), newDense(p, m)
 		scaled, sx0, ok = scaledTimeModel(&free, x0, beta, gamma)

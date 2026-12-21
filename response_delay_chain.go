@@ -41,7 +41,7 @@ type chainSource struct {
 
 // delayChainModel returns the explicit form of sys and its common internal
 // delay when sys is a continuous model the chain samples exactly. A model
-// ToExplicit cannot reduce is outside the chain's class (ok false); the
+// storedExplicit cannot reduce is outside the chain's class (ok false); the
 // caller's ZOH path then reports or handles it.
 func delayChainModel(sys *System) (*System, float64, bool) {
 	if !sys.IsContinuous() || !sys.HasInternalDelay() {
@@ -53,7 +53,7 @@ func delayChainModel(sys *System) (*System, float64, bool) {
 			return nil, 0, false
 		}
 	}
-	explicit, err := sys.ToExplicit()
+	explicit, err := sys.storedExplicit()
 	if err != nil {
 		return nil, 0, false
 	}

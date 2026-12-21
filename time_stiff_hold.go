@@ -607,6 +607,14 @@ func checkTriangularHold(sys *System, x0 *mat.VecDense, tf float64, resp *TimeRe
 	return nil
 }
 
+func checkedStiffTimeForm(sys *System, dt, span float64) (stiffTimeForm, error) {
+	f, ok := newStiffTimeForm(sys.A, dt)
+	if !ok {
+		return f, fmt.Errorf("balanced Schur form unavailable")
+	}
+	return f, f.verdict(dt, span)
+}
+
 // stiffChecked wraps run, a time response of the stored sys, with the
 // verdict on a response that run returns with a nil error. A triangular
 // hold must pass checkTriangularHold. A stiffTimeRouted one must have
@@ -635,11 +643,8 @@ func stiffChecked(op string, forced bool, zeroDrive func(sys *System, x0 *mat.Ve
 		if forced && sys.HasDelay() {
 			return resp, fmt.Errorf("%s: stiff A with I/O delays: the ZOH model is one exponential: %w", op, ErrAccuracyUnverified)
 		}
-		f, ok := newStiffTimeForm(sys.A, dt)
-		if !ok {
-			return resp, fmt.Errorf("%s: stiff A: balanced Schur form unavailable: %w", op, ErrAccuracyUnverified)
-		}
-		if verr := f.verdict(dt, resp.T[len(resp.T)-1]-resp.T[0]); verr != nil {
+		f, verr := checkedStiffTimeForm(sys, dt, resp.T[len(resp.T)-1]-resp.T[0])
+		if verr != nil {
 			return resp, fmt.Errorf("%s: stiff A: %v: %w", op, verr, ErrAccuracyUnverified)
 		}
 		if f.z != nil && !schurMixesModes(f.t, f.z) {

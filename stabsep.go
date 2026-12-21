@@ -46,6 +46,15 @@ type StabsepResult struct {
 // near-defective real pair on the stability boundary), or (iii) the reduction to that
 // form, including the staircase rank decisions and the stiff-mode β edit,
 // is not within the budget of an ε-rounding of (A, E).
+// An unresolved input fold can return the original descriptor unchanged
+// in one part, or an estimated split with ErrAccuracyUnverified.
+// On a graded descriptor the Schur form of E⁻¹A can put a stable pole
+// in Unstable even when the fold is exact. For these folds and when
+// balancing recovers finite poles, Stabsep checks the split against
+// Poles. On disagreement it can keep a one-sided pencil intact.
+// A split requiring balanced coordinates comes with ErrAccuracyUnverified
+// if it lacks a certificate in the stored coordinates, as does a split
+// whose counts cannot be confirmed.
 // A part without states on a model with no inputs or no outputs would be a
 // p×0 or 0×m static gain, which cannot be stored: ErrDimensionMismatch.
 // See https://www.mathworks.com/help/control/ref/dynamicsystem.stabsep.html.
@@ -58,9 +67,85 @@ func Stabsep(sys *System) (*StabsepResult, error) {
 	}
 
 	stable, unstable, err := decomposeByEigenvalues("Stabsep", sys, isStable, true)
-	if err != nil {
+	if sys.IsDescriptor() && !sys.HasDelay() {
+		if result, rerr := recoveredStabsep(sys, isStable, stable, unstable, err); result != nil {
+			return result, rerr
+		}
+	}
+	if stable == nil || unstable == nil {
 		return nil, fmt.Errorf("Stabsep: %w", err)
 	}
 
-	return &StabsepResult{Stable: stable, Unstable: unstable}, nil
+	return &StabsepResult{Stable: stable, Unstable: unstable}, err
+}
+
+func recoveredStabsep(sys *System, stable func(complex128) bool, a, b *System, splitErr error) (*StabsepResult, error) {
+	folded := splitErr == nil && !descriptorFoldInaccurate(sys.E)
+	if !folded && !descriptorERankDeficient(sys.E) {
+		return nil, nil
+	}
+	n, _, _ := sys.Dims()
+	bp, ok := newBalancedPencil(sys.A, sys.E, n)
+	if !ok || bp.lossy {
+		return nil, nil
+	}
+	poles, err := sys.Poles()
+	if err != nil {
+		return nil, nil
+	}
+	full := len(poles) == n && (folded || eFullRank(bp.e, n))
+	if !full {
+		stored, err := sys.storedPencilPoles()
+		if err != nil || len(poles) <= len(stored) {
+			return nil, nil
+		}
+	}
+	ns := 0
+	for _, z := range poles {
+		if stable(z) {
+			ns++
+		}
+	}
+	if folded && (ns == 0 || ns == n) && a.n() == ns {
+		return nil, nil
+	}
+	policy := newRealizationTransformPolicy(sys)
+	switch {
+	case ns == 0:
+		if d, err := policy.zeroOrderOriginalFeedthrough(); err == nil {
+			return &StabsepResult{Stable: d, Unstable: policy.copyWithZeroFeedthrough()}, nil
+		}
+	case ns == n && full:
+		if d, err := policy.zeroOrderZeroFeedthrough(); err == nil {
+			return &StabsepResult{Stable: sys.Copy(), Unstable: d}, nil
+		}
+	}
+	matches := func(part *System, count int, wantStable bool) bool {
+		p, err := part.Poles()
+		if err != nil || len(p) != count {
+			return false
+		}
+		for _, z := range p {
+			if stable(z) != wantStable {
+				return false
+			}
+		}
+		return true
+	}
+	valid := func(a, b *System) bool {
+		return a != nil && b != nil && matches(a, ns, true) && matches(b, len(poles)-ns, false)
+	}
+	if valid(a, b) {
+		return &StabsepResult{Stable: a, Unstable: b}, nil
+	}
+	if eq, ok := bp.model(sys); ok {
+		x, y, err := decomposeByEigenvalues("Stabsep", eq, stable, true)
+		if err == nil && valid(x, y) {
+			return &StabsepResult{Stable: x, Unstable: y}, fmt.Errorf("Stabsep: split certified in balanced coordinates only: %w", ErrAccuracyUnverified)
+		}
+	}
+	if a != nil && b != nil {
+		return &StabsepResult{Stable: a, Unstable: b}, fmt.Errorf("Stabsep: split disagrees with the finite poles: %w", ErrAccuracyUnverified)
+	}
+	return nil, nil
 }

@@ -3,6 +3,8 @@ package controlsys
 import (
 	"fmt"
 	"math"
+	"math/big"
+	"math/bits"
 	"slices"
 
 	"plantcontrol.org/v1/gonum/blas/blas64"
@@ -200,8 +202,10 @@ func validateDelayValue(v, dt float64) error {
 // (https://www.mathworks.com/help/control/ref/dynamicsystem.totaldelay.html);
 // entries are zero for channels without delay. Internal delays are not
 // included. Units are time units for continuous models and samples for
-// discrete ones. A model with no inputs or no outputs has no delay matrix and
-// returns ErrDimensionMismatch.
+// discrete ones. A discrete total that must be rounded to fit float64
+// returns the full rounded matrix with ErrAccuracyUnverified. A total
+// beyond float64 range returns nil and ErrOverflow. A model without inputs
+// or outputs returns ErrDimensionMismatch.
 func (sys *System) TotalDelay() (*mat.Dense, error) {
 	if err := requireFiniteSystem("TotalDelay", sys); err != nil {
 		return nil, err
@@ -210,7 +214,7 @@ func (sys *System) TotalDelay() (*mat.Dense, error) {
 	if p == 0 || m == 0 {
 		return nil, fmt.Errorf("TotalDelay: model is %d×%d, has no delay matrix: %w", p, m, ErrDimensionMismatch)
 	}
-	return mat.NewDense(p, m, effectiveIODelayData(sys, p, m, true)), nil
+	return sys.checkedDelayTotals(p, m)
 }
 
 func effectiveIODelayMatrix(sys *System, p, m int, includeDelayMatrix bool) *mat.Dense {
@@ -716,7 +720,7 @@ func absorbIODelay(sys *System) (*System, error) {
 		return cp, nil
 	}
 
-	inDel, outDel, residual := decomposeIODelay(sys.Delay)
+	inDel, outDel, residual := sys.decomposeIODelay()
 	if delayMatrixHasNonzero(residual) {
 		split := newResidualDelaySplit(sys)
 		if states := split.states(); !(states <= MaxAbsorbedDelayStates) {
@@ -1197,7 +1201,7 @@ func absorbIODelayContinuous(sys *System, order int) (*System, error) {
 		return cp, nil
 	}
 
-	inDel, outDel, residual := decomposeIODelay(sys.Delay)
+	inDel, outDel, residual := sys.decomposeIODelay()
 	if delayMatrixHasNonzero(residual) {
 		return newResidualDelaySplit(sys).apply(sys, func(piece *System) (*System, error) {
 			cur, err := absorbInputDelayContinuous(piece, order)
@@ -1273,11 +1277,19 @@ func absorbIODelayContinuous(sys *System, order int) (*System, error) {
 	return cur, nil
 }
 
-// decomposeIODelay splits ioDelay into input delays, output delays and a
-// nonnegative residual with ioDelay[i][j] = out[i] + in[j] + residual[i][j].
-// Derived values within roundoff of zero relative to the largest delay are
-// returned as exact zeros.
+func (sys *System) decomposeIODelay() (inputDelay, outputDelay []float64, residual *mat.Dense) {
+	return splitDelayMatrix(sys.Delay, sys.IsDiscrete())
+}
+
+// decomposeIODelay splits a continuous delay matrix, suppressing roundoff
+// in derived delays relative to the largest delay.
 func decomposeIODelay(ioDelay *mat.Dense) (inputDelay, outputDelay []float64, residual *mat.Dense) {
+	return splitDelayMatrix(ioDelay, false)
+}
+
+// splitDelayMatrix finds nonnegative terms with delay[i,j] = out[i] + in[j]
+// + residual[i,j]. The input-first tie break determines the free response.
+func splitDelayMatrix(ioDelay *mat.Dense, discrete bool) (inputDelay, outputDelay []float64, residual *mat.Dense) {
 	raw := ioDelay.RawMatrix()
 	p, m := raw.Rows, raw.Cols
 
@@ -1289,10 +1301,12 @@ func decomposeIODelay(ioDelay *mat.Dense) (inputDelay, outputDelay []float64, re
 	}
 	inI, outI, resI := decomposeInputFirst(raw.Data, raw.Stride, p, m)
 	inO, outO, resO := decomposeOutputFirst(raw.Data, raw.Stride, p, m)
-	snapDelayRoundoff(outI, scale)
-	snapDelayRoundoff(resI, scale)
-	snapDelayRoundoff(inO, scale)
-	snapDelayRoundoff(resO, scale)
+	if !discrete {
+		snapDelayRoundoff(outI, scale)
+		snapDelayRoundoff(resI, scale)
+		snapDelayRoundoff(inO, scale)
+		snapDelayRoundoff(resO, scale)
+	}
 
 	sumI, sumO := 0.0, 0.0
 	for _, v := range resI {
@@ -1300,6 +1314,20 @@ func decomposeIODelay(ioDelay *mat.Dense) (inputDelay, outputDelay []float64, re
 	}
 	for _, v := range resO {
 		sumO += v
+	}
+
+	// Above 2^53 even subtracting a single sample can leave the same
+	// float. Check any apparent split using exact column offsets.
+	if discrete && scale > 1<<53 && (sumI == 0 || sumO == 0) {
+		for i := range p {
+			row := raw.Data[i*raw.Stride : i*raw.Stride+m]
+			ref := dd{hi: row[0]}.addExact(-inI[0])
+			for j := 1; j < m; j++ {
+				if (dd{hi: row[j]}).addExact(-inI[j]) != ref {
+					return make([]float64, m), make([]float64, p), mat.DenseCopyOf(ioDelay)
+				}
+			}
+		}
 	}
 
 	if sumI <= sumO {
@@ -1400,7 +1428,7 @@ func (sys *System) splitIODelayForInitialState(x0 *mat.VecDense) (*System, error
 	if sys.Delay == nil || x0 == nil || allZeroVec(x0) {
 		return sys, nil
 	}
-	in, out, residual := decomposeIODelay(sys.Delay)
+	in, out, residual := sys.decomposeIODelay()
 	if delayMatrixHasNonzero(residual) {
 		return nil, fmt.Errorf("nonzero x0 with an I/O delay matrix that has no input+output split: %w", ErrDelayUnsupported)
 	}
@@ -1470,6 +1498,7 @@ type delayEntry struct {
 
 // PullDelaysToLFT returns a copy of the system where all I/O delays (InputDelay,
 // OutputDelay, and IODelay) have been pulled into the InternalDelay (LFT) structure.
+// Successive delays can remain separate to avoid losing samples or overflowing.
 func (sys *System) PullDelaysToLFT() (*System, error) {
 	if err := requireFiniteSystem("PullDelaysToLFT", sys); err != nil {
 		return nil, err
@@ -1489,11 +1518,27 @@ func (sys *System) pullDelaysToLFT() (*System, error) {
 		return sys.Copy(), nil
 	}
 
+	if sys.Delay != nil && sys.separateDelayLayers() {
+		return sys.pullDelayLayers()
+	}
+
 	n, m, p := sys.Dims()
 	cur := sys.Copy()
 
 	if cur.Delay != nil {
-		inDel, outDel, residual := decomposeIODelay(cur.Delay)
+		inDel, outDel, residual := cur.decomposeIODelay()
+		hasResidual := delayMatrixHasNonzero(residual)
+		if sys.IsDiscrete() && maxAbsDense(cur.Delay) > 1<<53 {
+			if !hasResidual {
+				return cur.pullWideSampleSplit(inDel)
+			}
+			// A static unsplit matrix can keep every path as stored.
+			if n == 0 && sys.internalDelayCount() == 0 {
+				clear(inDel)
+				clear(outDel)
+				residual = cur.Delay
+			}
+		}
 		if cur.InputDelay == nil {
 			cur.InputDelay = make([]float64, m)
 		}
@@ -1507,7 +1552,6 @@ func (sys *System) pullDelaysToLFT() (*System, error) {
 			cur.OutputDelay[i] += outDel[i]
 		}
 
-		hasResidual := delayMatrixHasNonzero(residual)
 		if (n > 0 || sys.internalDelayCount() > 0) && hasResidual {
 			return newResidualDelaySplit(sys).apply(sys, (*System).PullDelaysToLFT)
 		}
@@ -1952,9 +1996,9 @@ func slice2DToDense(s [][]float64) *mat.Dense {
 	return mat.NewDense(p, m, data)
 }
 
-// MinimalLFT returns sys without the internal delay channels that carry no
-// signal (zero B2, C2, D12 and D21 columns/rows). A model without internal
-// delays is returned as a copy.
+// MinimalLFT returns a copy of sys with disconnected internal delay channels
+// removed. It can combine equal delays whose drives and feedback establish
+// proportional signals, assuming zero delay history.
 func (sys *System) MinimalLFT() (*System, error) {
 	if err := requireFiniteSystem("MinimalLFT", sys); err != nil {
 		return nil, err
@@ -1973,7 +2017,7 @@ func (sys *System) minimalLFT() (*System, error) {
 
 	keep := make([]int, 0, N)
 	for j := range N {
-		if !isZeroGainChannel(sys, j, n, m, p, N) {
+		if !isZeroGainChannel(sys.LFT, j) {
 			keep = append(keep, j)
 		}
 	}
@@ -2045,209 +2089,125 @@ func lftSelectChannels(sys *System, keep []int, n, m, p int) *System {
 }
 
 func lftMergeProportional(sys *System, n, m, p int) *System {
-	const tol = 1e-12
-	N := len(sys.LFT.Tau)
+	l := sys.LFT
+	N := len(l.Tau)
 	if N < 2 {
 		return sys
 	}
 
-	c2Raw := rawOrEmpty(sys.LFT.C2)
-	d21Raw := rawOrEmpty(sys.LFT.D21)
-	d22Raw := rawOrEmpty(sys.LFT.D22)
-
-	merged := make([]int, N)
-	for i := range merged {
-		merged[i] = i
+	c2, d21, d22 := rawOrEmpty(l.C2), rawOrEmpty(l.D21), rawOrEmpty(l.D22)
+	type member struct {
+		col   int
+		scale *big.Rat
 	}
-	alpha := make([]float64, N)
-	for i := range alpha {
-		alpha[i] = 1
-	}
-
-	for i := range N {
-		if merged[i] != i {
-			continue
+	reps := make([]int, 0, N)
+	groups := make([][]member, 0, N)
+next:
+	for j, tau := range l.Tau {
+		for k, i := range reps {
+			if tau != l.Tau[i] {
+				continue
+			}
+			if a := proportionalRows(c2, d21, d22, i, j); a != nil {
+				groups[k] = append(groups[k], member{j, a})
+				continue next
+			}
 		}
-		for j := i + 1; j < N; j++ {
-			if merged[j] != j {
-				continue
-			}
-			if math.Abs(sys.LFT.Tau[i]-sys.LFT.Tau[j]) > tol {
-				continue
-			}
-			if !d22ZeroCrossCoupling(d22Raw, i, j, N, tol) {
-				continue
-			}
-			a, ok := proportionalRows(c2Raw, d21Raw, i, j, n, m, tol)
-			if !ok {
-				continue
-			}
-			merged[j] = i
-			alpha[j] = a
-		}
+		reps = append(reps, j)
+		groups = append(groups, nil)
 	}
-
-	changed := false
-	for i := range N {
-		if merged[i] != i {
-			changed = true
-			break
-		}
-	}
-	if !changed {
+	if len(reps) == N {
 		return sys
 	}
 
-	reps := make([]int, 0, N)
-	for i := range N {
-		if merged[i] == i {
-			reps = append(reps, i)
+	// Substitute w_j = a·w_i everywhere, including drives of other delays.
+	// Round the whole sum once. Keep the original if feedback would change
+	// or a subnormal coefficient would lose precision.
+	out := lftSelectChannels(sys, reps, n, m, p)
+	var sum, term big.Rat
+	combine := func(from, to *mat.Dense, rows []int) bool {
+		src, dst := rawOrEmpty(from), rawOrEmpty(to)
+		for i := range dst.Rows {
+			r := i
+			if rows != nil {
+				r = rows[i]
+			}
+			for k, group := range groups {
+				if len(group) == 0 {
+					continue
+				}
+				v := &dst.Data[i*dst.Stride+k]
+				sum.SetFloat64(*v)
+				for _, j := range group {
+					if x := src.Data[r*src.Stride+j.col]; x != 0 {
+						term.SetFloat64(x)
+						sum.Add(&sum, term.Mul(&term, j.scale))
+					}
+				}
+				x, exact := sum.Float64()
+				if !isFinite(x) || !exact && (rows != nil || math.Abs(x) < 0x1p-1022) {
+					return false
+				}
+				*v = x
+			}
 		}
+		return true
 	}
-	Nk := len(reps)
-
-	repIdx := make(map[int]int, Nk)
-	for ki, r := range reps {
-		repIdx[r] = ki
+	if !combine(l.B2, out.LFT.B2, nil) || !combine(l.D12, out.LFT.D12, nil) || !combine(l.D22, out.LFT.D22, reps) {
+		return sys
 	}
-
-	b2Raw := rawOrEmpty(sys.LFT.B2)
-	d12Raw := rawOrEmpty(sys.LFT.D12)
-
-	newTau := make([]float64, Nk)
-	newB2 := newDense(n, Nk)
-	newC2 := newDense(Nk, n)
-	newD12 := newDense(p, Nk)
-	newD21 := newDense(Nk, m)
-	newD22 := newDense(Nk, Nk)
-	nb2 := newB2.RawMatrix()
-	nc2 := newC2.RawMatrix()
-	nd12 := newD12.RawMatrix()
-	nd21 := newD21.RawMatrix()
-	nd22 := newD22.RawMatrix()
-
-	for ki, r := range reps {
-		newTau[ki] = sys.LFT.Tau[r]
-		for i := range n {
-			nc2.Data[ki*nc2.Stride+i] = c2Raw.Data[r*c2Raw.Stride+i]
-		}
-		for i := range m {
-			nd21.Data[ki*nd21.Stride+i] = d21Raw.Data[r*d21Raw.Stride+i]
-		}
-	}
-
-	for j := range N {
-		r := merged[j]
-		ki := repIdx[r]
-		a := alpha[j]
-		for i := range n {
-			nb2.Data[i*nb2.Stride+ki] += a * b2Raw.Data[i*b2Raw.Stride+j]
-		}
-		for i := range p {
-			nd12.Data[i*nd12.Stride+ki] += a * d12Raw.Data[i*d12Raw.Stride+j]
-		}
-	}
-
-	for ki, ri := range reps {
-		for kj, rj := range reps {
-			nd22.Data[ki*nd22.Stride+kj] = d22Raw.Data[ri*d22Raw.Stride+rj]
-		}
-	}
-
-	result := sys.Copy()
-	result.LFT = &LFTDelay{Tau: newTau, B2: newB2, C2: newC2, D12: newD12, D21: newD21, D22: newD22}
-	return result
+	return out
 }
 
-func d22ZeroCrossCoupling(d22Raw blas64.General, i, j, N int, tol float64) bool {
-	if math.Abs(d22Raw.Data[i*d22Raw.Stride+j]) > tol {
-		return false
+// Equal self feedback and proportional drives imply proportional delayed
+// signals from zero history. Even a tiny unmatched drive can be amplified.
+func proportionalRows(c2, d21, d22 blas64.General, i, j int) *big.Rat {
+	q, s := d22.Data, d22.Stride
+	if q[i*s+j] != 0 || q[j*s+i] != 0 || q[i*s+i] != q[j*s+j] {
+		return nil
 	}
-	if math.Abs(d22Raw.Data[j*d22Raw.Stride+i]) > tol {
-		return false
+	var scale *big.Rat
+	var x, y big.Rat
+	var equal bool
+	for block, g := range [...]blas64.General{c2, d21, d22} {
+		for k := range g.Cols {
+			if block == 2 && (k == i || k == j) {
+				continue
+			}
+			a, b := g.Data[i*g.Stride+k], g.Data[j*g.Stride+k]
+			switch {
+			case a == 0 || b == 0:
+				if a != b {
+					return nil
+				}
+			case scale == nil:
+				equal = a == b
+				scale = new(big.Rat).Quo(x.SetFloat64(b), y.SetFloat64(a))
+			case equal:
+				if a != b {
+					return nil
+				}
+			case x.Mul(x.SetFloat64(a), scale).Cmp(y.SetFloat64(b)) != 0:
+				return nil
+			}
+		}
 	}
-	return true
+	return scale
 }
 
-func proportionalRows(c2Raw, d21Raw blas64.General, i, j, n, m int, tol float64) (float64, bool) {
-	var a float64
-	found := false
-
-	for k := range n {
-		vi := c2Raw.Data[i*c2Raw.Stride+k]
-		vj := c2Raw.Data[j*c2Raw.Stride+k]
-		if math.Abs(vi) <= tol && math.Abs(vj) <= tol {
-			continue
-		}
-		if math.Abs(vi) <= tol {
-			return 0, false
-		}
-		ratio := vj / vi
-		if !found {
-			a = ratio
-			found = true
-		} else if math.Abs(ratio-a) > tol*math.Max(1, math.Abs(a)) {
-			return 0, false
+func isZeroGainChannel(l *LFTDelay, j int) bool {
+	for _, g := range [...]blas64.General{rawOrEmpty(l.B2), rawOrEmpty(l.D12), rawOrEmpty(l.D22)} {
+		for i := range g.Rows {
+			if g.Data[i*g.Stride+j] != 0 {
+				return false
+			}
 		}
 	}
-
-	for k := range m {
-		vi := d21Raw.Data[i*d21Raw.Stride+k]
-		vj := d21Raw.Data[j*d21Raw.Stride+k]
-		if math.Abs(vi) <= tol && math.Abs(vj) <= tol {
-			continue
-		}
-		if math.Abs(vi) <= tol {
-			return 0, false
-		}
-		ratio := vj / vi
-		if !found {
-			a = ratio
-			found = true
-		} else if math.Abs(ratio-a) > tol*math.Max(1, math.Abs(a)) {
-			return 0, false
-		}
-	}
-
-	if !found {
-		return 0, false
-	}
-	return a, true
-}
-
-func isZeroGainChannel(sys *System, j, n, m, p, N int) bool {
-	const tol = 1e-15
-	b2Raw := rawOrEmpty(sys.LFT.B2)
-	for i := range n {
-		if math.Abs(b2Raw.Data[i*b2Raw.Stride+j]) > tol {
-			return false
-		}
-	}
-	d12Raw := rawOrEmpty(sys.LFT.D12)
-	for i := range p {
-		if math.Abs(d12Raw.Data[i*d12Raw.Stride+j]) > tol {
-			return false
-		}
-	}
-	c2Raw := rawOrEmpty(sys.LFT.C2)
-	for i := range n {
-		if math.Abs(c2Raw.Data[j*c2Raw.Stride+i]) > tol {
-			return false
-		}
-	}
-	d21Raw := rawOrEmpty(sys.LFT.D21)
-	for i := range m {
-		if math.Abs(d21Raw.Data[j*d21Raw.Stride+i]) > tol {
-			return false
-		}
-	}
-	d22Raw := rawOrEmpty(sys.LFT.D22)
-	for i := range N {
-		if math.Abs(d22Raw.Data[j*d22Raw.Stride+i]) > tol {
-			return false
-		}
-		if math.Abs(d22Raw.Data[i*d22Raw.Stride+j]) > tol {
-			return false
+	for _, g := range [...]blas64.General{rawOrEmpty(l.C2), rawOrEmpty(l.D21), rawOrEmpty(l.D22)} {
+		for i := range g.Cols {
+			if g.Data[j*g.Stride+i] != 0 {
+				return false
+			}
 		}
 	}
 	return true
@@ -2256,16 +2216,27 @@ func isZeroGainChannel(sys *System, j, n, m, p, N int) bool {
 // ZeroDelayApprox returns sys with every internal delay set to zero, closing
 // the delay loops algebraically. A model without internal delays is returned
 // as a copy. An ill-posed loop (I-D22 singular) returns ErrAlgebraicLoop.
+// Unresolved inverse rounding or cancellation gives a finite estimate
+// with ErrAccuracyUnverified. If the search cannot establish the rank
+// or find a finite estimate, it returns ErrNotConverged.
 func (sys *System) ZeroDelayApprox() (*System, error) {
 	if err := requireFiniteSystem("ZeroDelayApprox", sys); err != nil {
 		return nil, err
 	}
-	return derivedOp("ZeroDelayApprox").model(sys.zeroDelayApprox())
+	out, err := sys.zeroDelayApprox()
+	if out == nil {
+		return nil, err
+	}
+	return out, err
 }
 
-// zeroDelayApprox is ZeroDelayApprox without the finiteness checks; see
+// zeroDelayApprox is ZeroDelayApprox without validating its inputs; see
 // absorbDelay.
 func (sys *System) zeroDelayApprox() (*System, error) {
+	return sys.zeroDelayModel(false)
+}
+
+func (sys *System) zeroDelayModel(polesOnly bool) (*System, error) {
 	if err := requireSystem("ZeroDelayApprox", sys); err != nil {
 		return nil, err
 	}
@@ -2273,59 +2244,68 @@ func (sys *System) zeroDelayApprox() (*System, error) {
 		return sys.Copy(), nil
 	}
 
-	N := len(sys.LFT.Tau)
-	n, m, p := sys.Dims()
-
-	ImD22 := mat.NewDense(N, N, nil)
-	d22Raw := sys.LFT.D22.RawMatrix()
-	imRaw := ImD22.RawMatrix()
-	for i := range N {
-		for j := range N {
-			imRaw.Data[i*imRaw.Stride+j] = -d22Raw.Data[i*d22Raw.Stride+j]
+	l := sys.LFT
+	if polesOnly {
+		if allZeroDense(l.B2) || allZeroDense(l.C2) {
+			if err := checkZeroDelayLoop("ZeroDelayApprox", l.D22); err != nil {
+				return nil, err
+			}
+			return sys, nil
 		}
-		imRaw.Data[i*imRaw.Stride+i] += 1
+		// A finite closed A can coexist with an overflowing D.
+		l = &LFTDelay{Tau: l.Tau, B2: l.B2, C2: l.C2, D22: l.D22}
+		sys = &System{A: sys.A, E: sys.E, Dt: sys.Dt, LFT: l}
 	}
-
+	N := len(l.Tau)
+	loop := eyeDense(N)
+	loop.Sub(loop, l.D22)
 	var lu mat.LU
-	lu.Factorize(ImD22)
+	lu.Factorize(loop)
 	condition := lu.Cond()
-	if nearSingularCondition(condition) {
-		return nil, fmt.Errorf(
-			"zero delay approximation: %w",
-			newAlgebraicLoopError(ImD22, sys.LFT.D22, condition),
-		)
-	}
-
-	eye := mat.NewDense(N, N, nil)
-	eyeRaw := eye.RawMatrix()
-	for i := range N {
-		eyeRaw.Data[i*eyeRaw.Stride+i] = 1
-	}
-	E := mat.NewDense(N, N, nil)
-	if err := lu.SolveTo(E, false, eye); err != nil {
-		return nil, fmt.Errorf(
-			"zero delay approximation: %w",
-			newAlgebraicLoopError(ImD22, sys.LFT.D22, condition),
-		)
-	}
-
-	ED21 := mulDims(N, m, E, sys.LFT.D21)
-	Da := addMulDims(p, m, sys.D, sys.LFT.D12, ED21)
-
+	var inv mat.Dense
 	var result *System
 	var err error
-	if n == 0 {
-		result, err = newGain(Da, sys.Dt)
+	identity := eyeDense(N)
+	const line = 0.25e-7
+	bound := float64(N+5) * eps() * condition
+	if nearSingularCondition(condition) || lu.SolveTo(&inv, false, identity) != nil {
+		result, err = sys.recoverZeroDelay(loop, condition, nil, false)
 	} else {
-		EC2 := mulDims(N, n, E, sys.LFT.C2)
-		Aa := addMulDims(n, n, sys.A, sys.LFT.B2, EC2)
-		Ba := addMulDims(n, m, sys.B, sys.LFT.B2, ED21)
-		Ca := addMulDims(p, n, sys.C, sys.LFT.D12, EC2)
-
-		result, err = newNoCopy(Aa, Ba, Ca, Da, sys.Dt)
+		// Also check K = I+D22 K. Lost paths in K are invisible downstream.
+		if !allZeroDense(l.D22) {
+			bound *= zeroDelayAmplification(&inv, identity, l.D22, &inv)
+		}
+		if unsafe := !(bound <= line); unsafe || zeroDelayProductRisk(&inv, l) {
+			result, err = sys.recoverZeroDelay(loop, condition, &inv, unsafe)
+		} else {
+			n, m, p := sys.Dims()
+			ed := mulDims(N, m, &inv, l.D21)
+			d := addMulDims(p, m, sys.D, l.D12, ed)
+			rightD := bound * zeroDelayAmplification(ed, nil, &inv, l.D21)
+			risk := rightD * zeroDelayAmplification(d, sys.D, l.D12, ed)
+			if n == 0 {
+				result, err = newGain(d, sys.Dt)
+			} else {
+				ec := mulDims(N, n, &inv, l.C2)
+				a := addMulDims(n, n, sys.A, l.B2, ec)
+				b := addMulDims(n, m, sys.B, l.B2, ed)
+				c := addMulDims(p, n, sys.C, l.D12, ec)
+				result, err = newNoCopy(a, b, c, d, sys.Dt)
+				rightC := bound * zeroDelayAmplification(ec, nil, &inv, l.C2)
+				risk = max(risk, rightC*zeroDelayAmplification(a, sys.A, l.B2, ec),
+					rightD*zeroDelayAmplification(b, sys.B, l.B2, ed),
+					rightC*zeroDelayAmplification(c, sys.C, l.D12, ec))
+			}
+			if result != nil && !(risk <= line) {
+				result, err = sys.recoverZeroDelay(loop, condition, &inv, true)
+			}
+		}
 	}
-	if err != nil {
+	if result == nil {
 		return nil, err
+	}
+	if e := finiteSystemMatrices("ZeroDelayApprox", result, ErrOverflow); e != nil {
+		return nil, e
 	}
 	result.E = copyDescriptorE(sys.E)
 	result.Delay = copyDelayOrNil(sys.Delay)
@@ -2338,5 +2318,222 @@ func (sys *System) zeroDelayApprox() (*System, error) {
 		copy(result.OutputDelay, sys.OutputDelay)
 	}
 	propagateNames(result, sys)
-	return result, nil
+	return result, err
+}
+
+// Rounding I−D22 or its inverse can erase a term in x + left·right.
+// Check both products and the final addition before accepting the closure.
+func zeroDelayAmplification(y, x, left, right *mat.Dense) float64 {
+	if y == nil || y.IsEmpty() || left == nil || right == nil || left.IsEmpty() || right.IsEmpty() {
+		return 1
+	}
+	v, d, a, b := y.RawMatrix(), rawOrEmpty(x), left.RawMatrix(), right.RawMatrix()
+	amp := 1.
+	mag := make([]float64, v.Cols)
+	for i := range v.Rows {
+		clear(mag)
+		if d.Rows != 0 {
+			for j, z := range d.Data[i*d.Stride:][:d.Cols] {
+				mag[j] = math.Abs(z)
+			}
+		}
+		for k, q := range a.Data[i*a.Stride:][:a.Cols] {
+			if q == 0 {
+				continue
+			}
+			for j, w := range b.Data[k*b.Stride:][:b.Cols] {
+				mag[j] += math.Abs(q * w)
+			}
+		}
+		for j, z := range v.Data[i*v.Stride:][:v.Cols] {
+			if mag[j] != 0 {
+				amp = max(amp, mag[j]/math.Abs(z))
+			}
+		}
+	}
+	return amp
+}
+
+// Recover [A B; C D] + [B2; D12] (I−D22)⁻¹ [C2 D21] as a single
+// gain. The diagonal shift and the final addition are part of the solve.
+func (sys *System) recoverZeroDelay(loop *mat.Dense, condition float64, inv *mat.Dense, cancel bool) (*System, error) {
+	n, m, p := sys.Dims()
+	l := sys.LFT
+	N := len(l.Tau)
+	r, c := max(1, n+p), max(1, n+m)
+	b, h, d := mat.NewDense(N, c, nil), mat.NewDense(r, N, nil), mat.NewDense(r, c, nil)
+	setBlock(b, 0, 0, l.C2)
+	setBlock(b, 0, n, l.D21)
+	setBlock(h, 0, 0, l.B2)
+	setBlock(h, n, 0, l.D12)
+	setBlock(d, 0, 0, sys.A)
+	setBlock(d, 0, n, sys.B)
+	setBlock(d, n, 0, sys.C)
+	setBlock(d, n, n, sys.D)
+
+	core := &System{A: l.D22, B: b, C: h, D: d}
+	if N > exactDetMaxOrder {
+		if keep := structuralStates(core, true, true); len(keep) <= exactDetMaxOrder {
+			if err := checkZeroDelayLoop("ZeroDelayApprox", l.D22); err != nil {
+				return nil, err
+			}
+			N = len(keep)
+			core.A, core.B, core.C = structuralSubsystem(core, keep)
+		}
+	}
+	var g *mat.Dense
+	var ok bool
+	var warning error
+	switch {
+	case N == 0:
+		g, ok = d, true
+	case N <= exactDetMaxOrder:
+		g, _, ok = exactDCGainAtNonsingular(nil, core.A, core.B, core.C, d, 1)
+		if !ok {
+			condition = math.Inf(1)
+		}
+	default:
+		if !cancel {
+			g, ok = core.dcGainBalancedCertified(1)
+			if ok {
+				break
+			}
+		}
+		if (inv != nil && !allFiniteDense(inv)) || !allFiniteDense(b) || !allFiniteDense(h) || !allFiniteDense(d) {
+			return nil, fmt.Errorf("zero delay approximation: %w", ErrOverflow)
+		}
+		strict, singular := exactZeroDelayGain(core)
+		if singular {
+			condition = math.Inf(1)
+			break
+		}
+		if strict != nil {
+			g, ok = strict, true
+			break
+		}
+		if inv == nil {
+			if err := checkZeroDelayLoop("ZeroDelayApprox", l.D22); err != nil {
+				return nil, err
+			}
+			return nil, fmt.Errorf("zero delay approximation: unresolved feedback solve: %w", ErrNotConverged)
+		}
+		warning = fmt.Errorf("zero delay approximation: feedback precision unresolved: %w", ErrAccuracyUnverified)
+		wideZeroDelayProduct(d, h, inv, b)
+		g, ok = d, true
+	}
+	if !ok {
+		return nil, fmt.Errorf("zero delay approximation: %w", newAlgebraicLoopError(loop, l.D22, condition))
+	}
+	if !allFiniteDense(g) {
+		return nil, fmt.Errorf("zero delay approximation: %w", ErrOverflow)
+	}
+	out, err := newNoCopy(extractBlock(g, 0, 0, n, n), extractBlock(g, 0, n, n, m),
+		extractBlock(g, n, 0, p, n), extractBlock(g, n, n, p, m), sys.Dt)
+	if err != nil {
+		return nil, err
+	}
+	return out, warning
+}
+
+// Each left or right factor is common to two of A, B, C and D. Include
+// the intermediate product: its last bit can be visible after the next.
+func zeroDelayProductRisk(inv *mat.Dense, l *LFTDelay) bool {
+	lo, hi := foldExponents(inv)
+	if zeroDelayInverseRisk(l.D22, lo, hi) {
+		return true
+	}
+	rlo, rhi := foldExponents(l.C2, l.D21)
+	if rlo == math.MaxInt {
+		return false
+	}
+	sumBits := bits.Len(uint(len(l.Tau) - 1))
+	low, high := lo+rlo, hi+rhi+2+sumBits
+	if low < -1022 || high >= 1024 {
+		return true
+	}
+	llo, lhi := foldExponents(l.B2, l.D12)
+	return llo != math.MaxInt && (low+llo < -1022 || high+lhi+1+sumBits >= 1024)
+}
+
+// The exponent check on K B cannot see a zero in K rounded from a
+// product of D22 and another inverse entry.
+func zeroDelayInverseRisk(d22 *mat.Dense, lo, hi int) bool {
+	if lo == math.MaxInt || hi > 1023 || lo < -1022 {
+		return true
+	}
+	a, _ := foldExponents(d22)
+	return a != math.MaxInt && a+lo < -1022
+}
+
+const zeroDelayExactEntries = 1 << 16
+
+// The inverse itself may have lost a path. Solve for the driven columns
+// directly and round only after including the feedthrough. Limit the
+// rational workspace before the solver's arithmetic budget takes over.
+func exactZeroDelayGain(core *System) (g *mat.Dense, singular bool) {
+	n, m, p := core.Dims()
+	if n == 0 || n+m > zeroDelayExactEntries/n || p > zeroDelayExactEntries/n {
+		return nil, false
+	}
+	budget := newZerosBudget()
+	x, _, singular, ok := exactSolveAtSpend(core.A, core.B, 1, budget.spend)
+	if !ok {
+		return nil, singular
+	}
+	g = mat.NewDense(p, m, nil)
+	dr, gr := core.D.RawMatrix(), g.RawMatrix()
+	words := func(v *big.Rat) int64 { return int64(v.Num().BitLen()+v.Denom().BitLen())/64 + 1 }
+	var h, term, sum big.Rat
+	for i := range p {
+		for j := range m {
+			sum.SetFloat64(dr.Data[i*dr.Stride+j])
+			for q, v := range core.C.RawRowView(i) {
+				z := x[q*m+j].re
+				if v == 0 || z.Sign() == 0 {
+					continue
+				}
+				h.SetFloat64(v)
+				if !budget.spend(ratSubCost(words(&h), words(z), words(&sum))) {
+					return nil, false
+				}
+				sum.Add(&sum, term.Mul(&h, z))
+			}
+			gr.Data[i*gr.Stride+j], _ = sum.Float64()
+		}
+	}
+	return g, false
+}
+
+// With a usable inverse K, accumulate D + H K B without rounding the
+// intermediate vector. Triple products span 3·(1024+1074) bits, with
+// room for two sums of up to maxInt terms.
+func wideZeroDelayProduct(d, h, k, b *mat.Dense) {
+	dr, br := d.RawMatrix(), b.RawMatrix()
+	x := make([]big.Float, br.Rows)
+	var left, right, term, sum big.Float
+	const prec = 3*(1024+1074) + 128
+	term.SetPrec(prec)
+	sum.SetPrec(prec)
+	for j := range dr.Cols {
+		for i := range x {
+			x[i].SetPrec(replayBits).SetInt64(0)
+			for q, v := range k.RawRowView(i) {
+				if r := br.Data[q*br.Stride+j]; v != 0 && r != 0 {
+					term.Mul(left.SetFloat64(v), right.SetFloat64(r))
+					x[i].Add(&x[i], &term)
+				}
+			}
+		}
+		for i := range dr.Rows {
+			at := i*dr.Stride + j
+			sum.SetFloat64(dr.Data[at])
+			for q, v := range h.RawRowView(i) {
+				if v != 0 && x[q].Sign() != 0 {
+					term.Mul(left.SetFloat64(v), &x[q])
+					sum.Add(&sum, &term)
+				}
+			}
+			dr.Data[at], _ = sum.Float64()
+		}
+	}
 }

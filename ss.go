@@ -3,6 +3,7 @@ package controlsys
 import (
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 
 	"plantcontrol.org/v1/gonum/mat"
@@ -229,10 +230,14 @@ func nonEmptyDense(m *mat.Dense) *mat.Dense {
 // Poles returns the eigenvalues of A, or the generalized eigenvalues of (A, E)
 // for descriptor models. As in MATLAB pole, internal delays, continuous or
 // discrete, are set to zero (zero-order Padé) so the model has finitely many
-// poles; an ill-posed zero-delay loop returns ErrAlgebraicLoop. Discrete delay
-// poles at z = 0 appear only after AbsorbDelay. Input/output delays add no
-// poles. NaN or Inf entries in A or E return ErrInvalidArgument. When E is
-// rank deficient by MATLAB's rank tolerance, in the stored and in the
+// poles. An ill-posed zero-delay loop returns ErrAlgebraicLoop even for a
+// static gain. Discrete delay poles at z = 0 appear only after AbsorbDelay.
+// Input/output delays add no poles. A nil system or a NaN or Inf entry
+// returns ErrInvalidArgument.
+// For a dynamic model, a missing or nonsquare A or a mismatched E
+// returns ErrDimensionMismatch.
+//
+// When E is rank deficient by MATLAB's rank tolerance, in the stored and in the
 // balanced scaling below, the eigenvalues from its null space are infinite
 // and not reported, as in MATLAB pole, even where a perturbed pencil would
 // place them at a large finite value; unlike MATLAB, a stored E within the
@@ -240,6 +245,13 @@ func nonEmptyDense(m *mat.Dense) *mat.Dense {
 // MATLAB rank every eigenvalue is a pole: a stiff one that QZ returns with
 // β = 0 is reported at its value in the explicit model of ToExplicit. See
 // https://www.mathworks.com/help/control/ref/dynamicsystem.pole.html.
+//
+// When an explicit A still spans more than the eigensolver's range after
+// balancing, Poles estimates the poles block by block, falling back to A
+// as stored if necessary. These estimates and poles of an uncertain
+// zero-delay approximation come with ErrAccuracyUnverified.
+// For either model a failed iteration returns ErrSchurFailed and a pole
+// outside float64 range returns ErrOverflow, both without a result.
 //
 // A descriptor pencil is also classified after DGGBAL balancing with
 // power-of-two factors (an exact equivalence), the rank of E measured
@@ -259,34 +271,162 @@ func (sys *System) Poles() ([]complex128, error) {
 }
 
 // storedPencilPoles is Poles with a descriptor pencil's QZ poles taken in
-// the stored scaling, not balanced (see generalizedPoles). The consumers of
-// Poles other than IsStable and Nyquist read it, so their results do not
-// depend on the pencil balancing.
+// the stored scaling (see generalizedPoles). Consumers with a stored
+// model contract use this path.
 func (sys *System) storedPencilPoles() ([]complex128, error) {
 	return sys.polesFrom(polesStoredPencil)
 }
 
 func (sys *System) polesFrom(src poleSource) ([]complex128, error) {
-	n, _, _ := sys.Dims()
-	if n == 0 {
-		return nil, nil
+	sys, n, warning := sys.poleModel("Poles")
+	if sys == nil || n == 0 {
+		return nil, warning
 	}
-	if err := finiteSystemMatrices("Poles", sys, ErrInvalidArgument); err != nil {
-		return nil, err
+	poles, err := newDescriptorPolicy(sys).polesEigen("Poles", sys.A, n, src)
+	if err != nil || src != polesBalanced {
+		return poles, err
 	}
-	if sys.LFT != nil {
-		zd, err := sys.zeroDelayApprox()
+	return poles, warning
+}
+
+// A pole-only model may omit its I/O matrices. Closing an internal loop
+// requires the complete model and is checked by zeroDelayModel.
+func (sys *System) poleModel(op string) (*System, int, error) {
+	if sys == nil {
+		return nil, 0, fmt.Errorf("%s: system is nil: %w", op, ErrInvalidArgument)
+	}
+	n := 0
+	if sys.A != nil {
+		r, c := sys.A.Dims()
+		if r != c {
+			return nil, 0, fmt.Errorf("%s: matrix A must be square (%d×%d): %w", op, r, c, ErrDimensionMismatch)
+		}
+		n = r
+	}
+	if n == 0 && (nonEmptyDense(sys.B) != nil || nonEmptyDense(sys.C) != nil) {
+		return nil, 0, fmt.Errorf("%s: missing matrix A for dynamic model: %w", op, ErrDimensionMismatch)
+	}
+	if err := newDescriptorPolicy(sys).validate(n); err != nil {
+		return nil, 0, fmt.Errorf("%s: %w", op, err)
+	}
+	if err := finiteSystemMatrices(op, sys, ErrInvalidArgument); err != nil {
+		return nil, 0, err
+	}
+	if sys.LFT != nil && (n > 0 || sys.internalDelayCount() > 0) {
+		zd, err := sys.zeroDelayModel(true)
 		if err != nil {
-			return nil, fmt.Errorf("Poles: %w", err)
+			return zd, n, fmt.Errorf("%s: %w", op, err)
 		}
 		sys = zd
 	}
-	return newDescriptorPolicy(sys).polesEigen("Poles", sys.A, n, src)
+	return sys, n, nil
+}
+
+// Check the whole loop before dropping channels outside the requested
+// paths. Forming the gain can overflow even when the loop is well posed.
+func checkZeroDelayLoop(op string, d22 *mat.Dense) error {
+	a := d22.RawMatrix()
+	for _, b := range tarjanBlocks(a, a.Rows) {
+		singular, known := staticPoleBlock(d22, b)
+		condition := math.Inf(1)
+		if !known {
+			k := len(b)
+			loop := eyeDense(k)
+			data := loop.RawMatrix().Data
+			for i, row := range b {
+				for j, col := range b {
+					data[i*k+j] -= a.Data[row*a.Stride+col]
+				}
+			}
+			var lu mat.LU
+			lu.Factorize(loop)
+			condition = lu.Cond()
+			if nearSingularCondition(condition) && !staticLoopFullRank(d22, b, modPPrime) && !staticLoopFullRank(d22, b, krylovPrime(0)) {
+				// A nonzero determinant may be divisible by both primes.
+				if k+1 > zeroDelayExactEntries/k {
+					return fmt.Errorf("%s: delay loop rank unresolved: %w", op, ErrNotConverged)
+				}
+				for i, row := range b {
+					for j, col := range b {
+						data[i*k+j] = a.Data[row*a.Stride+col]
+					}
+				}
+				_, _, zero, ok := exactSolveAtSpend(loop, mat.NewDense(k, 1, nil), 1, newZerosBudget().spend)
+				if !ok && !zero {
+					return fmt.Errorf("%s: delay loop rank unresolved: %w", op, ErrNotConverged)
+				}
+				singular = zero
+			}
+		}
+		if singular {
+			loop := eyeDense(a.Rows)
+			loop.Sub(loop, d22)
+			return directFeedthroughSolveError(op, "is singular", ErrAlgebraicLoop, loop, d22, condition)
+		}
+	}
+	return nil
+}
+
+func staticPoleBlock(d22 *mat.Dense, b []int) (singular, known bool) {
+	a := d22.RawMatrix()
+	if len(b) == 1 {
+		return a.Data[b[0]*a.Stride+b[0]] == 1, true
+	}
+	if len(b) <= exactDetMaxOrder {
+		return exactBlockSingularAt(a, b, 1), true
+	}
+	// A strongly connected block with one off-diagonal per row is a
+	// single cycle. Its determinant is the difference of two products.
+	one := newDyadic(1)
+	diag, edges := one, one
+	for _, i := range b {
+		edge := 0.0
+		for _, j := range b {
+			v := a.Data[i*a.Stride+j]
+			if v == 0 {
+				continue
+			}
+			switch {
+			case i == j:
+				diag = diag.mul(one.sub(newDyadic(v)))
+			case edge != 0:
+				return false, false
+			default:
+				edge = v
+			}
+		}
+		if edge != 1 {
+			edges = edges.mul(newDyadic(edge))
+		}
+	}
+	return diag.sub(edges).m.Sign() == 0, true
+}
+
+// Full rank modulo p proves invertibility even if forming I−D22 rounded
+// away the deciding entry. Scale each row by 2^(1074+53) before reduction.
+func staticLoopFullRank(d22 *mat.Dense, b []int, p uint64) bool {
+	a := d22.RawMatrix()
+	n := len(b)
+	w := krylovModP{n: n, v: make([]uint64, n), basis: make([]uint64, n*n)}
+	one := powModP(2, 1074+53, p)
+	for i, row := range b {
+		for j, col := range b {
+			f, e := math.Frexp(a.Data[row*a.Stride+col])
+			m := int64(math.Ldexp(f, 53)) % int64(p)
+			w.v[j] = uint64(int64(p)-m) % p * powModP(2, uint64(e+1074), p) % p
+		}
+		w.v[i] = (w.v[i] + one) % p
+		if !w.insert(p) {
+			return false
+		}
+	}
+	return true
 }
 
 // timeResponsePoles is Poles with the eigenvalues of an explicit A taken
 // from mat.Eigen, and those of a pencil from QZ, as stored, not balanced
-// first as Poles does for a graded A or pencil. Step, Impulse, Initial and Lsim size their horizon and grid from it,
+// first as Poles does for a graded A or pencil. Time responses size their
+// explicit-model horizon and grid from it,
 // and TunePID's DC and integrator signs and Pidtune's zero-at-integrator test
 // and integrating-plant crossover read it, so their results do not depend
 // on the balance-first path.
@@ -312,9 +452,10 @@ func (sys *System) timeResponsePoles() ([]complex128, error) {
 // large eigenvalue condition number, or a cluster of k nearly defective
 // poles, which moves by about (K·ε)^(1/k)·‖A‖_F. Beyond that rounding the
 // verdict is exact. IsStabilizable, IsDetectable and Stabsep use the same
-// band and rounding. Descriptor poles are those of
-// Poles, and where Poles returns ErrAccuracyUnverified IsStable returns its
-// verdict on those poles with it: eigenvalues from the null space of an E rank deficient by MATLAB's
+// band and rounding. For explicit and descriptor models where Poles
+// returns estimates with ErrAccuracyUnverified, IsStable returns its
+// verdict on those poles with the same warning. Eigenvalues from
+// the null space of an E rank deficient by MATLAB's
 // rank tolerance are infinite and do not count. Input, output and I/O delays do not
 // affect stability. Discrete internal delays are absorbed exactly into
 // shift-register states before the pole test. A continuous model with

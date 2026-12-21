@@ -41,7 +41,7 @@ import (
 // shape, such as those parts, exponentiate its modes of different scale
 // separately; with all modes stiff, any A takes Γ = A⁻¹(e^{A·dt} − I)·B. An already discrete model returns ErrWrongDomain;
 // invalid options return ErrInvalidConversionOptions; a result with an Inf or
-// NaN entry in any matrix returns ErrOverflow.
+// NaN entry in any matrix or delay returns ErrOverflow.
 //
 // ZOH, FOH and Tustin of a continuous model, explicit or descriptor, are
 // certified at DC: a nil error means that the DC gain of the
@@ -229,10 +229,22 @@ func checkedC2D(out *System, err error) (*System, error) {
 	if err != nil && !carriesModel(err) {
 		return nil, err
 	}
-	if err := finiteSystemMatrices("result", out, ErrOverflow); err != nil {
+	if err := finiteConvertedModel(out); err != nil {
 		return nil, err
 	}
 	return out, err
+}
+
+func finiteConvertedModel(out *System) error {
+	if err := finiteSystemMatrices("result", out, ErrOverflow); err != nil {
+		return err
+	}
+	if !allFinite(out.InputDelay) || !allFinite(out.OutputDelay) ||
+		out.Delay != nil && !allFiniteDense(out.Delay) ||
+		out.LFT != nil && !allFinite(out.LFT.Tau) {
+		return fmt.Errorf("result: delay exceeds float64 range: %w", ErrOverflow)
+	}
+	return nil
 }
 
 // c2dUnguarded is C2D without the check of its result, for Step and Lsim:
@@ -764,8 +776,7 @@ func zohAugmentedExp(a, b *mat.Dense, dt float64, scale bool) (ad, bd *mat.Dense
 			peak = max(peak, math.Abs(w))
 		}
 	}
-	var shifts []int
-	var wide []bool
+	var columns []zohColumnScale
 	var bands bool
 	dense := n >= 2 && n <= 16 && m <= 16 && !tiny && peak <= 0x1p480
 	if scale && m > 0 && finite && dt > 0 && (dense || tiny || (n >= 7 && peak != 0) || float64(n)*peak > 0x1p-7) {
@@ -780,7 +791,13 @@ func zohAugmentedExp(a, b *mat.Dense, dt float64, scale bool) (ad, bd *mat.Dense
 		target := zohScaleTarget(n, norm)
 		if isFinite(norm) && (tiny || n >= 7 && norm <= 5 || impl.Dlange(lapack.MaxColumnSum, n, m, r.Data[n:], r.Stride, work) > target) {
 			bands = norm > zohWideLimit
-			shifts, wide = scaleZOHInputs(aug, a, b, dt, target)
+			var small [8]zohColumnScale
+			if m <= len(small) {
+				columns = small[:m]
+			} else {
+				columns = make([]zohColumnScale, m)
+			}
+			scaleZOHInputs(aug, a, b, dt, target, columns)
 		}
 		clear(work)
 	}
@@ -794,8 +811,8 @@ func zohAugmentedExp(a, b *mat.Dense, dt float64, scale bool) (ad, bd *mat.Dense
 		copy(adData[i*n:], row[:n])
 		copy(bdData[i*m:], row[n:n+m])
 	}
-	for j, k := range shifts {
-		if wide[j] {
+	for j, col := range columns {
+		if col.wide {
 			v := wideZOHColumn(a, b, j, dt, bands)
 			if v == nil && bands {
 				v = bandedZOHColumn(a, b, j, dt)
@@ -807,9 +824,9 @@ func zohAugmentedExp(a, b *mat.Dense, dt float64, scale bool) (ad, bd *mat.Dense
 				continue
 			}
 		}
-		if k != 0 {
+		if col.shift != 0 {
 			for i := range n {
-				bdData[i*m+j] = math.Ldexp(bdData[i*m+j], k)
+				bdData[i*m+j] = math.Ldexp(bdData[i*m+j], col.shift)
 			}
 		}
 	}
@@ -873,13 +890,16 @@ func zohWideBudget(n, columns int) bool {
 	return n <= 64 && columns <= 4_000_000/n/n/(n+132)
 }
 
+type zohColumnScale struct {
+	shift int
+	wide  bool
+}
+
 // Scaling the input columns by powers of two leaves Φ unchanged in
 // exact arithmetic and keeps large inputs from forcing extra squarings.
-func scaleZOHInputs(aug, a, b *mat.Dense, dt, target float64) (shifts []int, wide []bool) {
+func scaleZOHInputs(aug, a, b *mat.Dense, dt, target float64, columns []zohColumnScale) {
 	n, m := b.Dims()
 	br, raw := b.RawMatrix(), aug.RawMatrix()
-	shifts = make([]int, m)
-	wide = make([]bool, m)
 	f, e := math.Frexp(dt)
 	path := zohPathFloor(a, e)
 	used := 0
@@ -887,19 +907,18 @@ func scaleZOHInputs(aug, a, b *mat.Dense, dt, target float64) (shifts []int, wid
 		k, risk := zohInputScale(b, j, dt, target, path)
 		if risk && zohWideBudget(n, used+1) {
 			used++
-			wide[j] = true
+			columns[j].wide = true
 		}
 		// Shifting by one bit saves at most one squaring and can move an exact integrator.
 		if k == 0 || k == 1 && !risk {
 			continue
 		}
-		shifts[j] = k
+		columns[j].shift = k
 		for i := range n {
 			x, ex := math.Frexp(br.Data[i*br.Stride+j])
 			raw.Data[i*raw.Stride+n+j] = math.Ldexp(x*f, e+ex-k)
 		}
 	}
-	return shifts, wide
 }
 
 // stiffDescriptorParts returns, for a delay-free descriptor sys with
@@ -1253,8 +1272,8 @@ type D2COptions struct {
 // M = (I − A)⁻¹ and the pencil term ‖A‖ + ‖E‖ (‖E‖ = √n for E = I) in the
 // bar; the model is returned with an error wrapping ErrAccuracyUnverified
 // in the cases C2D lists. An already continuous model returns
-// ErrWrongDomain; a result with an Inf or NaN entry in any matrix returns
-// ErrOverflow. Folding a full-rank descriptor with an LU condition
+// ErrWrongDomain. A result with an Inf or NaN entry in any matrix or
+// delay returns ErrOverflow. Folding a full-rank descriptor with an LU condition
 // estimate of E of 1e4 or more returns the converted model with
 // ErrAccuracyUnverified. Every other error comes with a nil model.
 func (sys *System) D2C(opts D2COptions) (*System, error) {
@@ -1295,7 +1314,7 @@ func (sys *System) d2c(opts D2COptions) (*System, error) {
 	if err != nil && !carriesModel(err) {
 		return nil, err
 	}
-	if err := finiteSystemMatrices("result", out, ErrOverflow); err != nil {
+	if err := finiteConvertedModel(out); err != nil {
 		return nil, err
 	}
 	return out, err

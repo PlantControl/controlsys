@@ -394,6 +394,7 @@ func main() {
 | `SetOutputDelay` | Set per-output delays |
 | `SetDelayModel` | Attach a custom internal delay model |
 | `GetDelayModel` | Read the internal delay model and delay times |
+| `TotalDelay` | External delay matrix. Rounded sample counts return the matrix with `ErrAccuracyUnverified`. Totals beyond float64 range return nil with `ErrOverflow`. |
 | `PullDelaysToLFT` | Move external delays into the internal LFT delay representation |
 | `MinimalLFT` | Reduce redundant internal delay blocks |
 | `ZeroDelayApprox` | Replace internal delay blocks with zero-delay behavior |

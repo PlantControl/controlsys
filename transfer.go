@@ -382,7 +382,7 @@ func transferStandardForm(sys *System) (_ *System, _ []*mat.Dense, reduced bool,
 	if !sys.IsDescriptor() {
 		return sys, nil, false, nil
 	}
-	explicit, err := sys.ToExplicit()
+	explicit, err := sys.storedExplicit()
 	if err == nil {
 		return explicit, nil, false, nil
 	}
@@ -2971,8 +2971,12 @@ func (tf *TransferFunc) improperStateSpace(p, m int) (*StateSpaceResult, error) 
 // IsProper reports whether the delay-free part of sys, including internal
 // delay channels, is proper, as MATLAB isproper. Explicit models always are;
 // a descriptor model is proper iff its infinite eigenvalues are all
-// nondynamic. The decision is the Weierstrass reduction Step and
-// TransferFunction use, so they agree; s^k coefficients at rounding level
+// nondynamic. A full-rank E in the balanced coordinates of Poles with n
+// certified finite poles is proper, even when the stored E fails the rank
+// test. A conflicting certified polynomial part on the stored pencil
+// gives true with ErrAccuracyUnverified. For singular E the decision
+// uses the Weierstrass reduction of Step and TransferFunction;
+// s^k coefficients at rounding level
 // count as zero. When that reduction refutes its own split and E has an
 // exactly zero row or column (as tf→ss realizations of improper models),
 // properness is decided in exact rational arithmetic on the data instead
@@ -3009,6 +3013,9 @@ func (sys *System) isProper() (bool, error) {
 	lu.Factorize(sys.E)
 	if !eRankDeficient(sys.E, &lu) {
 		return true, nil
+	}
+	if sys.recoveredPencil() != nil {
+		return true, sys.recoveredRankWarning("descriptor reduction")
 	}
 	n, m, p := sys.Dims()
 	N := sys.internalDelayCount()

@@ -131,6 +131,41 @@ func TestStepAutoHorizonUnstableDiscrete(t *testing.T) {
 	requireOverflow(t, "Step z = 1e40 over the 10-sample floor", resp, err)
 }
 
+func TestStepAutoHorizonDiscreteOverflowingPoleMagnitude(t *testing.T) {
+	const h, dt = 1.5e308, 0.25
+	sys := poleRangeSystem(t, 2, []float64{-h, h, -h, -h})
+	sys.Dt = dt
+	tf, wn, unstableTf, err := autoTimeScales(sys)
+	wantWn := math.Hypot(math.Log(h)+0.5*math.Ln2, 0.75*math.Pi) / dt
+	if err != nil || tf != 10*dt || unstableTf != 10*dt || !isFinite(wn) || math.Abs(wn/wantWn-1) > 1e-14 {
+		t.Fatalf("autoTimeScales = %g, %g, %g, %v; want 10 intervals and frequency %g", tf, wn, unstableTf, err, wantWn)
+	}
+	for api, run := range autoHorizonResponses(sys, mat.NewVecDense(2, nil)) {
+		resp, err := run()
+		requireAutoHorizon(t, api, resp, valueErr(err), 11, 10*dt, nil)
+		if !allZeroDense(resp.Y) {
+			t.Errorf("%s: nonzero response with zero drive", api)
+		}
+	}
+
+	// The hidden pair sets the growth horizon even with a slow active mode.
+	sys = poleRangeSystem(t, 3, []float64{-h, h, 0, -h, -h, 0, 0, 0, 0.875})
+	sys.Dt = dt
+	sys.B.Set(2, 0, 1)
+	sys.C.Set(0, 2, 1)
+	resp, err := Step(sys, 0)
+	requireAutoHorizon(t, "Step", resp, err, 11, 10*dt, []autoHorizonSample{{10, 8 * (1 - math.Pow(0.875, 10))}})
+	resp, err = Step(sys, 14*dt)
+	requireAutoHorizon(t, "Step explicit", resp, err, 15, 14*dt, []autoHorizonSample{{14, 8 * (1 - math.Pow(0.875, 14))}})
+
+	sys = poleRangeSystem(t, 1, []float64{0})
+	sys.Dt = dt
+	tf, wn, unstableTf, err = autoTimeScales(sys)
+	if err != nil || tf != 100*dt || wn != 0 || unstableTf != 0 {
+		t.Fatalf("zero discrete pole: %g, %g, %g, %v", tf, wn, unstableTf, err)
+	}
+}
+
 // Census row exidel/110 (NVRLPD, literal from arm64): IsStable decides the
 // delay model stable, while Poles (the zero-delay approximation) has the
 // growing pair 0.037±1.378i. VD7USZ takes the growth horizon on an

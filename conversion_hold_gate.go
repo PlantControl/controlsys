@@ -390,32 +390,51 @@ func channelInverseRisk(a *mat.Dense, lu, inv []float64) bool {
 // delay channels as E-A at one, without rounding D22-I first.
 func wideDCInverse(sys *System) []dcMagnitude {
 	n := sys.n()
-	if n > exactDetMaxOrder {
+	if n > exactDetMaxOrder || n > 0 && (!allFiniteDense(sys.A) || sys.IsDiscrete() && sys.E != nil && !allFiniteDense(sys.E)) {
 		return nil
 	}
-	p := *sys
-	p.B = newDense(n, n)
-	setBlockOrIdentity(p.B, 0, nil, n)
-	if p.E == nil {
-		p.E = p.B
-	}
-	var x0 complex128
-	if p.IsDiscrete() {
-		x0 = 1
-	}
-	x, _ := exactPencilAt(&p, x0)
-	if x == nil {
-		return nil
-	}
-	out := make([]dcMagnitude, n*n)
-	var v, f big.Float
-	v.SetPrec(64)
-	for i, row := range x {
-		for j, z := range row {
-			e := v.SetRat(z).MantExp(&f)
-			m, _ := f.Float64()
-			out[i*n+j] = dcMagnitude{math.Abs(m), e}
+	// Scale each row of [xE-A | I] independently. Form xE-A only
+	// after scaling, so a rounded subtraction cannot change its rank.
+	discrete := sys.IsDiscrete()
+	work := make([]*big.Int, 2*n*n)
+	y := make([]*big.Int, n*n)
+	slab := make([]big.Int, 2*n*n)
+	for i := range n {
+		a := sys.A.RawRowView(i)
+		var e []float64
+		if discrete && sys.E != nil {
+			e = sys.E.RawRowView(i)
 		}
+		k := floatScale(a, e)
+		row := work[2*i*n:][:2*n]
+		for j, v := range a {
+			x := scaledInt(-v, k)
+			if e != nil && e[j] != 0 {
+				x.Add(x, scaledInt(e[j], k))
+			}
+			row[j] = x
+			row[n+j] = &slab[i*n+j]
+			y[i*n+j] = &slab[n*n+i*n+j]
+		}
+		row[n+i].SetBit(row[n+i], k, 1)
+		if discrete && e == nil {
+			row[i].Add(row[i], row[n+i])
+		}
+	}
+	det, ok := bareissSolve(work, y, n, n, new(big.Int))
+	if !ok {
+		return nil
+	}
+	out := make([]dcMagnitude, len(y))
+	var num, den, v, f big.Float
+	den.SetInt(det)
+	v.SetPrec(64)
+	for i, x := range y {
+		// SetInt chooses an exact precision only on a zero-precision receiver.
+		num.SetPrec(0).SetInt(x)
+		e := v.Quo(&num, &den).MantExp(&f)
+		m, _ := f.Float64()
+		out[i] = dcMagnitude{math.Abs(m), e}
 	}
 	return out
 }

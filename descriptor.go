@@ -83,6 +83,9 @@ func (p descriptorPolicy) polesEigen(op string, A *mat.Dense, n int, src poleSou
 			gp = storedGeneralizedPoles
 		}
 		poles, err := gp(A, p.E, n)
+		if src == polesBalanced && !allFiniteComplex(poles) {
+			return nil, fmt.Errorf("%s: descriptor pole outside float64 range: %w", op, ErrOverflow)
+		}
 		if err != nil {
 			return poles, fmt.Errorf("%s: %w", op, err)
 		}
@@ -96,13 +99,62 @@ func (p descriptorPolicy) polesEigen(op string, A *mat.Dense, n int, src poleSou
 		return eig.Values(nil), nil
 	}
 	var eig storedEigen
-	if !eig.Factorize(A, mat.EigenNone) {
-		if eig.lossy {
-			return nil, fmt.Errorf("%s: A spans more than the eigensolver's range after balancing: %w", op, ErrAccuracyUnverified)
-		}
+	var poles []complex128
+	var err error
+	switch {
+	case eig.Factorize(A, mat.EigenNone):
+		poles = eig.Values(nil)
+	case !eig.lossy:
 		return nil, fmt.Errorf("%s: eigenvalue decomposition failed to converge: %w", op, ErrSchurFailed)
+	case src != polesBalanced:
+		// Internal consumers cannot carry an uncertain pole estimate.
+		return nil, fmt.Errorf("%s: A exceeds the eigensolver's range after balancing: %w", op, ErrSchurFailed)
+	default:
+		poles = gradedPoleEstimates(A)
+		if poles == nil || !allFiniteComplex(poles) {
+			poles, err = p.polesEigen(op, A, n, polesLegacy)
+			if err != nil {
+				return nil, err
+			}
+		}
+		err = fmt.Errorf("%s: A exceeds the eigensolver's range after balancing: %w", op, ErrAccuracyUnverified)
 	}
-	return eig.Values(nil), nil
+	if !allFiniteComplex(poles) {
+		return nil, fmt.Errorf("%s: explicit pole outside float64 range: %w", op, ErrOverflow)
+	}
+	return poles, err
+}
+
+// gradedPoleEstimates uses only exact zeros to split A into block
+// triangular form. Solving each diagonal block on its own scale keeps a
+// large pole from flushing a disconnected small one to zero. A block
+// can still exceed the eigensolver's range, so the result is unverified.
+func gradedPoleEstimates(A *mat.Dense) []complex128 {
+	raw := A.RawMatrix()
+	poles := make([]complex128, raw.Rows)
+	scale := make([]float64, raw.Rows)
+	var eig mat.Eigen
+	k := 0
+	for _, block := range tarjanBlocks(raw, raw.Rows) {
+		n := len(block)
+		if n == 1 {
+			i := block[0]
+			poles[k] = complex(raw.Data[i*raw.Stride+i], 0)
+			k++
+			continue
+		}
+		b := selectDense(A, block, block)
+		if maxAbsEntry(b) > geevBignum {
+			br := b.RawMatrix()
+			impl.Dgebal(lapack.Scale, n, br.Data, br.Stride, scale[:n])
+		}
+		if !eig.Factorize(b, mat.EigenNone) {
+			return nil
+		}
+		eig.Values(poles[k : k+n])
+		k += n
+	}
+	return poles
 }
 
 func (p descriptorPolicy) requireStandard(context string) error {
@@ -392,6 +444,7 @@ func dropNearInfinite(poles []complex128, qz pencilQZ, n int, budget float64) []
 // is not exact (overflow or underflow).
 type balancedPencil struct {
 	A, E, a, e *mat.Dense
+	lk, rk     []int
 	lossy      bool
 	tol        float64
 }
@@ -416,7 +469,7 @@ func newBalancedPencil(A, E *mat.Dense, n int) (*balancedPencil, bool) {
 	if !scaled {
 		return nil, false
 	}
-	bp := &balancedPencil{A: A, E: E, a: a, e: e, tol: 64 * float64(n+5) * eps()}
+	bp := &balancedPencil{A: A, E: E, a: a, e: e, lk: lk, rk: rk, tol: 64 * float64(n+5) * eps()}
 	ar, er := A.RawMatrix(), E.RawMatrix()
 	for i := range n {
 		for j := range n {
@@ -808,19 +861,19 @@ func conversionStandardFormScaled(sys *System, context string) (out *System, red
 
 // timeResponseForm returns sys without E for time-domain simulation, as
 // MATLAB's step, impulse, initial and lsim do for dss models. Invertible E
-// is folded by explicitForm; x0 is returned in its state coordinates, scaled
-// by 2ᵏ when E⁻¹B overflows (ErrOverflow if x0·2ᵏ does). Singular E is
+// is folded by explicitForState. Its state scaling also applies to x0.
+// An unresolved fold returns the model with ErrAccuracyUnverified. Singular E is
 // reduced by properExplicitForm, whose state is the slow subsystem only;
 // as in MATLAB, a nonzero x0 is then rejected with ErrDescriptorInitialState
 // and the returned x0 is nil. x0 must have the original state dimension.
 func (sys *System) timeResponseForm(x0 *mat.VecDense) (*System, *mat.VecDense, bool, error) {
-	out, x0, reduced, _, err := sys.timeResponseFormScaled(x0)
+	out, x0, reduced, _, err := sys.timeResponseFormScaled(x0, false)
 	return out, x0, reduced, err
 }
 
-// timeResponseFormScaled is timeResponseForm also returning the exponent k
-// of the state scaling x̄ = 2ᵏ·x of an unreduced result.
-func (sys *System) timeResponseFormScaled(x0 *mat.VecDense) (*System, *mat.VecDense, bool, int, error) {
+// timeResponseFormScaled also returns the exponent k of the state scaling
+// x̄ = 2ᵏ·x. free indicates a response with no external drive.
+func (sys *System) timeResponseFormScaled(x0 *mat.VecDense, free bool) (*System, *mat.VecDense, bool, int, error) {
 	n, _, _ := sys.Dims()
 	if x0 != nil && x0.Len() != n {
 		return nil, nil, false, 0, fmt.Errorf("x0 length %d != state dimension %d: %w", x0.Len(), n, ErrDimensionMismatch)
@@ -832,13 +885,29 @@ func (sys *System) timeResponseFormScaled(x0 *mat.VecDense) (*System, *mat.VecDe
 	if !sys.IsDescriptor() {
 		return sys, x0, false, 0, nil
 	}
-	explicit, k, err := sys.explicitForm("explicit form")
-	if err == nil {
-		x0, err = scaledInitialState(x0, k)
-		if err != nil {
-			return nil, nil, false, 0, err
+	explicit, k, err := sys.explicitForState("explicit form", x0, false)
+	// An unused input must not force a growing free state out of range.
+	// Only discard it after establishing full rank. Keep B₂ for feedback.
+	if free && explicit != nil && (k != 0 || err != nil) && !allZeroDense(sys.B) {
+		unforced := *sys
+		_, m, _ := sys.Dims()
+		unforced.B = mat.NewDense(n, m, nil)
+		explicit, k, err = unforced.explicitForState("explicit form", x0, false)
+	}
+	if explicit != nil && (err == nil || errors.Is(err, ErrAccuracyUnverified)) {
+		x, xerr := scaledInitialState(x0, k)
+		if xerr != nil {
+			return nil, nil, false, 0, xerr
 		}
-		return explicit, x0, false, k, nil
+		if k < 0 && x0 != nil {
+			for i := range x0.Len() {
+				if math.Ldexp(x.AtVec(i), -k) != x0.AtVec(i) {
+					err = fmt.Errorf("explicit form: scaling rounded x0[%d]: %w", i, ErrAccuracyUnverified)
+					break
+				}
+			}
+		}
+		return explicit, x, false, k, err
 	}
 	if !errors.Is(err, ErrDescriptorSingular) {
 		return nil, nil, false, 0, err

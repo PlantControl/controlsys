@@ -1,8 +1,11 @@
 package controlsys
 
 import (
+	"errors"
 	"fmt"
 	"math"
+	"math/big"
+	"slices"
 
 	"plantcontrol.org/v1/gonum/blas"
 	"plantcontrol.org/v1/gonum/blas/blas64"
@@ -24,6 +27,7 @@ type Response struct {
 type SimulateOpts struct {
 	// Workspace is an optional length-n scratch vector reused across calls to
 	// avoid an allocation. It is overwritten and never returned as XFinal.
+	// If its backing slice overlaps x0 or u, Simulate uses private scratch.
 	Workspace *mat.VecDense
 	// FinalState requests Response.XFinal, as MATLAB lsim's optional x output
 	// requests the state. Simulate returns an error when the final state is
@@ -44,10 +48,14 @@ type SimulateOpts struct {
 // length(t)×0 u. With a nonzero x0, Delay is split into input and output
 // delays as PullDelaysToLFT does, so its output share delays the free
 // response like OutputDelay; a Delay with no such split returns
-// ErrDelayUnsupported. Descriptor models with invertible E are simulated in
-// their own state coordinates. Singular E is reduced to its slow subsystem plus
-// feedthrough, as MATLAB does: non-causal (improper) models return
-// ErrImproperModel, and a nonzero x0 or a FinalState request returns
+// ErrDelayUnsupported. For invertible E, x0 and XFinal use the original state
+// coordinates even when the simulation rescales the state internally.
+// A tiny product can trigger exact power-of-two scaling of states or
+// internal delay signals.
+// An unresolved fold, product or partially rounded state conversion returns
+// the response with ErrAccuracyUnverified. Singular E is reduced to its
+// slow subsystem plus feedthrough, as MATLAB does. Non-causal (improper)
+// models return ErrImproperModel, and a nonzero x0 or a FinalState request returns
 // ErrDescriptorInitialState because the algebraic states depend on future
 // inputs.
 //
@@ -67,7 +75,8 @@ type SimulateOpts struct {
 // Y is then nil; otherwise it returns ErrDimensionMismatch.
 //
 // A sample of Y, or an entry of a requested XFinal, beyond float64 range (an
-// unstable model over a long horizon) returns ErrOverflow and no response.
+// unstable model over a long horizon, or a nonzero final state that rounds
+// to zero in the original coordinates) returns ErrOverflow and no response.
 // Without FinalState only Y is checked: the state one step past the last
 // sample may overflow while every sample of Y is finite.
 func (sys *System) Simulate(u *mat.Dense, x0 *mat.VecDense, opts *SimulateOpts) (*Response, error) {
@@ -77,7 +86,7 @@ func (sys *System) Simulate(u *mat.Dense, x0 *mat.VecDense, opts *SimulateOpts) 
 	if err := requireFiniteSignals("Simulate", u, x0); err != nil {
 		return nil, err
 	}
-	return boundedSimulation(sys.simulate(u, x0, opts))
+	return boundedSimulation(sys.simulateChecked(u, x0, opts, true, true))
 }
 
 // boundedSimulation is resp and err of Simulate, or an error wrapping
@@ -104,6 +113,14 @@ func boundedSimulation(resp *Response, err error) (*Response, error) {
 // for the time responses of finite models whose discretization overflowed;
 // those responses bound their own samples (boundedTimeResponse).
 func (sys *System) simulate(u *mat.Dense, x0 *mat.VecDense, opts *SimulateOpts) (*Response, error) {
+	return sys.simulateDriven(u, x0, opts, false)
+}
+
+func (sys *System) simulateDriven(u *mat.Dense, x0 *mat.VecDense, opts *SimulateOpts, protect bool) (*Response, error) {
+	return sys.simulateChecked(u, x0, opts, protect, false)
+}
+
+func (sys *System) simulateChecked(u *mat.Dense, x0 *mat.VecDense, opts *SimulateOpts, protect, states bool) (*Response, error) {
 	if err := requireSystem("Simulate", sys); err != nil {
 		return nil, err
 	}
@@ -112,6 +129,15 @@ func (sys *System) simulate(u *mat.Dense, x0 *mat.VecDense, opts *SimulateOpts) 
 	}
 	if err := sys.validateSimulateInputs(u, x0, opts); err != nil {
 		return nil, err
+	}
+	if opts != nil && opts.Workspace != nil {
+		// A replay may need x0 again after the first state update.
+		work := slices.Clip(opts.Workspace.RawVector().Data)
+		if x0 != nil && polyOverlap(work, x0.RawVector().Data) || u != nil && polyOverlap(work, u.RawMatrix().Data) {
+			private := *opts
+			private.Workspace = nil
+			opts = &private
+		}
 	}
 	steps := 0
 	if u != nil {
@@ -126,9 +152,13 @@ func (sys *System) simulate(u *mat.Dense, x0 *mat.VecDense, opts *SimulateOpts) 
 	if _, _, p := sys.Dims(); p == 0 && (opts == nil || !opts.FinalState) {
 		return nil, fmt.Errorf("Simulate: model has no outputs and FinalState is not requested: %w", ErrDimensionMismatch)
 	}
-	sim, simX0, reduced, k, err := sys.timeResponseFormScaled(x0)
+	sim, simX0, reduced, k, err := sys.timeResponseFormScaled(x0, sys.IsDescriptor() && allZeroDense(u))
+	var warning error
 	if err != nil {
-		return nil, fmt.Errorf("Simulate: %w", err)
+		if sim == nil || !errors.Is(err, ErrAccuracyUnverified) {
+			return nil, fmt.Errorf("Simulate: %w", err)
+		}
+		warning = fmt.Errorf("Simulate: %w", err)
 	}
 	finalState := opts != nil && opts.FinalState
 	if finalState && reduced {
@@ -138,33 +168,33 @@ func (sys *System) simulate(u *mat.Dense, x0 *mat.VecDense, opts *SimulateOpts) 
 	if finalState && n == 0 {
 		return nil, fmt.Errorf("Simulate: final state of a model without states: %w", ErrDimensionMismatch)
 	}
+	drive, folded := u, sim
 	if m == 0 && opts != nil && opts.Steps > 0 {
 		sim, u = zeroInputModel(sim), mat.NewDense(1, opts.Steps, nil)
 	}
 	if !reduced {
-		if p > 0 || n == 0 || u == nil {
-			resp, err := simulationDispatcher{sys: sim, finalState: finalState}.run(u, simX0, opts)
-			if err != nil {
-				return nil, err
-			}
-			if err := unscaleFinalState(resp, k); err != nil {
-				return nil, err
-			}
-			return resp, nil
+		runOpts := opts
+		if p == 0 {
+			sim = zeroOutputModel(sim)
+			runOpts = &SimulateOpts{Workspace: opts.Workspace}
 		}
-		if !finalState {
-			return &Response{}, nil
-		}
-		opts = &SimulateOpts{Workspace: opts.Workspace}
-		resp, err := simulationDispatcher{sys: zeroOutputModel(sim), finalState: true}.run(u, simX0, opts)
+		d := simulationDispatcher{sys: sim, finalState: finalState, states: states}
+		resp, shift, err := d.runDriven(u, simX0, runOpts, protect)
 		if err != nil {
-			return nil, err
+			if resp == nil || !errors.Is(err, ErrAccuracyUnverified) {
+				return nil, err
+			}
+			warning = err
 		}
-		resp.Y = nil
-		if err := unscaleFinalState(resp, k); err != nil {
-			return nil, err
+		if p == 0 {
+			resp.Y = nil
 		}
-		return resp, nil
+		if k > 0 {
+			if retry := sys.replayScaledOverflow(resp, folded, k, drive, x0, opts); retry != nil {
+				return retry, fmt.Errorf("Simulate: scaled state overflowed, replayed at a smaller scale: %w", ErrAccuracyUnverified)
+			}
+		}
+		return unscaleFinalState(resp, k, shift, warning)
 	}
 	if opts != nil {
 		opts = &SimulateOpts{yBuf: opts.yBuf, duBuf: opts.duBuf}
@@ -172,25 +202,267 @@ func (sys *System) simulate(u *mat.Dense, x0 *mat.VecDense, opts *SimulateOpts) 
 	return simulationDispatcher{sys: sim}.run(u, nil, opts)
 }
 
-// unscaleFinalState maps resp.XFinal from the balanced explicit form of
-// explicitForm, x̄ = 2ᵏ·x, back to the descriptor state coordinates.
-func unscaleFinalState(resp *Response, k int) error {
-	if k == 0 || resp.XFinal == nil {
+// Undo as much of x̄ = 2ᵏ·x as possible without losing any bit of
+// E⁻¹B or E⁻¹B₂. A full reversal can round the entire drive to zero.
+func (folded *System) smallerInputShift(k int) (*System, int) {
+	var b2 *mat.Dense
+	if folded.LFT != nil {
+		b2 = folded.LFT.B2
+	}
+	room, _ := foldHalvings(folded.B, b2)
+	drop := min(k, room)
+	if drop <= 0 {
+		return nil, k
+	}
+	n, _, _ := folded.Dims()
+	l, r := make([]int, n), make([]int, n)
+	for i := range n {
+		l[i], r[i] = -drop, drop
+	}
+	out := folded.Copy()
+	if !scalePencilIO(out, l, r) {
+		return nil, k
+	}
+	return out, k - drop
+}
+
+func (sys *System) replayScaledOverflow(resp *Response, folded *System, shift int, u *mat.Dense, x0 *mat.VecDense, opts *SimulateOpts) *Response {
+	if _, err := boundedSimulation(resp, nil); err == nil {
 		return nil
 	}
+	model, k := folded.smallerInputShift(shift)
+	if model == nil {
+		model = folded
+	}
+	if x, err := scaledInitialState(x0, k); err == nil {
+		var retry *Response
+		if k < shift {
+			retry, err = boundedSimulation(model.simulateDriven(u, x, opts, true))
+		}
+		if (retry == nil || err != nil) && u != nil && !model.HasInternalDelay() {
+			if wide, ok := model.replayStateRange(u, x, opts != nil && opts.FinalState, k); ok {
+				return wide
+			}
+		}
+		if retry != nil && (err == nil || errors.Is(err, ErrAccuracyUnverified)) {
+			retry, _ = unscaleFinalState(retry, k, nil, nil)
+			return retry
+		}
+		if k == 0 {
+			return nil
+		}
+	}
+	// A growing free state may need all the headroom even at the
+	// cost of losing a tiny input. Keep the original estimate.
+	stored, k, err := sys.explicitForm("simulation replay")
+	if err != nil || k != 0 {
+		return nil
+	}
+	retry, err := boundedSimulation(stored.simulate(u, x0, opts))
+	if err != nil {
+		return nil
+	}
+	return retry
+}
+
+// An input below 2⁻¹⁰⁷⁴ and a later state near 2¹⁰²⁴ can leave no
+// common float64 scale. Replay in the folded coordinates, rounding only
+// visible outputs and the requested final state back to float64.
+// A nil response with ok signals overflow in caller units.
+func (model *System) replayStateRange(u *mat.Dense, x0 *mat.VecDense, final bool, k int) (*Response, bool) {
+	if systemMatricesFinite(model, ErrOverflow) != nil || requireFiniteSignals("simulation replay", u, x0) != nil {
+		return nil, false
+	}
+	_, m, p := model.Dims()
+	_, steps := u.Dims()
+	inputLag, ok := model.stateInputLags(steps)
+	if ok {
+		return model.replayWithInputLags(u, x0, final, k, inputLag)
+	}
+	if final || x0 != nil && !allZeroVec(x0) {
+		return nil, false
+	}
+
+	// Each output row splits on its own. Keep all its inputs together
+	// so even contributions outside float64 can cancel before rounding.
+	inputs := rangeInts(m)
+	y := mat.NewDense(p, steps, nil)
+	for i := range p {
+		row, err := model.selectByIndex(inputs, []int{i})
+		if err != nil {
+			return nil, false
+		}
+		lag, ok := row.stateInputLags(steps)
+		if !ok {
+			return nil, false
+		}
+		r, ok := row.replayWithInputLags(u, nil, false, k, lag)
+		if !ok || r == nil {
+			return r, ok
+		}
+		copy(y.RawRowView(i), r.Y.RawRowView(0))
+	}
+	return &Response{Y: y}, true
+}
+
+func (model *System) replayWithInputLags(u *mat.Dense, x0 *mat.VecDense, final bool, k int, inputLag []int) (*Response, bool) {
+	n, m, p := model.Dims()
+	in := u.RawMatrix()
+	steps := in.Cols
+	outputLag := make([]int, p)
+	if model.Delay != nil {
+		_, lag, _ := model.decomposeIODelay()
+		for i, d := range lag {
+			outputLag[i] = delaySteps(d, steps)
+		}
+	}
+	for i, d := range model.OutputDelay {
+		outputLag[i] = min(steps, outputLag[i]+delaySteps(d, steps))
+	}
+	end, updates := steps, steps
+	if !final {
+		end, updates = 0, 0
+		for i, lag := range outputLag {
+			end = max(end, steps-lag)
+			for _, c := range model.C.RawRowView(i) {
+				if c != 0 {
+					updates = max(updates, steps-lag-1)
+					break
+				}
+			}
+		}
+	}
+
+	out := &Response{}
+	if p > 0 {
+		out.Y = mat.NewDense(p, steps, nil)
+	}
+	x, next := make([]big.Float, n), make([]big.Float, n)
+	v := make([]big.Float, m)
+	for i := range n {
+		x[i].SetPrec(replayBits)
+		next[i].SetPrec(replayBits)
+		if x0 != nil {
+			x[i].SetFloat64(x0.AtVec(i))
+		}
+	}
+	var dot replayDot
+	for t := range end {
+		for j, lag := range inputLag {
+			value := 0.0
+			if t >= lag {
+				value = in.Data[j*in.Stride+t-lag]
+			}
+			v[j].SetFloat64(value)
+		}
+		for i, lag := range outputLag {
+			if t >= steps-lag {
+				continue
+			}
+			if !dot.row(model.C.RawRowView(i), model.D.RawRowView(i), x, v) {
+				return nil, false
+			}
+			y, _ := dot.sum.Float64()
+			if !isFinite(y) {
+				return nil, true
+			}
+			out.Y.Set(i, t+lag, y)
+		}
+		if t >= updates {
+			continue
+		}
+		for i := range n {
+			if !dot.row(model.A.RawRowView(i), model.B.RawRowView(i), x, v) {
+				return nil, false
+			}
+			next[i].Set(&dot.sum)
+		}
+		x, next = next, x
+	}
+	if !final {
+		return out, true
+	}
+	out.XFinal = mat.NewVecDense(n, nil)
+	for i := range n {
+		nonzero := x[i].Sign() != 0
+		w, _ := x[i].SetMantExp(&x[i], -k).Float64()
+		if !isFinite(w) || w == 0 && nonzero {
+			return nil, true
+		}
+		out.XFinal.SetVec(i, w)
+	}
+	return out, true
+}
+
+// Cover the exponent span of float64 products plus row summation.
+// Longer state histories still carry the replay accuracy warning.
+const replayBits = 2*(1024+1074) + 64
+
+type replayDot struct {
+	sum, term, coef big.Float
+}
+
+func (d *replayDot) row(a, b []float64, x, v []big.Float) bool {
+	d.sum.SetPrec(replayBits).SetInt64(0)
+	d.term.SetPrec(replayBits)
+	return d.add(a, x) && d.add(b, v)
+}
+
+func (d *replayDot) add(row []float64, x []big.Float) bool {
+	for j, c := range row {
+		if c == 0 || x[j].Sign() == 0 {
+			continue
+		}
+		d.term.Mul(d.coef.SetFloat64(c), &x[j])
+		if d.term.IsInf() || d.term.Sign() == 0 {
+			return false
+		}
+		// big.Float.Add otherwise allocates a shift as wide as the
+		// exponent gap, even when the smaller term rounds away.
+		gap := int64(d.term.MantExp(nil)) - int64(d.sum.MantExp(nil))
+		switch {
+		case d.sum.Sign() == 0 || gap > replayBits+1:
+			d.sum.Set(&d.term)
+		case gap >= -replayBits-1:
+			d.sum.Add(&d.sum, &d.term)
+			if d.sum.IsInf() {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// unscaleFinalState undoes both the uniform descriptor scaling and
+// per-state input shifts. Rounded subnormals retain a value and a warning.
+func unscaleFinalState(resp *Response, k int, shift []int, warning error) (*Response, error) {
+	if resp.XFinal == nil || k == 0 && shift == nil {
+		return resp, warning
+	}
 	for i := range resp.XFinal.Len() {
-		v := math.Ldexp(resp.XFinal.AtVec(i), -k)
-		if !isFinite(v) {
-			return fmt.Errorf("Simulate: final state x[%d] is %g: %w", i, v, ErrOverflow)
+		s := k
+		if shift != nil {
+			s += shift[i]
+		}
+		w := resp.XFinal.AtVec(i)
+		v := math.Ldexp(w, -s)
+		if !isFinite(v) || v == 0 && w != 0 {
+			return nil, fmt.Errorf("Simulate: final state x[%d] outside float64 range: %w", i, ErrOverflow)
+		}
+		if math.Ldexp(v, s) != w && warning == nil {
+			warning = fmt.Errorf("Simulate: rounded subnormal final state x[%d]: %w", i, ErrAccuracyUnverified)
 		}
 		resp.XFinal.SetVec(i, v)
 	}
-	return nil
+	return resp, warning
 }
 
 type simulationDispatcher struct {
 	sys        *System
 	finalState bool
+	states     bool
+	watch      *driveScale
+	delay      *driveScale
 }
 
 func (d simulationDispatcher) run(u *mat.Dense, x0 *mat.VecDense, opts *SimulateOpts) (*Response, error) {
@@ -205,27 +477,37 @@ func (d simulationDispatcher) run(u *mat.Dense, x0 *mat.VecDense, opts *Simulate
 }
 
 func (d simulationDispatcher) simulate(u *mat.Dense, x0 *mat.VecDense, opts *SimulateOpts) (*Response, error) {
-	if d.sys.HasInternalDelay() {
-		hasIODelay := d.sys.Delay != nil || d.sys.InputDelay != nil || d.sys.OutputDelay != nil
-		if hasIODelay {
-			merged, err := d.sys.pullDelaysToLFT()
-			if err != nil {
-				return nil, err
-			}
-			n, _, _ := d.sys.Dims()
-			if mn, _, _ := merged.Dims(); d.finalState && mn != n {
-				return nil, fmt.Errorf("Simulate: final state with Delay lacking an input+output split: %w", ErrDelayUnsupported)
-			}
-			return merged.simulateWithInternalDelay(u, x0, opts)
+	internal := d.sys.HasInternalDelay()
+	if internal && (d.sys.Delay != nil || d.sys.InputDelay != nil || d.sys.OutputDelay != nil) {
+		merged, err := d.sys.pullDelaysToLFT()
+		if err != nil {
+			return nil, err
 		}
-		return d.sys.simulateWithInternalDelay(u, x0, opts)
+		n, _, _ := d.sys.Dims()
+		if mn, _, _ := merged.Dims(); d.finalState && mn != n {
+			return nil, fmt.Errorf("Simulate: final state with Delay lacking an input+output split: %w", ErrDelayUnsupported)
+		}
+		d.sys = merged
 	}
 
+	var probe stateProbe
+	if d.states {
+		n, _, _ := d.sys.Dims()
+		_, steps := u.Dims()
+		probe = stateProbe{low: make([]float64, n), end: steps}
+		if !d.finalState {
+			probe.end--
+		}
+		defer probe.record(d.sys.A.RawMatrix(), d.watch)
+	}
+	if internal {
+		return d.sys.simulateWithInternalDelay(u, x0, opts, d.watch, d.delay, d.finalState, probe)
+	}
 	if d.sys.HasDelay() {
-		return d.sys.simulateWithDelay(u, x0, opts, d.finalState)
+		return d.sys.simulateWithDelay(u, x0, opts, d.finalState, probe)
 	}
 
-	return d.sys.simulateNoDelay(u, x0, opts)
+	return d.sys.simulateNoDelay(u, x0, opts, probe)
 }
 
 func (sys *System) validateSimulateInputs(u *mat.Dense, x0 *mat.VecDense, opts *SimulateOpts) error {
@@ -324,7 +606,7 @@ func (p simulationProblem) newY() *mat.Dense {
 	return mat.NewDense(p.p, p.steps, nil)
 }
 
-func (sys *System) simulateNoDelay(u *mat.Dense, x0 *mat.VecDense, opts *SimulateOpts) (*Response, error) {
+func (sys *System) simulateNoDelay(u *mat.Dense, x0 *mat.VecDense, opts *SimulateOpts, probe stateProbe) (*Response, error) {
 	problem := newSimulationProblem(sys, u, x0, opts)
 	n, m, p, steps := problem.n, problem.m, problem.p, problem.steps
 
@@ -366,6 +648,9 @@ func (sys *System) simulateNoDelay(u *mat.Dense, x0 *mat.VecDense, opts *Simulat
 				for j := range m {
 					uColData[j] = uRaw.Data[j*uRaw.Stride+k]
 				}
+				if k < probe.end {
+					probe.observe(xVec)
+				}
 				blas64.Gemv(blas.NoTrans, 1, aGen, xVec, 0, tmpVec)
 				blas64.Gemv(blas.NoTrans, 1, bGen, uColVec, 1, tmpVec)
 				x, tmp = tmp, x
@@ -378,6 +663,9 @@ func (sys *System) simulateNoDelay(u *mat.Dense, x0 *mat.VecDense, opts *Simulat
 					yRaw.Data[i*yRaw.Stride+k] = ykData[i]
 				}
 
+				if k < probe.end {
+					probe.observe(xVec)
+				}
 				blas64.Gemv(blas.NoTrans, 1, aGen, xVec, 0, tmpVec)
 				x, tmp = tmp, x
 				xVec, tmpVec = tmpVec, xVec
@@ -405,7 +693,7 @@ func (sys *System) simulateNoDelay(u *mat.Dense, x0 *mat.VecDense, opts *Simulat
 	}, nil
 }
 
-func (sys *System) simulateWithDelay(u *mat.Dense, x0 *mat.VecDense, opts *SimulateOpts, finalState bool) (*Response, error) {
+func (sys *System) simulateWithDelay(u *mat.Dense, x0 *mat.VecDense, opts *SimulateOpts, finalState bool, probe stateProbe) (*Response, error) {
 	problem := newSimulationProblem(sys, u, x0, opts)
 	n, m, p, steps := problem.n, problem.m, problem.p, problem.steps
 
@@ -443,12 +731,22 @@ func (sys *System) simulateWithDelay(u *mat.Dense, x0 *mat.VecDense, opts *Simul
 				outputLag[i] = delaySteps(sys.OutputDelay[i], steps)
 			}
 		}
+		if probe.low != nil && !finalState {
+			first := steps
+			for _, delay := range outputLag {
+				first = min(first, delay)
+			}
+			probe.end -= first
+		}
 		for k := range steps {
 			yk.MulVec(sys.C, x)
 			for i := range p {
 				if k+outputLag[i] < steps {
 					yAutoRaw.Data[i*yAutoRaw.Stride+k+outputLag[i]] = ykRaw.Data[i*ykRaw.Inc]
 				}
+			}
+			if k < probe.end {
+				probe.observe(x.RawVector())
 			}
 			tmp.MulVec(sys.A, x)
 			x, tmp = tmp, x
@@ -481,6 +779,14 @@ func (sys *System) simulateWithDelay(u *mat.Dense, x0 *mat.VecDense, opts *Simul
 	yForced := mat.NewDense(p, m, nil)
 	yForcedRaw := yForced.RawMatrix()
 
+	var end []int
+	if probe.low != nil {
+		end = make([]int, m)
+		for j := range m {
+			end[j] = driveHorizon(steps, j, finalState, stateLag, delayRaw)
+		}
+	}
+
 	var xCols, nextX *mat.Dense
 	var bRaw blas64.General
 	if n > 0 {
@@ -496,6 +802,14 @@ func (sys *System) simulateWithDelay(u *mat.Dense, x0 *mat.VecDense, opts *Simul
 		var nextRaw blas64.General
 		if n > 0 {
 			yForced.Mul(sys.C, xCols)
+			if end != nil {
+				r := xCols.RawMatrix()
+				for j, limit := range end {
+					if k < limit {
+						probe.observe(blas64.Vector{N: n, Inc: r.Stride, Data: r.Data[j:]})
+					}
+				}
+			}
 			nextX.Mul(sys.A, xCols)
 			nextRaw = nextX.RawMatrix()
 		} else {
@@ -541,7 +855,7 @@ func (sys *System) stateInputLags(steps int) (lags []int, ok bool) {
 	_, m, _ := sys.Dims()
 	total := make([]float64, m)
 	if sys.Delay != nil {
-		in, _, residual := decomposeIODelay(sys.Delay)
+		in, _, residual := sys.decomposeIODelay()
 		if delayMatrixHasNonzero(residual) {
 			return nil, false
 		}
@@ -575,7 +889,113 @@ func addLaggedStates(x *mat.VecDense, xCols *mat.Dense, lags []int, remaining in
 	}
 }
 
-func (sys *System) simulateWithInternalDelay(u *mat.Dense, x0 *mat.VecDense, opts *SimulateOpts) (*Response, error) {
+// Each internal-delay equation combines the current state, input and
+// delayed signal. A small contribution can disappear between two large
+// cancelling blocks, even if every matrix-vector product is exact.
+type delayEquation struct {
+	block [3]blas64.General
+	peak  [3]float64
+}
+
+func newDelayEquation(state, input, delayed *mat.Dense) (e delayEquation) {
+	for i, a := range [3]*mat.Dense{state, input, delayed} {
+		if a != nil {
+			e.block[i] = a.RawMatrix()
+			e.peak[i] = maxAbsDense(a)
+		}
+	}
+	return e
+}
+
+type delaySignals struct {
+	vec  [3]blas64.Vector
+	peak [3]float64
+}
+
+// All destinations here are private, contiguous scratch vectors.
+func (e *delayEquation) apply(out blas64.Vector, s *delaySignals) {
+	beta, scale := 0.0, 0.0
+	finite := true
+	for j := range e.block {
+		if !isFinite(e.peak[j]) || !isFinite(s.peak[j]) {
+			finite = false
+		} else if e.peak[j] == 0 || s.peak[j] == 0 {
+			continue
+		}
+		blas64.Gemv(blas.NoTrans, 1, e.block[j], s.vec[j], beta, out)
+		scale = max(scale, e.peak[j]*s.peak[j])
+		beta = 1
+	}
+	if beta == 0 {
+		clear(out.Data)
+		return
+	}
+	if !finite {
+		return
+	}
+	// Retry rows that may have lost at least half the significand.
+	limit := 0x1p-26 * scale
+	for i, v := range out.Data {
+		if math.Abs(v) <= limit || !isFinite(v) {
+			out.Data[i] = e.compensated(i, s)
+		}
+	}
+}
+
+func (e *delayEquation) compensated(row int, s *delaySignals) float64 {
+	var hi, lo float64
+	for j := range e.block {
+		if e.peak[j] == 0 || s.peak[j] == 0 {
+			continue
+		}
+		a, x := e.block[j], s.vec[j]
+		for k, c := range a.Data[row*a.Stride : row*a.Stride+a.Cols] {
+			v := x.Data[k*x.Inc]
+			if c == 0 || v == 0 {
+				continue
+			}
+			p := float64(c * v)
+			// Below this range the product's last bit can fall below
+			// 2⁻¹⁰⁷⁴. A rounded correction can hide a third term too.
+			if math.Abs(p) <= 0x1p-969 || !isFinite(p) {
+				return e.exact(row, s)
+			}
+			var residual, lost float64
+			hi, residual = twoSum(hi, p)
+			lo, lost = twoSum(lo, residual)
+			if lost != 0 {
+				return e.exact(row, s)
+			}
+			lo, lost = twoSum(lo, twoProductLo(c, v, p))
+			if lost != 0 {
+				return e.exact(row, s)
+			}
+		}
+	}
+	return hi + lo
+}
+
+func (e *delayEquation) exact(row int, s *delaySignals) float64 {
+	var sum, term, a, b big.Float
+	sum.SetPrec(replayBits)
+	term.SetPrec(2 * 53)
+	for j := range e.block {
+		if e.peak[j] == 0 || s.peak[j] == 0 {
+			continue
+		}
+		block, x := e.block[j], s.vec[j]
+		for k, c := range block.Data[row*block.Stride : row*block.Stride+block.Cols] {
+			if v := x.Data[k*x.Inc]; c != 0 && v != 0 {
+				term.Mul(a.SetFloat64(c), b.SetFloat64(v))
+				sum.Add(&sum, &term)
+			}
+		}
+	}
+	v, _ := sum.Float64()
+	return v
+}
+
+func (sys *System) simulateWithInternalDelay(u *mat.Dense, x0 *mat.VecDense, opts *SimulateOpts, watch, delay *driveScale, final bool, probe stateProbe) (*Response, error) {
 	problem := newSimulationProblem(sys, u, x0, opts)
 	n, m, p, steps := problem.n, problem.m, problem.p, problem.steps
 	N := sys.internalDelayCount()
@@ -605,6 +1025,11 @@ func (sys *System) simulateWithInternalDelay(u *mat.Dense, x0 *mat.VecDense, opt
 
 	wData := make([]float64, N)
 	zData := make([]float64, N)
+	var low []float64
+	if watch != nil {
+		watch.external(sys, u, final)
+		low = make([]float64, N)
+	}
 
 	var uColData []float64
 	var uData []float64
@@ -626,30 +1051,15 @@ func (sys *System) simulateWithInternalDelay(u *mat.Dense, x0 *mat.VecDense, opt
 	yRaw := Y.RawMatrix()
 	ykData := make([]float64, p)
 
-	var aGen, bGen, b2Gen, cGen, dGen, d12Gen, c2Gen, d21Gen, d22Gen blas64.General
+	output := newDelayEquation(sys.C, sys.D, sys.LFT.D12)
+	feedback := newDelayEquation(sys.LFT.C2, sys.LFT.D21, sys.LFT.D22)
+	update := newDelayEquation(sys.A, sys.B, sys.LFT.B2)
+	b2Gen, d12Gen := update.block[2], output.block[2]
+	c2Gen, d21Gen, d22Gen := feedback.block[0], feedback.block[1], feedback.block[2]
 	var xVec, tmpVec blas64.Vector
 	if n > 0 {
-		aGen = sys.A.RawMatrix()
-		cGen = sys.C.RawMatrix()
 		xVec = x.RawVector()
 		tmpVec = tmp.RawVector()
-	}
-	if m > 0 {
-		if n > 0 {
-			bGen = sys.B.RawMatrix()
-		}
-		dGen = sys.D.RawMatrix()
-	}
-	if N > 0 {
-		if n > 0 {
-			b2Gen = sys.LFT.B2.RawMatrix()
-			c2Gen = sys.LFT.C2.RawMatrix()
-		}
-		d12Gen = sys.LFT.D12.RawMatrix()
-		if m > 0 {
-			d21Gen = sys.LFT.D21.RawMatrix()
-		}
-		d22Gen = sys.LFT.D22.RawMatrix()
 	}
 	ykVec := blas64.Vector{N: p, Inc: 1, Data: ykData}
 	wVec := blas64.Vector{N: N, Inc: 1, Data: wData}
@@ -670,6 +1080,11 @@ func (sys *System) simulateWithInternalDelay(u *mat.Dense, x0 *mat.VecDense, opt
 			} else {
 				wData[j] = zBuf[j*(bufSize+1)+(k-dj)%(bufSize+1)]
 			}
+			if watch != nil && (final || k+1 < steps) {
+				if v := math.Abs(wData[j]); v != 0 && (low[j] == 0 || v < low[j]) {
+					low[j] = v
+				}
+			}
 		}
 
 		if m > 0 {
@@ -678,54 +1093,45 @@ func (sys *System) simulateWithInternalDelay(u *mat.Dense, x0 *mat.VecDense, opt
 			}
 		}
 
-		if n > 0 {
-			blas64.Gemv(blas.NoTrans, 1, cGen, xVec, 0, ykVec)
-		} else {
-			for i := range ykData {
-				ykData[i] = 0
-			}
+		signals := delaySignals{
+			vec:  [3]blas64.Vector{xVec, uColVec, wVec},
+			peak: [3]float64{maxAbsSlice(xVec.Data), maxAbsSlice(uColData), maxAbsSlice(wData)},
 		}
-		if m > 0 {
-			blas64.Gemv(blas.NoTrans, 1, dGen, uColVec, 1, ykVec)
-		}
-		if N > 0 {
-			blas64.Gemv(blas.NoTrans, 1, d12Gen, wVec, 1, ykVec)
-		}
+		output.apply(ykVec, &signals)
 		for i := range p {
 			yRaw.Data[i*yRaw.Stride+k] = ykData[i]
 		}
 
 		if N > 0 {
-			if n > 0 {
-				blas64.Gemv(blas.NoTrans, 1, c2Gen, xVec, 0, zVec)
-			} else {
-				for i := range zData {
-					zData[i] = 0
-				}
-			}
-			if m > 0 {
-				blas64.Gemv(blas.NoTrans, 1, d21Gen, uColVec, 1, zVec)
-			}
-			blas64.Gemv(blas.NoTrans, 1, d22Gen, wVec, 1, zVec)
+			feedback.apply(zVec, &signals)
 
 			idx := k % (bufSize + 1)
 			for j := range N {
 				zBuf[j*(bufSize+1)+idx] = zData[j]
+				if delay != nil && math.Abs(zData[j]) < 0x1p-1022 {
+					left := steps - k - max(1, delays[j])
+					if left > 0 && (delayFeeds(d12Gen, j) || (left > 1 || final) && delayFeeds(b2Gen, j) ||
+						left > 1 && delayFeeds(d22Gen, j)) {
+						delay.row(c2Gen, j, xVec)
+						delay.row(d21Gen, j, uColVec)
+						delay.row(d22Gen, j, wVec)
+					}
+				}
 			}
 		}
 
 		if n > 0 {
-			blas64.Gemv(blas.NoTrans, 1, aGen, xVec, 0, tmpVec)
-			if m > 0 {
-				blas64.Gemv(blas.NoTrans, 1, bGen, uColVec, 1, tmpVec)
+			if k < probe.end {
+				probe.observe(xVec)
 			}
-			if N > 0 {
-				blas64.Gemv(blas.NoTrans, 1, b2Gen, wVec, 1, tmpVec)
-			}
+			update.apply(tmpVec, &signals)
 			x, tmp = tmp, x
 			xVec, tmpVec = tmpVec, xVec
 		}
 	}
 
+	for j, v := range low {
+		watch.column(b2Gen, j, v)
+	}
 	return &Response{Y: Y, XFinal: x}, nil
 }

@@ -6,6 +6,7 @@ import (
 	"math"
 	"math/big"
 	"math/cmplx"
+	"runtime"
 	"slices"
 
 	"plantcontrol.org/v1/gonum/blas/blas64"
@@ -34,6 +35,7 @@ type timeResponsePlan struct {
 
 type timeResponsePlanner struct {
 	sys    *System
+	free   bool
 	folded bool
 	// parts are the certified pencil parts of a continuous descriptor sys
 	// (zeroStateRoute), discretized in place of sys.
@@ -52,6 +54,10 @@ const (
 
 func newTimeResponsePlanner(sys *System) timeResponsePlanner {
 	return timeResponsePlanner{sys: sys}
+}
+
+func newFreeResponsePlanner(sys *System) timeResponsePlanner {
+	return timeResponsePlanner{sys: sys, free: true}
 }
 
 // DampInfo describes one pole as MATLAB damp
@@ -75,41 +81,80 @@ const (
 	gridTol                  = 1e-9
 )
 
+// A finite pole can have an overflowing modulus even when log |z| fits.
+func discretePoleLog(z complex128) complex128 {
+	s := cmplx.Log(z)
+	if math.IsInf(real(s), 1) {
+		return cmplx.Log(z*0.5) + math.Ln2
+	}
+	return s
+}
+
 // autoTimeScales returns the automatic horizon of sys from its poles and
 // delays, the largest pole modulus, and unstableTf, the horizon seven time
 // constants of the fastest-growing pole (Re s > 1e-10·|s|, s = ln z/Dt for
 // a discrete pole) on the same delay span, cap and sample floor, 0 when no
 // pole grows.
 func autoTimeScales(sys *System) (tFinal, maxWn, unstableTf float64, err error) {
+	tFinal, halfWn, unstableTf, err := autoGridScales(sys)
+	return tFinal, 2 * halfWn, unstableTf, err
+}
+
+// Half the largest continuous frequency always fits, even when both
+// components of a complex pole are near the end of the float64 range.
+func autoGridScales(sys *System) (tFinal, maxHalfWn, unstableTf float64, err error) {
 	n, _, _ := sys.Dims()
 	var poles []complex128
 	if n > 0 {
-		if poles, err = sys.timeResponsePoles(); err != nil {
+		if sys.IsDescriptor() && !sys.HasDelay() {
+			poles, err = sys.Poles()
+		} else {
+			poles, err = sys.timeResponsePoles()
+		}
+		if err != nil && !(poles != nil && errors.Is(err, ErrAccuracyUnverified)) {
 			return 0, 0, 0, err
 		}
 	}
 
-	growth := 0.0
+	discrete := sys.IsDiscrete()
+	fastest := math.Inf(1)
 	for _, p := range poles {
 		s := p
-		if sys.IsDiscrete() {
-			s = cmplx.Log(p) / complex(sys.Dt, 0)
+		if discrete {
+			if p == 0 {
+				continue
+			}
+			s = discretePoleLog(p) / complex(sys.Dt, 0)
 		}
 		wn := cmplx.Abs(s)
-		if math.IsInf(wn, 0) || math.IsNaN(wn) || wn <= 1e-10 {
+		if wn <= 1e-10 {
 			continue
 		}
-		maxWn = math.Max(maxWn, wn)
-		horizon := autoHorizonTimeConstants / wn
+		// The rate may overflow even though its reciprocal fits.
+		// Use s/scale as the physical rate in that case.
+		scale := 1.0
+		if !isFinite(wn) {
+			if discrete {
+				s, scale = discretePoleLog(p), sys.Dt
+			} else {
+				s, scale = p*0.5, 0.5
+			}
+			wn = cmplx.Abs(s)
+			if !isFinite(wn) || wn == 0 {
+				continue
+			}
+		}
+		maxHalfWn = math.Max(maxHalfWn, (0.5*wn)/scale)
+		horizon := autoHorizonTimeConstants * scale / wn
 		if sigma := -real(s); sigma > 1e-10*wn {
-			horizon = autoHorizonTimeConstants / sigma
+			horizon = autoHorizonTimeConstants * scale / sigma
 		} else if -sigma > 1e-10*wn {
-			growth = math.Max(growth, -sigma)
+			fastest = math.Min(fastest, autoHorizonTimeConstants*scale/-sigma)
 		}
 		tFinal = math.Max(tFinal, horizon)
 	}
 
-	if tFinal == 0 {
+	if maxHalfWn == 0 {
 		tFinal = 1
 		if sys.IsDiscrete() {
 			tFinal = 100 * sys.Dt
@@ -124,16 +169,16 @@ func autoTimeScales(sys *System) (tFinal, maxWn, unstableTf float64, err error) 
 		}
 		return tf
 	}
-	if growth > 0 {
-		unstableTf = bound(autoHorizonTimeConstants / growth)
+	if !math.IsInf(fastest, 1) {
+		unstableTf = bound(fastest)
 	}
-	return bound(tFinal), maxWn, unstableTf, nil
+	return bound(tFinal), maxHalfWn, unstableTf, nil
 }
 
 // autoHorizon resolves tFinal = 0 of an unstable sys to unstableTf of
 // autoTimeScales, so the response shows the divergence without leaving
 // float64 range. It applies to explicit models; to descriptors without
-// delays whose E has full rank (eRankDeficient), continuous and discrete;
+// delays whose E has full rank as in ToExplicit, continuous and discrete;
 // and to continuous explicit models with internal delays when IsStable
 // returns (false, nil), since their Poles are those of the zero-delay
 // approximation, which grows on some stable delay models. Any other
@@ -156,7 +201,7 @@ func autoHorizon(sys *System, tFinal float64) float64 {
 	if err != nil || unstableTf == 0 {
 		return tFinal
 	}
-	if sys.IsDescriptor() && descriptorERankDeficient(sys.E) {
+	if sys.IsDescriptor() && descriptorERankDeficient(sys.E) && sys.recoveredPencil() == nil {
 		return tFinal
 	}
 	if sys.HasInternalDelay() {
@@ -183,16 +228,51 @@ func responseDelaySpan(sys *System) float64 {
 	return span
 }
 
-func autoContinuousDt(tFinal, maxWn float64) float64 {
+func autoContinuousDt(tFinal, maxHalfWn float64) float64 {
 	dt := tFinal / 100
-	if maxWn > 0 {
-		dt = math.Min(dt, 1/(20*maxWn))
+	if maxHalfWn > 0 {
+		poleDt := 1 / (40 * maxHalfWn)
+		if poleDt == 0 {
+			poleDt = 0.025 / maxHalfWn
+		}
+		dt = math.Min(dt, poleDt)
 	}
-	return math.Max(dt, tFinal/float64(autoMaxSamples-1))
+	return max(dt, tFinal/float64(autoMaxSamples-1), math.SmallestNonzeroFloat64)
 }
 
-func gridSampleCount(span, dt float64) int {
-	return int(math.Floor(span/dt+gridTol)) + 1
+func gridSampleCount(span, dt float64, inputs, outputs int) (int, error) {
+	if !isFinite(span) || span < 0 || !isFinite(dt) || dt <= 0 {
+		return 0, fmt.Errorf("time grid has span %g and step %g: %w", span, dt, ErrInvalidArgument)
+	}
+	steps, err := checkedGridCount(math.Floor(span/dt+gridTol), inputs, outputs)
+	if err != nil {
+		return 0, err
+	}
+	// Endpoint tolerance can admit an extra point just beyond MaxFloat64.
+	if !isFinite(float64(steps-1) * dt) {
+		steps--
+	}
+	return steps, nil
+}
+
+func checkedGridCount(intervals float64, inputs, outputs int) (int, error) {
+	// T and Y must fit the heap address space (runtime/malloc.go) and
+	// signed byte counts. This also keeps the sample indices exact.
+	bits := 48
+	if runtime.GOARCH == "wasm" {
+		bits = 32
+	} else if runtime.GOOS == "ios" && runtime.GOARCH == "arm64" {
+		bits = 40
+	}
+	limit := int(min(uint64(math.MaxInt), (uint64(1)<<bits)-1) / 8)
+	if !(intervals >= 0 && intervals < float64(limit)) {
+		return 0, fmt.Errorf("time grid has %g intervals: %w", intervals, ErrDimensionMismatch)
+	}
+	steps := int(intervals) + 1
+	if max(inputs, 1) > (limit/steps-1)/max(outputs, 1) {
+		return 0, fmt.Errorf("time grid has %d inputs, %d outputs and %d samples: %w", inputs, outputs, steps, ErrDimensionMismatch)
+	}
+	return steps, nil
 }
 
 // validateTimeHorizon accepts a finite tFinal >= 0; 0 selects the automatic
@@ -248,26 +328,66 @@ func (p timeResponsePlanner) grid(tFinal, dt float64) (t []float64, actualDt flo
 		return nil, 0, err
 	}
 	continuous := p.sys.IsContinuous()
-	if tFinal <= 0 || (continuous && dt <= 0) {
-		autoTf, maxWn, _, err := autoTimeScales(p.sys)
+	autoDt := continuous && dt <= 0
+	if tFinal <= 0 || autoDt {
+		autoTf, maxHalfWn, _, err := autoGridScales(p.sys)
 		if err != nil {
 			return nil, 0, err
 		}
 		if tFinal <= 0 {
 			tFinal = autoTf
 		}
-		if continuous && dt <= 0 {
-			dt = autoContinuousDt(tFinal, maxWn)
+		if autoDt {
+			dt = autoContinuousDt(tFinal, maxHalfWn)
 		}
 	}
-	if !continuous {
-		return makeTimeVector(gridSampleCount(tFinal, p.sys.Dt), p.sys.Dt), p.sys.Dt, nil
+	_, m, outputs := p.sys.Dims()
+	if p.free {
+		m, outputs = 1, max(m, outputs)
 	}
-	intervals := max(int(math.Ceil(tFinal/dt-gridTol)), 1)
-	actualDt = tFinal / float64(intervals)
-	t = makeTimeVector(intervals+1, actualDt)
-	t[intervals] = tFinal
+	if !continuous {
+		steps, err := gridSampleCount(tFinal, p.sys.Dt, m, outputs)
+		if err != nil {
+			return nil, 0, err
+		}
+		return makeTimeVector(steps, p.sys.Dt), p.sys.Dt, nil
+	}
+	if !isFinite(tFinal) || !(dt > 0) || !isFinite(dt) {
+		return nil, 0, fmt.Errorf("time grid has span %g and step %g: %w", tFinal, dt, ErrInvalidArgument)
+	}
+	intervals := max(math.Ceil(tFinal/dt-gridTol), 1)
+	if autoDt {
+		intervals = min(intervals, autoMaxSamples-1)
+		if dt0 := tFinal / intervals; dt0 < 0x1p-1022 && math.Abs(dt0*intervals-tFinal)/dt0 > gridTol {
+			intervals = float64(subnormalIntervals(tFinal, int(intervals)))
+		}
+	}
+	steps, err := checkedGridCount(intervals, m, outputs)
+	if err != nil {
+		return nil, 0, err
+	}
+	actualDt = tFinal / float64(steps-1)
+	t = makeTimeVector(steps, actualDt)
+	t[steps-1] = tFinal
 	return t, actualDt, nil
+}
+
+// The simulation uses one fixed hold. When rounding its duration
+// moves the endpoint beyond the grid tolerance, fit whole intervals.
+func subnormalIntervals(end float64, want int) int {
+	exact := func(k int) bool {
+		c := float64(k)
+		return end/c*c == end
+	}
+	for delta := 1; delta < want; delta++ {
+		if k := want + delta; k < autoMaxSamples && exact(k) {
+			return k
+		}
+		if k := want - delta; exact(k) {
+			return k
+		}
+	}
+	return 1
 }
 
 func (p timeResponsePlanner) auto(tFinal, dt float64) (timeResponsePlan, error) {
@@ -298,6 +418,73 @@ func (p timeResponsePlan) response(Y *mat.Dense) *TimeResponse {
 	return &TimeResponse{T: p.t, Y: Y, OutputName: copyStringSlice(p.original.OutputName)}
 }
 
+func (p timeResponsePlan) foldedInputResponse(kind standardInputResponse, shift int, fold *foldVerdict) (*TimeResponse, error) {
+	resp, err := p.allInputResponse(kind)
+	if err != nil || shift <= 0 || p.wasContinuous || allFiniteDense(resp.Y) {
+		return resp, err
+	}
+	// Keep the selected grid and channels. The growing state can exceed
+	// float64 in the boosted coordinates even when each output fits.
+	model, k := p.sim.smallerInputShift(shift)
+	if model != nil {
+		p.sim = model
+		retry, err := p.allInputResponse(kind)
+		if err != nil {
+			return resp, nil
+		}
+		resp = retry
+	}
+	if !allFiniteDense(resp.Y) && !p.replayInputRange(kind, resp.Y, k) {
+		return resp, nil
+	}
+	if fold.warning == nil {
+		fold.warning = fmt.Errorf("replayed after scaled state overflow: %w", ErrAccuracyUnverified)
+	}
+	return resp, nil
+}
+
+// Replay only the failed input blocks. A single input's external delay
+// column always splits even when the full delay matrix does not.
+func (p timeResponsePlan) replayInputRange(kind standardInputResponse, y *mat.Dense, shift int) bool {
+	if p.sim.HasInternalDelay() {
+		return false
+	}
+	_, inputs, outputs := p.sim.Dims()
+	u := mat.NewDense(1, p.steps, nil)
+	kind.fill(u.RawRowView(0))
+	rows := rangeInts(outputs)
+	for input := range inputs {
+		block := y.Slice(input*outputs, (input+1)*outputs, 0, p.steps).(*mat.Dense)
+		if allFiniteDense(block) {
+			continue
+		}
+		model := p.sim
+		if inputs > 1 {
+			var err error
+			model, err = p.sim.selectByIndex([]int{input}, rows)
+			if err != nil {
+				return false
+			}
+		}
+		resp, ok := model.replayStateRange(u, nil, false, shift)
+		if !ok || resp == nil {
+			return false
+		}
+		block.Copy(resp.Y)
+	}
+	return true
+}
+
+func (kind standardInputResponse) fill(row []float64) {
+	if kind != stepResponse {
+		row[0] = 1
+		return
+	}
+	for sample := range row {
+		row[sample] = 1
+	}
+}
+
 func (p timeResponsePlan) allInputResponse(kind standardInputResponse) (*TimeResponse, error) {
 	_, m, outputs := p.sim.Dims()
 	if m <= 1 || outputs == 0 || p.sim.HasDelay() || p.sim.IsDescriptor() {
@@ -317,14 +504,7 @@ func (p timeResponsePlan) simulatedInputResponse(kind standardInputResponse) (*T
 	Y := mat.NewDense(outputs*m, p.steps, nil)
 	for input := range m {
 		u := mat.NewDense(m, p.steps, nil)
-		if kind == stepResponse {
-			uRaw := u.RawMatrix()
-			for sample := range p.steps {
-				uRaw.Data[input*uRaw.Stride+sample] = 1
-			}
-		} else {
-			u.Set(input, 0, 1)
-		}
+		kind.fill(u.RawRowView(input))
 		resp, err := p.sim.simulate(u, nil, nil)
 		if err != nil {
 			return nil, fmt.Errorf("input %d: %w", input, err)
@@ -628,7 +808,7 @@ func (sys *System) dcGainDescriptor(offPole bool) (*mat.Dense, error) {
 
 // dcGainSingularDescriptor is dcGainByRoute for a delay-free descriptor
 // model whose DC pencil x0·E − A the exact solve shows singular. Where the
-// evaluation fails as singular, the explicit fold (ToExplicit) rounds E⁻¹A,
+// evaluation fails as singular, the stored explicit fold rounds E⁻¹A,
 // and its x0·I − A may be exactly nonsingular: its regular, all-finite gain
 // is then not the stored model's. There, and where the fold fails, the
 // stored pencil's exact limit (closedPencilExactLimit) decides; where that
@@ -640,7 +820,7 @@ func (sys *System) dcGainSingularDescriptor(offPole bool) (*mat.Dense, error) {
 	if evalErr == nil || !errors.Is(evalErr, ErrSingularTransform) {
 		return gain, evalErr
 	}
-	fold, err := sys.ToExplicit()
+	fold, err := sys.storedExplicit()
 	if err != nil {
 		if g, ok := closedPencilExactLimit(sys); ok {
 			return g, nil
@@ -1133,16 +1313,20 @@ func (sys *System) dcGainByEvaluation() (*mat.Dense, error) {
 // internal delays are unity at DC, so closing them (Δ=I) and removing E leaves
 // an explicit model whose fast path resolves singular A.
 func (sys *System) dcGainOfDelayFreeExplicit(evalErr error, offPole bool) (*mat.Dense, error) {
-	reduced, err := sys.ToExplicit()
+	reduced, err := sys.storedExplicit()
 	if err != nil {
 		return nil, evalErr
 	}
 	if reduced.HasInternalDelay() {
-		if reduced, err = reduced.zeroDelayApprox(); err != nil {
+		if reduced, err = reduced.zeroDelayApprox(); reduced == nil {
 			return nil, evalErr
 		}
 	}
-	return reduced.dcGain(offPole)
+	g, gainErr := reduced.dcGain(offPole)
+	if gainErr != nil {
+		return g, gainErr
+	}
+	return g, err
 }
 
 // dcRoute is a gain from the singular-DC routes. certain reports that its
@@ -3038,44 +3222,96 @@ func signInt(v float64) int {
 	return 1
 }
 
+// dampLogRate expresses log|z|/dt as a quotient, preserving its reciprocal.
+// Near the unit circle the rounded modulus can lose the entire decay rate.
+func dampLogRate(z complex128, logRadius, dt float64) (num, den float64) {
+	if real(z) == 0 || imag(z) == 0 || math.Abs(logRadius) > math.Sqrt(eps()) {
+		return logRadius, dt
+	}
+	x, y := math.Abs(real(z)), math.Abs(imag(z))
+	if x < y {
+		x, y = y, x
+	}
+	if x == 1 && y < 0x1p-510 {
+		// log(1+y²) agrees with y² to working precision, but squaring
+		// before dividing by dt could underflow.
+		return y, 2 * (dt / y)
+	}
+	d := ddProd(x, x).add(dd{hi: -1}).add(ddProd(y, y))
+	return 0.5 * math.Log1p(d.hi+d.lo), dt
+}
+
 // Damp returns the natural frequency, damping ratio and time constant of
 // every pole of sys, in the order of Poles; see DampInfo. A static gain has no
-// poles and returns an empty slice.
+// poles and returns an empty slice. Where Poles returns its poles with
+// ErrAccuracyUnverified, Damp returns their damping data with that error.
+// Damp uses the components of each returned pole. A discrete pole whose
+// magnitude rounds to one can have a finite time constant even within
+// IsStable's boundary band.
+// A finite frequency or time constant beyond float64 range returns
+// ErrOverflow without damping data.
 func Damp(sys *System) ([]DampInfo, error) {
 	if err := requireFiniteSystem("Damp", sys); err != nil {
 		return nil, err
 	}
-	poles, err := sys.storedPencilPoles()
+	poles, err := sys.Poles()
 	if err != nil {
-		return nil, fmt.Errorf("Damp: %w", err)
+		err = fmt.Errorf("Damp: %w", err)
+		if poles == nil || !errors.Is(err, ErrAccuracyUnverified) {
+			return nil, err
+		}
 	}
 
 	result := make([]DampInfo, len(poles))
 	for i, p := range poles {
 		s := p
+		var rateNum, rateDen float64
 		if sys.IsDiscrete() {
-			s = cmplx.Log(p) / complex(sys.Dt, 0)
+			if p == 0 {
+				result[i] = DampInfo{Pole: p, Wn: math.Inf(1), Zeta: 1}
+				continue
+			}
+			s = discretePoleLog(p)
+			rateNum, rateDen = dampLogRate(p, real(s), sys.Dt)
+			s = complex(rateNum/rateDen, imag(s)/sys.Dt)
+			if rateNum != 0 && real(s) == 0 {
+				return nil, fmt.Errorf("Damp: pole %d time constant outside float64 range: %w", i, ErrOverflow)
+			}
 		}
 		wn := cmplx.Abs(s)
 		var zeta, tau float64
 		switch {
-		case math.IsInf(wn, 1):
-			zeta, tau = 1, 0
+		case !isFinite(wn):
+			return nil, fmt.Errorf("Damp: pole %d frequency outside float64 range: %w", i, ErrOverflow)
 		case wn == 0:
 			zeta, tau = -1, math.Inf(1)
 		case real(s) == 0:
 			zeta, tau = 0, math.Inf(1)
 		default:
-			zeta, tau = -real(s)/wn, -1/real(s)
+			zeta = -real(s) / wn
+			if rateNum != 0 && math.Abs(real(s)) < 0x1p-1022 {
+				// A subnormal decay rate can round to ±2⁻¹⁰²⁴ even when its reciprocal fits.
+				tau = -rateDen / rateNum
+			} else {
+				tau = -1 / real(s)
+			}
+			if !isFinite(tau) {
+				return nil, fmt.Errorf("Damp: pole %d time constant outside float64 range: %w", i, ErrOverflow)
+			}
 		}
 		result[i] = DampInfo{Pole: p, Wn: wn, Zeta: zeta, Tau: tau}
 	}
-	return result, nil
+	return result, err
 }
 
 // Step returns the step response of each input channel. Descriptor models
 // follow MATLAB: proper singular-E models are reduced to an explicit model
-// plus feedthrough, improper ones return ErrImproperModel. An E singular
+// plus feedthrough, improper ones return ErrImproperModel. A delay-free
+// descriptor whose stored E fails the rank test but whose balanced pencil
+// recovers full rank and n finite poles uses that equivalent realization
+// for Step and Impulse, with ErrAccuracyUnverified if the stored pencil
+// certifies a polynomial part. If that route fails, a stored-model response
+// comes with ErrAccuracyUnverified. An E singular
 // within the rank floor counts as singular: where the reduction removes
 // the algebraic part, a nil error means the response of that singular-E
 // model, the one TransferFunction and IsProper return, whose algebraic
@@ -3177,13 +3413,17 @@ func Damp(sys *System) ([]DampInfo, error) {
 // delays, at most 1e4. An unstable explicit model instead takes seven time
 // constants of its fastest-growing pole, so the response shows the
 // divergence (growth about e⁷) without leaving float64 range. So does a
-// descriptor model without delays whose E has full rank (MATLAB rank), and
+// descriptor model without delays whose E has full rank as in ToExplicit, and
 // a continuous model with internal delays that IsStable finds unstable,
 // from the growing poles of its zero-delay approximation; other descriptor
 // and internal-delay models keep the slowest-pole horizon. On an
 // ill-conditioned E a nil error promises the response of a model within the
 // rounding of E (σmin(E) moved by at most n·eps(σmax(E))), not of the
-// stored E, whose fast modes that rounding moves. A negative or non-finite tFinal returns ErrInvalidArgument. A model without
+// stored E, whose fast modes that rounding moves. On a delay-free
+// descriptor, ErrAccuracyUnverified also accompanies a capped automatic
+// grid that misses a fast step transient, or a small SISO reduction
+// that disagrees with the rank floor or a direct transfer replay.
+// A negative or non-finite tFinal returns ErrInvalidArgument. A model without
 // inputs or outputs returns ErrDimensionMismatch. A proper singular-E descriptor whose reduction
 // TransferFunction does not verify returns its response with an error
 // wrapping ErrAccuracyUnverified. Where TransferFunction certifies the
@@ -3192,11 +3432,17 @@ func Damp(sys *System) ([]DampInfo, error) {
 // or ErrDescriptorSingular when the float reduction calls it improper.
 // A response with a sample beyond float64 range (an unstable model over a
 // long horizon, or a kept stiff unstable mode) returns an error wrapping
-// ErrOverflow and no response.
+// ErrOverflow and no response. An unrepresentable grid or response size
+// returns ErrDimensionMismatch. A nonfinite automatic horizon returns
+// ErrInvalidArgument.
 func Step(sys *System, tFinal float64) (*TimeResponse, error) {
 	if err := requireTimeResponse("Step", sys, tFinal); err != nil {
 		return nil, err
 	}
+	return descriptorInputResponse(sys, tFinal, stepResponse)
+}
+
+func stepResponseOf(sys *System, tFinal float64) (*TimeResponse, error) {
 	return scaledTimeRun("Step", sys, nil, tFinal, true, nil, stiffChecked("Step", true, zeroInputDrive, stepRun))
 }
 
@@ -3263,12 +3509,14 @@ func step(sys *System, tFinal float64) (*TimeResponse, error) {
 	if err != nil {
 		return nil, fmt.Errorf("Step: %w", err)
 	}
-	resp, err := plan.allInputResponse(stepResponse)
+	resp, err := plan.foldedInputResponse(stepResponse, zs.shift, &zs.fold)
 	if err != nil {
 		return nil, fmt.Errorf("Step: %w", err)
 	}
 	if parts {
 		zs.fold = partsHoldVerdict(caller, plan.sim)
+	} else if caller.IsDescriptor() {
+		zs.fold.checkResponse(sys, resp, stepResponse)
 	}
 	return zs.result("Step", resp)
 }
@@ -3315,6 +3563,13 @@ func partsHoldVerdict(sys, sim *System) foldVerdict {
 // wrapping ErrAccuracyUnverified) and a response beyond float64 range are
 // handled as in Step.
 func Impulse(sys *System, tFinal float64) (*TimeResponse, error) {
+	if err := requireTimeResponse("Impulse", sys, tFinal); err != nil {
+		return nil, err
+	}
+	return descriptorInputResponse(sys, tFinal, impulseResponse)
+}
+
+func impulseResponseOf(sys *System, tFinal float64) (*TimeResponse, error) {
 	return scaledTimeRun("Impulse", sys, nil, tFinal, true, nil, stiffChecked("Impulse", false, zeroInputDrive, impulseRun))
 }
 
@@ -3328,9 +3583,6 @@ func impulseRun(sys *System, _ *mat.VecDense, tFinal float64) (*TimeResponse, er
 }
 
 func impulse(sys *System, tFinal float64) (*TimeResponse, error) {
-	if err := requireTimeResponse("Impulse", sys, tFinal); err != nil {
-		return nil, err
-	}
 	tFinal = autoHorizon(sys, tFinal)
 	var r pencilRoute
 	if sys.IsContinuous() && !sys.HasDelay() {
@@ -3370,14 +3622,14 @@ func impulse(sys *System, tFinal float64) (*TimeResponse, error) {
 func foldImpulse(sys *System, tFinal float64) (*TimeResponse, foldVerdict, error) {
 	folded := sys.IsDescriptor()
 	stiff, cond := stiffLFTFold(sys)
-	sys, _, reduced, err := sys.timeResponseForm(nil)
-	if err != nil {
+	var fold foldVerdict
+	sys, _, reduced, shift, err := sys.timeResponseFormScaled(nil, false)
+	if err = fold.capture(err); err != nil {
 		return nil, foldVerdict{}, fmt.Errorf("Impulse: %w", err)
 	}
 	stiff = stiff && !reduced
-	var fold foldVerdict
 	if stiff && cond >= foldAccurateECond {
-		fold = foldVerdict{uncertified: true, why: "LU fold's impulse response simulated"}
+		fold = fold.either(foldVerdict{uncertified: true, why: "LU fold's impulse response simulated"})
 	}
 	kind := impulseResponse
 	if sys.IsContinuous() {
@@ -3394,6 +3646,9 @@ func foldImpulse(sys *System, tFinal float64) (*TimeResponse, foldVerdict, error
 			if err != nil {
 				return nil, fold, fmt.Errorf("Impulse: %w", err)
 			}
+			if folded {
+				fold.checkResponse(sys, resp, impulseResponse)
+			}
 			return resp, fold, nil
 		}
 		if stiff && !hasIODelay(sys) {
@@ -3401,7 +3656,7 @@ func foldImpulse(sys *System, tFinal float64) (*TimeResponse, foldVerdict, error
 			return resp, fold, err
 		}
 		if stiff {
-			fold = foldVerdict{uncertified: true, why: "LU fold's impulse response with I/O delays simulated as a step response"}
+			fold = fold.either(foldVerdict{uncertified: true, why: "LU fold's impulse response with I/O delays simulated as a step response"})
 		}
 		derived, err := impulseAsStepModel(sys)
 		if err != nil {
@@ -3414,9 +3669,12 @@ func foldImpulse(sys *System, tFinal float64) (*TimeResponse, foldVerdict, error
 		return nil, fold, fmt.Errorf("Impulse: %w", err)
 	}
 
-	resp, err := plan.allInputResponse(kind)
+	resp, err := plan.foldedInputResponse(kind, shift, &fold)
 	if err != nil {
 		return nil, fold, fmt.Errorf("Impulse: %w", err)
+	}
+	if folded && sys.IsDiscrete() {
+		fold.checkResponse(sys, resp, kind)
 	}
 	return resp, fold, nil
 }
@@ -3453,6 +3711,9 @@ func freeImpulse(sys *System, tFinal float64) (*TimeResponse, error) {
 			return nil, fmt.Errorf("Impulse: input %d: %w", j, err)
 		}
 		if out == nil {
+			if _, err := checkedGridCount(float64(len(resp.T)-1), m, p); err != nil {
+				return nil, fmt.Errorf("Impulse: %w", err)
+			}
 			out = &TimeResponse{T: resp.T, Y: mat.NewDense(p*m, len(resp.T), nil), OutputName: resp.OutputName}
 		}
 		for i := range p {
@@ -3496,20 +3757,69 @@ func newPencilRoute(sp stiffSplit, ok bool) pencilRoute {
 	return pencilRoute{fold: foldVerdict{refused: err}}
 }
 
-// foldVerdict is why the LU fold's response of a continuous descriptor is
-// not certified: refused, the error of a split refused below
-// foldAccurateECond, or uncertified, a response from illConditionedECond
-// (the band included where the parts do not apply) that is not the
-// certified parts' own, why saying what was simulated instead when the
-// parts do not merely fail to apply.
+// foldVerdict records a scaling warning or a stiff descriptor verdict.
+// refused is a split error below foldAccurateECond. uncertified marks a
+// response from illConditionedECond outside the certified parts, with why
+// describing what was simulated when the parts would otherwise apply.
 type foldVerdict struct {
+	warning     error
 	refused     error
 	uncertified bool
 	why         string
 }
 
+func (v *foldVerdict) capture(err error) error {
+	if errors.Is(err, ErrAccuracyUnverified) {
+		v.warning = err
+		return nil
+	}
+	return err
+}
+
+// A descriptor can yield a well-resolved explicit model whose subsequent
+// hold or recursion is ill-conditioned. Check that model on the actual grid.
+func (v *foldVerdict) checkResponse(sys *System, resp *TimeResponse, kind standardInputResponse) {
+	if v.warning != nil || v.refused != nil || v.uncertified || resp == nil || len(resp.T) < 2 || sys.IsDescriptor() {
+		return
+	}
+	dt := resp.T[1] - resp.T[0]
+	if sys.IsContinuous() {
+		if stiffTimeRouted(sys, dt) {
+			if _, err := checkedStiffTimeForm(sys, dt, resp.T[len(resp.T)-1]-resp.T[0]); err != nil {
+				v.warning = fmt.Errorf("stiff folded A: %v: %w", err, ErrAccuracyUnverified)
+			}
+		}
+		return
+	}
+	if !discreteReplayNeeded(sys, len(resp.T)) {
+		return
+	}
+	alt := (gradedForm{sys: sys}).rounded()
+	plan := timeResponsePlan{original: sys, sim: alt.sys, t: resp.T, dt: dt, steps: len(resp.T)}
+	other, err := plan.allInputResponse(kind)
+	if err != nil {
+		v.warning = fmt.Errorf("folded recursion replay: %v: %w", err, ErrAccuracyUnverified)
+		return
+	}
+	// A larger channel or a later growing mode can hide an earlier error.
+	a, b := resp.Y.RawMatrix(), other.Y.RawMatrix()
+	for i := range a.Rows {
+		peak := 0.
+		for j, x := range a.Data[i*a.Stride:][:a.Cols] {
+			peak = math.Max(peak, math.Abs(x))
+			if !(math.Abs(x-b.Data[i*b.Stride+j]) <= 0.25e-7*peak) {
+				v.warning = fmt.Errorf("folded recursion changes under rounding at output row %d sample %d: %w", i, j, ErrAccuracyUnverified)
+				return
+			}
+		}
+	}
+}
+
 // either is the verdict on a response that sums the responses of v and w.
 func (v foldVerdict) either(w foldVerdict) foldVerdict {
+	if v.warning == nil {
+		v.warning = w.warning
+	}
 	if v.refused == nil {
 		v.refused = w.refused
 	}
@@ -3525,7 +3835,7 @@ func (v foldVerdict) either(w foldVerdict) foldVerdict {
 // response when a sample is not finite; with parts that do not apply, the
 // same with ErrOverflow for a sample that is not finite.
 func (v foldVerdict) result(op string, resp *TimeResponse) (*TimeResponse, error) {
-	if resp == nil || (v.refused == nil && !v.uncertified) {
+	if resp == nil || (v.warning == nil && v.refused == nil && !v.uncertified) {
 		return resp, nil
 	}
 	finite := resp.Y == nil || allFiniteDense(resp.Y)
@@ -3536,6 +3846,8 @@ func (v foldVerdict) result(op string, resp *TimeResponse) (*TimeResponse, error
 		return resp, fmt.Errorf("%s: pencil split refused, LU fold simulated: %v: %w", op, v.refused, ErrAccuracyUnverified)
 	case !finite:
 		return nil, fmt.Errorf("%s: response exceeds float64 range: %w", op, ErrOverflow)
+	case v.warning != nil:
+		return resp, fmt.Errorf("%s: %w", op, v.warning)
 	case v.why != "":
 		return resp, fmt.Errorf("%s: stiff E: %s: %w", op, v.why, ErrAccuracyUnverified)
 	}
@@ -3551,6 +3863,7 @@ type zeroStateForm struct {
 	parts    []*System
 	explicit *System
 	fold     foldVerdict
+	shift    int
 }
 
 // zeroStateResponseForm is timeResponseForm without an initial state,
@@ -3562,8 +3875,9 @@ func (sys *System) zeroStateResponseForm() (zeroStateForm, error) {
 	if r.keep {
 		return zeroStateForm{sys: sys, parts: r.parts, explicit: r.explicit}, nil
 	}
-	out, _, _, err := sys.timeResponseForm(nil)
-	return zeroStateForm{sys: out, fold: r.fold}, err
+	out, _, _, shift, err := sys.timeResponseFormScaled(nil, false)
+	err = r.fold.capture(err)
+	return zeroStateForm{sys: out, fold: r.fold, shift: shift}, err
 }
 
 // zeroStateRoute decides how the zero-state Step and Lsim simulate the
@@ -3791,7 +4105,7 @@ func addShiftedPartSamples(Y *mat.Dense, rows []int, taus []float64, part *Syste
 				group, done[i] = append(group, i), true
 			}
 		}
-		k0 := max(int(math.Ceil(tau/dt-gridTol)), 0)
+		k0 := delaySteps(math.Ceil(tau/dt-gridTol), steps)
 		if k0 >= steps {
 			continue
 		}
@@ -3839,7 +4153,7 @@ func impulseAsStepModel(sys *System) (*System, error) {
 	if m == 0 || p == 0 {
 		return nil, fmt.Errorf("model has %d inputs and %d outputs: %w", m, p, ErrDimensionMismatch)
 	}
-	src, err := sys.ToExplicit()
+	src, err := sys.storedExplicit()
 	if err != nil {
 		return nil, err
 	}
@@ -3979,16 +4293,16 @@ func foldInitial(sys *System, x0 *mat.VecDense, tFinal float64) (*TimeResponse, 
 		ex, xt, ok, v, serr := stiffLFTSampledAuto(sys, x0, func(out *System) float64 {
 			free := *out
 			free.InputDelay, free.Delay = nil, nil
-			_, dt, _ := newTimeResponsePlanner(&free).grid(tFinal, 0)
+			_, dt, _ := newFreeResponsePlanner(&free).grid(tFinal, 0)
 			return dt
 		}, func() bool {
 			formRan = true
-			if sim, simX0, reduced, err = sys.timeResponseForm(x0); err != nil {
+			if sim, simX0, reduced, _, err = sys.timeResponseFormScaled(x0, true); err != nil && !errors.Is(err, ErrAccuracyUnverified) {
 				return true
 			}
 			free := *sim
 			free.InputDelay, free.Delay = nil, nil
-			t, dt, err := newTimeResponsePlanner(&free).grid(tFinal, 0)
+			t, dt, err := newFreeResponsePlanner(&free).grid(tFinal, 0)
 			return err != nil || delayChainWithinBudget(&free, dt, len(t), 0, delayShiftCount(&free))
 		})
 		if serr != nil {
@@ -4000,9 +4314,9 @@ func foldInitial(sys *System, x0 *mat.VecDense, tFinal float64) (*TimeResponse, 
 		fold = v
 	}
 	if !formRan {
-		sim, simX0, reduced, err = sys.timeResponseForm(x0)
+		sim, simX0, reduced, _, err = sys.timeResponseFormScaled(x0, true)
 	}
-	if err != nil {
+	if err = fold.capture(err); err != nil {
 		return nil, fold, fmt.Errorf("Initial: %w", err)
 	}
 	if reduced {
@@ -4021,7 +4335,7 @@ func foldInitial(sys *System, x0 *mat.VecDense, tFinal float64) (*TimeResponse, 
 		return resp, fold, err
 	}
 	if _, _, ok := delayChainModel(free); ok && (!stiffLFT || stiffLFTBand(caller)) {
-		t, dt, err := newTimeResponsePlanner(free).grid(tFinal, 0)
+		t, dt, err := newFreeResponsePlanner(free).grid(tFinal, 0)
 		if err != nil {
 			return nil, fold, fmt.Errorf("Initial: %w", err)
 		}
@@ -4034,7 +4348,7 @@ func foldInitial(sys *System, x0 *mat.VecDense, tFinal float64) (*TimeResponse, 
 		}
 	}
 
-	plan, err := prepareAutoTimeResponse(free, tFinal, 0)
+	plan, err := newFreeResponsePlanner(free).auto(tFinal, 0)
 	if err != nil {
 		return nil, fold, fmt.Errorf("Initial: %w", err)
 	}
@@ -4146,7 +4460,7 @@ func sampleFreeParts(sys *System, parts []*System, x0 *mat.VecDense, steps int, 
 	var y0 mat.VecDense
 	y0.MulVec(sys.C, x0)
 	for i, tau := range taus {
-		k0 := max(int(math.Ceil(tau/dt-gridTol)), 0)
+		k0 := delaySteps(math.Ceil(tau/dt-gridTol), steps)
 		if k0 < steps && float64(k0)*dt-tau <= gridTol*dt {
 			Y.Set(i, k0, y0.AtVec(i))
 		}
@@ -4160,7 +4474,7 @@ func sampleFreeParts(sys *System, parts []*System, x0 *mat.VecDense, steps int, 
 func stiffDescriptorInitial(sys *System, parts []*System, x0 *mat.VecDense, tFinal float64) (*TimeResponse, error) {
 	free := *sys
 	free.InputDelay, free.Delay = nil, nil
-	t, dt, err := newTimeResponsePlanner(&free).grid(tFinal, 0)
+	t, dt, err := newFreeResponsePlanner(&free).grid(tFinal, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -4202,7 +4516,7 @@ func zeroOutputModel(sys *System) *System {
 }
 
 func (sys *System) continuousFreeResponse(x0 *mat.VecDense, tFinal float64) (*TimeResponse, error) {
-	t, dt, err := newTimeResponsePlanner(sys).grid(tFinal, 0)
+	t, dt, err := newFreeResponsePlanner(sys).grid(tFinal, 0)
 	if err != nil {
 		return nil, fmt.Errorf("Initial: %w", err)
 	}
@@ -4398,6 +4712,8 @@ func lsim(sys *System, u *mat.Dense, t []float64, x0 *mat.VecDense) (*TimeRespon
 		r = pencilRoute{keep: ok, fold: foldVerdict{uncertified: sp.foldUncertified}}
 	}
 	form := zeroStateForm{fold: r.fold.either(stiffFold)}
+	initial := x0
+	var shift int
 	if r.keep {
 		form.parts, form.explicit = r.parts, r.explicit
 		if n, _, _ := sys.Dims(); x0 != nil && x0.Len() != n {
@@ -4409,7 +4725,8 @@ func lsim(sys *System, u *mat.Dense, t []float64, x0 *mat.VecDense) (*TimeRespon
 		}
 		x0 = nil
 	} else {
-		sys, x0, _, err = sys.timeResponseForm(x0)
+		sys, x0, _, shift, err = sys.timeResponseFormScaled(x0, sys.IsDescriptor() && allZeroDense(u))
+		err = form.fold.capture(err)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("Lsim: %w", err)
@@ -4439,9 +4756,14 @@ func lsim(sys *System, u *mat.Dense, t []float64, x0 *mat.VecDense) (*TimeRespon
 	if exactFree {
 		simX0 = nil
 	}
-	resp, err := plan.sim.simulate(uSim, simX0, nil)
-	if err != nil {
+	resp, err := plan.sim.simulateDriven(uSim, simX0, nil, !plan.wasContinuous)
+	if err = form.fold.capture(err); err != nil {
 		return nil, fmt.Errorf("Lsim: %w", err)
+	}
+	if shift > 0 && !plan.wasContinuous {
+		if retry := caller.replayScaledOverflow(resp, plan.sim, shift, uSim, initial, nil); retry != nil {
+			return plan.response(retry.Y), fmt.Errorf("Lsim: scaled state overflowed, replayed at a smaller scale: %w", ErrAccuracyUnverified)
+		}
 	}
 	if exactFree && resp.Y != nil {
 		free, err := sys.continuousFreeSamples(x0, plan.steps, plan.dt)
