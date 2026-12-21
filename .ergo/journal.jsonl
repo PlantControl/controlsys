@@ -920,3 +920,69 @@
 {"version":1,"task_id":"5X5OJB","kind":"done","at":"2026-12-21T16:43:17.564757Z","agent":"coordinator@descriptor","text":"#634 Check Stabsep against descriptor poles and retain the full one-sided system when a split disagrees."}
 {"version":1,"task_id":"FA7DQI","kind":"done","at":"2026-12-21T16:43:17.591282Z","agent":"coordinator@descriptor","text":"#634 Replay the fast time scale on capped automatic grids. Flag vanishing samples that hide a transient."}
 {"version":1,"task_id":"KWYKIQ","kind":"done","at":"2026-12-21T16:43:17.617948Z","agent":"coordinator@descriptor","text":"#634 Verify the original transfer and exact rank threshold before accepting reduced Step and Impulse results."}
+{"version":1,"task_id":"IIT274","kind":"result","at":"2026-12-21T16:46:03.591328Z","agent":"coordinator@scales","text":"Exact replay of axis-kept 6, 0, 15 confirms 10/12 nil misses at base probes, up to 34.94x. Similarity alone suffices."}
+{"version":1,"task_id":"2WUKGC","kind":"result","at":"2026-12-21T16:46:25.531059Z","text":"IIT274 and 6I64LC. Exact graded state similarities hide TF errors near the origin in 10/12 probes on two CPUs."}
+{"version":1,"task_id":"IIT274","kind":"result","at":"2026-12-21T16:54:36.793586Z","agent":"coordinator@scales","text":"Trial corrects isolated origin pole from det(sI-A). 238 TF calls, 10 silent misses and 126 warnings now pass. No loss."}
+{"version":1,"task_id":"Y5WWOC","kind":"claim","at":"2026-12-21T17:00:08.477341Z","agent":"coordinator@scales"}
+{"version":1,"task_id":"UB7CLC","kind":"claim","at":"2026-12-21T17:02:09.689227Z","agent":"coordinator@scales"}
+{"version":1,"task_id":"PIE2G5","kind":"claim","at":"2026-12-21T17:02:09.776916Z","agent":"coordinator@scales"}
+{"version":1,"task_id":"Y5WWOC","kind":"result","at":"2026-12-21T17:06:12.097781Z","agent":"coordinator@scales","text":"Both CPUs give Inf with a warning on sc-nse/41 and sc-fzd/210. Exact power-of-two scaling recovers finite estimates."}
+{"version":1,"task_id":"UB7CLC","kind":"result","at":"2026-12-21T17:06:12.190122Z","agent":"coordinator@scales","text":"sc-gen/113 gives 79 nonfinite pencil evaluations in 81 points on both CPUs. Rescaled inputs give 81 exact zeros."}
+{"version":1,"task_id":"YTK4JK","kind":"claim","at":"2026-12-21T17:54:18.080167Z","agent":"coordinator@replay"}
+{"version":1,"task_id":"VT53OV","kind":"claim","at":"2026-12-21T17:54:18.113065Z","agent":"coordinator@replay"}
+{"version":1,"task_id":"YTK4JK","kind":"done","at":"2026-12-21T17:54:18.381361Z","agent":"coordinator@replay","text":"#440 pins D2C input bits. Finite-or-error regression passes on merged #634 arm64, amd64 and race."}
+{"version":1,"task_id":"VT53OV","kind":"done","at":"2026-12-21T17:54:18.408524Z","agent":"coordinator@replay","text":"#597 routes descriptor FR(0) through DCGain. Exact FR and EvalFr checks pass on #634 arm64, amd64 and race."}
+{"version":1,"task_id":"VJT2L6","kind":"claim","at":"2026-12-21T18:03:59.73153Z","agent":"coordinator@replay"}
+{"version":1,"task_id":"VJT2L6","kind":"done","at":"2026-12-21T18:03:59.970027Z","agent":"coordinator@replay","text":"#539 routes certified explicit DC through DCGain. Named consistency test passed on #634 arm64, amd64 and race."}
+{"version":1,"task_id":"J6Y73S","kind":"claim","at":"2026-12-21T18:09:37.158282Z","agent":"coordinator@scales"}
+{"version":1,"task_id":"J6Y73S","kind":"result","at":"2026-12-21T18:13:14.345743Z","agent":"coordinator@scales","text":"#635 delayed Margin 427 to 2820 allocs, PI 1684 to 4261. delayedPhase.roots 70% / 52%. Reuse signAtScratch."}
+{"version":1,"task_id":"ZLIQW2","kind":"claim","at":"2026-12-21T18:18:28.419056Z","agent":"coordinator@replay"}
+{"version":1,"task_id":"5CCCMI","kind":"claim","at":"2026-12-21T18:18:28.471298Z","agent":"coordinator@replay"}
+{"version":1,"task_id":"D7UKZH","kind":"claim","at":"2026-12-21T18:18:28.520087Z","agent":"coordinator@replay"}
+{"version":1,"task_id":"4TCBUC","kind":"claim","at":"2026-12-21T18:18:28.56574Z","agent":"coordinator@replay"}
+{"version":1,"task_id":"ZLIQW2","kind":"done","at":"2026-12-21T18:18:28.960438Z","agent":"coordinator@replay","text":"e70c73d0 arm64+amd64 zw46/1920 both scalings return X,K matching 320-bit with same unverified warning. Split gone."}
+{"version":1,"task_id":"5CCCMI","kind":"done","at":"2026-12-21T18:18:28.98873Z","agent":"coordinator@replay","text":"e70c73d0 arm64+amd64 archived BiproperCluster and BiproperPencilPi pass. No missing pi in seeded or pencil cases."}
+{"version":1,"task_id":"D7UKZH","kind":"done","at":"2026-12-21T18:18:29.018169Z","agent":"coordinator@replay","text":"e70c73d0 both CPUs XBVOCH C=2^-100 now ErrOverflow when required. 303 finite samples vs expm1 max rel 5.66e-15."}
+{"version":1,"task_id":"4TCBUC","kind":"done","at":"2026-12-21T18:18:29.047709Z","agent":"coordinator@replay","text":"e70c73d0 arm64+amd64 exact fzDecode 0xf7 (6x3x3 dt1 max A 6.48e128) DCGain returns value, nil. No SVD error."}
+{"version":1,"task_id":"UYQUBF","kind":"claim","at":"2026-12-21T18:18:56.12293Z","agent":"coordinator@replay"}
+{"version":1,"task_id":"UYQUBF","kind":"done","at":"2026-12-21T18:18:56.398875Z","agent":"coordinator@replay","text":"e70c73d0 five literals x both scalings x arm64/amd64/race now return X,K incl unverified values. No hard failures."}
+{"version":1,"task_id":"IK2P24","kind":"claim","at":"2026-12-21T18:19:38.676086Z","agent":"coordinator@replay"}
+{"version":1,"task_id":"IK2P24","kind":"done","at":"2026-12-21T18:19:38.936422Z","agent":"coordinator@replay","text":"e70c73d0 #505 both CPUs obsTestPlant 1e-14..1e-22 dt 0,.1,1 all 54 Lqi return clean with invariant K."}
+{"version":1,"task_id":"H7XSSY","kind":"claim","at":"2026-12-21T18:24:15.524814Z","agent":"coordinator@scales"}
+{"version":1,"task_id":"H7XSSY","kind":"result","at":"2026-12-21T18:24:23.96172Z","agent":"coordinator@scales","text":"Both CPUs e70c73d0. 8L=(1+z^-1)^2-2^-114*z^-3 loses 698.39 dB with nil. Exact gap to pi 1.202e-17."}
+{"version":1,"task_id":"H7XSSY","kind":"result","at":"2026-12-21T18:27:43.733975Z","agent":"coordinator@scales","text":"1ba692ae reproduces 48 failures per CPU. Distinct off-grid and endpoint crossings share rounded frequency."}
+{"version":1,"task_id":"GSVIEP","kind":"result","at":"2026-12-21T18:27:43.7655Z","text":"1ba692ae ctrl/572 still no value on arm64 ErrNotConverged, not ErrNoStabilizing. AMD returns X,K plus warning."}
+{"version":1,"task_id":"GYQVD2","kind":"result","at":"2026-12-21T18:27:43.802917Z","text":"e70c73d0 rv48/2351 returns warning on both CPUs but rel X=1.742 K=1 vs 320-bit. Other 3 literals match."}
+{"version":1,"task_id":"DLLJXS","kind":"result","at":"2026-12-21T18:27:43.8528Z","text":"1ba692ae Lqr,Care,Dare reject both off-diagonal NaNs via riccatiArgs. isSymmetric itself still accepts them."}
+{"version":1,"task_id":"AGXYSL","kind":"result","at":"2026-12-21T18:27:43.883144Z","text":"1ba692ae post #635 TunePID PID nsd/23 fails on both CPUs via stability check, TransferFunction unsupported."}
+{"version":1,"task_id":"3H4BET","kind":"claim","at":"2026-12-21T18:31:11.988331Z","agent":"coordinator@replay"}
+{"version":1,"task_id":"3H4BET","kind":"done","at":"2026-12-21T18:31:12.276756Z","agent":"coordinator@replay","text":"1ba692ae Dare/Dlqr n2m1 both scalings arm64/amd64/race all 12 now certified. vs 320-bit X,Y,K max rel 3.41e-9."}
+{"version":1,"task_id":"H7XSSY","kind":"result","at":"2026-12-21T18:37:19.759755Z","agent":"coordinator@scales","text":"Red on 24/36 examples per CPU. Preserve root index separately from Nyquist. Both CPUs now pass, incl 6.02 vs 12.04 dB."}
+{"version":1,"task_id":"6I64LC","kind":"result","at":"2026-12-21T18:37:19.874145Z","agent":"coordinator@scales","text":"Both CPUs HP3RZO C*2^61 drops 8 poles to 6, unstable. Weight sqrt(eps)*max|A| keeps 8 and error below 1e-8."}
+{"version":1,"task_id":"AGXYSL","kind":"claim","at":"2026-12-21T18:40:17.829673Z","agent":"coordinator@scales"}
+{"version":1,"task_id":"SXOBT6","kind":"claim","at":"2026-12-21T18:40:17.877759Z","agent":"coordinator@scales"}
+{"version":1,"task_id":"GGCWW4","kind":"claim","at":"2026-12-21T18:42:43.135223Z","agent":"coordinator@scales"}
+{"version":1,"task_id":"GGCWW4","kind":"result","at":"2026-12-21T18:57:34.853391Z","agent":"coordinator@scales","text":"Both CPUs, 29 failures before and 0 after. Stored phase at w=1e4..1e16, derivatives, delays .1+.2 and .1+.2+.3."}
+{"version":1,"task_id":"J6Y73S","kind":"result","at":"2026-12-21T18:57:34.934705Z","agent":"coordinator@scales","text":"c10 archived ARM: matched 3040 inputs. Before new edits 139 AllMargin, 139 Margin and 940 Pidtune signatures differ."}
+{"version":1,"task_id":"3TG4UV","kind":"done","at":"2026-12-21T19:00:55.123689Z","agent":"coordinator@pid","text":"#635 Refine brackets in log frequency without overflowing or underflowing their product."}
+{"version":1,"task_id":"5UXAZY","kind":"done","at":"2026-12-21T19:00:55.154718Z","agent":"coordinator@pid","text":"#635 Scale Markov tail products and check distant crossings and sensitivity peaks."}
+{"version":1,"task_id":"C2CTYX","kind":"done","at":"2026-12-21T19:00:55.182693Z","agent":"coordinator@pid","text":"#635 Check secondary gain crossings when qualifying a PID design."}
+{"version":1,"task_id":"GMKK7R","kind":"done","at":"2026-12-21T19:00:55.210177Z","agent":"coordinator@pid","text":"#635 Search for a discrete PIDF design with one crossover on the Process Lab ARX case."}
+{"version":1,"task_id":"JTNZSZ","kind":"done","at":"2026-12-21T19:00:55.235986Z","agent":"coordinator@pid","text":"#635 Check sign changes across exact unity samples, including consecutive hits."}
+{"version":1,"task_id":"KVWHJE","kind":"done","at":"2026-12-21T19:00:55.263092Z","agent":"coordinator@pid","text":"#635 Bound grid extension and check progress for finite endpoints."}
+{"version":1,"task_id":"Z7PG2L","kind":"done","at":"2026-12-21T19:00:55.290181Z","agent":"coordinator@pid","text":"#635 Stop stalled sensitivity grids on tiny intervals and very large delays."}
+{"version":1,"task_id":"BVORBH","kind":"done","at":"2026-12-21T19:00:55.317438Z","agent":"coordinator@pid","text":"#635 Resolve the stored transfer limit before selecting the integral sign."}
+{"version":1,"task_id":"GZL2KA","kind":"done","at":"2026-12-21T19:00:55.344312Z","agent":"coordinator@pid","text":"#635 Normalize the plant response when choosing a default PI crossover."}
+{"version":1,"task_id":"GNKBT5","kind":"done","at":"2026-12-21T19:00:55.369019Z","agent":"coordinator@pid","text":"#635 Try feasible phase targets before treating the requested margin as a floor."}
+{"version":1,"task_id":"YRDATK","kind":"done","at":"2026-12-21T19:00:55.395812Z","agent":"coordinator@pid","text":"#635 Resolve a nonzero stored DC term before rejecting an integral design."}
+{"version":1,"task_id":"2BWMLW","kind":"done","at":"2026-12-21T19:00:55.423144Z","agent":"coordinator@pid","text":"#635 Checked both candidates. 304 fails secondary margin and sensitivity. 336 fails shifted stability."}
+{"version":1,"task_id":"NWKRIH","kind":"done","at":"2026-12-21T19:00:55.450641Z","agent":"coordinator@pid","text":"#635 Check an uncertain pole verdict with the exact characteristic polynomial."}
+{"version":1,"task_id":"MDXKGH","kind":"done","at":"2026-12-21T19:00:55.478329Z","agent":"coordinator@pid","text":"#635 Normalize fixed-crossover gains at both extremes of plant scale."}
+{"version":1,"task_id":"BD3PHM","kind":"done","at":"2026-12-21T19:00:55.504388Z","agent":"coordinator@pid","text":"#635 Check the secondary margin near the narrow resonance against the requested margin."}
+{"version":1,"task_id":"AAXTP6","kind":"done","at":"2026-12-21T19:00:55.531243Z","agent":"coordinator@pid","text":"#635 Verify closed-loop descriptor poles at stored precision and check rank reductions separately."}
+{"version":1,"task_id":"FYZKXR","kind":"done","at":"2026-12-21T19:00:55.558888Z","agent":"coordinator@pid","text":"#635 Require a valid descriptor rank reduction before accepting a hidden unstable pole."}
+{"version":1,"task_id":"WAMLAE","kind":"done","at":"2026-12-21T19:00:55.586986Z","agent":"coordinator@frd","text":"#635 Share the bounded frequency search with PID and margins. Four sampled-data searches and Nyquist tested."}
+{"version":1,"task_id":"FGXFSU","kind":"done","at":"2026-12-21T19:00:55.614552Z","agent":"coordinator@wc","text":"#635 Scale loop-shape weights directly at band endpoints. The wide-band example now scores 2 and fails."}
+{"version":1,"task_id":"BEITRR","kind":"done","at":"2026-12-21T19:00:55.642719Z","agent":"coordinator@splitfreq","text":"#635 Bound adaptive margin midpoints. Tested strict ordering and the delayed phase crossing on both CPUs."}
+{"version":1,"task_id":"XEAS4P","kind":"done","at":"2026-12-21T19:00:55.672084Z","agent":"coordinator@splitfreq","text":"#635 Split at phase reversals and rational axes. Both CPUs found the narrow resonances and crossing pairs."}
+{"version":1,"task_id":"ZVTSIP","kind":"done","at":"2026-12-21T19:00:55.699803Z","agent":"coordinator@delay","text":"#635 Keep exact brackets for gain crossings. Verified phase on both CPUs and warn when reported frequencies coincide."}
