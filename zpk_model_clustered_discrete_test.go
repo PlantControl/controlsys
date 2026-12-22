@@ -33,18 +33,13 @@ func zpkClusteredDiscreteMatched(t *testing.T) *System {
 	return sys
 }
 
-// TestZPKModelClusteredDiscretePolesStayStable checks ZPKModel of a stable
-// discrete model whose poles cluster at z = 1 against a 320-bit oracle of
-// the stored matrices: roots of the transfer-function polynomials put four
-// poles outside the unit circle and the zeros O(1) off (HP3RZO), while
-// MATLAB zpk(ss) takes poles from eig(A) and zeros from tzero. Neither
-// meets the within-terms contract at z = −1: there the stored model's
-// response and terms vanish (oracle |G| 7e-70, terms 1e-52) while the
-// pencil roots give |Z| = 1.1e-29, 6.7e7·√ε beyond them (the five-fold zero
-// is placed only to ε^{1/5}), so ZPKModel returns the pencil roots with
-// ErrAccuracyUnverified. Zeros, scored wrong within terms by the oracle
-// (GVD7AS), may return them unverified too; the value checks hold either
-// way.
+// TestZPKModelClusteredDiscretePolesStayStable checks ZPKModel against a
+// 320-bit solve of the stored system. The transfer-function polynomials
+// put four poles outside the unit circle. Using the pencil poles keeps
+// them stable, but the raw pencil zeros give |G(−1)| near 1e−29 instead
+// of 7e−70. The exact determinant resolves the five zeros near −1.
+// The I/O normal form retains fewer states, so the stored model still
+// returns its higher order form with ErrAccuracyUnverified.
 func TestZPKModelClusteredDiscretePolesStayStable(t *testing.T) {
 	sys := zpkClusteredDiscreteMatched(t)
 	res, err := sys.ZPKModel(nil)
@@ -81,7 +76,7 @@ func TestZPKModelClusteredDiscretePolesStayStable(t *testing.T) {
 	}
 
 	pencil, err := sys.Zeros()
-	if err != nil && !errors.Is(err, ErrAccuracyUnverified) {
+	if err != nil {
 		t.Fatal(err)
 	}
 	var simple []complex128
@@ -102,8 +97,18 @@ func TestZPKModelClusteredDiscretePolesStayStable(t *testing.T) {
 		}
 	}
 
-	// Relative degree one: the gain is C·B, here fitted at low frequency to
-	// within the tzero spread of the five-fold zero at −1.
+	// At the center of the cluster the terms themselves are about 1e-52.
+	for _, s := range []complex128{-1, -1 + 1e-8i, -1 + 1e-6i} {
+		got, err := z.Eval(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := matchedOracleTransfer(o, s)
+		if d := cmplx.Abs(got[0][0] - want); !(d <= 1e-60) {
+			t.Errorf("H(%v) = %v, oracle %v (absolute error %.3g)", s, got[0][0], want, d)
+		}
+	}
+	// Relative degree one gives gain C·B.
 	markov := 3.411228840584746e-20
 	if rel := math.Abs(gain-markov) / markov; !(rel <= 1e-8) {
 		t.Errorf("gain %v, want C·B = %v (rel %.3g)", gain, markov, rel)
@@ -121,11 +126,49 @@ func TestZPKModelClusteredDiscretePolesStayStable(t *testing.T) {
 	}
 }
 
-// TestZPKModelClusteredDiscreteTwoOutputs adds a second output to the
-// clustered model: each row takes eig(A) and its own pencil zeros, and every
-// channel matches the 320-bit oracle response away from z = −1, where row
-// 0 misses its vanishing terms (TestZPKModelClusteredDiscretePolesStayStable)
-// and the result is unverified.
+func TestZPKModelRefinesMatchedCluster(t *testing.T) {
+	sys := matchedClusteredZerosModel(t)
+	oracle := newStepOraclePencil(sys)
+	n, _, _ := sys.Dims()
+	b := mat.NewDense(n, 2, nil)
+	for i := range n {
+		b.Set(i, 0, sys.B.At(i, 0))
+		b.Set(i, 1, -.25*sys.B.At(i, 0))
+	}
+	row, err := New(sys.A, b, sys.C, mat.NewDense(1, 2, nil), sys.Dt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := row.ZPKModel(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	z := res.ZPK
+	for j := range 2 {
+		if len(z.Poles[0][j]) != 6 || len(z.Zeros[0][j]) != 5 {
+			t.Fatalf("input %d has poles %v and zeros %v, want orders 6 and 5", j, z.Poles, z.Zeros)
+		}
+		for _, q := range z.Zeros[0][j] {
+			if !(cmplx.Abs(q+1) < 2e-8) {
+				t.Errorf("input %d has zero %v outside the cluster at -1", j, q)
+			}
+		}
+	}
+	for _, s := range []complex128{-1, -1 + 1e-6i, cmplx.Exp(0.1i), 1} {
+		got, err := z.Eval(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		v := matchedOracleTransfer(oracle, s)
+		for j, want := range []complex128{v, -.25 * v} {
+			if e := cmplx.Abs(got[0][j] - want); !(e <= 1e-60+1e-8*cmplx.Abs(want)) {
+				t.Errorf("input %d, H(%v) = %v, oracle %v (absolute error %.3g)", j, s, got[0][j], want, e)
+			}
+		}
+	}
+}
+
+// Each output row uses its own zeros and the common pencil poles.
 func TestZPKModelClusteredDiscreteTwoOutputs(t *testing.T) {
 	siso := zpkClusteredDiscreteMatched(t)
 	C := mat.NewDense(2, 8, nil)

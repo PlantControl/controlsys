@@ -1710,19 +1710,28 @@ func zerosPolyRoots(p []*big.Rat) ([]complex128, bool) {
 		if !ok {
 			return nil, false
 		}
-		for _, r := range roots {
-			z := r.complex()
-			if cmplx.IsNaN(z) || cmplx.IsInf(z) {
-				return nil, false
-			}
-			if math.Abs(imag(z)) < math.Abs(real(z))*eps()*100 {
-				z = complex(real(z), 0)
-			}
-			out = append(out, z)
+		out, ok = roundedPolyRoots(roots)
+		if !ok {
+			return nil, false
 		}
 	}
 	for range lo {
 		out = append(out, 0)
+	}
+	return out, true
+}
+
+func roundedPolyRoots(roots []bigC) ([]complex128, bool) {
+	out := make([]complex128, 0, len(roots))
+	for _, r := range roots {
+		z := r.complex()
+		if cmplx.IsNaN(z) || cmplx.IsInf(z) {
+			return nil, false
+		}
+		if math.Abs(imag(z)) < math.Abs(real(z))*eps()*100 {
+			z = complex(real(z), 0)
+		}
+		out = append(out, z)
 	}
 	return out, true
 }

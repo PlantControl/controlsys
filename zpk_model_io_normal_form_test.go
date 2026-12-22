@@ -3,6 +3,7 @@ package controlsys
 import (
 	"errors"
 	"math"
+	"math/cmplx"
 	"slices"
 	"testing"
 
@@ -127,20 +128,38 @@ func TestZPKModelMappedGainOverflowErrors(t *testing.T) {
 	}
 }
 
-// TestZPKModelEdgeScaledUnverifiedAsTwin: matched/1131 with B·2^437,
-// C·2^584 verified a candidate generated on the stored row, up to 5e5× the
-// bar near z = −1 (VYL6H5 Stop 1). Its form is now the unscaled model's,
-// unverified as there.
-func TestZPKModelEdgeScaledUnverifiedAsTwin(t *testing.T) {
-	base, err := matched1131Row().ZPKModel(nil)
-	if !errors.Is(err, ErrAccuracyUnverified) {
-		t.Fatalf("unscaled: err %v, want ErrAccuracyUnverified", err)
+// The raw pencil zeros of matched/1131 missed the response near −1 by
+// up to 5e5 times the tolerance after scaling B and C. The refined zeros
+// must now pass both there and on the original model.
+func TestZPKModelEdgeScaledVerifiedAsTwin(t *testing.T) {
+	sys := matched1131Row()
+	base, err := sys.ZPKModel(nil)
+	if err != nil {
+		t.Fatal(err)
 	}
-	got, err := ioScaledRow(t, matched1131Row(), 437, 584).ZPKModel(nil)
-	if got == nil || !errors.Is(err, ErrAccuracyUnverified) {
-		t.Fatalf("scaled: result %v, err %v; want a value with ErrAccuracyUnverified", got != nil, err)
+	got, err := ioScaledRow(t, sys, 437, 584).ZPKModel(nil)
+	if err != nil {
+		t.Fatal(err)
 	}
 	sameZPKScaled(t, got.ZPK, base.ZPK, 437+584)
+	o := newStepOraclePencil(sys)
+	for _, w := range []float64{0, 1e-10, 1e-8, 1e-6, 1e-4, 1e-2} {
+		s := -cmplx.Exp(complex(0, w))
+		want := matchedOracleTransfer(o, s)
+		for k, z := range []*ZPK{base.ZPK, got.ZPK} {
+			v, e := z.Eval(s)
+			if e != nil {
+				t.Fatal(e)
+			}
+			q := v[0][0]
+			if k != 0 {
+				q = complex(math.Ldexp(real(q), -1021), math.Ldexp(imag(q), -1021))
+			}
+			if d := cmplx.Abs(q - want); !(d <= 1e-34+1e-8*cmplx.Abs(want)) {
+				t.Errorf("form %d, H(%g) = %v, oracle %v (absolute error %.3g)", k, s, q, want, d)
+			}
+		}
+	}
 }
 
 // TestZPKModelSubnormalMappedGainUnverified: kalman-d0/543 returns nil;

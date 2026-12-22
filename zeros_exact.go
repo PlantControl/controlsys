@@ -17,17 +17,110 @@ func (z bigC) complex() complex128 {
 	return complex(re, im)
 }
 
-// aberthRoots returns the roots of the ascending rational polynomial p of
-// degree ≥ 1 by Aberth–Ehrlich iteration in big.Float, from 256 bits
-// doubling up to 512 (300 sweeps each) until every correction is below 2^(40−prec) of its
-// root.
+// aberthRoots returns the roots of an ascending rational polynomial.
+// Repeated roots stall Aberth. Split them exactly before iterating.
 func aberthRoots(p []*big.Rat) ([]bigC, bool) {
-	for prec := uint(256); prec <= 512; prec *= 2 {
-		if z, ok := aberth(p, prec); ok {
-			return z, true
+	out := make([]bigC, 0, len(p)-1)
+	q := integerDescending(p)
+	for len(q) > 1 {
+		f, g, ok := rootFactor(q)
+		if !ok {
+			return nil, false
+		}
+		z, ok := aberthFactor(f)
+		if !ok {
+			return nil, false
+		}
+		out = append(out, z...)
+		q = g
+	}
+	return out, len(out) == len(p)-1
+}
+
+// In descending powers, q/gcd(q,q') contains each root once.
+func rootFactor(q []*big.Int) (f, g []*big.Int, ok bool) {
+	g = xpGcd(q, xpDeriv(q))
+	if len(g) <= 1 {
+		return q, g, true
+	}
+	f, ok = xpDivExact(q, g)
+	return f, g, ok
+}
+
+func aberthFactor(f []*big.Int) ([]bigC, bool) {
+	d := len(f) - 1
+	if d == 1 {
+		x := new(big.Rat).SetFrac(new(big.Int).Neg(f[1]), f[0])
+		return []bigC{{re: new(big.Float).SetPrec(256).SetRat(x), im: new(big.Float)}}, true
+	}
+	if f[d].Sign() == 0 {
+		z, ok := aberthFactor(f[:d])
+		if !ok {
+			return nil, false
+		}
+		return append(z, bigC{re: new(big.Float), im: new(big.Float)}), true
+	}
+	p := make([]*big.Rat, len(f))
+	for i, c := range f {
+		p[d-i] = new(big.Rat).SetInt(c)
+	}
+	if z, ok := aberth(p, 256); ok {
+		return z, true
+	}
+	q, c := centerRootCluster(f)
+	if c == nil {
+		return aberth(p, 512)
+	}
+	lo := 0
+	if q[0].Sign() == 0 {
+		lo++
+	}
+	z, ok := aberth(q[lo:], 512)
+	if !ok {
+		return nil, false
+	}
+	if lo > 0 {
+		z = append(z, bigC{re: new(big.Float).SetPrec(512), im: new(big.Float).SetPrec(512)})
+	}
+	for _, w := range z {
+		w.re.Add(w.re, c)
+	}
+	return z, true
+}
+
+// Tight clusters can lose most of the working precision in Horner's
+// rule. Translate the polynomial exactly, but only if its leading term
+// dominates on a disk excluding the origin, so adding the center back
+// cannot cancel a small root.
+func centerRootCluster(f []*big.Int) ([]*big.Rat, *big.Float) {
+	d := len(f) - 1
+	if d < 2 || f[1].Sign() == 0 {
+		return nil, nil
+	}
+	c := new(big.Rat).SetFrac(new(big.Int).Neg(f[1]), new(big.Int).Mul(f[0], big.NewInt(int64(d))))
+	mid := new(big.Float).SetPrec(96).SetRat(c)
+	c, _ = mid.Rat(nil)
+	a, b := c.Num(), c.Denom()
+	k := b.BitLen() - 1
+	p := make(ipoly, d+1)
+	for j, x := range f {
+		p[d-j] = new(big.Int).Lsh(x, uint(j*k))
+	}
+	h := taylorShiftBy(p, a)
+	u := new(big.Int).Abs(a)
+	bound := new(big.Int).Abs(h[d])
+	var t big.Int
+	for i := d - 1; i >= 0; i-- {
+		bound.Mul(bound, u).Sub(bound, t.Lsh(t.Abs(h[i]), uint(d-i)))
+		if bound.Sign() <= 0 {
+			return nil, nil
 		}
 	}
-	return nil, false
+	q := make([]*big.Rat, len(h))
+	for i, x := range h {
+		q[i] = new(big.Rat).SetFrac(x, new(big.Int).Lsh(big.NewInt(1), uint((d-i)*k)))
+	}
+	return q, mid
 }
 
 func aberth(p []*big.Rat, prec uint) ([]bigC, bool) {
@@ -73,7 +166,8 @@ func aberth(p []*big.Rat, prec uint) ([]bigC, bool) {
 		return nil, false
 	}
 	done := make([]bool, d)
-	lim := 40 - float64(prec)
+	// Extra precision pays for cancellation in tight clusters. Keep the 216-bit correction target.
+	lim := math.Max(40-float64(prec), -216)
 	pr, pi, dr, di := nf(), nf(), nf(), nf()
 	for range 300 {
 		all := true
@@ -86,6 +180,9 @@ func aberth(p []*big.Rat, prec uint) ([]bigC, bool) {
 				done[i] = true
 				continue
 			}
+			if dr.Sign() == 0 && di.Sign() == 0 {
+				return nil, false
+			}
 			wr, wi := bigCDiv(pr, pi, dr, di, prec)
 			sr, si := nf(), nf()
 			for j := range d {
@@ -93,13 +190,20 @@ func aberth(p []*big.Rat, prec uint) ([]bigC, bool) {
 					continue
 				}
 				xr, xi := nf().Sub(zr[i], zr[j]), nf().Sub(zi[i], zi[j])
+				if xr.Sign() == 0 && xi.Sign() == 0 {
+					return nil, false
+				}
 				ur, ui := bigCDiv(nf().SetInt64(1), nf(), xr, xi, prec)
 				sr.Add(sr, ur)
 				si.Add(si, ui)
 			}
 			mr := nf().Sub(nf().Mul(wr, sr), nf().Mul(wi, si))
 			mi := nf().Add(nf().Mul(wr, si), nf().Mul(wi, sr))
-			stR, stI := bigCDiv(wr, wi, nf().Sub(nf().SetInt64(1), mr), nf().Neg(mi), prec)
+			mr.Sub(nf().SetInt64(1), mr)
+			if mr.Sign() == 0 && mi.Sign() == 0 {
+				return nil, false
+			}
+			stR, stI := bigCDiv(wr, wi, mr, nf().Neg(mi), prec)
 			zr[i].Sub(zr[i], stR)
 			zi[i].Sub(zi[i], stI)
 			if bigLog2Abs(stR, stI)-bigLog2Abs(zr[i], zi[i]) < lim {

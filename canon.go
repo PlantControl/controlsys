@@ -179,6 +179,9 @@ func canonModalEig(sys *System, policy realizationTransformPolicy) (*CanonResult
 		return nil, fmt.Errorf("Canon: eigenvector basis solve failed: %w", ErrSingularTransform)
 	}
 
+	if cond*eps() > modalEigResidualTol {
+		refineModalA(sys.A, T, Anew, &lu)
+	}
 	Bnew := newDense(n, m)
 	if m > 0 {
 		if err := lu.SolveTo(Bnew, false, sys.B); err != nil {
@@ -197,6 +200,28 @@ func canonModalEig(sys *System, policy realizationTransformPolicy) (*CanonResult
 		return nil, fmt.Errorf("Canon: eigenvector basis solve failed: %w", ErrSingularTransform)
 	}
 	return &CanonResult{Sys: newSys, T: Tinv}, nil
+}
+
+// Correct A·T − T·Anew before the basis solve amplifies its rounding.
+func refineModalA(A, T, modal *mat.Dense, lu *mat.LU) {
+	n, _ := A.Dims()
+	ar, tr, mr := A.RawMatrix(), T.RawMatrix(), modal.RawMatrix()
+	hi, lo := make([]float64, n*n), make([]float64, n*n)
+	ddMulAcc(n, n, n, 1, ar.Data, ar.Stride, 1, tr.Data, tr.Stride, 1, hi, lo, n)
+	ddMulAcc(n, n, n, -1, tr.Data, tr.Stride, 1, mr.Data, mr.Stride, 1, hi, lo, n)
+	ddNormalize(hi, lo)
+	if !allFinite(hi) {
+		return
+	}
+	r := mat.NewDense(n, n, hi)
+	var correction mat.Dense
+	if err := lu.SolveTo(&correction, false, r); err != nil {
+		return
+	}
+	correction.Add(modal, &correction)
+	if allFiniteDense(&correction) {
+		modal.Copy(&correction)
+	}
 }
 
 const modalEigResidualTol = 1e-10

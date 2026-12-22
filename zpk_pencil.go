@@ -37,7 +37,9 @@ import (
 //     transfer-function zeros and a gain fitted at a low-frequency probe;
 //   - (d) the roots of the transfer-function polynomials, which lose tight
 //     root clusters, e.g. discrete poles near z = 1 leave the unit circle
-//     (HP3RZO).
+//     (HP3RZO);
+//   - (e) for an unreduced row, the pencil poles and gains with zeros
+//     refined from the exact channel determinants.
 //
 // Each channel keeps the orders of the transfer function. A row no
 // candidate verifies keeps the first candidate tried; every candidate has the
@@ -160,6 +162,12 @@ func (sys *System) zpkModelRow(z *ZPK, i, deg int, w *zpkPencilWork) bool {
 			}
 			return tf
 		},
+		func() *zpkCandidate {
+			if !ok || nr != deg || pencil == nil {
+				return nil
+			}
+			return zpkRefinedZerosRow(ref, pencil)
+		},
 	}
 	for k, f := range cands {
 		if c := f(); try(c) {
@@ -175,6 +183,41 @@ func (sys *System) zpkModelRow(z *ZPK, i, deg int, w *zpkPencilWork) bool {
 	}
 	keep(first)
 	return false
+}
+
+// zpkRefinedZerosRow keeps the pencil poles and gains. A tight cluster
+// can spoil the pencil zeros even when the exact determinant resolves
+// them. Share the exact work budget across channels and preserve every
+// channel's degree.
+func zpkRefinedZerosRow(ref *System, pencil *zpkCandidate) *zpkCandidate {
+	n, m, _ := ref.Dims()
+	budget := newZerosBudget()
+	var roots [][]complex128
+	for j, z := range pencil.zeros {
+		if len(z) < 2 || pencil.gains[j] == 0 {
+			continue
+		}
+		ch := ref
+		if m > 1 {
+			ch = &System{A: ref.A, B: ref.B.Slice(0, n, j, j+1).(*mat.Dense), C: ref.C, D: ref.D.Slice(0, 1, j, j+1).(*mat.Dense), Dt: ref.Dt}
+		}
+		q, _, ok := zerosTier2B(ch, 1, len(z), false, budget)
+		if !ok || len(q) != len(z) {
+			continue
+		}
+		q, ok = matchedConjugateClosed(q)
+		if !ok {
+			continue
+		}
+		if roots == nil {
+			roots = slices.Clone(pencil.zeros)
+		}
+		roots[j] = q
+	}
+	if roots == nil {
+		return nil
+	}
+	return &zpkCandidate{zeros: roots, poles: pencil.poles, gains: pencil.gains}
 }
 
 // zpkRouteHook is a test-only seam, nil outside tests: it sees, per row, the
