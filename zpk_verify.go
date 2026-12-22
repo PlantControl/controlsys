@@ -49,6 +49,8 @@ const (
 // double-double and exact responses at a point depend on ref alone, so
 // they are formed once per point across the candidates (ddMemo, exMemo).
 type zpkRowCheck struct {
+	peakPoint            complex128
+	peakRatio            float64
 	ref                  *System
 	n, m                 int
 	discrete             bool
@@ -286,6 +288,7 @@ func (c *zpkRowCheck) gap() (float64, bool) {
 // contract leaves out the windows and the check the drop disks, so the
 // first point outside each is where the nil first claims agreement.
 func (c *zpkRowCheck) check(cand *zpkCandidate) zpkVerdict {
+	c.peakRatio = 0
 	nc := c.normalised(cand)
 	v, structured, pts, verdicts := c.checkPoints(nc)
 	if v == zpkVerified {
@@ -293,6 +296,9 @@ func (c *zpkRowCheck) check(cand *zpkCandidate) zpkVerdict {
 	}
 	if v == zpkVerified && c.infinityRefutes(cand) {
 		v = zpkRefuted
+	}
+	if v == zpkVerified {
+		v, pts, verdicts = c.probePeak(nc, pts, verdicts)
 	}
 	v = c.done(nc, v, pts, verdicts)
 	cand.win = nc.win
@@ -569,9 +575,19 @@ func (c *zpkRowCheck) probe(cand *zpkCandidate, structured, pts []complex128, ve
 		}
 	}
 	if !c.discrete && len(grid) > 0 {
-		for w := imag(grid[len(grid)-1]); w <= top && !math.IsInf(w, 0); {
+		w := imag(grid[len(grid)-1])
+		for w <= top && w > 0 && !math.IsInf(w, 0) {
 			w *= 10
-			add(complex(0, w))
+			if !math.IsInf(w, 0) {
+				add(complex(0, w))
+			}
+		}
+		// Both strictly proper responses vanish at infinity even if their
+		// leading terms disagree. Check finite frequencies beyond the roots.
+		for _, factor := range [...]float64{1 / math.Sqrt(c.tol), 1 / c.tol} {
+			if w > 0 && w <= math.MaxFloat64/factor {
+				add(complex(0, w*factor))
+			}
 		}
 	}
 	vs, refuted := c.judge(cand, probes, false, true)
@@ -820,6 +836,17 @@ func (c *zpkRowCheck) zpkJudgeEntries(cand *zpkCandidate, s complex128, e []zpkE
 	for j, x := range e {
 		gr := cmplx.Abs(x.g) * gammaN(1)
 		diff := cmplx.Abs(x.g - zv[j])
+		if diff > ts*.5 {
+			margin := c.tol * math.Max(scale, x.terms)
+			if x.hasData {
+				margin += x.data
+			}
+			if margin > 0 && diff-x.comp-gr-zb[j] > math.Max(.5, c.peakRatio)*margin {
+				c.peakRatio = (diff - x.comp - gr - zb[j]) / margin
+				c.peakPoint = s
+			}
+		}
+
 		lhs := diff + x.ver + gr + zb[j]
 		if !finiteAll(lhs, x.comp, x.lo, x.hi) {
 			undetermined()
@@ -1937,4 +1964,86 @@ func ldexpNeg(x float64, e int) float64 {
 func descriptorZPKVerified(sys *System, tf *TransferFunc, z *ZPK) bool {
 	v, _, _ := descriptorJudgeWhy(sys, tf, zpkRows{z}, newPencilCache())
 	return v
+}
+
+// A small residual at the grid points does not rule out a maximum
+// between them. Bracket the largest near-limit discrepancy and sample
+// on either side. Only a point satisfying the ordinary probe rule
+// can refute the row.
+func (c *zpkRowCheck) probePeak(cand *zpkCandidate, pts []complex128, vs []zpkPointVerdict) (zpkVerdict, []complex128, []zpkPointVerdict) {
+	if c.peakRatio <= .5 {
+		return zpkVerified, pts, vs
+	}
+	// Compare the centre and both neighbours with the same arithmetic bounds.
+	s0 := c.peakPoint
+	c.peakRatio = 0
+	centre, ok := c.ddPoint(cand, s0, false, true)
+	if ok && centre == zpkPointRefuted {
+		return zpkRefuted, append(pts, s0), append(vs, centre)
+	}
+	if !ok || centre != zpkPointVerified || c.peakRatio <= .5 {
+		return zpkVerified, pts, vs
+	}
+	axis := func(s complex128) float64 {
+		if c.discrete {
+			return math.Abs(cmplx.Phase(s))
+		}
+		return math.Abs(imag(s))
+	}
+	t := axis(c.peakPoint)
+	lo, hi := 0., math.Inf(1)
+	if c.discrete {
+		hi = math.Pi
+	}
+	for _, s := range pts {
+		x := axis(s)
+		if x < t {
+			lo = math.Max(lo, x)
+		} else if x > t {
+			hi = math.Min(hi, x)
+		}
+	}
+	if math.IsInf(hi, 1) {
+		hi = math.Min(math.MaxFloat64, 10*t)
+	}
+	mid := func(a, b float64) float64 {
+		if a > 0 && a < b/2 {
+			return math.Sqrt(a) * math.Sqrt(b)
+		}
+		return a + (b-a)/2
+	}
+	for range 7 {
+		left, right := mid(lo, t), mid(t, hi)
+		for _, x := range [...]float64{left, right} {
+			if !(lo < x && x < hi) || x == t {
+				continue
+			}
+			s := complex(0, x)
+			if c.discrete {
+				s = cmplx.Rect(1, x)
+			}
+			if drop, ok := c.dropped(s); drop || !ok || c.inWindow(cand, s) {
+				continue
+			}
+			v, ok := c.ddPoint(cand, s, false, true)
+			if !ok {
+				continue
+			}
+			pts, vs = append(pts, s), append(vs, v)
+			if v == zpkPointRefuted {
+				return zpkRefuted, pts, vs
+			}
+		}
+		u := axis(c.peakPoint)
+		switch {
+		case u < t:
+			hi = t
+		case u > t:
+			lo = t
+		default:
+			lo, hi = left, right
+		}
+		t = u
+	}
+	return zpkVerified, pts, vs
 }
