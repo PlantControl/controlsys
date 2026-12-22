@@ -10,13 +10,20 @@ import (
 // the differential and output equations. A short row of the exponential
 // can be reused at earlier samples instead of advancing a block for every
 // delay in the horizon.
-func responseChain(sys, explicit *System, tau float64, inputs []int, dt float64, steps int, amplitude float64) (*delayChain, bool) {
+func responseChain(sys, explicit *System, tau float64, inputs []int, dt float64, steps int, x0 *mat.VecDense, drive *mat.Dense) (*delayChain, bool) {
 	c, ok := newDelayChain(explicit, tau, inputs, dt, steps, delayShiftCount(sys))
 	if ok && c.order == c.blocks-1 {
 		return c, true
 	}
 	if !allZeroDense(explicit.LFT.D22) || delayMatrixHasNonzero(sys.Delay) || delaySliceHasNonzero(sys.InputDelay) || delaySliceHasNonzero(sys.OutputDelay) {
 		return c, ok
+	}
+	amplitude := 1.
+	if x0 != nil {
+		amplitude = max(amplitude, mat.Norm(x0, math.Inf(1)))
+	}
+	if drive != nil {
+		amplitude = max(amplitude, maxAbsDense(drive))
 	}
 	if ok {
 		bound := c.historyBound()

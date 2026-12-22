@@ -345,6 +345,10 @@ func (sys *System) c2dUnchecked(dt float64, opts C2DOptions, use c2dUse, rec *c2
 func (sys *System) c2dDescriptorGated(dt float64, opts C2DOptions, rec *c2dCoords) (*System, error) {
 	gate := newHoldGate(sys)
 	limit := stiffSplitLimit(opts.Method, true)
+	original := sys
+	if rec == nil && canRefineLFT(sys, dt, opts.Method) {
+		rec = &c2dCoords{}
+	}
 	if !sys.HasDelay() {
 		if sp, ok := stiffDescriptorPartsRiders(sys, rec.riders(sys)); ok {
 			err := sp.within(limit)
@@ -383,6 +387,13 @@ func (sys *System) c2dDescriptorGated(dt float64, opts C2DOptions, rec *c2dCoord
 	}
 	plan.gate = gate
 	plan.rec = rec
+	if plan.rec != nil && plan.rec.t != nil && canRefineLFT(original, dt, plan.method) {
+		if out, one := plan.refinedLFT(original); out != nil && gate.check(out) == nil {
+			rec.setCont(plan.sys, nil, plan.foldScale, plan.reduced)
+			rec.gamma1 = one
+			return out, nil
+		}
+	}
 	return plan.run()
 }
 
@@ -749,12 +760,20 @@ func zohAugmentedMode(a, b *mat.Dense, dt float64, scale bool) (ad, bd *mat.Dens
 }
 
 func zohAugmentedExp(a, b *mat.Dense, dt float64, scale bool) (ad, bd *mat.Dense) {
+	ad, bd, _ = augmentedHoldExp(a, b, dt, scale, 1)
+	return ad, bd
+}
+
+// For order two a unit link adds the ramp integral. Scaling B scales
+// both integrals by the same factor and leaves exp(A·dt) unchanged.
+func augmentedHoldExp(a, b *mat.Dense, dt float64, scale bool, order int) (ad, g0, g1 *mat.Dense) {
 	n, _ := a.Dims()
 	_, m := b.Dims()
 	if n == 0 {
-		return newDense(0, 0), newDense(0, m)
+		return newDense(0, 0), newDense(0, m), newDense(0, m)
 	}
-	aug := mat.NewDense(n+m, n+m, nil)
+	q := n + order*m
+	aug := mat.NewDense(q, q, nil)
 	r, ar, br := aug.RawMatrix(), a.RawMatrix(), b.RawMatrix()
 	var peak float64
 	tiny, finite := false, isFinite(dt)
@@ -778,17 +797,24 @@ func zohAugmentedExp(a, b *mat.Dense, dt float64, scale bool) (ad, bd *mat.Dense
 	}
 	var columns []zohColumnScale
 	var bands bool
-	dense := n >= 2 && n <= 16 && m <= 16 && !tiny && peak <= 0x1p480
-	if scale && m > 0 && finite && dt > 0 && (dense || tiny || (n >= 7 && peak != 0) || float64(n)*peak > 0x1p-7) {
+	dense := order == 1 && n >= 2 && n <= 16 && m <= 16 && !tiny && peak <= 0x1p480
+	check := dense || tiny || n >= 7 && peak != 0 || float64(n)*peak > 0x1p-7
+	if order == 2 {
+		check = tiny || float64(n)*peak > 10
+	}
+	if scale && m > 0 && finite && dt > 0 && check {
 		// The lower block is zero. It doubles as scratch for the norms.
 		work := r.Data[n*r.Stride : n*r.Stride+max(n, m)]
 		norm := impl.Dlange(lapack.MaxColumnSum, n, n, r.Data, r.Stride, work)
 		if dense && norm >= 0x1p16 && norm <= 0x1p48 && !upperQuasiTriangular(a) {
 			if ad, bd := zohDenseHold(a, b, dt, norm); ad != nil {
-				return ad, bd
+				return ad, bd, nil
 			}
 		}
 		target := zohScaleTarget(n, norm)
+		if order == 2 {
+			target = max(5, norm)
+		}
 		if isFinite(norm) && (tiny || n >= 7 && norm <= 5 || impl.Dlange(lapack.MaxColumnSum, n, m, r.Data[n:], r.Stride, work) > target) {
 			bands = norm > zohWideLimit
 			var small [8]zohColumnScale
@@ -801,21 +827,46 @@ func zohAugmentedExp(a, b *mat.Dense, dt float64, scale bool) (ad, bd *mat.Dense
 		}
 		clear(work)
 	}
+	if order == 2 {
+		for j := range m {
+			r.Data[(n+j)*r.Stride+n+m+j] = 1
+		}
+	}
 	var eM mat.Dense
 	expGuarded(&eM, aug)
 	raw := eM.RawMatrix()
 	adData := make([]float64, n*n)
 	bdData := make([]float64, n*m)
+	var ramp []float64
+	if order == 2 {
+		ramp = make([]float64, n*m)
+	}
 	for i := range n {
 		row := raw.Data[i*raw.Stride:]
 		copy(adData[i*n:], row[:n])
 		copy(bdData[i*m:], row[n:n+m])
+		if order == 2 {
+			copy(ramp[i*m:], row[n+m:q])
+		}
 	}
+	restoreHoldColumns(a, b, dt, columns, bands, 1, bdData)
+	if order == 2 {
+		restoreHoldColumns(a, b, dt, columns, bands, 2, ramp)
+		g1 = denseFromData(n, m, ramp)
+	}
+	return mat.NewDense(n, n, adData), denseFromData(n, m, bdData), g1
+}
+
+func restoreHoldColumns(a, b *mat.Dense, dt float64, columns []zohColumnScale, bands bool, order int, bdData []float64) {
+	if len(columns) == 0 {
+		return
+	}
+	n, m := b.Dims()
 	for j, col := range columns {
 		if col.wide {
-			v := wideZOHColumn(a, b, j, dt, bands)
+			v := wideHoldColumn(a, b, j, dt, bands, order)
 			if v == nil && bands {
-				v = bandedZOHColumn(a, b, j, dt)
+				v = bandedHoldColumn(a, b, j, dt, order)
 			}
 			if v != nil {
 				for i := range n {
@@ -830,7 +881,6 @@ func zohAugmentedExp(a, b *mat.Dense, dt float64, scale bool) (ad, bd *mat.Dense
 			}
 		}
 	}
-	return mat.NewDense(n, n, adData), denseFromData(n, m, bdData)
 }
 
 func zohScaleTarget(n int, norm float64) float64 {
@@ -941,10 +991,14 @@ func stiffDescriptorParts(sys *System) (stiffSplit, bool) {
 // stiffDescriptorPartsRiders is stiffDescriptorParts with the riders of
 // stiffExplicitSplitRiders.
 func stiffDescriptorPartsRiders(sys *System, riders *mat.Dense) (stiffSplit, bool) {
+	return stiffDescriptorPartsCore(sys, riders, splitDefault)
+}
+
+func stiffDescriptorPartsCore(sys *System, riders *mat.Dense, use stiffSplitUse) (stiffSplit, bool) {
 	if !sys.IsDescriptor() || sys.HasDelay() {
 		return stiffSplit{}, false
 	}
-	sp, ok := stiffExplicitSplitRiders(sys, riders)
+	sp, ok := stiffExplicitSplitCore(sys, riders, use)
 	if !ok || sp.deflated {
 		return stiffSplit{foldUncertified: sp.eCond >= illConditionedECond}, false
 	}
@@ -1043,7 +1097,7 @@ func splitFastPencilRiders(fast *System, riders *mat.Dense) (parts []*System, ze
 		if !splitsBothSides(mods, cut) {
 			return whole(nil)
 		}
-		return whole(errStiffInseparable())
+		return whole(stiffSplitRefusal(err))
 	}
 	n1, _, _ := slow.Dims()
 	n2, _, _ := rest.Dims()

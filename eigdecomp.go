@@ -991,6 +991,7 @@ const (
 	qzSplitPlain qzSplitMode = iota
 	qzSplitCertified
 	qzSplitZeta
+	qzSplitMeasured
 )
 
 func decomposeGeneralizedQZCore(sys *System, isGroup1 func(complex128) bool, recut func(mods []float64) func(complex128) bool, mode qzSplitMode, riders *mat.Dense) (group1, group2 *System, zeta float64, r1, r2 *mat.Dense, err error) {
@@ -1070,8 +1071,8 @@ func decomposeGeneralizedQZCore(sys *System, isGroup1 func(complex128) bool, rec
 		return group1, group2, 0, nil, nil, err
 	}
 	switch mode {
-	case qzSplitZeta:
-		return splitGeneralizedSchurZeta(policy, sys, s, t, q, z, n1, recip, riders)
+	case qzSplitZeta, qzSplitMeasured:
+		return splitGeneralizedSchurZeta(policy, sys, s, t, q, z, n1, recip, riders, mode == qzSplitMeasured)
 	case qzSplitCertified:
 		group1, group2, err = splitGeneralizedSchurCertified(policy, sys, s, t, q, z, n1, recip)
 	default:
@@ -1133,7 +1134,7 @@ func splitGeneralizedSchurRiders(policy realizationTransformPolicy, sys *System,
 		}
 		scale, ok := qzSylvester(n, n1, recip, s, t, r, l)
 		if !ok || scale < 1e-12 {
-			return nil, nil, nil, nil, errModesInseparable()
+			return nil, nil, nil, nil, errSplitSylvester
 		}
 		for i := range r {
 			r[i] /= scale
@@ -1238,18 +1239,29 @@ func splitGeneralizedSchurCertified(policy realizationTransformPolicy, sys *Syst
 
 // splitGeneralizedSchurZeta is splitGeneralizedSchurCertified also
 // returning ζ″, evaluated down to stiffHoldZeta (descriptorBudget.zeta).
-func splitGeneralizedSchurZeta(policy realizationTransformPolicy, sys *System, s, t, q, z []float64, n1 int, recip bool, riders *mat.Dense) (group1, group2 *System, zeta float64, r1, r2 *mat.Dense, err error) {
-	var budget descriptorBudget
+func splitGeneralizedSchurZeta(policy realizationTransformPolicy, sys *System, s, t, q, z []float64, n1 int, recip bool, riders *mat.Dense, measure bool) (group1, group2 *System, zeta float64, r1, r2 *mat.Dense, err error) {
+	budget := descriptorBudget{measureResidual: measure}
 	group1, group2, r1, r2, err = splitGeneralizedSchurRiders(policy, sys, s, t, q, z, n1, recip, &budget, riders)
 	if err != nil {
 		return nil, nil, 0, nil, nil, err
 	}
 	zeta = budget.zeta(stiffHoldZeta)
+	if measure && zeta > stiffHoldZeta && isFinite(zeta) {
+		if theta := splitDirectionTheta(sys, s, q, n1); theta < budget.theta {
+			budget.theta = theta
+			zeta = budget.zeta(stiffHoldZeta)
+		}
+	}
 	if !(zeta <= 1) {
-		return nil, nil, 0, nil, nil, errModesInseparable()
+		return nil, nil, 0, nil, nil, errSplitUncertified
 	}
 	return group1, group2, zeta, r1, r2, nil
 }
+
+var (
+	errSplitSylvester   = &derivedError{"generalized Sylvester solve failed or lost scale", ErrSchurFailed}
+	errSplitUncertified = &derivedError{"mode split exceeds the error budget", ErrSchurFailed}
+)
 
 func errModesInseparable() error {
 	return fmt.Errorf("retained and discarded modes cannot be separated reliably: %w", ErrSchurFailed)

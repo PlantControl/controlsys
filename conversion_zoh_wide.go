@@ -14,10 +14,14 @@ const zohWidePrec = 2304
 // With a large state norm the direct Taylor sum is ill-conditioned.
 // Use a separate augmented exponential for each occupied exponent band
 // and add the contributions before rounding back to binary64.
-func bandedZOHColumn(a, b *mat.Dense, j int, dt float64) []big.Float {
+func bandedHoldColumn(a, b *mat.Dense, j int, dt float64, order int) []big.Float {
 	n, _ := a.Dims()
 	ar, br := a.RawMatrix(), b.RawMatrix()
-	aug := mat.NewDense(n+1, n+1, nil)
+	aug := mat.NewDense(n+order, n+order, nil)
+	if order == 2 {
+		raw := aug.RawMatrix()
+		raw.Data[n*raw.Stride+n+1] = 1
+	}
 	r := aug.RawMatrix()
 	sum := make([]big.Float, n)
 	for i := range n {
@@ -50,7 +54,7 @@ func bandedZOHColumn(a, b *mat.Dense, j int, dt float64) []big.Float {
 		expGuarded(&result, aug)
 		out := result.RawMatrix()
 		for i := range n {
-			q := out.Data[i*out.Stride+n]
+			q := out.Data[i*out.Stride+n+order-1]
 			if !isFinite(q) {
 				return nil
 			}
@@ -62,11 +66,11 @@ func bandedZOHColumn(a, b *mat.Dense, j int, dt float64) []big.Float {
 	return sum
 }
 
-// wideZOHColumn evaluates dt·φ₁(A·dt)·b, or exp(A·dt)·eⱼ when B is nil.
+// wideHoldColumn evaluates dt·φₖ(A·dt)·b, k=1,2, or exp(A·dt)·eⱼ at k=0.
 // At ‖A·dt‖₁ ≤ 16 the Taylor tail is below 2⁻¹⁴⁰ after 132 terms.
 // The additional n terms cover paths to remote outputs.
 // Above the norm cutoff only take a terminating series.
-func wideZOHColumn(a, b *mat.Dense, col int, dt float64, terminating bool) []big.Float {
+func wideHoldColumn(a, b *mat.Dense, col int, dt float64, terminating bool, order int) []big.Float {
 	const prec = zohWidePrec
 	n, _ := a.Dims()
 	ar := a.RawMatrix()
@@ -80,15 +84,17 @@ func wideZOHColumn(a, b *mat.Dense, col int, dt float64, terminating bool) []big
 		w[i].SetPrec(prec)
 		sum[i].SetPrec(prec)
 	}
-	first := 1
-	if b == nil {
+	first := order + 1
+	if order == 0 {
 		v[col].SetInt64(1)
 	} else {
-		first = 2
 		br := b.RawMatrix()
 		for i := range n {
 			v[i].SetFloat64(br.Data[i*br.Stride+col])
 			v[i].Mul(&v[i], &h)
+			if order == 2 {
+				v[i].SetMantExp(&v[i], -1)
+			}
 		}
 	}
 	for i := range n {
@@ -195,7 +201,7 @@ func lostZOHTransition(sys, out *System, dt float64) bool {
 				if !zohWideBudget(n, used) || !(mat.Norm(sys.A, 1)*dt <= zohWideLimit) {
 					return true
 				}
-				ref = wideZOHColumn(sys.A, nil, j, dt, false)
+				ref = wideHoldColumn(sys.A, nil, j, dt, false, 0)
 			}
 			var diff, tol big.Float
 			diff.SetPrec(192).SetFloat64(p)

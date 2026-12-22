@@ -8,14 +8,10 @@ import (
 	"plantcontrol.org/v1/gonum/mat"
 )
 
-// The swap-free decoupling of the explicit hold is for the caller's
-// explicit model's own A only (46DBRP): the descriptor parts, the fold of
-// a descriptor with delays, the delay discretization, the delay chain of
-// Step and Lsim and the exponential of impulse C2D keep today's swap, and
-// a slow-first explicit form keeps its unswapped Sylvester split,
-// bitwise (CG3W27). Fingerprints are FNV-1a of the float bits of Φ and Γ
-// (Y for Step), frozen from the base per arch: arm64 fuses multiply-adds,
-// amd64 does not.
+// The swap-free split applies only to the caller's explicit A. Freeze
+// each other route separately, including the delayed descriptor sampled
+// in its original coordinates. The FNV-1a fingerprints cover the float
+// bits of Φ and Γ (Y for Step). Only arm64 fuses multiply-adds.
 func TestC2DStiffHoldTriangularOrderRouteKept(t *testing.T) {
 	a := mat.NewDense(3, 3, []float64{
 		-1.9187790574711512, -0.14065718427031262, -1.4231162101260104,
@@ -102,8 +98,8 @@ func TestC2DStiffHoldTriangularOrderRouteKept(t *testing.T) {
 		{"input delay ZOH", c2d(iod, C2DMethodZOH), map[string]string{"arm64": "8ec60f7595fe147e", "amd64": "e4a78b4e1aa9048e"}},
 		{"input delay FOH", c2d(iod, C2DMethodFOH), map[string]string{"arm64": "b0bc0409a25552c4", "amd64": "0a9511121f2f95b9"}},
 		{"impulse", c2d(plain, C2DMethodImpulse), map[string]string{"arm64": "85e64a29cc437f99", "amd64": "b7dcad1d8ce439e8"}},
-		{"descriptor with delay ZOH", c2d(sd, C2DMethodZOH), map[string]string{"arm64": "416c5eb482a7977c", "amd64": "e58e0bed2e0dd4e2"}},
-		{"descriptor with delay FOH", c2d(sd, C2DMethodFOH), map[string]string{"arm64": "b4cdc6ae7592f9cb", "amd64": "be54c9e880749dcb"}},
+		{"descriptor with delay ZOH", c2d(sd, C2DMethodZOH), map[string]string{"arm64": "6c47634e1ae31324", "amd64": "c9538a6ebb414efc"}},
+		{"descriptor with delay FOH", c2d(sd, C2DMethodFOH), map[string]string{"arm64": "81ce60bc3c10e812", "amd64": "6ce8aa78a7156c3c"}},
 		{"slow-first explicit ZOH", c2d(slowFirst, C2DMethodZOH), map[string]string{"arm64": "41610a3d69623e5e", "amd64": "80ff9d57676e230b"}},
 		{"slow-first explicit FOH", c2d(slowFirst, C2DMethodFOH), map[string]string{"arm64": "975783b49e426967", "amd64": "df2ae840975c6060"}},
 		{"slow-first tri ZOH", c2d(slowFirst6, C2DMethodZOH), map[string]string{"arm64": "48a18376c0a1452d", "amd64": "ba288d71f0964751"}},
@@ -154,7 +150,7 @@ func TestC2DStiffHoldTriangularOrderRouteKept(t *testing.T) {
 			t.Skipf("no frozen fingerprint for %s (race %t)", runtime.GOARCH, raceEnabled)
 		}
 		if got != want {
-			t.Errorf("%s: fingerprint %s, want %s (base)", tc.name, got, want)
+			t.Errorf("%s: fingerprint %s, want %s", tc.name, got, want)
 		}
 	}
 }

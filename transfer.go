@@ -453,7 +453,7 @@ func (sp stiffSplit) within(limit float64) error {
 		return sp.err
 	}
 	if !(sp.zeta <= limit) {
-		return errStiffInseparable()
+		return stiffSplitRefusal(errSplitUncertified)
 	}
 	return nil
 }
@@ -464,6 +464,13 @@ func (sp stiffSplit) within(limit float64) error {
 // half the decoupling budget is left to the hold. Every other consumer
 // takes the parts at ζ″ ≤ 1.
 const stiffHoldZeta = 0.5
+
+func stiffSplitRefusal(err error) error {
+	if errors.Is(err, errSplitSylvester) || errors.Is(err, errSplitUncertified) {
+		return &derivedError{"stiff and slow modes cannot be separated reliably (" + err.Error() + ")", err}
+	}
+	return errStiffInseparable()
+}
 
 func errStiffInseparable() error {
 	return &derivedError{"stiff and slow modes cannot be separated reliably", ErrSchurFailed}
@@ -490,7 +497,19 @@ func stiffExplicitSplit(sys *System) (sp stiffSplit, ok bool) {
 // into sp.riders. Riders enter no test, cut or certificate: the split and
 // its parts are those of stiffExplicitSplit bitwise.
 func stiffExplicitSplitRiders(sys *System, riders *mat.Dense) (sp stiffSplit, ok bool) {
-	eq, slow, fast, zeta, eCond, err, ok, rd := stiffPencilSplitRiders(sys, riders)
+	return stiffExplicitSplitCore(sys, riders, splitDefault)
+}
+
+type stiffSplitUse uint8
+
+const (
+	splitDefault stiffSplitUse = iota
+	splitDelayConversion
+	splitFeedbackResponse
+)
+
+func stiffExplicitSplitCore(sys *System, riders *mat.Dense, use stiffSplitUse) (sp stiffSplit, ok bool) {
+	eq, slow, fast, zeta, eCond, err, ok, rd := stiffPencilSplitRiders(sys, riders, use)
 	if !ok {
 		return stiffSplit{eCond: eCond}, false
 	}
@@ -536,13 +555,13 @@ type pencilRiders struct {
 // equilibrated E is well conditioned). err reports a split with modes on
 // both sides that failed or was not certified.
 func stiffPencilSplit(sys *System) (eq, slow, fast *System, zeta, eCond float64, err error, ok bool) {
-	eq, slow, fast, zeta, eCond, err, ok, _ = stiffPencilSplitRiders(sys, nil)
+	eq, slow, fast, zeta, eCond, err, ok, _ = stiffPencilSplitRiders(sys, nil, splitDefault)
 	return
 }
 
 // stiffPencilSplitRiders is stiffPencilSplit also taking riders (n×r
 // B-like columns, nil for none) through the equilibration and the split.
-func stiffPencilSplitRiders(sys *System, riders *mat.Dense) (eq, slow, fast *System, zeta, eCond float64, err error, ok bool, rd pencilRiders) {
+func stiffPencilSplitRiders(sys *System, riders *mat.Dense, use stiffSplitUse) (eq, slow, fast *System, zeta, eCond float64, err error, ok bool, rd pencilRiders) {
 	if sys.LFT != nil {
 		return nil, nil, nil, 0, 0, nil, false, rd
 	}
@@ -564,17 +583,21 @@ func stiffPencilSplitRiders(sys *System, riders *mat.Dense) (eq, slow, fast *Sys
 	nominal := normA / (normE * qzLargeRatio)
 	cut := nominal
 	var mods []float64
-	slow, fast, zeta, rd.slow, rd.fast, err = decomposeGeneralizedQZZetaRiders(eq, func(l complex128) bool {
+	mode := qzSplitZeta
+	if use == splitDelayConversion || use == splitDefault && eCond < foldAccurateECond {
+		mode = qzSplitMeasured
+	}
+	slow, fast, zeta, rd.slow, rd.fast, err = decomposeGeneralizedQZCore(eq, func(l complex128) bool {
 		return cmplx.Abs(l) < nominal
 	}, func(m []float64) func(complex128) bool {
 		mods, cut = m, stiffCut(m, nominal)
 		return func(l complex128) bool { return cmplx.Abs(l) < cut }
-	}, rd.eq)
+	}, mode, rd.eq)
 	if err != nil {
 		if mods != nil && !splitsBothSides(mods, cut) {
 			return eq, nil, nil, 0, eCond, nil, true, rd
 		}
-		return eq, nil, nil, 0, eCond, errStiffInseparable(), true, rd
+		return eq, nil, nil, 0, eCond, stiffSplitRefusal(err), true, rd
 	}
 	n1, _, _ := slow.Dims()
 	n2, _, _ := fast.Dims()

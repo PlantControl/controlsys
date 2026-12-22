@@ -447,3 +447,51 @@ var bandFoldCase = bandDescriptorCase{
 	d:    mat.NewDense(1, 1, []float64{2.199154152029046}),
 	e:    mat.NewDense(5, 5, []float64{-0.42632926982319946, 0.1234075756208579, 0.33555311845348307, -0.4041729272288126, -0.3321767958199961, 0.09934869442296992, 0.48063632774042614, -0.1836670390103626, -0.3873414816810673, 0.2580403666041908, 0.07085056349680202, -0.13562344069909418, -0.12299951119934655, 0.2764456778790783, 0.3607917034447673, 0.30907950151019314, 0.2081859031288682, 0.350054663099995, -0.1083464078784499, 0.5331385115252711, -0.0018489793027848414, -0.24264809301238358, 0.7610169557099872, -0.10057512014043038, 0.22916846820592116}),
 }
+
+func TestImpulseIODelayBandRefusedSplit(t *testing.T) {
+	finite := 0
+	for _, k := range bandRefusedCases {
+		for _, shift := range [][3]float64{{.13, 0, 0}, {0, .07, 0}, {0, 0, .25}, {.13, .07, 0}} {
+			sys := k.sys(t)
+			if shift[0] > 0 {
+				if err := sys.SetInputDelay([]float64{shift[0]}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if shift[1] > 0 {
+				if err := sys.SetOutputDelay([]float64{shift[1]}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if shift[2] > 0 {
+				if err := sys.SetDelay(mat.NewDense(1, 1, []float64{shift[2]})); err != nil {
+					t.Fatal(err)
+				}
+			}
+			sp, ok := stiffContinuousDescriptorParts(sys)
+			if !ok || !ioDelayBand(sys) || sp.within(1) == nil {
+				t.Fatalf("%s: missing refused split for %v", k.name, shift)
+			}
+			want, _, e := foldImpulse(sys, 1)
+			got, err := Impulse(sys, 1)
+			if e != nil {
+				t.Fatalf("%s: fold failed for %v: %v", k.name, shift, e)
+			}
+			if !allFiniteDense(want.Y) {
+				if got != nil || !errors.Is(err, ErrSchurFailed) {
+					t.Errorf("%s %v: nonfinite fold, got response %t and %v", k.name, shift, got != nil, err)
+				}
+				continue
+			}
+			finite++
+			if got == nil || !errors.Is(err, ErrAccuracyUnverified) {
+				t.Errorf("%s %v: want response with accuracy warning, got response %t and %v", k.name, shift, got != nil, err)
+				continue
+			}
+			sameBandSamples(t, k.name, got, want, nil, nil)
+		}
+	}
+	if finite == 0 {
+		t.Fatal("no finite folds")
+	}
+}

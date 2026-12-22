@@ -58,9 +58,7 @@ func autoHorizonResponses(sys *System, x0 *mat.VecDense) map[string]func() (*Tim
 // VD7USZ: a descriptor whose E has full rank takes seven time constants of
 // its fastest-growing pole, as an explicit model does: E = 2I with the
 // NVRLPD repro dynamics gives the explicit model's 7/1.5 s horizon and
-// samples, where the slowest-pole horizon 7/0.01 s overflowed. With an
-// I/O delay (no census family) the descriptor keeps the slowest-pole
-// horizon.
+// samples, where the slowest-pole horizon 7/0.01 s overflowed. A free response ignores input delay.
 func TestStepAutoHorizonDescriptorFullRankE(t *testing.T) {
 	a := mat.NewDense(2, 2, []float64{-0.01, 0.6, 0, 3})
 	b := mat.NewDense(2, 1, []float64{2, 2})
@@ -91,15 +89,36 @@ func TestStepAutoHorizonDescriptorFullRankE(t *testing.T) {
 		}
 	}
 
-	if err := desc.SetInputDelay([]float64{1}); err != nil {
-		t.Fatal(err)
+	for _, d := range [][2]float64{{1, 0}, {0, .5}, {.4, .25}} {
+		for _, sys := range []*System{desc, explicit} {
+			if err := sys.SetInputDelay([]float64{d[0]}); err != nil {
+				t.Fatal(err)
+			}
+			if err := sys.SetOutputDelay([]float64{d[1]}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		want := autoHorizonResponses(explicit, x0)
+		for api, run := range autoHorizonResponses(desc, x0) {
+			end := 7.0/1.5 + d[1]
+			if api != "Initial" {
+				end += d[0]
+			}
+			ref, e := want[api]()
+			if e != nil {
+				t.Fatalf("%s delays %v: %v", api, d, e)
+			}
+			got, e := run()
+			requireAutoHorizon(t, "delayed "+api, got, e, len(ref.T), end, nil)
+			for j := range ref.T {
+				y, w := got.Y.At(0, j), ref.Y.At(0, j)
+				if got.T[j] != ref.T[j] || !(math.Abs(y-w) <= 1e-12*math.Max(1, math.Abs(w))) {
+					t.Fatalf("%s delays %v: sample %d = %g, explicit %g", api, d, j, y, w)
+				}
+			}
+		}
 	}
-	resp, err := Step(desc, 0)
-	requireOverflow(t, "descriptor Step with input delay", resp, err)
-	resp, err = Impulse(desc, 0)
-	requireOverflow(t, "descriptor Impulse with input delay", resp, err)
-	resp, err = Initial(desc, x0, 0)
-	requireOverflow(t, "descriptor Initial with input delay", resp, err)
+
 }
 
 // Census rows cond/310 (n = 3, cond(E) 1.9e11) and cond/1407 (n = 5,
@@ -255,13 +274,7 @@ func TestStepAutoHorizonDescriptorRankDeficientUnchanged(t *testing.T) {
 	resp, err = Impulse(sys, 0)
 	requireAutoHorizon(t, "stfr/98 Impulse", resp, err, 14, 1.3, nil)
 
-	kept := autoHorizonDescriptorRow{
-		a: mat.NewDense(3, 3, []float64{-0.23807633981043536, 0.6111109106280006, -0.35356680200412194, 0.34810203756683056, -0.052194082807742209, 0.90382314976362177, 0.19810897889938228, 0.22023658459697826, -0.27937543633478357}),
-		b: mat.NewDense(3, 1, []float64{-0.89897013073261733, -0.25945611151363579, 1.5374983685565751}),
-		c: mat.NewDense(1, 3, []float64{0.055291382716266269, -0.022495341803304009, 0.066971968481427877}),
-		d: mat.NewDense(1, 1, []float64{1.6857835435434758}),
-		e: mat.NewDense(3, 3, []float64{0.31098149480713394, -0.58539446537592199, 0.13682504839950976, -0.22804128927463865, 0.5754557540712838, -0.3440523420146922, -0.39885023664757169, 0.26526998601180435, 0.63396721938300404}),
-	}
+	kept := retainedFastMode()
 	sys = kept.system(t)
 	resp, err = Step(sys, 0)
 	requireOverflow(t, "stfr/534 Step", resp, err)
@@ -269,5 +282,77 @@ func TestStepAutoHorizonDescriptorRankDeficientUnchanged(t *testing.T) {
 	requireOverflow(t, "stfr/534 Impulse", resp, err)
 	if resp, err := Initial(sys, mat.NewVecDense(3, []float64{-0.85675838951888439, 0.62121473019113438, -0.365913962271528}), 0); !errors.Is(err, ErrDescriptorSingular) || resp != nil {
 		t.Errorf("stfr/534 Initial = %v, %v; want nil, ErrDescriptorSingular", resp, err)
+	}
+}
+
+func retainedFastMode() autoHorizonDescriptorRow {
+	return autoHorizonDescriptorRow{
+		a: mat.NewDense(3, 3, []float64{-0.23807633981043536, 0.6111109106280006, -0.35356680200412194, 0.34810203756683056, -0.052194082807742209, 0.90382314976362177, 0.19810897889938228, 0.22023658459697826, -0.27937543633478357}),
+		b: mat.NewDense(3, 1, []float64{-0.89897013073261733, -0.25945611151363579, 1.5374983685565751}),
+		c: mat.NewDense(1, 3, []float64{0.055291382716266269, -0.022495341803304009, 0.066971968481427877}),
+		d: mat.NewDense(1, 1, []float64{1.6857835435434758}),
+		e: mat.NewDense(3, 3, []float64{0.31098149480713394, -0.58539446537592199, 0.13682504839950976, -0.22804128927463865, 0.5754557540712838, -0.3440523420146922, -0.39885023664757169, 0.26526998601180435, 0.63396721938300404}),
+	}
+
+}
+
+func TestStepInfoForSystemRankFloor(t *testing.T) {
+	discrete := autoHorizonDescriptorRow{
+		a:  mat.NewDense(3, 3, []float64{-0.13573641593271638, 0.3571354820483326, 0.3553663088607002, -0.39999747284108017, -0.49842108932695117, 0.1524998697115798, 0.6385936970471986, 0.8910628797742584, -0.41765189316495255}),
+		b:  mat.NewDense(3, 1, []float64{-0.4097881318622415, 0.7932802227538133, -0.16222487467475344}),
+		c:  mat.NewDense(1, 3, []float64{1.2043810906364216, -0.17922426813916073, -1.3765568970607338}),
+		d:  mat.NewDense(1, 1, []float64{1.7193766135056787}),
+		e:  mat.NewDense(3, 3, []float64{-0.19284607588380986, 0.6311588333803896, 0.5092954516078249, -0.24922934831024607, -0.18084910399156376, -0.41149375403202537, -0.7008423743690432, 0.13221968659103167, -0.4693255811105261}),
+		dt: 0.1,
+	}
+	for _, tc := range []struct {
+		name string
+		row  autoHorizonDescriptorRow
+		tf   float64
+	}{
+		{"stfr/534", retainedFastMode(), 8e-15},
+		{"stfr/2918", discrete, .4},
+		{"stfr/2918 auto", discrete, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sys := tc.row.system(t)
+			if stable, err := sys.IsStable(); err != nil || !stable {
+				t.Fatalf("stable %v, error %v", stable, err)
+			}
+			p, err := sys.PolesDetail()
+			if len(p) != 2 || !errors.Is(err, ErrAccuracyUnverified) {
+				t.Fatalf("poles %v, error %v", p, err)
+			}
+			resp, err := Step(sys, tc.tf)
+			if resp == nil || err != nil {
+				t.Fatalf("Step returned response %v, error %v", resp != nil, err)
+			}
+			// The discrete pencil lies on the rank threshold. Its full model
+			// has a pole near -1.5e15. The reduced model settles near 4.54.
+			retained := tc.row.dt == 0 || math.Abs(resp.Y.At(0, len(resp.T)-1)) > 1e20
+			if !retained && math.Abs(resp.Y.At(0, len(resp.T)-1)) > 5 {
+				t.Fatal("unexpected discrete response")
+			}
+			for _, opts := range []*StepInfoOptions{nil, {SteadyStateValue: []float64{1}}} {
+				info, err := StepInfoForSystem(sys, tc.tf, opts)
+				if info == nil || len(info.Metrics) != 1 || retained && !errors.Is(err, ErrAccuracyUnverified) || !retained && err != nil {
+					t.Fatalf("metrics %v, error %v", info, err)
+				}
+				if opts != nil {
+					want, err := StepInfo(resp, opts)
+					if err != nil || info.Metrics[0].Peak != want.Metrics[0].Peak {
+						t.Fatalf("peak %g, expected %v, error %v", info.Metrics[0].Peak, want, err)
+					}
+				}
+			}
+		})
+	}
+	reduced := autoHorizonDescriptorRow{
+		a: mat.NewDense(2, 2, []float64{-.5, .125, 0, -1}),
+		b: mat.NewDense(2, 1, []float64{1, .5}), c: mat.NewDense(1, 2, []float64{1, -.25}),
+		d: mat.NewDense(1, 1, []float64{.25}), e: mat.NewDense(2, 2, []float64{1, 0, 0, 0}),
+	}
+	if got, err := StepInfoForSystem(reduced.system(t), 0, nil); err != nil || got == nil {
+		t.Fatalf("algebraic mode removed: %v, %v", got, err)
 	}
 }

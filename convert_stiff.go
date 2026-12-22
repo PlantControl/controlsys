@@ -30,16 +30,24 @@ type holdLeaf func(a, b *mat.Dense, dt float64, fast bool) (ad *mat.Dense, gamma
 // exponential does, and keeps it unless all its modes are stiff (one fast
 // cluster, leaf without a split). ok is false when ‖A‖₁·dt or ρ(A)·dt is
 // below 1/qzLargeRatio, so callers keep their single exponential, or when
-// no stiff leaf applies. swapFree, for the ZOH and FOH hold of an explicit
-// model's own A only, replaces the slow-first swap by swapFreeDecoupling;
-// forms built from descriptor parts or by the delay discretization keep
-// the swap (46DBRP; their trade is CG3W27).
+// no stiff leaf applies. With swapFree, decouple interleaved modes
+// without a Schur reorder, so stiff input rows do not contaminate
+// slow modes in the explicit hold or an active delay chain.
 func stiffModalHold(a, b *mat.Dense, dt float64, leaf holdLeaf, swapFree bool) (ad *mat.Dense, gammas []*mat.Dense, ok bool) {
 	n, _ := a.Dims()
-	if n == 0 || !(mat.Norm(a, 1)*dt*qzLargeRatio >= 1) {
+	if n == 0 {
 		return nil, nil, false
 	}
-	ad, gammas, ok = splitModalHold(a, b, dt, leaf, true, swapFree)
+	size := mat.Norm(a, 1) * dt
+	if !(size >= 1) {
+		return nil, nil, false
+	}
+	if !swapFree && n > 1 && upperQuasiTriangular(a) {
+		ad, gammas, ok = independentHolds(a, b, dt, leaf)
+	}
+	if !ok && size*qzLargeRatio >= 1 {
+		ad, gammas, ok = splitModalHold(a, b, dt, leaf, true, swapFree)
+	}
 	if ok {
 		if o, found := newIntegratorOrder(a, 0); found {
 			o.exactHold(b, dt, ad, gammas)
@@ -186,47 +194,63 @@ func slowAfterFast(t []float64, n int, slow func(complex128) bool) bool {
 	return false
 }
 
-// swapFreeDecoupling decouples the slow modes of an upper-triangular t
-// (1×1 blocks only) from the fast ones in place, without a reorder: it
-// returns the unit upper-triangular v, nonzero off the diagonal only
-// between a slow and a fast mode, with t ← v⁻¹·t·v free of slow–fast
-// coupling, w = v⁻¹, and the slow flag of each mode. v and t are solved
-// column by column from t·v = v·t', bottom row first. The slow-first swap of
-// orderSchurGroupFirst rotates a slow mode past stiff rows (coupling
-// ~|λ|) and mixes their B, ε·‖b‖ absolute, into it; here each v entry is a
-// coupling over an eigenvalue gap, so a slow row keeps its own scale. ok
-// is false on a 2×2 block (4MZ7IO).
+// swapFreeDecoupling separates slow and fast diagonal blocks of a
+// quasi-triangular t without rotating a slow input past a stiff one.
+// Solve t·v = v·t' by block columns, bottom up. The diagonal of v is
+// unit, its off-diagonal blocks connect only different groups, and
+// t' connects only like groups. A complex pair stays in one block.
 func swapFreeDecoupling(t []float64, n int, slow func(complex128) bool) (v, w []float64, grp []bool, ok bool) {
-	for i := 0; i+1 < n; i++ {
-		if t[(i+1)*n+i] != 0 {
-			return nil, nil, nil, false
-		}
-	}
 	grp = make([]bool, n)
-	for i := range n {
-		grp[i] = slow(complex(t[i*n+i], 0))
-	}
 	v = make([]float64, n*n)
 	tp := make([]float64, n*n)
-	for j := range n {
-		v[j*n+j] = 1
-		tp[j*n+j] = t[j*n+j]
-		for i := j - 1; i >= 0; i-- {
-			s := 0.0
-			if grp[i] != grp[j] {
-				for k := i + 1; k < j; k++ {
-					s += v[i*n+k]*tp[k*n+j] - t[i*n+k]*v[k*n+j]
-				}
-				s -= t[i*n+j]
-				v[i*n+j] = s / (t[i*n+i] - t[j*n+j])
-				continue
-			}
-			s = t[i*n+j]
-			for k := i + 1; k < j; k++ {
-				s += t[i*n+k]*v[k*n+j] - v[i*n+k]*tp[k*n+j]
-			}
-			tp[i*n+j] = s
+	for j := 0; j < n; {
+		nj := schurBlockSize(t, n, j)
+		small := slow(schurBlockEigenvalue(t, n, j))
+		for r := j; r < j+nj; r++ {
+			grp[r] = small
+			v[r*n+r] = 1
+			copy(tp[r*n+j:r*n+j+nj], t[r*n+j:r*n+j+nj])
 		}
+		for end := j; end > 0; {
+			i := end - 1
+			if i > 0 && t[i*n+i-1] != 0 {
+				i--
+			}
+			ni := end - i
+			var rhs [4]float64
+			for r := i; r < end; r++ {
+				for c := j; c < j+nj; c++ {
+					if grp[i] == small {
+						z := t[r*n+c]
+						for k := end; k < j; k++ {
+							z += t[r*n+k]*v[k*n+c] - v[r*n+k]*tp[k*n+c]
+						}
+						tp[r*n+c] = z
+						continue
+					}
+					z := 0.
+					for k := end; k < j; k++ {
+						z += v[r*n+k]*tp[k*n+c] - t[r*n+k]*v[k*n+c]
+					}
+					rhs[2*(r-i)+c-j] = z - t[r*n+c]
+				}
+			}
+			if grp[i] != small {
+				if ni == 1 && nj == 1 {
+					v[i*n+j] = rhs[0] / (t[i*n+i] - t[j*n+j])
+				} else {
+					scale, _, ok := impl.Dlasy2(false, false, -1, ni, nj, t[i*n+i:], n, t[j*n+j:], n, rhs[:], 2, v[i*n+j:], n)
+					if !ok || scale != 1 {
+						return nil, nil, nil, false
+					}
+				}
+			}
+			end = i
+		}
+		j += nj
+	}
+	if !allFinite(tp) || !allFinite(v) {
+		return nil, nil, nil, false
 	}
 	copy(t, tp)
 	w = make([]float64, n*n)
@@ -240,11 +264,11 @@ func swapFreeDecoupling(t []float64, n int, slow func(complex128) bool) (v, w []
 			w[i*n+j] = s
 		}
 	}
-	return v, w, grp, true
+	return v, w, grp, allFinite(w)
 }
 
 // groupModalHold holds the slow and the fast modes of the decoupled t
-// (swapFreeDecoupling of a itself, upper triangular) as two clusters,
+// (swapFreeDecoupling of a itself, quasi-triangular) as two clusters,
 // a = v·t·w.
 func groupModalHold(t []float64, n int, v, w []float64, grp []bool, b *mat.Dense, dt float64, leaf holdLeaf, slowLeaf func() (*mat.Dense, []*mat.Dense, bool)) (*mat.Dense, []*mat.Dense, bool) {
 	vm, wm := mat.NewDense(n, n, v), mat.NewDense(n, n, w)
@@ -255,6 +279,9 @@ func groupModalHold(t []float64, n int, v, w []float64, grp []bool, b *mat.Dense
 		} else {
 			idx[1] = append(idx[1], i)
 		}
+	}
+	if len(idx[0]) == 0 || len(idx[1]) == 0 {
+		return slowLeaf()
 	}
 	var tb, vc, pr [2]*mat.Dense
 	for g, ix := range idx {
@@ -417,22 +444,24 @@ func zohScaledLeaf(a, b *mat.Dense, dt float64, fast bool) (*mat.Dense, []*mat.D
 	if fast || a.RawMatrix().Rows == 1 || b.IsEmpty() {
 		return zohHoldLeaf(a, b, dt, fast)
 	}
-	// Keep the Schur split's rounding for ordinary slow blocks.
-	br := b.RawMatrix()
-	extreme := false
-	for i := range br.Rows {
-		for _, x := range br.Data[i*br.Stride : i*br.Stride+br.Cols] {
-			if x != 0 && math.Abs(x*dt) < 0x1p-480 {
-				extreme = true
-				break
-			}
-		}
-	}
-	if !extreme && mat.Norm(b, 1)*dt <= 0x1p16*math.Max(mat.Norm(a, 1)*dt, 1) {
+	if !scaleSlowHold(a, b, dt) {
 		return zohHoldLeaf(a, b, dt, false)
 	}
 	ad, g := zohAugmented(a, b, dt)
 	return ad, []*mat.Dense{g}, true
+}
+
+// Keep the Schur split's rounding for ordinary slow blocks.
+func scaleSlowHold(a, b *mat.Dense, dt float64) bool {
+	br := b.RawMatrix()
+	for i := range br.Rows {
+		for _, x := range br.Data[i*br.Stride : i*br.Stride+br.Cols] {
+			if x != 0 && math.Abs(x*dt) < 0x1p-480 {
+				return true
+			}
+		}
+	}
+	return !(mat.Norm(b, 1)*dt <= 0x1p16*math.Max(mat.Norm(a, 1)*dt, 1))
 }
 
 // fohHoldLeaf returns (e^{a·dt}, [Γ₀, Γ₁]) of fohInputIntegrals; for a
@@ -455,7 +484,7 @@ func fohHoldLeaf(a, b *mat.Dense, dt float64, fast bool) (*mat.Dense, []*mat.Den
 			}
 		}
 	}
-	ad, g0, g1 := fohAugmented(a, b, dt)
+	ad, g0, g1 := fohAugmented(a, b, dt, fast || scaleSlowHold(a, b, dt))
 	return ad, []*mat.Dense{g0, g1}, true
 }
 
@@ -473,4 +502,57 @@ func stiffExp(a *mat.Dense, dt float64) (*mat.Dense, bool) {
 	n, _ := a.Dims()
 	ad, _, ok := stiffModalHold(a, newDense(n, 0), dt, expHoldLeaf, false)
 	return ad, ok
+}
+
+// A direct sum is already decoupled. Reordering its modes can move a fast
+// block's backward error into an unrelated slow block.
+func independentHolds(a, b *mat.Dense, dt float64, leaf holdLeaf) (*mat.Dense, []*mat.Dense, bool) {
+	n, _ := a.Dims()
+	_, m := b.Dims()
+	var ad *mat.Dense
+	var gamma []*mat.Dense
+	raw := a.RawMatrix()
+	for start := 0; start < n; {
+		end := start + 1
+		for i := start; i < end && end < n; i++ {
+			if raw.Data[(i+1)*raw.Stride+i] != 0 {
+				end = max(end, i+2)
+			}
+			for j := n - 1; j >= end; j-- {
+				if raw.Data[i*raw.Stride+j] != 0 {
+					end = j + 1
+					break
+				}
+			}
+		}
+		if start == 0 && end == n {
+			return nil, nil, false
+		}
+		u := a.Slice(start, end, start, end).(*mat.Dense)
+		var v *mat.Dense
+		if m == 0 {
+			v = newDense(end-start, 0)
+		} else {
+			v = b.Slice(start, end, 0, m).(*mat.Dense)
+		}
+		h, g, ok := splitModalHold(u, v, dt, leaf, false, false)
+		if !ok {
+			return nil, nil, false
+		}
+		if ad == nil {
+			ad = newDense(n, n)
+			gamma = make([]*mat.Dense, len(g))
+			for j := range gamma {
+				gamma[j] = newDense(n, m)
+			}
+		}
+		setBlock(ad, start, start, h)
+		if m > 0 {
+			for j, y := range g {
+				setBlock(gamma[j], start, 0, y)
+			}
+		}
+		start = end
+	}
+	return ad, gamma, true
 }

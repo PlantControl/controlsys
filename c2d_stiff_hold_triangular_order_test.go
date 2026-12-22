@@ -6,7 +6,6 @@ import (
 	"hash/fnv"
 	"math"
 	"runtime"
-	"slices"
 	"testing"
 
 	"plantcontrol.org/v1/gonum/mat"
@@ -116,9 +115,9 @@ func TestC2DStiffHoldTriangularOrder(t *testing.T) {
 	}
 }
 
-// A 2×2 block keeps today's slow-first swap (4MZ7IO): the swap-free
-// decoupling refuses it and C2D's Φ and Γ stay the frozen ones.
-func TestC2DStiffHoldTriangularOrderComplexPairKept(t *testing.T) {
+// Moving the last slow mode ahead of the fast pair mixes an input
+// of order 1e12 into the slow row, spoiling both input integrals.
+func TestC2DStiffHoldInterleavedComplexPair(t *testing.T) {
 	a := mat.NewDense(4, 4, []float64{
 		-0.4, 0.3, 0.2, 0.5,
 		0, -1e12, 2e12, 1e11,
@@ -133,37 +132,53 @@ func TestC2DStiffHoldTriangularOrderComplexPairKept(t *testing.T) {
 	if !slowAfterFast(tt, 4, slow) {
 		t.Fatal("slow modes lead; the row does not exercise the swap")
 	}
-	if _, _, _, ok := swapFreeDecoupling(tt, 4, slow); ok {
-		t.Fatal("swapFreeDecoupling accepted a 2×2 block")
+	if _, _, _, ok := swapFreeDecoupling(tt, 4, slow); !ok {
+		t.Fatal("failed to separate a 2×2 block")
 	}
 	sys, err := New(a, mat.NewDense(4, 1, []float64{0.6, 1e12, -2e12, 0.9}), mat.NewDense(1, 4, []float64{1, -0.5, 0.3, 0.8}), mat.NewDense(1, 1, []float64{0.1}), 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := sys.C2D(0.01, C2DOptions{Method: C2DMethodZOH})
-	if err != nil && !errors.Is(err, ErrAccuracyUnverified) {
-		t.Fatal(err)
-	}
-	// Base outputs, per arch: arm64 fuses multiply-adds, amd64 does not.
-	want := map[string][2][]float64{
-		"arm64": {{0.9960079893439915, -1.992046726502778e-14, 1.5936133979067236e-13, 0.004475319616148399,
-			0, 6.82260298455844e-18, -1.3645205969116881e-18, -0.09930244429336539,
-			0, 6.82260298455461e-18, -1.364520596910922e-18, -0.09930244429330963,
-			0, -6.822602984555564e-17, 1.3645205969111129e-17, 0.9930244429332352},
-			{0.002614980676919846, -0.6008967614855711, -0.8008967614856425, 0.008967614856247422}},
-		"amd64": {{0.9960079893439915, -1.9920528760651963e-14, 1.5936115530379982e-13, 0.004475319616148397,
-			0, 8.18712358147013e-18, 2.7290411938233762e-18, -0.09930244429336539,
-			0, 8.187123581465532e-18, 2.729041193821844e-18, -0.09930244429330963,
-			0, -8.187123581466678e-17, -2.7290411938222257e-17, 0.9930244429332352},
-			{0.0026149822171325906, -0.6008968299509502, -0.8008968299510217, 0.008968299510038424}},
-	}
-	w, ok := want[holdFingerprintArch()]
-	if !ok {
-		t.Skipf("no frozen output for %s (race %t)", runtime.GOARCH, raceEnabled)
-	}
-	for k, got := range [][]float64{out.A.RawMatrix().Data, out.B.RawMatrix().Data} {
-		if !slices.Equal(got, w[k]) {
-			t.Errorf("%s = %v, want %v", [2]string{"Φ", "Γ"}[k], got, w[k])
+	// References from the augmented exponential at 144 and 213
+	// decimal digits, rounded once after forming the modified FOH.
+	for _, tc := range []struct {
+		dt          float64
+		a, zoh, foh []float64
+		feed        float64
+	}{
+		{0.01, []float64{
+			0.9960079893439915, -1.9920159786906927e-14, 1.593612782950482e-13, 0.004475319616148398,
+			0, 0, 0, -0.09930244429336521,
+			0, 0, 0, -0.0993024442933096,
+			0, 0, 0, 0.9930244429332351,
+		},
+			[]float64{0.002614982833217688, -0.6008968573371019, -0.8008968573371733, 0.008968573371554866},
+			[]float64{0.0026298652892603326, -0.0008937256920110754, -0.000893725640010575, 0.008937256480107}, 0.16498640488957522},
+		{1, []float64{
+			0.6703200460356393, -1.3406400920731023e-14, 1.0725120736570872e-13, 0.26060211336634836,
+			0, 0, 0, -0.04965853037916181,
+			0, 0, 0, -0.049658530379134,
+			0, 0, 0, 0.4965853037914095,
+		},
+			[]float64{0.35609061487578375, -0.6647247466553634, -0.8647247466553991, 0.6472474665539021},
+			[]float64{0.39546630336153266, -0.046547698107175614, -0.04654769810662955, 0.4654769810671606}, 0.622064430742958},
+	} {
+		for _, mt := range []struct {
+			method C2DMethod
+			b      []float64
+			d      float64
+		}{
+			{C2DMethodZOH, tc.zoh, .1}, {C2DMethodFOH, tc.foh, tc.feed},
+		} {
+			out, err := sys.C2D(tc.dt, C2DOptions{Method: mt.method})
+			if err != nil && (out == nil || !errors.Is(err, ErrAccuracyUnverified)) {
+				t.Fatal(err)
+			}
+			if !mat.EqualApprox(out.A, mat.NewDense(4, 4, tc.a), 2e-14) ||
+				!mat.EqualApprox(out.B, mat.NewDense(4, 1, mt.b), 2e-14) ||
+				!(math.Abs(out.D.At(0, 0)-mt.d) <= 2e-14) {
+				t.Errorf("%s dt %g: incorrect hold A=%v B=%v D=%g", mt.method, tc.dt, mat.Formatted(out.A), mat.Formatted(out.B), out.D.At(0, 0))
+			}
 		}
 	}
 }
