@@ -315,8 +315,7 @@ func TestImpulseInternalDelayStiffDescriptorCensusRows(t *testing.T) {
 // Step and Initial of census rows at cond(E) ≥ 1e6 (KFHDB7 R4/R8): nil only
 // from the certified parts whose ZOH model passes holdGate. strad1h-lft/504
 // (gate margin 0.0047, 0.0025 on amd64) is nil within the line;
-// strad2-lft/256 sits where the verdict is rounding-sensitive, so either a
-// nil within the line or an unverified value within 1e-5. act/28 (cond(E)
+// strad2-lft/256 now also verifies within the line. act/28 (cond(E)
 // 8.6e6, exact chain of the fold) and act/41 (cond(E) 9.5e13, parts do not
 // apply) are unverified, act/28 within 1e-7.
 func TestStepInternalDelayStiffDescriptorCensusRows(t *testing.T) {
@@ -339,18 +338,18 @@ func TestStepInternalDelayStiffDescriptorCensusRows(t *testing.T) {
 		idx  []int
 		ref  []float64
 	}{{"Step", st, err, r.stepIdx, r.stepRef}, {"Initial", in, ierr, r.initialIdx, r.initialRef}} {
-		requireStiffLFTResponse(t, "strad2-lft/256 "+c.api, c.resp, c.err, false)
-		tol := r.line
 		if c.err != nil {
-			tol = 1e-5
+			t.Fatalf("%s %s: %v", r.name, c.api, c.err)
 		}
-		if rel := stiffLFTRowRel(t, "strad2-lft/256 "+c.api, c.resp, c.idx, c.ref); rel > tol {
+		if rel := stiffLFTRowRel(t, "strad2-lft/256 "+c.api, c.resp, c.idx, c.ref); !(rel <= r.line) {
 			t.Errorf("strad2-lft/256: %s off the core by %.3g (err %v)", c.api, rel, c.err)
 		}
 	}
 	r = stiffLFTRowNamed(t, "act/28")
 	resp, err = Step(r.system(t), 0)
-	requireStiffLFTResponse(t, "act/28 Step", resp, err, true)
+	if err != nil {
+		t.Fatalf("act/28 Step: %v", err)
+	}
 	if rel := stiffLFTRowRel(t, "act/28 Step", resp, r.stepIdx, r.stepRef); rel > 1e-7 {
 		t.Errorf("act/28: Step off the method of steps by %.3g", rel)
 	}
@@ -412,20 +411,31 @@ func TestStiffDescriptorPartsAutomaticHold(t *testing.T) {
 	}
 }
 
+// Reference samples from a 148-digit exponential of the original pencil.
 // The 0.01 horizon gives Step and Initial the same sample period as Lsim.
-func TestTimeResponseInternalDelayStiffDescriptorPartsHoldUnverified(t *testing.T) {
+func TestTimeResponseInternalDelayStiffDescriptorPartsHoldVerified(t *testing.T) {
 	r := stiffLFTRowNamed(t, "strad2-lft/8")
 	sys := r.system(t)
+	check := func(api string, resp *TimeResponse, err error, idx []int, want []float64) {
+		t.Helper()
+		if err != nil {
+			t.Fatalf("%s: %v", api, err)
+		}
+		if rel := stiffLFTRowRel(t, api, resp, idx, want); !(rel <= r.line) {
+			t.Errorf("%s: relative error %g exceeds %g", api, rel, r.line)
+		}
+	}
+	idx := []int{0, 1, 20, 200, 5000, 50000, 100000}
 	st, err := Step(sys, 0.01)
-	requireStiffLFTResponse(t, "strad2-lft/8 Step", st, err, true)
+	check("Step", st, err, idx, []float64{0, -0.7748985903252813, 20.507824638201182, 27.25192242675094, 27.250606374725315, 27.23829821602577, 27.224685518282598})
 	in, err := Initial(sys, mat.NewVecDense(r.n, r.x0), 0.01)
-	requireStiffLFTResponse(t, "strad2-lft/8 Initial", in, err, true)
+	check("Initial", in, err, idx, []float64{-0.5377296582145628, -0.6120525432089402, 0.11017004379966376, 0.3997360493144206, 0.3995229598906361, 0.3975314472184784, 0.39533173315542813})
 	tt, u := stiffLFTLsimInput(1e-7)
 	if _, _, ok := stiffLFTSampled(sys, nil, 1e-7); !ok {
 		t.Fatal("strad2-lft/8: Lsim at dt 1e-7 does not keep the parts")
 	}
 	ls, err := Lsim(sys, u, tt, nil)
-	requireStiffLFTResponse(t, "strad2-lft/8 Lsim", ls, err, true)
+	check("Lsim", ls, err, []int{0, 1, 20, 75, 150, 200}, []float64{0, -0.38744929516264065, 20.685361681021515, -2.132318922915337, 27.49678496879594, 1.8104783150089143})
 }
 
 // partsHoldVerdict is holdGate's verdict on the ZOH model of the parts
@@ -495,4 +505,46 @@ var nonStiffGolden = [8]map[string]uint64{
 	{"arm64": 0xe276a31e7ba7e5dc, "amd64": 0xccd0f6e2eb1d2955},
 	{"arm64": 0xdf436918365f631e, "amd64": 0x3ed47668a59e280a},
 	{"arm64": 0x7da36187f9c1b90d, "amd64": 0x3d211424c43ec717},
+}
+
+func TestLsimInternalDelayActiveFeedback(t *testing.T) {
+	r := stiffLFTRow{name: "act/146", n: 3, m: 1, p: 1, tau: 1.83,
+		a: []float64{
+			-1.0042588989032286, -0.7975595620782, 0.1277202548995122,
+			1.7512201357792685, -1.8589697492111983, -1.4715379622016562,
+			-0.39979270815006923, 0.8119823182135927, -0.6933058654423255,
+		},
+		b: []float64{0.7930055817427574, -0.5658825125445793, 0.733415512616452},
+		c: []float64{0.8360580922081392, 0.9143603447272304, 0.046753824441065316},
+		d: []float64{-0.7068035706299444},
+		e: []float64{
+			0.11762080510570479, 0.5405235637014923, -0.40787139350934914,
+			-0.568187983157919, 0.4785807788841278, 0.6608233046124476,
+			-0.0363498141185657, -0.6537028993503331, 0.33230584406486363,
+		},
+		b2:  []float64{0.0984806237080032, 0.0580452864401797, -1.0565784213791325},
+		c2:  []float64{0.5275367634425436, -0.06775967576064884, -0.5519609738026354},
+		d12: []float64{0.5},
+		d21: []float64{0},
+	}
+	sys := r.system(t)
+	o := newLFTStepOracle(t, sys)
+	for _, dt := range []float64{.01, 1} {
+		q := int(math.Ceil(2 * r.tau / (12 * dt)))
+		steps := []lsimStep{{0, 0, 1}, {0, float64(4*q) * dt, -1.5}}
+		tt, u := lsimStepGrid(12*q, 1, float64(12*q)*dt, steps)
+		resp, err := Lsim(sys, u, tt, nil)
+		if err != nil {
+			t.Fatalf("dt %g: %v", dt, err)
+		}
+		for _, i := range []int{q, 3 * q, 5 * q, 7 * q, 11 * q} {
+			want, ok := lsimStepsOracle(o, sys, steps, nil, tt[i])
+			if !ok {
+				t.Fatalf("sample %g is on a delay", tt[i])
+			}
+			if e := stepOracleRel(resp.Y.At(0, i), want[0]); !(e <= 1e-9) {
+				t.Errorf("dt %g at %g: Lsim off method of steps by %g", dt, tt[i], e)
+			}
+		}
+	}
 }

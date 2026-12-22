@@ -266,47 +266,17 @@ func fohInputIntegralsHold(a, b *mat.Dense, dt float64, own bool) (ad, gamma0, g
 			return ad, g[0], g[1]
 		}
 	}
-	return fohAugmented(a, b, dt)
+	return fohAugmented(a, b, dt, true)
 }
 
 // fohAugmented returns e^{a·dt}, Γ₀ and Γ₁ from one exponential of
 // [a b 0; 0 0 I/dt; 0 0 0]·dt, in the integratorOrder of a.
-func fohAugmented(a, b *mat.Dense, dt float64) (ad, gamma0, gamma1 *mat.Dense) {
+func fohAugmented(a, b *mat.Dense, dt float64, scale bool) (ad, gamma0, gamma1 *mat.Dense) {
 	ad, gammas := integratorHold(a, b, dt, func(a, b *mat.Dense) (*mat.Dense, []*mat.Dense) {
-		ad, g0, g1 := fohAugmentedExp(a, b, dt)
+		ad, g0, g1 := augmentedHoldExp(a, b, dt, scale, 2)
 		return ad, []*mat.Dense{g0, g1}
 	})
 	return ad, gammas[0], gammas[1]
-}
-
-func fohAugmentedExp(a, b *mat.Dense, dt float64) (ad, gamma0, gamma1 *mat.Dense) {
-	n, _ := a.Dims()
-	_, m := b.Dims()
-	q := n + 2*m
-	augmented := mat.NewDense(q, q, nil)
-	aug, ar, br := augmented.RawMatrix(), a.RawMatrix(), b.RawMatrix()
-	for i := range n {
-		for j := range n {
-			aug.Data[i*aug.Stride+j] = dt * ar.Data[i*ar.Stride+j]
-		}
-		for j := range m {
-			aug.Data[i*aug.Stride+n+j] = dt * br.Data[i*br.Stride+j]
-		}
-	}
-	for i := range m {
-		aug.Data[(n+i)*aug.Stride+n+m+i] = 1
-	}
-	var exponential mat.Dense
-	expGuarded(&exponential, augmented)
-	er := exponential.RawMatrix()
-	ad, gamma0, gamma1 = mat.NewDense(n, n, nil), newDense(n, m), newDense(n, m)
-	adr, g0r, g1r := ad.RawMatrix(), gamma0.RawMatrix(), gamma1.RawMatrix()
-	for i := range n {
-		copy(adr.Data[i*adr.Stride:i*adr.Stride+n], er.Data[i*er.Stride:i*er.Stride+n])
-		copy(g0r.Data[i*g0r.Stride:i*g0r.Stride+m], er.Data[i*er.Stride+n:i*er.Stride+n+m])
-		copy(g1r.Data[i*g1r.Stride:i*g1r.Stride+m], er.Data[i*er.Stride+n+m:i*er.Stride+n+2*m])
-	}
-	return ad, gamma0, gamma1
 }
 
 // d2cZOHFastMaxAmplification bounds ‖(Ad−I)⁻¹‖·max(1,‖Ad‖), the factor by

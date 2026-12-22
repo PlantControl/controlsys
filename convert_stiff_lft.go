@@ -48,35 +48,40 @@ func (e bandSplitRefused) Error() string { return e.err.Error() }
 
 func (e bandSplitRefused) Unwrap() error { return e.err }
 
-// stiffLFTBand reports a continuous descriptor sys with internal delays and
-// a full-rank E whose LU condition estimate is in the band
-// [illConditionedECond, foldAccurateECond) (stiffLFTSplit.band).
-func stiffLFTBand(sys *System) bool {
+func activeDelayFeedback(sys *System) bool {
+	lft := sys.LFT
+	return lft != nil && !allZeroDense(lft.B2) && !allZeroDense(lft.C2)
+}
+
+// A feedback delay can amplify hold error even with a well-resolved
+// slow subsystem. Use the chain of the certified split when it fits.
+func stiffLFTChain(sys *System) bool {
+	if activeDelayFeedback(sys) {
+		return true
+	}
 	stiff, cond := stiffLFTFold(sys)
 	return stiff && cond < foldAccurateECond
 }
 
-// stiffLFTSampled is stiffLFTExplicitState for a response sampled at the
-// spacing dt (Lsim). For a common delay outside the band, the gate
-// selects the LU fold E⁻¹A (ok false) when cond(E)·ε ≤ dt·ρ, with ρ the
-// spectral radius of the slow part. This compares two error estimates.
-// An active feedback loop can amplify the O(dt) hold error far beyond
-// dt·ρ. With unequal delays both routes use the hold, so the parts are
-// kept. The gate decides before the parts are assembled.
+// stiffLFTSampled selects the fallback for a grid with no budget
+// for the exact chain of the parts. For a common delay above the
+// band, the LU fold wins when cond(E)·ε ≤ dt·ρ. With unequal delays
+// both routes use a hold and the parts are kept.
 func stiffLFTSampled(sys *System, x0 *mat.VecDense, dt float64) (*System, *mat.VecDense, bool) {
-	out, xt, ok, _, err := stiffLFTSampledWithin(sys, x0, dt)
+	out, xt, ok, _, err := stiffLFTSampledWithin(sys, x0, dt, 0)
 	return out, xt, ok && err == nil
 }
 
-// stiffLFTSampledWithin is stiffLFTSampled returning the error of a split
-// of G that is not certified, and the verdict on the LU fold's response
-// where ok is false (stiffLFTSplit.foldVerdict) (Lsim).
-func stiffLFTSampledWithin(sys *System, x0 *mat.VecDense, dt float64) (*System, *mat.VecDense, bool, foldVerdict, error) {
-	sp, ok, err := newStiffLFTSplitWithin(sys, x0, 1)
+// A feedback delay can amplify the O(dt) hold error far beyond dt·ρ.
+// Prefer the chain of the certified split on a grid that can fit it.
+func stiffLFTSampledWithin(sys *System, x0 *mat.VecDense, dt float64, steps int) (*System, *mat.VecDense, bool, foldVerdict, error) {
+	sp, ok, err := newStiffLFTSplitCore(sys, x0, 1, nil, true)
 	if !ok || err != nil {
 		return nil, nil, false, sp.foldVerdict(false), err
 	}
-	if !sp.band() && sp.foldAccurate(dt) {
+	_, m, _ := sys.Dims()
+	chain := steps > 0 && activeDelayFeedback(sys) && delayChainWithinBudget(sys, dt, steps, m, delayShiftCount(sys))
+	if !sp.band() && !chain && sp.foldAccurate(dt) {
 		return nil, nil, false, sp.foldVerdict(true), nil
 	}
 	out, xt, ok, v := sp.sampledParts()
@@ -91,7 +96,7 @@ func stiffLFTSampledWithin(sys *System, x0 *mat.VecDense, dt float64) (*System, 
 // order, keep the parts. A split of G that is not certified returns its
 // error; with ok false, fold is the verdict on the LU fold's response.
 func stiffLFTSampledAuto(sys *System, x0 *mat.VecDense, dtOf func(out *System) float64, chainFits func() bool) (*System, *mat.VecDense, bool, foldVerdict, error) {
-	sp, ok, err := newStiffLFTSplitWithin(sys, x0, 1)
+	sp, ok, err := newStiffLFTSplitCore(sys, x0, 1, nil, true)
 	if !ok || err != nil {
 		return nil, nil, false, sp.foldVerdict(false), err
 	}
@@ -99,7 +104,7 @@ func stiffLFTSampledAuto(sys *System, x0 *mat.VecDense, dtOf func(out *System) f
 	if !ok {
 		return nil, nil, false, v, nil
 	}
-	if !sp.band() && sp.foldAccurate(dtOf(out)) && chainFits() {
+	if !sp.band() && !activeDelayFeedback(sys) && sp.foldAccurate(dtOf(out)) && chainFits() {
 		return nil, nil, false, sp.foldVerdict(true), nil
 	}
 	return out, xt, true, foldVerdict{}, nil
@@ -210,6 +215,10 @@ func newStiffLFTSplitWithin(sys *System, x0 *mat.VecDense, limit float64) (*stif
 // newStiffLFTSplitRiders is newStiffLFTSplitWithin taking riders through
 // the split of G (stiffExplicitSplitRiders), which leave it bitwise as is.
 func newStiffLFTSplitRiders(sys *System, x0 *mat.VecDense, limit float64, riders *mat.Dense) (*stiffLFTSplit, bool, error) {
+	return newStiffLFTSplitCore(sys, x0, limit, riders, false)
+}
+
+func newStiffLFTSplitCore(sys *System, x0 *mat.VecDense, limit float64, riders *mat.Dense, sampled bool) (*stiffLFTSplit, bool, error) {
 	if !sys.IsContinuous() || !sys.HasInternalDelay() || !sys.IsDescriptor() {
 		return nil, false, nil
 	}
@@ -236,7 +245,24 @@ func newStiffLFTSplitRiders(sys *System, x0 *mat.VecDense, limit float64, riders
 		b.SetCol(cols+1, ax.RawVector().Data)
 		g.B, g.D = b, d
 	}
-	split, ok := stiffDescriptorPartsRiders(g, riders)
+	if sampled && band && n <= 24 {
+		var rec c2dCoords
+		riders = rec.riders(sys)
+	}
+	use := splitDelayConversion
+	if sampled {
+		use = splitDefault
+		// A small residual in G alone cannot bound the amplification of a growing feedback response.
+		if activeDelayFeedback(sys) {
+			use = splitFeedbackResponse
+		}
+	}
+	split, ok := stiffDescriptorPartsCore(g, riders, use)
+	// Sampling can still use the original split if only the extra columns fail.
+	if sampled && riders != nil && (!ok || split.err != nil) {
+		riders = nil
+		split, ok = stiffDescriptorPartsCore(g, nil, use)
+	}
 	if !ok {
 		if band || split.foldUncertified {
 			return &stiffLFTSplit{sys: sys, x0: x0, cond: cond}, false, nil
@@ -351,13 +377,10 @@ func splitFreeShareColumns(parts []*System, cols, n int) (*mat.VecDense, []*Syst
 // can dominate the slow block. Reproject the original pencil in the
 // accepted coordinates, keeping the original decision and input shares.
 func (sp *stiffLFTSplit) refineSampledSlow() {
-	if !sp.band() || len(sp.parts) != 2 {
+	if len(sp.pre) != 2 || !sp.band() {
 		return
 	}
-	n, _, _ := sp.sys.Dims()
-	if n > 24 {
-		return
-	}
+	n := sp.sys.n()
 	norm := func(a mat.Matrix) float64 { return mat.Norm(a, math.Inf(1)) }
 	slow := sp.parts[0]
 	r, _, _ := slow.Dims()
@@ -367,11 +390,7 @@ func (sp *stiffLFTSplit) refineSampledSlow() {
 	}
 
 	var rec c2dCoords
-	ref, ok, err := newStiffLFTSplitRiders(sp.sys, sp.x0, 1, rec.riders(sp.sys))
-	if !ok || err != nil || len(ref.pre) != 2 || !mat.Equal(slow.A, ref.parts[0].A) {
-		return
-	}
-	rec.setSchurParts(stiffSplit{parts: ref.pre, riders: ref.riders}, ref.zs)
+	rec.setSchurParts(stiffSplit{parts: sp.pre, riders: sp.riders}, sp.zs)
 	if !allFiniteDense(rec.t) {
 		return
 	}

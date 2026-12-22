@@ -163,10 +163,11 @@ func (d descriptorBar) trivial() bool { return d.b == 0 || d.c == 0 }
 // at every s (thetaBound), so the error is at most β·ζ″ times the sum of
 // the two terms of the bar.
 type descriptorBudget struct {
-	zS, zT, z2 float64
-	theta      float64
-	splits     []splitTerms
-	failed     bool
+	measureResidual bool
+	zS, zT, z2      float64
+	theta           float64
+	splits          []splitTerms
+	failed          bool
 }
 
 // splitTerms are one split's sharpenable terms: plain, and sharpen
@@ -441,11 +442,15 @@ func (d *descriptorBudget) addGeneralizedSplit(bar descriptorBar, sys *System, s
 	}
 	sp.zS, sp.zT, sp.z2 = resS0+foldA0, resT0, tb0+tc0+foldB0
 	if n2 > 0 {
+		// For small band pencils the rounding allowance on the computed
+		// residual can exceed the entire budget. Enclose that residual directly.
+		measure := d.measureResidual && n <= 16 && max(m, p) <= 16
 		sp.sharpen = func() (float64, float64, float64) {
 			rb := newRidgeBounds(n1, n2, m, p, r, l, bq0, cz0)
 			if !rb.okR && !rb.okL {
 				return resS0 + foldA0, resT0, tb0 + tc0 + foldB0
 			}
+
 			sharpRes := func(f []float64) float64 {
 				res := sylvesterResidual(f, n, n1, r, l)
 				x1 := absMulTight(stridedBlock(f, n, 0, 0, n1, n1), r, n1, n1, n2)
@@ -455,6 +460,9 @@ func (d *descriptorBudget) addGeneralizedSplit(bar descriptorBar, sys *System, s
 						k := i*n2 + j
 						res[k] = math.Abs(res[k]) + half*(x1[k]+x2[k]+math.Abs(f[i*n+n1+j]))
 					}
+				}
+				if measure {
+					tightenSplitResidual(res, f, r, l, n, n1)
 				}
 				return math.Min(rb.c1*rb.right(res, n1), rb.left(res, n2)*rb.b2) / (bar.c * bar.b)
 			}
@@ -469,12 +477,19 @@ func (d *descriptorBudget) addGeneralizedSplit(bar descriptorBar, sys *System, s
 			for i := range db {
 				db[i] = half2 * (db[i] + math.Abs(bt1[i]))
 			}
+			if measure {
+				tightenInputResidual(db, l, bq0, bq, n1, n2, m)
+				tightenOutputResidual(dc, r, cz0, cz, n1, n2, p)
+			}
 			wB := math.Min(b1hat, bar.b+nr*rb.b2) / bar.b
 			fAabs := absMulTight(stridedBlock(t, n, 0, 0, n1, n1), stridedBlock(a1r.Data, a1r.Stride, 0, 0, n1, n1), n1, n1, n1)
 			for i := range n1 {
 				for j := range n1 {
 					fAabs[i*n1+j] = math.Abs(fA[i*n1+j]) + half1*(fAabs[i*n1+j]+math.Abs(s[i*n+j]))
 				}
+			}
+			if measure {
+				tightenFoldResidual(fAabs, t, a1r.Data, s, n, a1r.Stride, n, n1, n1)
 			}
 			zS := math.Min(resS0, sharpRes(s)/(beta*u*ep*bar.a)) + math.Min(foldA0, rb.left(fAabs, n1)/bar.c*wB/(beta*u*ep*bar.a))
 			zT := resT0
@@ -489,6 +504,9 @@ func (d *descriptorBudget) addGeneralizedSplit(bar descriptorBar, sys *System, s
 					for j := range m {
 						fBabs[i*m+j] = math.Abs(fB[i*m+j]) + half1*(fBabs[i*m+j]+math.Abs(bq[i*m+j]))
 					}
+				}
+				if measure {
+					tightenFoldResidual(fBabs, t, b1r.Data, bq, n, b1r.Stride, m, n1, m)
 				}
 				fb = math.Min(foldB0, rb.left(fBabs, m)/(ep*bar.c*bar.b)/(beta*u))
 			}

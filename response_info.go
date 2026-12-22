@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 )
 
 // StepInfoOptions holds the optional arguments of StepInfo, as MATLAB
@@ -56,7 +57,8 @@ func (m StepMetric) SettlingTime() (t float64, ok bool) { return m.settlingTime,
 // StepInfo computes the step-response characteristics of every row of resp,
 // as MATLAB stepinfo (https://www.mathworks.com/help/control/ref/dynamicsystem.stepinfo.html).
 // resp.T must be finite and strictly increasing with at least 2 samples, and
-// resp.Y finite; a NaN or Inf sample returns ErrInvalidArgument.
+// resp.Y must be finite. A NaN or Inf sample returns ErrInvalidArgument.
+// An unrepresentable percentage or rise time returns ErrOverflow.
 func StepInfo(resp *TimeResponse, opts *StepInfoOptions) (*StepInfoResult, error) {
 	if resp == nil || resp.Y == nil {
 		return nil, fmt.Errorf("StepInfo: response must not be nil: %w", ErrInvalidArgument)
@@ -84,7 +86,11 @@ func StepInfo(resp *TimeResponse, opts *StepInfoOptions) (*StepInfoResult, error
 	}
 	metrics := make([]StepMetric, rows)
 	for row := range rows {
-		metrics[row] = stepMetricForRow(resp, row, cfg)
+		m := stepMetricForRow(resp, row, cfg)
+		if !isFinite(m.Overshoot) || !isFinite(m.Undershoot) || !isFinite(m.riseTime) {
+			return nil, fmt.Errorf("StepInfo: metric for row %d: %w", row, ErrOverflow)
+		}
+		metrics[row] = m
 	}
 	return &StepInfoResult{Metrics: metrics, OutputName: copyStringSlice(resp.OutputName)}, nil
 }
@@ -97,7 +103,10 @@ func StepInfo(resp *TimeResponse, opts *StepInfoOptions) (*StepInfoResult, error
 // response, as MATLAB recommends assessing such models with step. A DC gain
 // that DCGain returns with ErrAccuracyUnverified sets the steady state, and
 // the metrics come with the same error, as they do from a step response
-// Step returns with ErrAccuracyUnverified.
+// Step returns with ErrAccuracyUnverified. The metrics carry the same
+// warning when a delay-free descriptor's zero-state response retains
+// an extra mode whose stability the reduced pole count does not establish
+// and the simulated model is not known to be stable.
 func StepInfoForSystem(sys *System, tFinal float64, opts *StepInfoOptions) (*StepInfoResult, error) {
 	if err := requireFiniteSystem("StepInfoForSystem", sys); err != nil {
 		return nil, err
@@ -143,7 +152,28 @@ func StepInfoForSystem(sys *System, tFinal float64, opts *StepInfoOptions) (*Ste
 	if unverified != nil {
 		return info, fmt.Errorf("StepInfoForSystem: %w", unverified)
 	}
+	if stepRetainsUnstableMode(sys) {
+		return info, fmt.Errorf("StepInfoForSystem: stability of retained descriptor modes: %w", ErrAccuracyUnverified)
+	}
 	return info, nil
+}
+
+// Step may retain a growing mode that the stored pencil counts as
+// infinite. A stable lower-order pencil then cannot certify the metrics.
+func stepRetainsUnstableMode(sys *System) bool {
+	if !sys.IsDescriptor() || sys.HasDelay() || !descriptorERankDeficient(sys.E) {
+		return false
+	}
+	p, err := sys.storedPencilPoles()
+	if err != nil || len(p) == sys.n() {
+		return false
+	}
+	z, err := sys.zeroStateResponseForm()
+	if err != nil || z.sys == nil || z.sys.IsDescriptor() || z.sys.n() <= len(p) {
+		return false
+	}
+	stable, err := z.sys.IsStable()
+	return err != nil || !stable
 }
 
 func defaultStepInfoOptions(opts *StepInfoOptions) StepInfoOptions {
@@ -202,17 +232,21 @@ func validateStepInfoTime(t []float64) error {
 }
 
 func stepMetricForRow(resp *TimeResponse, row int, cfg StepInfoOptions) StepMetric {
-	_, cols := resp.Y.Dims()
+	y := resp.Y.RawRowView(row)
 	initial := 0.0
 	if cfg.InitialValue != nil {
 		initial = cfg.InitialValue[row]
 	}
-	final := resp.Y.At(row, cols-1)
+	final := y[len(y)-1]
 	if cfg.SteadyStateValue != nil {
 		final = cfg.SteadyStateValue[row]
 	}
 	delta := final - initial
 	scale := math.Abs(delta)
+	half := math.IsInf(scale, 1)
+	if half {
+		scale = math.Abs(final*.5 - initial*.5)
+	}
 	if scale == 0 {
 		scale = math.Max(math.Abs(final), 1)
 	}
@@ -221,104 +255,90 @@ func stepMetricForRow(resp *TimeResponse, row int, cfg StepInfoOptions) StepMetr
 		direction = -1
 	}
 
-	peak, peakTime := directionalPeak(resp, row, direction)
-	var rise float64
-	var risen bool
+	peak, opposite := 0, 0
+	for i, v := range y {
+		if direction*v > direction*y[peak] {
+			peak = i
+		}
+		if direction*v < direction*y[opposite] {
+			opposite = i
+		}
+	}
+	m := StepMetric{Peak: y[peak], PeakTime: resp.T[peak], SteadyStateValue: final}
 	if delta != 0 {
-		lo := initial + delta*cfg.RiseTimeLimits[0]
-		hi := initial + delta*cfg.RiseTimeLimits[1]
-		tLo, okLo := crossingTime(resp, row, lo, direction)
-		tHi, okHi := crossingTime(resp, row, hi, direction)
+		lo := stepInterpolate(initial, final, cfg.RiseTimeLimits[0])
+		hi := stepInterpolate(initial, final, cfg.RiseTimeLimits[1])
+		tLo, okLo := crossingTime(resp.T, y, lo, direction)
+		tHi, okHi := crossingTime(resp.T, y, hi, direction)
 		if okLo && okHi {
-			rise, risen = tHi-tLo, true
+			m.riseTime, m.risen = tHi-tLo, true
+		}
+		if direction*m.Peak > direction*final {
+			m.Overshoot = stepPercentage(m.Peak, final, scale, half)
 		}
 	}
-
-	settling, settled := settlingTime(resp, row, final, cfg.SettlingThreshold*scale)
-	overshoot := 0.0
-	if beyond := direction * (peak - final); beyond > 0 && delta != 0 {
-		overshoot = 100 * beyond / math.Abs(delta)
+	if direction*y[opposite] < direction*initial {
+		m.Undershoot = stepPercentage(initial, y[opposite], scale, half)
 	}
-	undershoot := rowUndershoot(resp, row, initial, direction, scale)
-
-	return StepMetric{
-		Overshoot:        overshoot,
-		Undershoot:       undershoot,
-		Peak:             peak,
-		PeakTime:         peakTime,
-		SteadyStateValue: final,
-		riseTime:         rise,
-		risen:            risen,
-		settlingTime:     settling,
-		settled:          settled,
-	}
+	m.settlingTime, m.settled = settlingTime(resp.T, y, final, cfg.SettlingThreshold*scale, half)
+	return m
 }
 
-func directionalPeak(resp *TimeResponse, row int, direction float64) (float64, float64) {
-	_, cols := resp.Y.Dims()
-	peak := resp.Y.At(row, 0)
-	peakTime := resp.T[0]
-	best := direction * peak
-	for k := 1; k < cols; k++ {
-		y := resp.Y.At(row, k)
-		score := direction * y
-		if score > best {
-			best = score
-			peak = y
-			peakTime = resp.T[k]
+func stepPercentage(a, b, scale float64, half bool) float64 {
+	d := math.Abs(a - b)
+	if half || math.IsInf(d, 1) {
+		d = math.Abs(a*.5 - b*.5)
+		if !half {
+			scale *= .5
 		}
 	}
-	return peak, peakTime
+	if v := 100 * d; isFinite(v) {
+		return v / scale
+	}
+	return d / scale * 100
 }
 
-func crossingTime(resp *TimeResponse, row int, level, direction float64) (float64, bool) {
-	_, cols := resp.Y.Dims()
-	prev := resp.Y.At(row, 0)
-	if direction*(prev-level) >= 0 {
-		return resp.T[0], true
+func stepInterpolate(a, b, t float64) float64 {
+	if t == 1 {
+		return b
 	}
-	for k := 1; k < cols; k++ {
-		curr := resp.Y.At(row, k)
-		if direction*(curr-level) >= 0 && direction*(prev-level) < 0 {
-			if curr == prev {
-				return resp.T[k], true
-			}
-			alpha := (level - prev) / (curr - prev)
-			return resp.T[k-1] + alpha*(resp.T[k]-resp.T[k-1]), true
+	if math.IsInf(b-a, 0) {
+		return (1-t)*a + t*b
+	}
+	return a + t*(b-a)
+}
+
+func crossingTime(t, y []float64, level, direction float64) (float64, bool) {
+	for k, curr := range y {
+		if direction*curr < direction*level {
+			continue
 		}
-		prev = curr
+		if k == 0 {
+			return t[k], true
+		}
+		prev := y[k-1]
+		span := curr - prev
+		alpha := (level - prev) / span
+		if math.IsInf(span, 0) {
+			alpha = (level*.5 - prev*.5) / (curr*.5 - prev*.5)
+		}
+		return stepInterpolate(t[k-1], t[k], alpha), true
 	}
 	return 0, false
 }
 
-func settlingTime(resp *TimeResponse, row int, final, band float64) (float64, bool) {
-	_, cols := resp.Y.Dims()
-	lastOutside := -1
-	for k := range cols {
-		if math.Abs(resp.Y.At(row, k)-final) > band {
-			lastOutside = k
+func settlingTime(t, y []float64, final, band float64, half bool) (float64, bool) {
+	for k, v := range slices.Backward(y) {
+		diff := v - final
+		if half {
+			diff = v*.5 - final*.5
+		}
+		if math.Abs(diff) > band {
+			if k == len(y)-1 {
+				return 0, false
+			}
+			return t[k+1], true
 		}
 	}
-	if lastOutside == -1 {
-		return resp.T[0], true
-	}
-	if lastOutside == cols-1 {
-		return 0, false
-	}
-	return resp.T[lastOutside+1], true
-}
-
-func rowUndershoot(resp *TimeResponse, row int, initial, direction, scale float64) float64 {
-	_, cols := resp.Y.Dims()
-	worst := 0.0
-	for k := range cols {
-		opposite := direction * (initial - resp.Y.At(row, k))
-		if opposite > worst {
-			worst = opposite
-		}
-	}
-	if worst == 0 {
-		return 0
-	}
-	return 100 * worst / scale
+	return t[0], true
 }

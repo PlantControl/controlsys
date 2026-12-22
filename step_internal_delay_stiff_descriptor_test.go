@@ -420,8 +420,7 @@ func TestLFTStepOracleMatchesWellConditionedDescriptor(t *testing.T) {
 // requireStiffLFTResponse fails t unless resp of what is a value with a nil
 // error or one wrapping ErrAccuracyUnverified, and on a nil error where
 // must is set. From cond(E) 1e6 a stiff internal-delay descriptor returns
-// nil only from the certified parts whose ZOH model passes holdGate, a
-// rounding-sensitive verdict.
+// nil only from certified parts. A ZOH fallback must pass holdGate.
 func requireStiffLFTResponse(t *testing.T, what string, resp *TimeResponse, err error, must bool) {
 	t.Helper()
 	switch {

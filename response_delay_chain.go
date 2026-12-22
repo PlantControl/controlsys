@@ -243,9 +243,13 @@ func (c *delayChain) stiffChainBlocks(delta float64) ([]*mat.Dense, bool) {
 		r := bbar.RawMatrix()
 		bData, bStride = r.Data, r.Stride
 	}
+	feedback := false
 	for j := 0; j <= J; j++ {
 		if c.gen[j] == nil {
 			continue
+		}
+		if j > 0 && !feedback {
+			feedback = !allZeroDense(c.gen[j].Slice(0, n, 0, n).(*mat.Dense))
 		}
 		g := c.gen[j].RawMatrix()
 		for r := 0; r+j <= J; r++ {
@@ -258,7 +262,7 @@ func (c *delayChain) stiffChainBlocks(delta float64) ([]*mat.Dense, bool) {
 			}
 		}
 	}
-	ad, gammas, ok := stiffModalHold(abar, bbar, delta, zohHoldLeaf, false)
+	ad, gammas, ok := stiffModalHold(abar, bbar, delta, zohHoldLeaf, feedback)
 	if !ok {
 		return nil, false
 	}
@@ -313,9 +317,15 @@ type chainInjection struct {
 func (c *delayChain) injections(sources []chainSource) []chainInjection {
 	var out []chainInjection
 	for _, s := range sources {
-		if !slices.ContainsFunc(s.amp, func(a float64) bool { return a != 0 }) {
+		start := slices.IndexFunc(s.amp, func(a float64) bool { return a != 0 })
+		if start < 0 {
 			continue
 		}
+		end := len(s.amp)
+		for s.amp[end-1] == 0 {
+			end--
+		}
+		amp := s.amp[start:end]
 		dir := mat.NewVecDense(c.na, s.dir)
 		for i := range c.blocks {
 			phi := s.shift + float64(i)*c.tau
@@ -324,6 +334,10 @@ func (c *delayChain) injections(sources []chainSource) []chainInjection {
 				break
 			}
 			m0 := max(int(first), 0)
+			// Offset only the sample index. Moving phi would change the fractional delay.
+			if start >= c.steps-m0 {
+				break
+			}
 			delta := float64(m0)*c.dt - phi
 			if delta < gridTol*c.dt {
 				delta = 0
@@ -335,7 +349,7 @@ func (c *delayChain) injections(sources []chainSource) []chainInjection {
 				seg := mat.NewVecDense(c.na, vec[(top-j)*c.na:(top-j+1)*c.na])
 				seg.MulVec(f[j], dir)
 			}
-			out = append(out, chainInjection{start: m0, block: i - top, vec: vec, amp: s.amp})
+			out = append(out, chainInjection{start: m0 + start, block: i - top, vec: vec, amp: amp})
 		}
 	}
 	return out
@@ -469,6 +483,21 @@ func chainKernel(prop []float64, na, order int) func(next, xi []float64, hi int)
 	return func(next, xi []float64, hi int) { propagateChain(next, xi, prop, na, order, hi) }
 }
 
+// Keep each dot product in column order, interleaving independent
+// rows so no partial sums need to be regrouped.
+func delayDot4(a []float64, stride int, x []float64) (u, v, w, z float64) {
+	n := len(x)
+	p, q := a[:n], a[stride:stride+n]
+	r, s := a[2*stride:2*stride+n], a[3*stride:3*stride+n]
+	for i, t := range x {
+		u += p[i] * t
+		v += q[i] * t
+		w += r[i] * t
+		z += s[i] * t
+	}
+	return u, v, w, z
+}
+
 // propagateChain sets next_i = Σ_{j ≤ min(order, hi−i)} F_j·ξ_{i+j} for
 // i ≤ hi, F_j row-major at prop[j·na²:]. Every element sums its row
 // products from 0 in column order and then the per-j sums from 0 in j order,
@@ -479,7 +508,20 @@ func propagateChain(next, xi, prop []float64, na, order, hi int) {
 		jn := min(order, hi-i) + 1
 		x := xi[i*na : (i+jn)*na]
 		dst := next[i*na : (i+1)*na]
-		for r := range dst {
+		r := 0
+		for ; r+4 <= len(dst); r += 4 {
+			var a, b, c, d float64
+			for j := range jn {
+				v := x[j*na : j*na+na]
+				u0, u1, u2, u3 := delayDot4(prop[j*nn+r*na:], na, v)
+				a += u0
+				b += u1
+				c += u2
+				d += u3
+			}
+			dst[r], dst[r+1], dst[r+2], dst[r+3] = a, b, c, d
+		}
+		for ; r < len(dst); r++ {
 			acc := 0.0
 			for j := range jn {
 				row := prop[j*nn+r*na : j*nn+r*na+na]
@@ -1079,8 +1121,8 @@ func delayShiftCount(sys *System) int {
 }
 
 // delayChainStandardResponse samples the step or impulse response of a
-// continuous model with one common internal delay exactly. ok is false when
-// the model is outside that class or too large for the chain.
+// continuous model with equal internal delays. When the exponential chain
+// is too large a step may still admit collocation.
 func delayChainStandardResponse(sys *System, t []float64, dt float64, kind standardInputResponse) (*mat.Dense, bool) {
 	explicit, tau, ok := delayChainModel(sys)
 	if !ok {
@@ -1093,11 +1135,7 @@ func delayChainStandardResponse(sys *System, t []float64, dt float64, kind stand
 	steps := len(t)
 	Y := mat.NewDense(p*m, steps, nil)
 	if kind == impulseResponse {
-		magnitude := 1.
-		if n > 0 {
-			magnitude = maxAbsDense(explicit.B)
-		}
-		c, ok := responseChain(sys, explicit, tau, nil, dt, steps, magnitude)
+		c, ok := responseChain(sys, explicit, tau, nil, dt, steps, nil, explicit.B)
 		if !ok {
 			return nil, false
 		}
@@ -1113,7 +1151,10 @@ func delayChainStandardResponse(sys *System, t []float64, dt float64, kind stand
 		return Y, true
 	}
 	for in := range m {
-		c, ok := responseChain(sys, explicit, tau, []int{in}, dt, steps, 1)
+		c, ok := responseChain(sys, explicit, tau, []int{in}, dt, steps, nil, nil)
+		if !ok && kind == stepResponse {
+			return delayCollocation(sys, explicit, tau, dt, steps, nil)
+		}
 		if !ok {
 			return nil, false
 		}
@@ -1127,7 +1168,8 @@ func delayChainStandardResponse(sys *System, t []float64, dt float64, kind stand
 }
 
 // delayChainForcedResponse samples the response to x0 and the ZOH input u
-// (m×steps) exactly; input delays do not act on x0.
+// (m×steps). Only the free response can use the collocation fallback.
+// Input delays do not act on x0.
 func delayChainForcedResponse(sys *System, x0 *mat.VecDense, u *mat.Dense, dt float64, steps int) (*mat.Dense, bool, error) {
 	explicit, tau, ok := delayChainModel(sys)
 	if !ok {
@@ -1147,14 +1189,11 @@ func delayChainForcedResponse(sys *System, x0 *mat.VecDense, u *mat.Dense, dt fl
 			inputs[i] = i
 		}
 	}
-	magnitude := 1.
-	if x0 != nil {
-		magnitude = max(magnitude, mat.Norm(x0, math.Inf(1)))
+	c, ok := responseChain(sys, explicit, tau, inputs, dt, steps, x0, u)
+	if !ok && u == nil && x0 != nil {
+		y, solved := delayCollocation(sys, explicit, tau, dt, steps, x0)
+		return y, solved, nil
 	}
-	if u != nil {
-		magnitude = max(magnitude, maxAbsDense(u))
-	}
-	c, ok := responseChain(sys, explicit, tau, inputs, dt, steps, magnitude)
 	if !ok {
 		return nil, false, nil
 	}
@@ -1171,8 +1210,7 @@ func delayChainForcedResponse(sys *System, x0 *mat.VecDense, u *mat.Dense, dt fl
 	for in := range inputs {
 		jumps[in] = make([]float64, steps)
 		prev := 0.0
-		for k := range steps {
-			v := u.At(in, k)
+		for k, v := range u.RawRowView(in)[:steps] {
 			jumps[in][k] = v - prev
 			prev = v
 		}

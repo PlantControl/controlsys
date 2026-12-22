@@ -103,10 +103,14 @@ func autoTimeScales(sys *System) (tFinal, maxWn, unstableTf float64, err error) 
 // Half the largest continuous frequency always fits, even when both
 // components of a complex pole are near the end of the float64 range.
 func autoGridScales(sys *System) (tFinal, maxHalfWn, unstableTf float64, err error) {
+	return gridPoleScales(sys, sys.IsDescriptor() && !sys.HasDelay())
+}
+
+func gridPoleScales(sys *System, balanced bool) (tFinal, maxHalfWn, unstableTf float64, err error) {
 	n, _, _ := sys.Dims()
 	var poles []complex128
 	if n > 0 {
-		if sys.IsDescriptor() && !sys.HasDelay() {
+		if balanced {
 			poles, err = sys.Poles()
 		} else {
 			poles, err = sys.timeResponsePoles()
@@ -177,8 +181,8 @@ func autoGridScales(sys *System) (tFinal, maxHalfWn, unstableTf float64, err err
 
 // autoHorizon resolves tFinal = 0 of an unstable sys to unstableTf of
 // autoTimeScales, so the response shows the divergence without leaving
-// float64 range. It applies to explicit models; to descriptors without
-// delays whose E has full rank as in ToExplicit, continuous and discrete;
+// float64 range. It applies to explicit models, full-rank descriptors
+// with or without external delays, continuous and discrete,
 // and to continuous explicit models with internal delays when IsStable
 // returns (false, nil), since their Poles are those of the zero-delay
 // approximation, which grows on some stable delay models. Any other
@@ -187,24 +191,18 @@ func autoHorizon(sys *System, tFinal float64) float64 {
 	if tFinal != 0 {
 		return tFinal
 	}
-	switch {
-	case sys.HasInternalDelay():
-		if sys.IsDiscrete() {
-			return tFinal
-		}
-	case sys.IsDescriptor():
-		if sys.HasDelay() {
-			return tFinal
-		}
+	internal := sys.HasInternalDelay()
+	if internal && sys.IsDiscrete() {
+		return tFinal
 	}
-	_, _, unstableTf, err := autoTimeScales(sys)
+	_, _, unstableTf, err := gridPoleScales(sys, sys.IsDescriptor() && !internal)
 	if err != nil || unstableTf == 0 {
 		return tFinal
 	}
-	if sys.IsDescriptor() && descriptorERankDeficient(sys.E) && sys.recoveredPencil() == nil {
+	if sys.IsDescriptor() && descriptorERankDeficient(sys.E) && (!internal && sys.HasDelay() || sys.recoveredPencil() == nil) {
 		return tFinal
 	}
-	if sys.HasInternalDelay() {
+	if internal {
 		if stable, err := sys.isStable(polesStoredPencil); err != nil || stable {
 			return tFinal
 		}
@@ -715,7 +713,10 @@ func validateUniformTimeGrid(context string, t []float64) (float64, error) {
 // each delay channel as its own block (the per-channel bar of C2D's DC
 // gate). Where neither the certificate, the bound on the balanced pencil
 // nor the exact solve proves the gain, it comes with ErrAccuracyUnverified.
-// Where C2, D21 and D22 are zero, w ≡ 0 and the gain is the delay-free
+// With feedback through D22, DCGain omits delay channels outside
+// every input-to-output path before closing the loop. An autonomous
+// loop can have singular I − D22 at DC without affecting the transfer.
+// With no drive to the delay channels, the gain is the delay-free
 // core's. Where the exact solve shows the closed pencil singular (a pole
 // at DC, order up to 16), a nil error means the exact limit of the stored
 // model at DC with its delays the identity, entry by entry (a signed Inf
@@ -725,6 +726,10 @@ func validateUniformTimeGrid(context string, t []float64) (float64, error) {
 // C + D12·K·C2, D + D12·K·D21, K = (I − D22)⁻¹, under its own promise
 // above, where every entry of that closure is exact in float64; otherwise
 // the gain of the rounded closure has ErrAccuracyUnverified.
+// When I − D22 is singular and the identity closure has no defined
+// gain, a simple zero of the closed determinant can still give a finite
+// limit. DCGain accepts it when exact first derivatives of the delays
+// suffice to prove a finite limit in every entry.
 // A model with no inputs or no outputs has an empty gain, which a
 // *mat.Dense cannot hold, so it returns ErrDimensionMismatch; a NaN or Inf
 // model entry returns ErrInvalidArgument.
@@ -870,8 +875,7 @@ func foldSingularAtDC(fold *System) bool {
 // (lftClosedAtDC), whose entries are the stored ones and whose identity
 // is exact, so a certified or exact gain is the stored model's; an
 // exactly singular closed pencil, or wherever dcGainPencil defers to its
-// route, takes sys's dcGainByRoute (AVPMWI). Where C2, D21 and D22 are
-// zero it is DCGain of the delay-free core. With offPole unset the pencil
+// route, takes sys's dcGainByRoute (AVPMWI). With offPole unset the pencil
 // is still certified first, since the route's evaluation of an
 // ill-conditioned pencil has no certificate; only where that leaves the
 // gain unverified and the route reads an integrator (an Inf entry) does
@@ -880,6 +884,11 @@ func (sys *System) dcGainInternalDelay(offPole bool) (*mat.Dense, error) {
 	pencil, channels := lftClosedPencil(ioDelayFree(sys))
 	if channels == 0 {
 		return pencil.dcGain(offPole)
+	}
+	if !allZeroDense(sys.LFT.D22) {
+		if reduced := dcDelayPaths(sys, pencil); reduced != nil {
+			return reduced.dcGain(offPole)
+		}
 	}
 	route := func() (*mat.Dense, error) { return sys.dcGainByRoute(offPole) }
 	singular := func() (*mat.Dense, error) { return sys.dcGainClosedSingular(offPole) }
@@ -891,6 +900,73 @@ func (sys *System) dcGainInternalDelay(offPole bool) (*mat.Dense, error) {
 		return gi, nil
 	}
 	return g, err
+}
+
+// With zero history only paths from an input to an output matter.
+// A directed edge j -> i is possible wherever A[i,j] or E[i,j] is
+// nonzero. Closing a delay at DC before checking these paths can make
+// an autonomous loop look like a pole of the transfer.
+func dcDelayPaths(sys, pencil *System) *System {
+	n, m, p := sys.Dims()
+	q := pencil.n()
+	a, b, c := pencil.A.RawMatrix(), pencil.B.RawMatrix(), pencil.C.RawMatrix()
+	e := rawOrEmpty(sys.E)
+	reach := func(back bool) []bool {
+		seen := make([]bool, q)
+		queue := make([]int, 0, q)
+		for k := range q {
+			if back {
+				for i := range p {
+					if c.Data[i*c.Stride+k] != 0 {
+						seen[k] = true
+						break
+					}
+				}
+			} else {
+				for j := range m {
+					if b.Data[k*b.Stride+j] != 0 {
+						seen[k] = true
+						break
+					}
+				}
+			}
+			if seen[k] {
+				queue = append(queue, k)
+			}
+		}
+		for head := 0; head < len(queue); head++ {
+			for k := range q {
+				if seen[k] {
+					continue
+				}
+				i, j := k, queue[head]
+				if back {
+					i, j = j, i
+				}
+				if a.Data[i*a.Stride+j] != 0 || i < e.Rows && j < e.Cols && e.Data[i*e.Stride+j] != 0 {
+					seen[k] = true
+					queue = append(queue, k)
+				}
+			}
+		}
+		return seen
+	}
+	from, to := reach(false), reach(true)
+	var keep []int
+	for k := n; k < q; k++ {
+		if from[k] && to[k] {
+			keep = append(keep, k-n)
+		}
+	}
+	if len(keep) == q-n {
+		return nil
+	}
+	if len(keep) == 0 {
+		core := *sys
+		core.LFT = nil
+		return &core
+	}
+	return lftSelectChannels(sys, keep, n, m, p)
 }
 
 // dcGainClosedSingular is DCGain of a model with internal delays whose
@@ -911,6 +987,11 @@ func (sys *System) dcGainClosedSingular(offPole bool) (*mat.Dense, error) {
 	if x, ok := exactDelayClosed(sys); ok {
 		return x.dcGain(offPole)
 	}
+	if sys.n()+sys.internalDelayCount() <= exactDetMaxOrder && exactShiftedDetIsZero(sys.LFT.D22.RawMatrix(), 1) {
+		if g, ok := closedPencilExpansion(sys, true); ok {
+			return g, nil
+		}
+	}
 	g, err := sys.dcGainOfDelayFreeExplicit(fmt.Errorf("DCGain: closed DC pencil singular: %w", ErrSingularTransform), offPole)
 	if g == nil || (err != nil && !errors.Is(err, ErrAccuracyUnverified)) {
 		return nil, err
@@ -930,6 +1011,14 @@ func (sys *System) dcGainClosedSingular(offPole bool) (*mat.Dense, error) {
 // the order exceeds exactDetMaxOrder, or an entry's expansion fails. A
 // delay-free sys (LFT nil) is the stored pencil at N = 0.
 func closedPencilExactLimit(sys *System) (*mat.Dense, bool) {
+	return closedPencilExpansion(sys, false)
+}
+
+// The inverse delay at x0+h is exp(hτ) or (1+h)^τ. With slopes,
+// replace it by 1+hτ. This preserves terms through first order in
+// both determinants, enough when the denominator has a simple zero
+// and the numerator vanishes at DC.
+func closedPencilExpansion(sys *System, slopes bool) (*mat.Dense, bool) {
 	n, m, p := sys.Dims()
 	L := sys.LFT
 	if L == nil {
@@ -961,6 +1050,17 @@ func closedPencilExactLimit(sys *System) (*mat.Dense, bool) {
 					return nil, false
 				}
 				d = v
+				if slopes {
+					tau := L.Tau[k]
+					E.Set(n+k, n+k, tau)
+					if x0 != 0 {
+						sum, err := twoSum(d, tau)
+						if err != 0 || !isFinite(sum) {
+							return nil, false
+						}
+						d = sum
+					}
+				}
 			}
 			A.Set(n+k, n+l, d)
 		}
@@ -978,7 +1078,11 @@ func closedPencilExactLimit(sys *System) (*mat.Dense, bool) {
 				c.Set(0, n+k, L.D12.At(i, k))
 			}
 			d.Set(0, 0, sys.D.At(i, j))
-			order, lead, ok := matchedExactLaurent(E, A, b, c, d, x0)
+			zeros, poles, lead, ok := matchedExactExpansion(E, A, b, c, d, x0)
+			if slopes && (poles != 1 || zeros < 1) {
+				return nil, false
+			}
+			order := zeros - poles
 			switch {
 			case !ok || lead == 0 || math.IsNaN(lead):
 				return nil, false
@@ -3362,29 +3466,28 @@ func Damp(sys *System) ([]DampInfo, error) {
 // Continuous models with equal internal delays use the method of
 // steps within the chain budget. For delayed state feedback with D22 = 0
 // and no external shifts, a short history of earlier samples
-// can replace the full chain on long horizons. Other cases beyond the
-// budget and models with unequal delays use a zero-order hold (ZOH)
-// on the delay channels. This approximation has O(dt) error for smooth
+// can replace the full chain on long horizons. When neither chain fits,
+// a single feedback delay with D22 = 0 can use collocation within the
+// work budget. SISO systems without external shifts can use Gauss
+// collocation on uniform cells. For an isolated fast decaying mode,
+// Radau cells resolve the transient after each delay, including on
+// models with multiple inputs, outputs or external shifts. Step keeps
+// the requested grid. Orders 16 and 20 must agree within sqrt(ε) of
+// each channel's peak. This check gives no bound on the true error.
+// Otherwise Step uses a zero-order hold (ZOH) on the delay channels,
+// as it does for unequal delays. This hold has O(dt) error for smooth
 // signals. Feedback can amplify it far beyond dt·ρ, where ρ is the
 // largest slow pole modulus of the pencil. A fast mode feeding the
 // delay channel can shift a sample by the size of its jump just after
 // a delay event. A nil error on the hold gives no bound on that bias.
-// A continuous descriptor with internal delays and LU condition
-// estimate of E at least 1e6 uses the hold of its generalized Schur
-// parts when cond(E)·ε exceeds dt·ρ on the automatic grid or the fold
-// fails its work budget check. From 1e6 only the certified parts return
-// a nil error: the fold's exact chain, and the fold wherever the parts do
-// not apply (a diagonal E included), return the response with an error
-// wrapping ErrAccuracyUnverified; a refused split returns ErrSchurFailed.
-// The ZOH model of the parts is checked by the DC gate of C2D, and a model
-// that gate does not pass returns the same response with an error wrapping
-// ErrAccuracyUnverified.
-// A continuous descriptor with internal delays and a full-rank E whose LU
-// condition estimate is from 1e4 to below 1e6 is simulated from the
-// certified parts by the exact chain where it fits, else by their
-// discretization; there only the certified parts return a nil error, a
-// refused split and every other fold return the fold's response with an
-// error wrapping ErrAccuracyUnverified.
+// For a continuous descriptor with internal delays and LU condition
+// estimate of E at least 1e4, only certified generalized Schur parts
+// can return a nil error. With active feedback through a common delay,
+// Step uses the method of steps on these parts within the work budget.
+// If the parts use a hold, its ZOH model must pass the DC check of C2D.
+// A failed DC check or the LU fold of E returns the response with an
+// error wrapping ErrAccuracyUnverified. A refused split at a condition
+// estimate of at least 1e6 returns ErrSchurFailed.
 // A continuous explicit model whose A is stiff on the sample grid
 // (‖A‖₁·dt ≥ 1e3) and not quasi-triangular is held, for Step, Impulse,
 // Initial and Lsim alike, in coordinates that balance A by powers of two
@@ -3429,7 +3532,8 @@ func Damp(sys *System) ([]DampInfo, error) {
 // delays, at most 1e4. An unstable explicit model instead takes seven time
 // constants of its fastest-growing pole, so the response shows the
 // divergence (growth about e⁷) without leaving float64 range. So does a
-// descriptor model without delays whose E has full rank as in ToExplicit, and
+// descriptor with full-rank E as in ToExplicit, including its I/O delay
+// span, and
 // a continuous model with internal delays that IsStable finds unstable,
 // from the growing poles of its zero-delay approximation; other descriptor
 // and internal-delay models keep the slowest-pole horizon. On an
@@ -3499,7 +3603,7 @@ func step(sys *System, tFinal float64) (*TimeResponse, error) {
 	}
 	if parts {
 		sys, zs = ex, zeroStateForm{sys: ex}
-		if stiffLFTBand(caller) {
+		if stiffLFTChain(caller) {
 			if resp, ok, err := delayChainAuto(sys, tFinal, stepResponse); err != nil {
 				return nil, fmt.Errorf("Step: %w", err)
 			} else if ok {
@@ -3604,7 +3708,7 @@ func impulse(sys *System, tFinal float64) (*TimeResponse, error) {
 	if sys.IsContinuous() && !sys.HasDelay() {
 		r = newPencilRoute(stiffDescriptorParts(sys))
 	} else if sp, ok := stiffContinuousDescriptorParts(sys); ok {
-		r = pencilRoute{keep: true, parts: sp.parts, err: sp.within(1)}
+		r = newPencilRoute(sp, ok)
 	} else if sys.LFT == nil && (sp.foldUncertified || ioDelayBand(sys)) {
 		r.fold = foldVerdict{uncertified: true}
 	}
@@ -4185,9 +4289,8 @@ func impulseAsStepModel(sys *System) (*System, error) {
 	return derived, nil
 }
 
-// delayChainAuto samples a standard response on the automatic grid with the
-// exact internal-delay chain. ok false with a nil error means the model is
-// outside the chain's class or budget; a non-nil error is a failure.
+// delayChainAuto tries the exponential chain or, for a step, collocation.
+// When neither applies it leaves the automatic grid to the hold route.
 func delayChainAuto(sys *System, tFinal float64, kind standardInputResponse) (*TimeResponse, bool, error) {
 	if _, _, ok := delayChainModel(sys); !ok {
 		return nil, false, nil
@@ -4215,19 +4318,15 @@ func delayChainAuto(sys *System, tFinal float64, kind standardInputResponse) (*T
 // not apply at a condition estimate of 1e4 or more (a badly scaled
 // diagonal E), return as in Step.
 // Delay-free continuous models are sampled exactly. Equal internal delays
-// use the method of steps within the chain budget (see Step).
-// Other internal-delay models use a zero-order hold on the delay
+// use the method of steps within the chain budget. As in Step, Initial
+// can use collocation for a single feedback delay beyond that
+// budget. The remaining cases use a zero-order hold on the delay
 // channels, with the same feedback and event errors as Step.
-// A stiff-E descriptor with internal delays takes
-// that discretization of its parts where Step does on the automatic grid,
-// from x0 mapped to the parts' coordinates. From a condition estimate of
-// 1e6 only the certified parts return a nil error, and only where the DC
-// gate of C2D passes the ZOH model they simulate; the fold's exact chain,
-// the fold wherever the parts do not apply (a diagonal E included), and
-// parts that gate does not pass return the response with an error
-// wrapping ErrAccuracyUnverified (as in Step). From 1e4 to below 1e6 the
-// certified parts take the exact chain where it fits, and only they return
-// a nil error (as in Step). A continuous explicit model whose A is stiff
+// For a stiff descriptor with internal delays, Initial maps x0 to the
+// coordinates of the certified parts. As in Step, active feedback uses
+// their exact chain when it fits. The same verification rules apply to
+// the hold of the parts and the LU fold.
+// A continuous explicit model whose A is stiff
 // on the grid is held and verified as in Step, including the refusal of an
 // output peak far in the subnormal range. A model whose state scale (that
 // of x0) or output scale is beyond 2^±512 is simulated in power-of-two
@@ -4261,8 +4360,8 @@ func initial(sys *System, x0 *mat.VecDense, tFinal float64) (*TimeResponse, erro
 	if x0 == nil {
 		return nil, fmt.Errorf("Initial: x0 must not be nil: %w", ErrInvalidArgument)
 	}
-	if sys.IsDescriptor() {
-		tFinal = autoHorizon(sys, tFinal)
+	if tFinal == 0 && sys.IsDescriptor() && (sys.HasInternalDelay() || !sys.HasDelay() || descriptorERankDeficient(sys.E)) {
+		tFinal = autoHorizon(sys, 0)
 	} else if n, _, _ := sys.Dims(); tFinal == 0 && x0.Len() == n {
 		if split, err := sys.splitIODelayForInitialState(x0); err == nil {
 			free := *split
@@ -4351,7 +4450,7 @@ func foldInitial(sys *System, x0 *mat.VecDense, tFinal float64) (*TimeResponse, 
 		resp, err := free.continuousFreeResponse(x0, tFinal)
 		return resp, fold, err
 	}
-	if _, _, ok := delayChainModel(free); ok && (!stiffLFT || stiffLFTBand(caller)) {
+	if _, _, ok := delayChainModel(free); ok && (!stiffLFT || stiffLFTChain(caller)) {
 		t, dt, err := newFreeResponsePlanner(free).grid(tFinal, 0)
 		if err != nil {
 			return nil, fold, fmt.Errorf("Initial: %w", err)
@@ -4624,18 +4723,13 @@ func (sys *System) continuousFreeSamples(x0 *mat.VecDense, steps int, dt float64
 // zero-order hold on the delay channels. Feedback can amplify the O(dt)
 // error far beyond dt·ρ, with ρ the largest slow pole modulus. A nil
 // error on the hold gives no bound on that bias.
-// For continuous descriptors with internal delays and LU condition
-// estimate of E at least 1e6, cond(E)·ε > dt·ρ on the grid t selects
-// the hold of the generalized Schur parts with x0 mapped to their
-// coordinates. From a condition estimate of
-// 1e6 only the certified parts return a nil error, with or without x0: the
-// fold's exact chain, and the fold wherever the parts do not apply (a
-// diagonal E included), return the response with an error wrapping
-// ErrAccuracyUnverified. The ZOH model of the parts is checked by the DC
-// gate of C2D, and a model that gate does not pass returns the same
-// response with an error wrapping ErrAccuracyUnverified. From 1e4 to below
-// 1e6 the certified parts take the exact chain where it fits, and only they
-// return a nil error (as in Step). A continuous explicit model whose A is
+// For a stiff descriptor with internal delays, Lsim maps x0 to the
+// coordinates of the certified parts. Active feedback through a common
+// delay uses their exact chain when it fits on t. Outside that budget
+// or without active feedback, the condition estimate of E and dt·ρ
+// determine whether the parts' hold or the LU fold is used. The same
+// verification rules as Step apply with or without x0.
+// A continuous explicit model whose A is
 // stiff on the grid t is held and verified as in Step, including the
 // refusal of an output peak far in the subnormal range. A model whose
 // state scale (that of B over A, x0 scaled with it) or output scale is
@@ -4699,7 +4793,7 @@ func lsim(sys *System, u *mat.Dense, t []float64, x0 *mat.VecDense) (*TimeRespon
 		if len(t) >= 2 {
 			dt = t[1] - t[0]
 		}
-		ex, xt, ok, v, serr := stiffLFTSampledWithin(sys, x0, dt)
+		ex, xt, ok, v, serr := stiffLFTSampledWithin(sys, x0, dt, len(t))
 		if serr != nil {
 			return nil, fmt.Errorf("Lsim: %w", serr)
 		}
@@ -4756,7 +4850,7 @@ func lsim(sys *System, u *mat.Dense, t []float64, x0 *mat.VecDense) (*TimeRespon
 	if err != nil {
 		return nil, err
 	}
-	if plan.wasContinuous && (!stiffLFT || stiffLFTBand(caller)) {
+	if plan.wasContinuous && (!stiffLFT || stiffLFTChain(caller)) {
 		Y, ok, err := delayChainForcedResponse(sys, x0, uSim, plan.dt, plan.steps)
 		if err != nil {
 			return nil, fmt.Errorf("Lsim: %w", err)

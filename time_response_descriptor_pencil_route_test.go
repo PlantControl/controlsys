@@ -207,51 +207,40 @@ func TestInitialImpulseLsimBandRefusedSplitNotNil(t *testing.T) {
 	}
 }
 
-// TestLsimInitialStateEitherSplitRefused: strad1m/33 (both arches) has a
-// refused forced split and a certified free one. Initial takes the free
-// parts with nil within the line; Lsim from x0 needs both, so it returns
-// the whole LU fold's response unverified (KFHDB7 R2, a departure from
-// 5ZCX6J, which keyed Lsim on the forced split alone).
 func TestLsimInitialStateEitherSplitRefused(t *testing.T) {
-	k := bandMixedVerdictCase
-	resp, err := k.run(t, "Initial")
-	if err != nil || resp == nil {
-		t.Fatalf("%s Initial: err %v", k.name, err)
+	certified := newPencilRoute(stiffDescriptorParts(bandForcedMarginCase.sys(t)))
+	refused := newPencilRoute(stiffDescriptorParts(bandRefusedCases[0].sys(t)))
+	if !certified.keep || certified.err != nil || !errors.Is(refused.fold.refused, ErrSchurFailed) {
+		t.Fatalf("expected a certified split and a refused split")
 	}
-	if rel, ok := k.rel(t, "Initial", resp); !ok || !(rel <= k.line) {
-		t.Errorf("%s Initial: off the reference by %.3g over the line %.3g", k.name, rel, k.line)
-	}
-	for _, api := range []string{"Step", "Impulse", "LsimX0"} {
-		checkRefusedFold(t, k, api)
+	for _, r := range []pencilRoute{lsimRoute(certified, refused), lsimRoute(refused, certified)} {
+		if r.keep || !errors.Is(r.fold.refused, ErrSchurFailed) {
+			t.Errorf("mixed split verdict: %+v", r)
+		}
 	}
 }
 
-// TestLsimInitialStateFreeSplitRefused: cond/813 from a second census x0
-// (arm64 generation) has a certified forced split and a refused free one.
-// Step and zero-state Lsim take the parts with nil, Step within the line;
-// Initial and Lsim from x0 return the LU fold's response unverified, Lsim
-// because either refusal sends it to the whole fold (KFHDB7 R2).
-func TestLsimInitialStateFreeSplitRefused(t *testing.T) {
-	k := bandFreeRefusedCase
-	for _, api := range []string{"Step", "Lsim"} {
-		resp, err := k.run(t, api)
-		if err != nil || resp == nil {
-			t.Fatalf("%s %s: err %v", k.name, api, err)
+func TestLsimInitialStateSplitMargin(t *testing.T) {
+	for _, k := range []pencilRouteCase{bandFreeMarginCase, bandForcedMarginCase} {
+		for _, api := range timeResponseAPIs {
+			resp, err := k.run(t, api)
+			if err != nil || resp == nil || !allFiniteDense(resp.Y) {
+				t.Fatalf("%s %s: finite response required, err %v", k.name, api, err)
+			}
+			if api == "Lsim" {
+				if k.name == bandFreeMarginCase.name {
+					for j, want := range map[int]float64{0: -0.13042705242393937, 1: -0.31943661359869446, 10: -3.4008689298074746, 50: -52.00200048114349, 100: -318.1488961648409, 150: -2048.6046498778824, 200: -12845.71542165676} {
+						if err := math.Abs(resp.Y.At(0, j) - want); !(err <= k.line*12845.71542165676) {
+							t.Errorf("%s Lsim sample %d: error %g", k.name, j, err)
+						}
+					}
+				}
+				continue
+			}
+			if rel, ok := k.rel(t, api, resp); !ok || !(rel <= k.line) {
+				t.Errorf("%s %s: off the reference by %.3g over the line %.3g", k.name, api, rel, k.line)
+			}
 		}
-		if !allFiniteDense(resp.Y) {
-			t.Errorf("%s %s: not finite", k.name, api)
-		}
-	}
-	resp, _ := k.run(t, "Step")
-	if rel, ok := k.rel(t, "Step", resp); !ok || !(rel <= k.line) {
-		t.Errorf("%s Step: off the reference by %.3g over the line %.3g", k.name, rel, k.line)
-	}
-	for _, api := range []string{"Initial", "LsimX0"} {
-		want, err := k.foldResponse(t, api)
-		if err != nil || want == nil || !allFiniteDense(want.Y) {
-			t.Fatalf("%s %s: fold not finite: %v", k.name, api, err)
-		}
-		checkRefusedFold(t, k, api)
 	}
 }
 
@@ -615,9 +604,9 @@ var bandEquilibratedCase = pencilRouteCase{
 	stepRef:    [][2]float64{{0.49997489833827, 6.863294131152924}, {1, 11.7638022810185}, {1.50002510166173, 20.766718841897372}, {2, 35.81142423621562}},
 }
 
-// bandMixedVerdictCase: strad1m/33, band row with a refused forced split
-// and a certified free split.
-var bandFreeRefusedCase = pencilRouteCase{
+// The residual bound used to reject the free split of cond/813 and
+// the forced split of strad1m/33. Both are within budget.
+var bandFreeMarginCase = pencilRouteCase{
 	name:       "cond/813#1",
 	a:          mat.NewDense(5, 5, []float64{-0.17258718554950625, -0.3289983061532421, 1.1701124098675586, 0.4792195825989942, 0.005678865984842241, 0.08585422326963174, 0.7777909760834822, 0.7288252183881383, 0.16779160692588502, 0.37928954801957687, 0.6371697994241934, -0.5121704301248042, 0.3312927598679084, 0.6070800469910637, 0.991261400563511, -0.26456768365831596, -0.29788139035941064, -0.24497068110306408, -0.4377429814965823, -0.18572570222912974, 0.20338456603426439, -1.1469323406827794, 0.2792651107959476, -0.3763831272367879, -0.2132810085138343}),
 	b:          mat.NewDense(5, 1, []float64{-1.7740380848958388, -0.6987722883707685, 1.0247788581406798, -0.7382018312495757, -1.4976085335860838}),
@@ -628,10 +617,14 @@ var bandFreeRefusedCase = pencilRouteCase{
 	line:       1e-7,
 	tFinal:     0.02,
 	lsimTFinal: 0.02,
+	lsimX0Peak: 46435.944995441554,
+	lsimX0Ref:  map[int]float64{0: -0.06510527679333102, 1: -1.0747707808415377, 10: -13.051791019063275, 50: -166.71601146173117, 100: -1150.6293993262404, 150: -7383.475939736848, 200: -46435.944995441554},
+	initialRef: [][2]float64{{0.0, 0.06532177563060836}, {0.005034013605442177, -116.42659830130147}, {0.010068027210884354, -854.078176785755}, {0.015102040816326531, -5539.4294543000005}, {0.02, -33590.22957378479}},
+	impulseRef: [][2]float64{{0.0, -3379.8817784120265}, {0.005034013605442177, -21082.0692172322}, {0.010068027210884354, -133605.3204461175}, {0.015102040816326531, -848719.792097583}, {0.02, -5130392.353600716}},
 	stepRef:    [][2]float64{{0.005034013605442177, -48.819615688038354}, {0.010068027210884354, -355.4761279428869}, {0.01510204081632653, -2302.480273771691}, {0.02, -13958.325066885654}},
 }
 
-var bandMixedVerdictCase = pencilRouteCase{
+var bandForcedMarginCase = pencilRouteCase{
 	name:       "strad1m/33",
 	a:          mat.NewDense(5, 5, []float64{-0.7912855411995324, -1.4392771242537565, -0.8202475822352305, 0.3785163055842314, 0.35608292864039087, -0.8514858500861348, -0.5533502890283765, -0.33713362399298724, -0.2677849374641444, -0.10349748230400746, -0.29118024969731915, 1.127679959039293, 0.46291240999472943, 0.41544098886701897, 0.1403505363006791, -0.13114837511387334, 0.8068760079266643, 0.9300584851673328, -0.7250045005770713, -0.123626564726246, -0.14567616663004077, 0.7175624481316832, -0.4773364597628918, 0.08620853982082134, -0.6314464073554442}),
 	b:          mat.NewDense(5, 1, []float64{1.5282208781672335, 0.12043599017898422, -0.027912455492656328, 0.05745938143527913, -0.08941167921337348}),
