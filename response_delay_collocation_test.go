@@ -94,7 +94,7 @@ func TestDelayCollocationAlignedFeedbackJump(t *testing.T) {
 	for _, offset := range []float64{-.5 * gridTol, 0, .5 * gridTol} {
 		dt := tau / (1000 + offset)
 		for j, x0 := range []*mat.VecDense{nil, mat.NewVecDense(1, []float64{1})} {
-			y, ok := delayCollocation(s, s, tau, dt, 1002, x0)
+			y, ok := delayCollocation(t.Context(), s, s, tau, dt, 1002, x0)
 			if !ok {
 				t.Fatalf("offset %g, x0 %v: refused", offset, x0)
 			}

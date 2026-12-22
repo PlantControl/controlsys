@@ -2,6 +2,7 @@ package controlsys
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"math"
@@ -113,6 +114,18 @@ func (r *RootLocusResult) AsymptoteCentroid() (centroid float64, ok bool) {
 //
 // See https://www.mathworks.com/help/control/ref/dynamicsystem.rlocus.html.
 func RootLocus(sys *System, gains []float64) (*RootLocusResult, error) {
+	return RootLocusContext(context.Background(), sys, gains)
+}
+
+// RootLocusContext is like [RootLocus] with cancellation between gains.
+// Cancellation returns nil and ctx.Err(). A nil context returns ErrInvalidArgument.
+func RootLocusContext(ctx context.Context, sys *System, gains []float64) (*RootLocusResult, error) {
+	return runResponse(ctx, "RootLocus", func() (*RootLocusResult, error) {
+		return rootLocus(ctx, sys, gains)
+	})
+}
+
+func rootLocus(ctx context.Context, sys *System, gains []float64) (*RootLocusResult, error) {
 	const op = "RootLocus"
 	if err := requireFiniteSystem(op, sys); err != nil {
 		return nil, err
@@ -163,6 +176,9 @@ func RootLocus(sys *System, gains []float64) (*RootLocusResult, error) {
 	}
 	d := sys.D.At(0, 0)
 
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	poles, err := sys.storedPencilPoles()
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", op, err)
@@ -170,6 +186,9 @@ func RootLocus(sys *System, gains []float64) (*RootLocusResult, error) {
 	zsys := sys
 	if undelayed != nil {
 		zsys = undelayed
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	zeros, zerr := zsys.Zeros()
 	if zerr != nil && !errors.Is(zerr, ErrAccuracyUnverified) {
@@ -229,6 +248,9 @@ func RootLocus(sys *System, gains []float64) (*RootLocusResult, error) {
 		return z, ok
 	}
 	for gi, K := range gains {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		den := math.FMA(K, d, 1)
 		if den == 0 {
 			return nil, fmt.Errorf("%s: 1+K·D = 0 at K=%g: %w", op, K, ErrAlgebraicLoop)
@@ -279,13 +301,19 @@ func RootLocus(sys *System, gains []float64) (*RootLocusResult, error) {
 		allEigs[gi] = vals
 	}
 
-	branches := makeBranches(allEigs, n, len(gains))
+	branches, err := makeBranches(ctx, allEigs, n, len(gains))
+	if err != nil {
+		return nil, err
+	}
 
 	bCol := make([]float64, n)
 	for i := range n {
 		bCol[i] = bRaw.Data[i*bRaw.Stride]
 	}
 	lp := rlocusLoop{n: n, a: aFlat, b: bCol, c: cRaw.Data[:n], d: d}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	locus, ok := systemExactBreakaway(sys, undelayed, delay)
 	var breakaway []complex128
 	if ok {
@@ -312,7 +340,7 @@ func RootLocus(sys *System, gains []float64) (*RootLocusResult, error) {
 		lp.spRelDeg, _ = lp.markovRelDegree()
 	}
 	if !ok {
-		breakaway, err = computeBreakaway(sys, undelayed, delay, &lp, poles, zeros)
+		breakaway, err = computeBreakaway(ctx, sys, undelayed, delay, &lp, poles, zeros)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", op, err)
 		}
@@ -405,17 +433,23 @@ func defaultGains() []float64 {
 	return gains
 }
 
-func makeBranches(allEigs [][]complex128, nStates, nGains int) [][]complex128 {
+func makeBranches(ctx context.Context, allEigs [][]complex128, nStates, nGains int) ([][]complex128, error) {
 	if nStates == 0 || nGains == 0 {
-		return nil
+		return nil, nil
 	}
 
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	ordered := make([][]complex128, nGains)
 	ordered[0] = make([]complex128, nStates)
 	copy(ordered[0], allEigs[0])
 
 	used := make([]bool, nStates)
 	for gi := 1; gi < nGains; gi++ {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		cur := allEigs[gi]
 		prev := ordered[gi-1]
 		perm := make([]int, nStates)
@@ -453,7 +487,7 @@ func makeBranches(allEigs [][]complex128, nStates, nGains int) [][]complex128 {
 			branches[b][gi] = ordered[gi][b]
 		}
 	}
-	return branches
+	return branches, nil
 }
 
 // computeBreakaway returns the real roots of N'D − ND' on the K > 0 locus
@@ -487,7 +521,10 @@ func makeBranches(allEigs [][]complex128, nStates, nGains int) [][]complex128 {
 // decides. Every reported stationary point passes that K > 0 test last; a
 // K = 0 or ∞ point has no sign test. G ≡ 0 (an all-zero converted N) has
 // no locus and no break points.
-func computeBreakaway(sys, undelayed *System, delay int, lp *rlocusLoop, poles, zeros []complex128) ([]complex128, error) {
+func computeBreakaway(ctx context.Context, sys, undelayed *System, delay int, lp *rlocusLoop, poles, zeros []complex128) ([]complex128, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	num, den0, numFull, denFull, delay, err := breakawayTF(sys, undelayed, delay, lp.n)
 	if err != nil {
 		return nil, err
@@ -507,6 +544,9 @@ func computeBreakaway(sys, undelayed *System, delay int, lp *rlocusLoop, poles, 
 			sNum, sDen0, sNumFull, sDenFull, sDelay = a, b, c, e, l
 		}
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	roots, stat, statBound, err := stationaryCandidates(sNum, sDen0, sDelay, lp.spRelDeg, lp.n)
 	if err != nil && sDelay > 0 {
 		roots, stat, statBound, err = stationaryCandidates(sNumFull, sDenFull, 0, lp.spRelDeg, lp.n)
@@ -525,8 +565,14 @@ func computeBreakaway(sys, undelayed *System, delay int, lp *rlocusLoop, poles, 
 		sigma = math.Max(sigma, cmplx.Abs(r))
 	}
 	sigma = math.Min(sigma, sigmaBal)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	numRoots, denRoots := polyRootsOrNil(num), polyRootsOrNil(den)
-	clusters := netClusters(lp.zeroClusters(sys, zeros, num, sigma, sigmaBal), poles, denRoots)
+	clusters := netClusters(lp.zeroClusters(ctx, sys, zeros, num, sigma, sigmaBal), poles, denRoots)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if ec, ok := eigCondition(lp.a, nil, lp.n); ok {
 		clusters = append(clusters, netClusters(multipleRoots(ec.vals, ec.kappa, ec.pairCondition, den, lp.n, sigma, sigmaBal, sigmaBal), zeros, numRoots)...)
 	}
@@ -590,6 +636,9 @@ func computeBreakaway(sys, undelayed *System, delay int, lp *rlocusLoop, poles, 
 		}
 	}
 	for i, r := range roots {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		if used[i] || !isReal(r) || slices.Contains(roots[:i], r) || slices.Contains(roots[:i], cmplx.Conj(r)) {
 			continue
 		}
@@ -620,6 +669,9 @@ func computeBreakaway(sys, undelayed *System, delay int, lp *rlocusLoop, poles, 
 	}
 	var result []complex128
 	for _, p := range pts {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		if p.multiple || onLocusAt(p.s) {
 			result = append(result, complex(p.s, 0))
 		}
@@ -1527,7 +1579,7 @@ func splitWidest(roots []complex128, members []int) [][]int {
 // trace rule) decide them as for poles, so an exact multiple zero is not
 // lost to the rounding of the converted numerator; without one, the
 // zeros' condition numbers in the system pencil (zeroCondition) do.
-func (lp *rlocusLoop) zeroClusters(sys *System, zeros []complex128, num Poly, sigma, sigmaBal float64) []rootCluster {
+func (lp *rlocusLoop) zeroClusters(ctx context.Context, sys *System, zeros []complex128, num Poly, sigma, sigmaBal float64) []rootCluster {
 	n := lp.n
 	if lp.d != 0 {
 		az, w := make([]float64, n*n), make([]float64, n*n)
@@ -1555,7 +1607,11 @@ func (lp *rlocusLoop) zeroClusters(sys *System, zeros []complex128, num Poly, si
 	if cs, ok := lp.zeroDynamicsClusters(zeros, num, sigma); ok {
 		return cs
 	}
-	return multipleRoots(zeros, zeroCondition(sys, zeros), nil, num, n, sigma, sigmaBal, 0)
+	kappa := zeroCondition(ctx, sys, zeros)
+	if ctx.Err() != nil {
+		return nil
+	}
+	return multipleRoots(zeros, kappa, nil, num, n, sigma, sigmaBal, 0)
 }
 
 // zeroDynamicsClusters decides the multiple zeros of a strictly proper loop
@@ -1658,7 +1714,7 @@ func rowTimes(x, a []float64, n int) []float64 {
 // links (multipleRoots) only within the √u·‖S‖ rounding split of a double
 // root, not with every zero where the first-order κ is infinite; κ is 0
 // where λI−A is singular; nil for fewer than two zeros.
-func zeroCondition(sys *System, zeros []complex128) []float64 {
+func zeroCondition(ctx context.Context, sys *System, zeros []complex128) []float64 {
 	if len(zeros) < 2 {
 		return nil
 	}
@@ -1683,6 +1739,9 @@ func zeroCondition(sys *System, zeros []complex128) []float64 {
 	m, mt := make([]complex128, n*n), make([]complex128, n*n)
 	x, y := make([]complex128, n), make([]complex128, n)
 	for k, z := range zeros {
+		if ctx.Err() != nil {
+			return nil
+		}
 		for i := range n {
 			for j := range n {
 				v := complex(-a.Data[i*a.Stride+j], 0)

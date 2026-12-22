@@ -18,6 +18,8 @@ import (
 // compared when every intended pole is either exactly on the boundary or
 // clear of the library's boundary band (cbrt(eps)·max|p|) by the eigenvalue
 // error, and every closed-loop root is clear of a 1e-6 relative band.
+// For a discrete boundary warning without delay, check the returned
+// closed-loop count directly at radius one.
 
 const fzNyqBand = 1e-6
 
@@ -128,7 +130,15 @@ func fzFRCheckNyquist(t *testing.T, s *fzSpec, sys *System, ws []float64, fr *Fr
 	z, zok := fzNyqClosedLoopRHP(pl)
 	closure := math.Abs(1 + s.D[0])
 	decided := !boundary && !ambiguous && zok && closure > fzNyqBand
-	if err != nil {
+	warning := errors.Is(err, ErrAccuracyUnverified)
+	if warning && boundary && s.Discrete && !sys.HasDelay() && closure > fzNyqBand {
+		// The open-loop band can include a pole just outside the unit circle.
+		// Its closed-loop count uses the strict boundary.
+		strict, ok := fzSchurCohnOutside(pidtuneRatAdd(pl.den, fzTrimRat(pl.num)), 1)
+		if !ok || res.RHPZerosCL != strict {
+			t.Fatalf("Nyquist: warned count %d, exact %d (resolved %t)\n%s", res.RHPZerosCL, strict, ok, s)
+		}
+	} else if err != nil {
 		if errors.Is(err, ErrSingularTransform) && !decided {
 			fzSkip(t, "Nyquist: closed loop or poles on the stability boundary")
 		}
@@ -156,9 +166,13 @@ func fzFRCheckNyquist(t *testing.T, s *fzSpec, sys *System, ws []float64, fr *Fr
 		t.Fatalf("Nyquist RHPZerosCL %d != Encirclements %d + RHPPoles %d + enclosed %d\n%s", res.RHPZerosCL, res.Encirclements, res.RHPPoles, enclosed, s)
 	}
 	auto, err := sys.Nyquist(nil, 0)
-	fzErr(t, s, "Nyquist(auto)", err)
-	if auto.Encirclements != res.Encirclements || auto.RHPPoles != res.RHPPoles {
-		t.Fatalf("Nyquist counts depend on omega: auto %d/%d, grid %d/%d\n%s", auto.Encirclements, auto.RHPPoles, res.Encirclements, res.RHPPoles, s)
+	fzContract(t, s, "Nyquist(auto)", auto != nil, err)
+	if errors.Is(err, ErrAccuracyUnverified) != warning {
+		t.Fatalf("Nyquist(auto) error %v, grid warning %t\n%s", err, warning, s)
+	}
+	fzErrModel(t, s, "Nyquist(auto)", err)
+	if auto.Encirclements != res.Encirclements || auto.RHPPoles != res.RHPPoles || auto.RHPZerosCL != res.RHPZerosCL {
+		t.Fatalf("Nyquist counts depend on omega: auto %d/%d/%d, grid %d/%d/%d\n%s", auto.Encirclements, auto.RHPPoles, auto.RHPZerosCL, res.Encirclements, res.RHPPoles, res.RHPZerosCL, s)
 	}
 	nyq := math.Inf(1)
 	if s.Discrete {

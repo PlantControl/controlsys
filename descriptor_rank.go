@@ -239,17 +239,17 @@ func (bp *balancedPencil) foldInputs(sys *System, check bool) (*System, error) {
 
 // Resolve the horizon before changing coordinates. Reducing as stored
 // could otherwise turn the mode that sets the horizon into feedthrough.
-func descriptorInputResponse(sys *System, tFinal float64, kind standardInputResponse) (*TimeResponse, error) {
-	op, run := "Step", stepResponseOf
+func descriptorInputResponse(sys *System, tFinal float64, kind standardInputResponse, run func(*System, float64) (*TimeResponse, error)) (*TimeResponse, error) {
+	op := "Step"
 	if kind == impulseResponse {
-		op, run = "Impulse", impulseResponseOf
+		op = "Impulse"
 	}
 	if !sys.IsDescriptor() || sys.HasDelay() {
 		return run(sys, tFinal)
 	}
 	if !descriptorERankDeficient(sys.E) {
 		resp, err := run(sys, tFinal)
-		if err == nil && kind == stepResponse && tFinal == 0 && descriptorMissedStep(sys, resp) {
+		if err == nil && kind == stepResponse && tFinal == 0 && descriptorMissedStep(sys, resp, run) {
 			err = fmt.Errorf("Step: automatic grid misses a fast transient: %w", ErrAccuracyUnverified)
 		}
 		return resp, err

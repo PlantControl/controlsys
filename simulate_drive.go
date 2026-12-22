@@ -1,6 +1,7 @@
 package controlsys
 
 import (
+	"context"
 	"fmt"
 	"math"
 
@@ -219,20 +220,23 @@ func (s driveScale) delayModel(sys *System) (*System, bool) {
 		scalePencilBlock(l.D22, s, inv) && scalePencilBlock(l.B2, nil, inv) && scalePencilBlock(l.D12, nil, inv)
 }
 
-func (d simulationDispatcher) runDriven(u *mat.Dense, x0 *mat.VecDense, opts *SimulateOpts, protect bool) (*Response, []int, error) {
+func (d simulationDispatcher) runDriven(ctx context.Context, u *mat.Dense, x0 *mat.VecDense, opts *SimulateOpts, protect bool) (*Response, []int, error) {
 	if !protect || !d.sys.HasInternalDelay() {
-		return d.runStateDriven(u, x0, opts, protect)
+		return d.runStateDriven(ctx, u, x0, opts, protect)
 	}
 	var delay driveScale
 	d.delay = &delay
-	resp, shift, err := d.runStateDriven(u, x0, opts, protect)
+	resp, shift, err := d.runStateDriven(ctx, u, x0, opts, protect)
 	if delay == nil || resp == nil {
 		return resp, shift, err
 	}
 	if sys, ok := delay.delayModel(d.sys); ok {
 		d.sys = sys
 		delay = nil
-		trial, scaled, trialErr := d.runStateDriven(u, x0, opts, protect)
+		trial, scaled, trialErr := d.runStateDriven(ctx, u, x0, opts, protect)
+		if err := ctx.Err(); err != nil {
+			return nil, nil, err
+		}
 		if finite, _ := boundedSimulation(trial, nil); finite != nil {
 			if delay == nil {
 				return trial, scaled, trialErr
@@ -245,7 +249,7 @@ func (d simulationDispatcher) runDriven(u *mat.Dense, x0 *mat.VecDense, opts *Si
 
 // Internal drives and state updates depend on the trajectory. Observe
 // actual samples on the first run and check again on the scaled run.
-func (d simulationDispatcher) runStateDriven(u *mat.Dense, x0 *mat.VecDense, opts *SimulateOpts, protect bool) (*Response, []int, error) {
+func (d simulationDispatcher) runStateDriven(ctx context.Context, u *mat.Dense, x0 *mat.VecDense, opts *SimulateOpts, protect bool) (*Response, []int, error) {
 	var s driveScale
 	var stored *Response
 	var err error
@@ -260,13 +264,13 @@ func (d simulationDispatcher) runStateDriven(u *mat.Dense, x0 *mat.VecDense, opt
 	}
 	if protect && (internal || d.states) {
 		d.watch = &s
-		stored, err = d.run(u, x0, opts)
+		stored, err = d.run(ctx, u, x0, opts)
 		if err != nil || s == nil {
 			return stored, nil, err
 		}
 	}
 	if s == nil {
-		resp, err := d.run(u, x0, opts)
+		resp, err := d.run(ctx, u, x0, opts)
 		return resp, nil, err
 	}
 	if n, _, _ := d.sys.Dims(); len(s) == n {
@@ -279,7 +283,10 @@ func (d simulationDispatcher) runStateDriven(u *mat.Dense, x0 *mat.VecDense, opt
 				if d.watch != nil {
 					trial.watch = &missed
 				}
-				resp, err := boundedSimulation(trial.run(u, x, opts))
+				resp, err := boundedSimulation(trial.run(ctx, u, x, opts))
+				if canceled := ctx.Err(); canceled != nil {
+					return nil, nil, canceled
+				}
 				if err == nil {
 					if missed != nil {
 						err = fmt.Errorf("Simulate: scaled state or input product below normal range: %w", ErrAccuracyUnverified)
@@ -293,7 +300,7 @@ func (d simulationDispatcher) runStateDriven(u *mat.Dense, x0 *mat.VecDense, opt
 		}
 	}
 	if stored == nil {
-		stored, err = d.run(u, x0, opts)
+		stored, err = d.run(ctx, u, x0, opts)
 		if err != nil {
 			return nil, nil, err
 		}

@@ -1,6 +1,7 @@
 package controlsys
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"math"
@@ -241,14 +242,23 @@ func unwrapBodePhase(phase []float64, p, m, nw int) {
 //
 // An empty omega returns ErrInvalidArgument. The result owns a copy of omega.
 func (sys *System) FreqResponse(omega []float64) (*FreqResponseMatrix, error) {
-	e, err := validFrequencyEvaluator(sys, "FreqResponse")
-	if err != nil {
-		return nil, err
-	}
-	if len(omega) == 0 {
-		return nil, fmt.Errorf("FreqResponse: empty frequency vector: %w", ErrInvalidArgument)
-	}
-	return e.response(copyFloatSlice(omega))
+	return sys.FreqResponseContext(context.Background(), omega)
+}
+
+// FreqResponseContext is like [System.FreqResponse] with cancellation between frequencies.
+// The full grid selects the same solver as FreqResponse.
+// Cancellation returns nil and ctx.Err(). A nil context returns ErrInvalidArgument.
+func (sys *System) FreqResponseContext(ctx context.Context, omega []float64) (*FreqResponseMatrix, error) {
+	return runResponse(ctx, "FreqResponse", func() (*FreqResponseMatrix, error) {
+		e, err := validFrequencyEvaluator(sys, "FreqResponse")
+		if err != nil {
+			return nil, err
+		}
+		if len(omega) == 0 {
+			return nil, fmt.Errorf("FreqResponse: empty frequency vector: %w", ErrInvalidArgument)
+		}
+		return e.response(ctx, copyFloatSlice(omega))
+	})
 }
 
 // FreqResponsePointwise evaluates the frequency response with guaranteed
@@ -295,12 +305,17 @@ func (sys *System) Bode(omega []float64, nPoints int) (*BodeResult, error) {
 // does on an internal-delay model at any s, with |Δ_k| = e^{−Re(s)τ_k} in
 // δ: a value it does not certify comes with ErrAccuracyUnverified. For
 // continuous models EvalFr(jω) is bit-identical to FreqResponse at ω. A
-// discrete FreqResponse evaluates exactly on the unit circle, a point no
-// complex128 z represents, so EvalFr(e^{jωDt}) agrees with it only to the
-// conditioning of G at the rounded z. I/O delay factors are exact as in
-// FreqResponse, e^{−Re(s)τ} included. At z = 0, an exact pole of z^{−k},
-// each delayed entry is Inf with a nil error; any other non-finite factor,
-// at an infinite s included, returns ErrOverflow.
+// discrete FreqResponse evaluates on the unit circle. EvalFr generally
+// receives a rounded z for e^{jωDt}, so agreement depends on the
+// conditioning of G at z. If a point off DC inside the DC rounding disk
+// makes the explicit state pencil exactly singular, EvalFr can return
+// channel limits with ErrAccuracyUnverified. A pole gives an infinite
+// response and a removable singularity keeps its finite limit.
+//
+// I/O delay factors are exact as in FreqResponse, including e^{−Re(s)τ}.
+// At z = 0, an exact pole of z^{−k}, each delayed entry is Inf with a nil
+// error. Any other non-finite factor, including at an infinite s, returns
+// ErrOverflow.
 func (sys *System) EvalFr(s complex128) ([][]complex128, error) {
 	e, err := validFrequencyEvaluator(sys, "EvalFr")
 	if err != nil {
@@ -364,18 +379,18 @@ func unverifiedResponse[T any](resp *T, err error) (*T, error) {
 	return resp, err
 }
 
-func (e frequencyEvaluator) response(omega []float64) (*FreqResponseMatrix, error) {
+func (e frequencyEvaluator) response(ctx context.Context, omega []float64) (*FreqResponseMatrix, error) {
 	if e.sys.HasInternalDelay() {
-		return e.lftResponse(omega, false)
+		return e.lftResponse(ctx, omega, false)
 	}
 
 	data := make([]complex128, len(omega)*e.p*e.m)
 	if e.sys.IsDescriptor() {
-		unverified, first, err := e.descriptorSweepInto(omega, data)
+		unverified, first, err := e.descriptorSweepInto(ctx, omega, data)
 		if err != nil {
 			return nil, err
 		}
-		below, err := applyIODelayPhase(e.sys, omega, data, e.p, e.m, true)
+		below, err := applyIODelayPhase(ctx, e.sys, omega, data, e.p, e.m, true)
 		if err != nil {
 			return nil, err
 		}
@@ -384,7 +399,7 @@ func (e frequencyEvaluator) response(omega []float64) (*FreqResponseMatrix, erro
 		}
 		return e.matrix(data, omega), unverified
 	}
-	if err := e.sweepInto(omega, data, e.pointSolver(len(omega))); err != nil {
+	if err := e.sweepInto(ctx, omega, data, e.pointSolver(len(omega))); err != nil {
 		if errors.Is(err, ErrAccuracyUnverified) {
 			return e.matrix(data, omega), err
 		}
@@ -398,16 +413,16 @@ func (e frequencyEvaluator) response(omega []float64) (*FreqResponseMatrix, erro
 // singular, then the I/O delay phase.
 func (e frequencyEvaluator) responsePointwise(omega []float64) (*FreqResponseMatrix, error) {
 	if e.sys.HasInternalDelay() {
-		return e.lftResponse(omega, true)
+		return e.lftResponse(context.Background(), omega, true)
 	}
 	if e.sys.IsDescriptor() {
 		// This path already evaluates one frequency at a time with
 		// batch-size-independent arithmetic.
-		return e.response(omega)
+		return e.response(context.Background(), omega)
 	}
 
 	data := make([]complex128, len(omega)*e.p*e.m)
-	if err := e.sweepInto(omega, data, e.pointSolver(1)); err != nil {
+	if err := e.sweepInto(context.Background(), omega, data, e.pointSolver(1)); err != nil {
 		if errors.Is(err, ErrAccuracyUnverified) {
 			return e.matrix(data, omega), err
 		}
@@ -426,11 +441,14 @@ type frequencyPointSolver interface {
 // left unverified (ErrAccuracyUnverified) keeps its estimate and the sweep
 // goes on: it returns the first such error, naming its ω, once every point
 // is filled, and any other error at once.
-func (e frequencyEvaluator) sweepInto(omega []float64, data []complex128, solver frequencyPointSolver) error {
+func (e frequencyEvaluator) sweepInto(ctx context.Context, omega []float64, data []complex128, solver frequencyPointSolver) error {
 	pm := e.p * e.m
 	sp := e.sweepPoint(solver)
 	var unverified error
 	for k, w := range omega {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if err := sp.into(w, data[k*pm:(k+1)*pm]); err != nil {
 			if !errors.Is(err, ErrAccuracyUnverified) {
 				return err
@@ -645,11 +663,14 @@ func isUpperHessenberg(a *mat.Dense) bool {
 // the sweep goes on; it returns as unverified, naming the first such ω, at
 // index first (len(omega) for none), once every point is filled. Any other
 // error is err, at once.
-func (e frequencyEvaluator) descriptorSweepInto(omega []float64, dst []complex128) (unverified error, first int, err error) {
+func (e frequencyEvaluator) descriptorSweepInto(ctx context.Context, omega []float64, dst []complex128) (unverified error, first int, err error) {
 	pm := e.p * e.m
 	first = len(omega)
 	var dp descriptorPoint
 	for k, w := range omega {
+		if err := ctx.Err(); err != nil {
+			return nil, 0, err
+		}
 		derr := dp.into(e, e.pointAt(w), dst[k*pm:(k+1)*pm])
 		switch {
 		case derr == nil:
@@ -844,7 +865,7 @@ func ioDelayTotal(sys *System, i, j int) float64 {
 // applyIODelayPhase applies the I/O delays at each ω (applyIODelayMatrixAtS)
 // and returns the index of the first point where a delayed entry fell
 // below the normal range (applyIODelayMatrixBelow), −1 for none.
-func applyIODelayPhase(sys *System, omega []float64, data []complex128, p, m int, includeDelayMatrix bool) (below int, err error) {
+func applyIODelayPhase(ctx context.Context, sys *System, omega []float64, data []complex128, p, m int, includeDelayMatrix bool) (below int, err error) {
 	below = -1
 	delay := effectiveIODelayMatrix(sys, p, m, includeDelayMatrix)
 	if delay == nil {
@@ -854,6 +875,9 @@ func applyIODelayPhase(sys *System, omega []float64, data []complex128, p, m int
 	pm := p * m
 	td := newTimeDomain(sys.Dt)
 	for k, w := range omega {
+		if err := ctx.Err(); err != nil {
+			return -1, err
+		}
 		under, err := applyIODelayMatrixBelow(sys, td.frequencyPoint(w), data[k*pm:(k+1)*pm], p, m, delay)
 		if err != nil {
 			return -1, atFrequency(w, err)

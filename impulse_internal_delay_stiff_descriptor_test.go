@@ -82,7 +82,7 @@ func TestImpulseInternalDelayStiffDescriptorFoldRoutes(t *testing.T) {
 		var want *TimeResponse
 		if tc.chain {
 			var ok bool
-			if want, ok, err = delayChainAuto(fz, tf, impulseResponse); err != nil || !ok {
+			if want, ok, err = delayChainAuto(t.Context(), fz, tf, impulseResponse); err != nil || !ok {
 				t.Fatalf("%s: no delay chain of the fold: %v", name, err)
 			}
 		} else {

@@ -1,6 +1,7 @@
 package controlsys
 
 import (
+	"context"
 	"math"
 
 	"plantcontrol.org/v1/gonum/mat"
@@ -10,7 +11,7 @@ import (
 // boundary. Start each interval with cells no longer than its time
 // constant and double the width until only the slow dynamics need
 // resolution. Right Radau damps the fast mode on those larger cells.
-func gradedDelayCollocation(sys, ex *System, tau, dt float64, steps int, x0 *mat.VecDense) (*mat.Dense, bool) {
+func gradedDelayCollocation(ctx context.Context, sys, ex *System, tau, dt float64, steps int, x0 *mat.VecDense) (*mat.Dense, bool) {
 	n, m, p := ex.Dims()
 	fast, slow := 0., 0.
 	for i := range n {
@@ -73,6 +74,9 @@ func gradedDelayCollocation(sys, ex *System, tau, dt float64, steps int, x0 *mat
 		solve := func(r int) (*mat.Dense, bool) {
 			maps := make([]*mat.Dense, levels+1)
 			for l := range maps {
+				if ctx.Err() != nil {
+					return nil, false
+				}
 				a, ok := delayCollocationMap(ex, math.Ldexp(cell, l), r, true)
 				if !ok {
 					return nil, false
@@ -81,7 +85,7 @@ func gradedDelayCollocation(sys, ex *System, tau, dt float64, steps int, x0 *mat
 			}
 			out := mat.NewDense(p*runs, steps, nil)
 			for u := range runs {
-				if !delayLayerRun(sys, ex, tau, dt, steps, x0, u, r, int(count)*pieces, pieces, cell, maps, out) {
+				if !delayLayerRun(ctx, sys, ex, tau, dt, steps, x0, u, r, int(count)*pieces, pieces, cell, maps, out) {
 					return nil, false
 				}
 			}
@@ -90,11 +94,14 @@ func gradedDelayCollocation(sys, ex *System, tau, dt float64, steps int, x0 *mat
 		if y, ok := checkDelayOrders(solve); ok {
 			return y, true
 		}
+		if ctx.Err() != nil {
+			return nil, false
+		}
 	}
 	return nil, false
 }
 
-func delayLayerRun(sys, ex *System, tau, dt float64, steps int, x0 *mat.VecDense, u, r, count, pieces int, h float64, maps []*mat.Dense, out *mat.Dense) bool {
+func delayLayerRun(ctx context.Context, sys, ex *System, tau, dt float64, steps int, x0 *mat.VecDense, u, r, count, pieces int, h float64, maps []*mat.Dense, out *mat.Dense) bool {
 	n, m, p := ex.Dims()
 	z := make([]float64, n+m+r+1)
 	if x0 == nil {
@@ -142,6 +149,9 @@ func delayLayerRun(sys, ex *System, tau, dt float64, steps int, x0 *mat.VecDense
 		}
 		left := 0.
 		for j := range count {
+			if sampleContextErr(ctx, j) != nil {
+				return false
+			}
 			// The first two groups of cells have the same length so the graded
 			// portion spans exactly one of the largest cells.
 			l := min(max(0, j/pieces-1), len(maps)-1)
@@ -160,6 +170,9 @@ func delayLayerRun(sys, ex *System, tau, dt float64, steps int, x0 *mat.VecDense
 				coef := next[n+(i+1)*(r+1) : n+(i+2)*(r+1)]
 				k := indices[i]
 				for ; k < steps; k++ {
+					if sampleContextErr(ctx, k) != nil {
+						return false
+					}
 					t := math.FMA(-float64(wave), tau, math.FMA(float64(k), dt, -shifts[i]))
 					if t >= right || last && t >= tau-gridTol*dt {
 						break

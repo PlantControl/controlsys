@@ -69,8 +69,8 @@ func TestTunePIDFRDBoundsFragileSensitivity(t *testing.T) {
 		s, warned := pidExactSensitivityPeak(c.num, c.den, k, 1e-3, 1e3), pidSensitivityWarned(r)
 		if c.bounded && (s > 4*1.05 || warned) {
 			t.Errorf("case %d: %+v |S| %g, warned %v", i, k, s, warned)
-		} else if !c.bounded && !warned {
-			t.Errorf("case %d: %+v |S| %g without warning", i, k, s)
+		} else if !c.bounded && (!warned || !pidHasWarning(r, "the true peak is at least the sampled one")) {
+			t.Errorf("case %d: %+v |S| %g missing lower bound warning in %v", i, k, s, r.Evidence.Warnings)
 		}
 		if r.Evidence.AchievedPhaseMargin < c.pm-3-1e-6 {
 			t.Errorf("case %d: achieved margin %g", i, r.Evidence.AchievedPhaseMargin)

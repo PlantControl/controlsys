@@ -107,6 +107,12 @@ func main() {
 
 ## API Overview
 
+The `Context` variants of `FreqResponse`, `RootLocus`, `Step`, `Lsim` and
+`Simulate` take a non-nil `context.Context` first. Cancellation returns
+`nil, ctx.Err()` between frequencies, gains or sample batches. Pass the full
+frequency grid to `sys.FreqResponseContext(ctx, omega)` so it selects the
+same solver and preserves the same bits as `sys.FreqResponse(omega)`.
+
 ### System Construction
 
 | Function | Description |
@@ -166,7 +172,7 @@ func main() {
 
 | Method | Description |
 |--------|-------------|
-| `FreqResponse` | H(jw) at given frequencies |
+| `FreqResponse` / `FreqResponseContext` | H(jw) at given frequencies |
 | `FreqResponsePointwise` | H(jw) with each frequency bit-identical to a single-point `FreqResponse` call, regardless of sweep length |
 | `Bode` | Magnitude (dB) and phase (deg) vs frequency |
 | `Nyquist` | Nyquist plot with encirclement counting |
@@ -211,7 +217,7 @@ func main() {
 | `DiskMargin` | Disk-based stability margin (balanced skew σ=0) |
 | `DiskMarginSkew` | Disk margin for skew σ (MATLAB `diskmargin(L,sigma)`) |
 | `Bandwidth` | -3 dB bandwidth |
-| `RootLocus` | Root locus as a function of loop gain |
+| `RootLocus` / `RootLocusContext` | Root locus as a function of loop gain |
 | `Pzmap` | Poles and transmission zeros for plotting/inspection |
 | `SampledPassive` / `FRDPassive` | Passivity evidence on an explicit frequency grid; passing samples are not an analytic certificate. The grid must be strictly increasing, finite, non-negative, and at or below the Nyquist frequency for sampled models |
 | `Passive` | Compatibility alias for `SampledPassive` |
@@ -356,11 +362,11 @@ func main() {
 
 | Function/Method | Description |
 |-----------------|-------------|
-| `Step` | Unit step response |
+| `Step` / `StepContext` | Unit step response |
 | `Impulse` | Unit impulse response |
 | `Initial` | Free response to initial state |
-| `Lsim` | Response to arbitrary input on a uniform time grid |
-| `Simulate` | Discrete-time simulation |
+| `Lsim` / `LsimContext` | Response to arbitrary input on a uniform time grid |
+| `Simulate` / `SimulateContext` | Discrete-time simulation |
 | `GenSig` | Generate test signals (step, sine, square, pulse) |
 | `StepInfo` | Step-response rise time, settling time, overshoot, peak, and steady-state metrics |
 | `StepInfoForSystem` | Simulate a stable model's step response and compute step metrics |

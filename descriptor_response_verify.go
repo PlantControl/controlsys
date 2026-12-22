@@ -8,7 +8,7 @@ import (
 )
 
 // A slow pole can stretch the capped grid past an entire fast transient.
-func descriptorMissedStep(sys *System, resp *TimeResponse) bool {
+func descriptorMissedStep(sys *System, resp *TimeResponse, run func(*System, float64) (*TimeResponse, error)) bool {
 	if !sys.IsContinuous() || len(resp.T) != autoMaxSamples {
 		return false
 	}
@@ -16,7 +16,7 @@ func descriptorMissedStep(sys *System, resp *TimeResponse) bool {
 	if err != nil || half*resp.T[1] <= math.Pi {
 		return false
 	}
-	fine, err := stepResponseOf(sys, 5/half)
+	fine, err := run(sys, 5/half)
 	if err != nil || fine == nil {
 		return false
 	}

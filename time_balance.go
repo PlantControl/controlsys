@@ -1,6 +1,7 @@
 package controlsys
 
 import (
+	"context"
 	"fmt"
 	"math"
 	"slices"
@@ -298,7 +299,7 @@ func (g gradedForm) freeAgrees(resp *TimeResponse) error {
 	n, _, p := g.sys.Dims()
 	free := *g.sys
 	free.B, free.D = mat.NewDense(n, 1, nil), mat.NewDense(p, 1, nil)
-	alt, err := lsim(&free, mat.NewDense(len(resp.T), 1, nil), resp.T, g.x0)
+	alt, err := lsim(context.Background(), &free, mat.NewDense(len(resp.T), 1, nil), resp.T, g.x0)
 	if err != nil || alt == nil {
 		return fmt.Errorf("free response not cross-checked: %v", err)
 	}

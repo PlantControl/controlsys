@@ -648,6 +648,83 @@ func TestConnectByName_WithSumBlk(t *testing.T) {
 	}
 }
 
+func TestConnectByNameDelayedStateNames(t *testing.T) {
+	lag := makeSISO(-1, 1, 1, 0)
+	lag.InputName, lag.OutputName = []string{"u"}, []string{"y"}
+	lag.StateName = []string{"lag"}
+	lag.OutputDelay = []float64{0.3}
+	lft, err := lag.PullDelaysToLFT()
+	if err != nil {
+		t.Fatal(err)
+	}
+	osc := mustNew(t,
+		mat.NewDense(2, 2, []float64{0, 1, -1, 0}),
+		mat.NewDense(2, 1, []float64{0, 1}),
+		mat.NewDense(1, 2, []float64{1, 0}),
+		mat.NewDense(1, 1, nil), 0)
+	osc.InputName, osc.OutputName = []string{"y"}, []string{"v"}
+	sum, err := SumBlk("u = r - v")
+	if err != nil {
+		t.Fatal(err)
+	}
+	links := []Connection{{From: "y", To: "y"}, {From: "v", To: "v"}, {From: "u", To: "u"}}
+	for _, tc := range []struct {
+		name         string
+		plant        *System
+		states, want []string
+	}{
+		{"output delay", lag, []string{"x", "dx"}, []string{"lag", "x", "dx"}},
+		{"internal delay", lft, []string{"x", "dx"}, []string{"lag", "x", "dx"}},
+		{"partial names", lag, nil, []string{"lag", "", ""}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			osc.StateName = tc.states
+			got, err := ConnectByName([]*System{tc.plant, osc, sum}, links, []string{"r"}, []string{"y"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := got.Validate(); err != nil {
+				t.Fatal(err)
+			}
+			if !got.HasInternalDelay() || !reflect.DeepEqual(got.StateName, tc.want) {
+				t.Fatalf("internal delay %v, StateName %q, want %q", got.HasInternalDelay(), got.StateName, tc.want)
+			}
+			got.StateName[0] = "changed"
+			if tc.plant.StateName[0] != "lag" {
+				t.Error("result aliases plant state names")
+			}
+		})
+	}
+}
+
+func TestConnectDelayedSplitStateNames(t *testing.T) {
+	sys := residualPlant(t, 1, 2, 2, 0)
+	sys.StateName = []string{"original"}
+	sys.Delay = mat.NewDense(2, 2, []float64{0.7, 0, 0, 0.3})
+	got, err := Connect(sys, nil, []int{0, 1}, []int{0, 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, _, _ := got.Dims(); n != 2 || got.StateName != nil {
+		t.Fatalf("split model has %d states and names %q, want 2 unnamed states", n, got.StateName)
+	}
+
+	lag := makeSISO(-1, 1, 1, 0)
+	lag.StateName = []string{"lag"}
+	lag.InputDelay = []float64{0.3}
+	lft, err := lag.PullDelaysToLFT()
+	if err != nil {
+		t.Fatal(err)
+	}
+	aug, err := BlkDiag(sys, lft)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"", "", "lag"}; !reflect.DeepEqual(aug.StateName, want) {
+		t.Errorf("StateName %q, want %q", aug.StateName, want)
+	}
+}
+
 func TestConnectByName_FullWorkflow(t *testing.T) {
 	P, _ := New(
 		mat.NewDense(2, 2, []float64{-1, 0.5, 0, -2}),

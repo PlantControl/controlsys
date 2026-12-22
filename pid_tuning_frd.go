@@ -52,7 +52,8 @@ import (
 // the default crossover, failing that, at crossovers lowered and then
 // raised by half octaves within the band, and failing those the call
 // returns ErrPIDTuningTargetUnattainable, as the true peak is at least the
-// sampled one. An explicit crossover keeps such a design with a warning.
+// sampled one. An explicit crossover keeps such a design with a warning
+// that the sampled peak is a lower bound on the true peak.
 //
 // A nil error means the strict count certified the design, its margins and
 // its sensitivity peak. A design carrying any of the warnings above that
@@ -684,7 +685,7 @@ func pidTuningFRDDesign(ctx context.Context, base, strict pidTuningPlant, certif
 	q.maxSensitivity, q.crossLow, q.crossHigh = pidTuningMaxSensitivity, q.low, q.high
 	peak := pidTuningSensitivityPeak(q, *over.Controller)
 	if explicit {
-		over.Evidence.Warnings = append(over.Evidence.Warnings, fmt.Sprintf("Sampled sensitivity peak %.4g exceeds %d; no design within that bound was found at the target or with the margin as a floor, and an explicit crossover does not bound it.", peak, pidTuningMaxSensitivity))
+		over.Evidence.Warnings = append(over.Evidence.Warnings, fmt.Sprintf("Sampled sensitivity peak %.4g exceeds %d, and the true peak is at least the sampled one. No design within that bound was found at the target or with the margin as a floor, and an explicit crossover does not bound it.", peak, pidTuningMaxSensitivity))
 		return finish(over, overPlant)
 	}
 	ev := PIDTuningEvidence{RequestedCrossover: o.CrossoverFrequency, RequestedPhaseMargin: o.PhaseMargin, Evaluations: used, Termination: over.Evidence.Termination, Stability: over.Evidence.Stability}

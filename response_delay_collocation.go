@@ -1,6 +1,7 @@
 package controlsys
 
 import (
+	"context"
 	"math"
 
 	"plantcontrol.org/v1/gonum/mat"
@@ -14,7 +15,7 @@ const (
 // The delayed signal is known throughout a cell, including its jump at
 // the left endpoint. Comparing two orders checks convergence without
 // giving a bound on the continuous solution.
-func delayCollocation(sys, ex *System, tau, dt float64, steps int, x0 *mat.VecDense) (*mat.Dense, bool) {
+func delayCollocation(ctx context.Context, sys, ex *System, tau, dt float64, steps int, x0 *mat.VecDense) (*mat.Dense, bool) {
 	n, m, p := ex.Dims()
 	if n == 0 || n > delayChainMaxExpm/delayOrderHigh || m == 0 || p == 0 || !activeDelayFeedback(ex) || ex.internalDelayCount() != 1 || !allZeroDense(ex.LFT.D22) {
 		return nil, false
@@ -25,11 +26,11 @@ func delayCollocation(sys, ex *System, tau, dt float64, steps int, x0 *mat.VecDe
 	if m == 1 && p == 1 && !delayMatrixHasNonzero(sys.Delay) && !delaySliceHasNonzero(sys.InputDelay) && !delaySliceHasNonzero(sys.OutputDelay) {
 		if count := uniformDelayCells(ex, tau, dt, steps); count > 0 {
 			return checkDelayOrders(func(r int) (*mat.Dense, bool) {
-				return collocateDelay(ex, tau, dt, steps, count, r, x0)
+				return collocateDelay(ctx, ex, tau, dt, steps, count, r, x0)
 			})
 		}
 	}
-	return gradedDelayCollocation(sys, ex, tau, dt, steps, x0)
+	return gradedDelayCollocation(ctx, sys, ex, tau, dt, steps, x0)
 }
 
 func checkDelayOrders(solve func(int) (*mat.Dense, bool)) (*mat.Dense, bool) {
@@ -75,7 +76,7 @@ func uniformDelayCells(ex *System, tau, dt float64, steps int) int {
 	return int(perDelay)
 }
 
-func collocateDelay(ex *System, tau, dt float64, steps, count, r int, x0 *mat.VecDense) (*mat.Dense, bool) {
+func collocateDelay(ctx context.Context, ex *System, tau, dt float64, steps, count, r int, x0 *mat.VecDense) (*mat.Dense, bool) {
 	n := ex.n()
 	h := tau / float64(count)
 	if !(h > 0) {
@@ -122,6 +123,9 @@ func collocateDelay(ex *System, tau, dt float64, steps, count, r int, x0 *mat.Ve
 	}
 	var delayed float64
 	for cell := 0; s < steps; cell++ {
+		if sampleContextErr(ctx, cell) != nil {
+			return nil, false
+		}
 		if ix < cell {
 			return nil, false
 		}

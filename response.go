@@ -1,6 +1,7 @@
 package controlsys
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"math"
@@ -416,8 +417,8 @@ func (p timeResponsePlan) response(Y *mat.Dense) *TimeResponse {
 	return &TimeResponse{T: p.t, Y: Y, OutputName: copyStringSlice(p.original.OutputName)}
 }
 
-func (p timeResponsePlan) foldedInputResponse(kind standardInputResponse, shift int, fold *foldVerdict) (*TimeResponse, error) {
-	resp, err := p.allInputResponse(kind)
+func (p timeResponsePlan) foldedInputResponse(ctx context.Context, kind standardInputResponse, shift int, fold *foldVerdict) (*TimeResponse, error) {
+	resp, err := p.allInputResponse(ctx, kind)
 	if err != nil || shift <= 0 || p.wasContinuous || allFiniteDense(resp.Y) {
 		return resp, err
 	}
@@ -426,13 +427,13 @@ func (p timeResponsePlan) foldedInputResponse(kind standardInputResponse, shift 
 	model, k := p.sim.smallerInputShift(shift)
 	if model != nil {
 		p.sim = model
-		retry, err := p.allInputResponse(kind)
+		retry, err := p.allInputResponse(ctx, kind)
 		if err != nil {
 			return resp, nil
 		}
 		resp = retry
 	}
-	if !allFiniteDense(resp.Y) && !p.replayInputRange(kind, resp.Y, k) {
+	if !allFiniteDense(resp.Y) && !p.replayInputRange(ctx, kind, resp.Y, k) {
 		return resp, nil
 	}
 	if fold.warning == nil {
@@ -443,7 +444,7 @@ func (p timeResponsePlan) foldedInputResponse(kind standardInputResponse, shift 
 
 // Replay only the failed input blocks. A single input's external delay
 // column always splits even when the full delay matrix does not.
-func (p timeResponsePlan) replayInputRange(kind standardInputResponse, y *mat.Dense, shift int) bool {
+func (p timeResponsePlan) replayInputRange(ctx context.Context, kind standardInputResponse, y *mat.Dense, shift int) bool {
 	if p.sim.HasInternalDelay() {
 		return false
 	}
@@ -464,7 +465,7 @@ func (p timeResponsePlan) replayInputRange(kind standardInputResponse, y *mat.De
 				return false
 			}
 		}
-		resp, ok := model.replayStateRange(u, nil, false, shift)
+		resp, ok := model.replayStateRange(ctx, u, nil, false, shift)
 		if !ok || resp == nil {
 			return false
 		}
@@ -483,27 +484,30 @@ func (kind standardInputResponse) fill(row []float64) {
 	}
 }
 
-func (p timeResponsePlan) allInputResponse(kind standardInputResponse) (*TimeResponse, error) {
+func (p timeResponsePlan) allInputResponse(ctx context.Context, kind standardInputResponse) (*TimeResponse, error) {
 	_, m, outputs := p.sim.Dims()
 	if m <= 1 || outputs == 0 || p.sim.HasDelay() || p.sim.IsDescriptor() {
-		return p.simulatedInputResponse(kind)
+		return p.simulatedInputResponse(ctx, kind)
 	}
 	if err := p.sim.validate(); err != nil {
 		return nil, fmt.Errorf("input 0: %w", err)
 	}
-	return p.batchedInputResponse(kind), nil
+	return p.batchedInputResponse(ctx, kind)
 }
 
-func (p timeResponsePlan) simulatedInputResponse(kind standardInputResponse) (*TimeResponse, error) {
+func (p timeResponsePlan) simulatedInputResponse(ctx context.Context, kind standardInputResponse) (*TimeResponse, error) {
 	_, m, outputs := p.sim.Dims()
 	if outputs*m == 0 {
 		return nil, fmt.Errorf("model has %d inputs and %d outputs: %w", m, outputs, ErrDimensionMismatch)
 	}
 	Y := mat.NewDense(outputs*m, p.steps, nil)
 	for input := range m {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		u := mat.NewDense(m, p.steps, nil)
 		kind.fill(u.RawRowView(input))
-		resp, err := p.sim.simulate(u, nil, nil)
+		resp, err := p.sim.simulate(ctx, u, nil, nil)
 		if err != nil {
 			return nil, fmt.Errorf("input %d: %w", input, err)
 		}
@@ -522,7 +526,7 @@ func (p timeResponsePlan) simulatedInputResponse(kind standardInputResponse) (*T
 	return p.response(Y), nil
 }
 
-func (p timeResponsePlan) batchedInputResponse(kind standardInputResponse) *TimeResponse {
+func (p timeResponsePlan) batchedInputResponse(ctx context.Context, kind standardInputResponse) (*TimeResponse, error) {
 	states, inputs, outputs := p.sim.Dims()
 	Y := mat.NewDense(outputs*inputs, p.steps, nil)
 	yRaw := Y.RawMatrix()
@@ -530,6 +534,9 @@ func (p timeResponsePlan) batchedInputResponse(kind standardInputResponse) *Time
 
 	if states == 0 {
 		for sample := range p.steps {
+			if err := sampleContextErr(ctx, sample); err != nil {
+				return nil, err
+			}
 			if kind == impulseResponse && sample > 0 {
 				break
 			}
@@ -539,7 +546,7 @@ func (p timeResponsePlan) batchedInputResponse(kind standardInputResponse) *Time
 				}
 			}
 		}
-		return p.response(Y)
+		return p.response(Y), nil
 	}
 
 	x := make([]float64, states*inputs)
@@ -549,6 +556,9 @@ func (p timeResponsePlan) batchedInputResponse(kind standardInputResponse) *Time
 	cRaw := p.sim.C.RawMatrix()
 
 	for sample := range p.steps {
+		if err := sampleContextErr(ctx, sample); err != nil {
+			return nil, err
+		}
 		inputActive := kind == stepResponse || sample == 0
 		for input := range inputs {
 			xInput := x[input*states : (input+1)*states]
@@ -579,7 +589,7 @@ func (p timeResponsePlan) batchedInputResponse(kind standardInputResponse) *Time
 		x, nextX = nextX, x
 	}
 
-	return p.response(Y)
+	return p.response(Y), nil
 }
 
 func prepareLsimResponse(sys *System, u *mat.Dense, t []float64) (timeResponsePlan, *mat.Dense, error) {
@@ -2303,7 +2313,22 @@ func exactDCGainLimitChecked(A, B, C, D *mat.Dense, x0 float64) (gain *mat.Dense
 	n, m := B.Dims()
 	p, _ := C.Dims()
 	pHat, bHat, cHat, shift := exactScaledModel(nil, A, B, C, x0)
+	pencil := exactLimitPencil{n, m, p, pHat, bHat, cHat, shift}
+	return pencil.limit(D, nil)
+}
 
+// exactLimitPencil represents D + 2^shift C(P + xI)⁻¹B with integer P, B and C.
+type exactLimitPencil struct {
+	n, m, p               int
+	matrix, input, output []*big.Int
+	shift                 int
+}
+
+// limit evaluates each channel at x = 0. An optional mask distinguishes
+// a pole from overflow of a finite limit.
+func (q exactLimitPencil) limit(D *mat.Dense, poles []bool) (gain *mat.Dense, overflow bool) {
+	n, m, p := q.n, q.m, q.p
+	pHat, bHat, cHat, shift := q.matrix, q.input, q.output, q.shift
 	w := n + m
 	work := make([]*big.Int, n*w)
 	for i := range work {
@@ -2362,6 +2387,9 @@ func exactDCGainLimitChecked(A, B, C, D *mat.Dense, x0 float64) (gain *mat.Dense
 			case on < 0 || on > od:
 				gain.Set(i, j, dij)
 			case on < od:
+				if poles != nil {
+					poles[i*m+j] = true
+				}
 				gain.Set(i, j, math.Inf(nLow.Sign()*dLow.Sign()))
 			default:
 				num := new(big.Int).Mul(nLow.Num(), dLow.Denom())
@@ -3561,22 +3589,34 @@ func Damp(sys *System) ([]DampInfo, error) {
 // returns ErrDimensionMismatch. A nonfinite automatic horizon returns
 // ErrInvalidArgument.
 func Step(sys *System, tFinal float64) (*TimeResponse, error) {
-	if err := requireTimeResponse("Step", sys, tFinal); err != nil {
+	return StepContext(context.Background(), sys, tFinal)
+}
+
+// StepContext is like [Step] with cancellation between sample batches.
+// Cancellation returns nil and ctx.Err(). A nil context returns ErrInvalidArgument.
+func StepContext(ctx context.Context, sys *System, tFinal float64) (*TimeResponse, error) {
+	return runResponse(ctx, "Step", func() (*TimeResponse, error) {
+		if err := requireTimeResponse("Step", sys, tFinal); err != nil {
+			return nil, err
+		}
+		run := stiffChecked("Step", true, zeroInputDrive, func(sys *System, _ *mat.VecDense, tFinal float64) (*TimeResponse, error) {
+			return stepRun(ctx, sys, tFinal)
+		})
+		return descriptorInputResponse(sys, tFinal, stepResponse, func(sys *System, tFinal float64) (*TimeResponse, error) {
+			return scaledTimeRun("Step", sys, nil, tFinal, true, nil, run)
+		})
+	})
+}
+
+func stepRun(ctx context.Context, sys *System, tFinal float64) (*TimeResponse, error) {
+	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	return descriptorInputResponse(sys, tFinal, stepResponse)
-}
-
-func stepResponseOf(sys *System, tFinal float64) (*TimeResponse, error) {
-	return scaledTimeRun("Step", sys, nil, tFinal, true, nil, stiffChecked("Step", true, zeroInputDrive, stepRun))
-}
-
-func stepRun(sys *System, _ *mat.VecDense, tFinal float64) (*TimeResponse, error) {
 	rg := sys.chainRegime()
 	if rg.kind == regimeExact && rg.v.polyDeg > 0 {
 		return nil, fmt.Errorf("Step: descriptor has a polynomial part of degree %d: %w", rg.v.polyDeg, ErrImproperModel)
 	}
-	resp, err := step(sys, autoHorizon(sys, tFinal))
+	resp, err := step(ctx, sys, autoHorizon(sys, tFinal))
 	resp, err = boundedTimeResponse("Step", resp, err)
 	if rg.kind == regimeExact && errors.Is(err, ErrImproperModel) {
 		return nil, fmt.Errorf("Step: float reduction disagrees with the certified proper model: %w", ErrDescriptorSingular)
@@ -3587,7 +3627,7 @@ func stepRun(sys *System, _ *mat.VecDense, tFinal float64) (*TimeResponse, error
 	return resp, err
 }
 
-func step(sys *System, tFinal float64) (*TimeResponse, error) {
+func step(ctx context.Context, sys *System, tFinal float64) (*TimeResponse, error) {
 	caller := sys
 	var zs zeroStateForm
 	var zsErr error
@@ -3609,7 +3649,7 @@ func step(sys *System, tFinal float64) (*TimeResponse, error) {
 	if parts {
 		sys, zs = ex, zeroStateForm{sys: ex}
 		if stiffLFTChain(caller) {
-			if resp, ok, err := delayChainAuto(sys, tFinal, stepResponse); err != nil {
+			if resp, ok, err := delayChainAuto(ctx, sys, tFinal, stepResponse); err != nil {
 				return nil, fmt.Errorf("Step: %w", err)
 			} else if ok {
 				return zs.result("Step", resp)
@@ -3624,24 +3664,30 @@ func step(sys *System, tFinal float64) (*TimeResponse, error) {
 		}
 		zs.fold = zs.fold.either(fold)
 		sys = zs.sys
-		if resp, ok, err := delayChainAuto(sys, tFinal, stepResponse); err != nil {
+		if resp, ok, err := delayChainAuto(ctx, sys, tFinal, stepResponse); err != nil {
 			return nil, fmt.Errorf("Step: %w", err)
 		} else if ok {
 			return zs.result("Step", resp)
 		}
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	plan, err := timeResponsePlanner{sys: sys, folded: caller.IsDescriptor(), parts: zs.parts, explicit: zs.explicit}.auto(tFinal, 0)
 	if err != nil {
 		return nil, fmt.Errorf("Step: %w", err)
 	}
-	resp, err := plan.foldedInputResponse(stepResponse, zs.shift, &zs.fold)
+	resp, err := plan.foldedInputResponse(ctx, stepResponse, zs.shift, &zs.fold)
 	if err != nil {
 		return nil, fmt.Errorf("Step: %w", err)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	if parts {
 		zs.fold = partsHoldVerdict(caller, plan.sim)
 	} else if caller.IsDescriptor() {
-		zs.fold.checkResponse(sys, resp, stepResponse)
+		zs.fold.checkResponse(ctx, sys, resp, stepResponse)
 	}
 	return zs.result("Step", resp)
 }
@@ -3692,7 +3738,7 @@ func Impulse(sys *System, tFinal float64) (*TimeResponse, error) {
 	if err := requireTimeResponse("Impulse", sys, tFinal); err != nil {
 		return nil, err
 	}
-	return descriptorInputResponse(sys, tFinal, impulseResponse)
+	return descriptorInputResponse(sys, tFinal, impulseResponse, impulseResponseOf)
 }
 
 func impulseResponseOf(sys *System, tFinal float64) (*TimeResponse, error) {
@@ -3762,7 +3808,7 @@ func foldImpulse(sys *System, tFinal float64) (*TimeResponse, foldVerdict, error
 		if sys.LFT != nil && sys.HasInternalDelay() && !allZeroDense(sys.LFT.D21) {
 			return nil, fold, fmt.Errorf("Impulse: %w", ErrInternalDelayImpulse)
 		}
-		if resp, ok, err := delayChainAuto(sys, tFinal, impulseResponse); err != nil {
+		if resp, ok, err := delayChainAuto(context.Background(), sys, tFinal, impulseResponse); err != nil {
 			return nil, fold, fmt.Errorf("Impulse: %w", err)
 		} else if ok {
 			return resp, fold, nil
@@ -3773,7 +3819,7 @@ func foldImpulse(sys *System, tFinal float64) (*TimeResponse, foldVerdict, error
 				return nil, fold, fmt.Errorf("Impulse: %w", err)
 			}
 			if folded {
-				fold.checkResponse(sys, resp, impulseResponse)
+				fold.checkResponse(context.Background(), sys, resp, impulseResponse)
 			}
 			return resp, fold, nil
 		}
@@ -3795,12 +3841,12 @@ func foldImpulse(sys *System, tFinal float64) (*TimeResponse, foldVerdict, error
 		return nil, fold, fmt.Errorf("Impulse: %w", err)
 	}
 
-	resp, err := plan.foldedInputResponse(kind, shift, &fold)
+	resp, err := plan.foldedInputResponse(context.Background(), kind, shift, &fold)
 	if err != nil {
 		return nil, fold, fmt.Errorf("Impulse: %w", err)
 	}
 	if folded && sys.IsDiscrete() {
-		fold.checkResponse(sys, resp, kind)
+		fold.checkResponse(context.Background(), sys, resp, kind)
 	}
 	return resp, fold, nil
 }
@@ -3904,7 +3950,7 @@ func (v *foldVerdict) capture(err error) error {
 
 // A descriptor can yield a well-resolved explicit model whose subsequent
 // hold or recursion is ill-conditioned. Check that model on the actual grid.
-func (v *foldVerdict) checkResponse(sys *System, resp *TimeResponse, kind standardInputResponse) {
+func (v *foldVerdict) checkResponse(ctx context.Context, sys *System, resp *TimeResponse, kind standardInputResponse) {
 	if v.warning != nil || v.refused != nil || v.uncertified || resp == nil || len(resp.T) < 2 || sys.IsDescriptor() {
 		return
 	}
@@ -3922,7 +3968,7 @@ func (v *foldVerdict) checkResponse(sys *System, resp *TimeResponse, kind standa
 	}
 	alt := (gradedForm{sys: sys}).rounded()
 	plan := timeResponsePlan{original: sys, sim: alt.sys, t: resp.T, dt: dt, steps: len(resp.T)}
-	other, err := plan.allInputResponse(kind)
+	other, err := plan.allInputResponse(ctx, kind)
 	if err != nil {
 		v.warning = fmt.Errorf("folded recursion replay: %v: %w", err, ErrAccuracyUnverified)
 		return
@@ -4153,7 +4199,7 @@ func sampledPartsImpulse(sys *System, parts []*System, t []float64, dt float64, 
 	}
 	propagateIONames(sim, sys)
 	plan := timeResponsePlan{original: sys, sim: sim, t: t, dt: dt, steps: len(t), wasContinuous: true}
-	return plan.allInputResponse(impulseResponse)
+	return plan.allInputResponse(context.Background(), impulseResponse)
 }
 
 // shiftedPartsImpulse is the impulse response of a model with I/O delays
@@ -4176,7 +4222,7 @@ func shiftedPartsImpulse(sys *System, parts []*System, t []float64, dt float64, 
 			for i := range p {
 				rows[i], taus[i] = j*p+i, tau.At(i, j)
 			}
-			addShiftedPartSamples(Y, rows, taus, part, &ad, x, dt, exp)
+			addShiftedPartSamples(context.Background(), Y, rows, taus, part, &ad, x, dt, exp)
 		}
 	}
 	return &TimeResponse{T: t, Y: Y, OutputName: copyStringSlice(sys.OutputName)}
@@ -4213,7 +4259,7 @@ func holdExp(ad *mat.Dense, a *mat.Dense, dt float64) {
 // addShiftedPartSamples adds C_i·e^{A(k·dt − τ_i)}·x of the explicit part,
 // ad = e^{A·dt}, to Y[rows[i], k] for every sample k·dt ≥ τ_i, i < len(rows),
 // exactly; a τ_i within gridTol samples of the grid is on it.
-func addShiftedPartSamples(Y *mat.Dense, rows []int, taus []float64, part *System, ad *mat.Dense, x []float64, dt float64, exp expFunc) {
+func addShiftedPartSamples(ctx context.Context, Y *mat.Dense, rows []int, taus []float64, part *System, ad *mat.Dense, x []float64, dt float64, exp expFunc) error {
 	_, steps := Y.Dims()
 	pn, _, _ := part.Dims()
 	yRaw, aRaw, cRaw := Y.RawMatrix(), ad.RawMatrix(), part.C.RawMatrix()
@@ -4244,6 +4290,9 @@ func addShiftedPartSamples(Y *mat.Dense, rows []int, taus []float64, part *Syste
 			cur, next = next, cur
 		}
 		for k := k0; k < steps; k++ {
+			if err := sampleContextErr(ctx, k-k0); err != nil {
+				return err
+			}
 			live := false
 			for _, i := range group {
 				row := cRaw.Data[i*cRaw.Stride : i*cRaw.Stride+pn]
@@ -4268,6 +4317,7 @@ func addShiftedPartSamples(Y *mat.Dense, rows []int, taus []float64, part *Syste
 			cur, next = next, cur
 		}
 	}
+	return nil
 }
 
 // impulseAsStepModel returns a model whose step response equals the
@@ -4297,7 +4347,10 @@ func impulseAsStepModel(sys *System) (*System, error) {
 
 // delayChainAuto tries the exponential chain or, for a step, collocation.
 // When neither applies it leaves the automatic grid to the hold route.
-func delayChainAuto(sys *System, tFinal float64, kind standardInputResponse) (*TimeResponse, bool, error) {
+func delayChainAuto(ctx context.Context, sys *System, tFinal float64, kind standardInputResponse) (*TimeResponse, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, false, err
+	}
 	if _, _, ok := delayChainModel(sys); !ok {
 		return nil, false, nil
 	}
@@ -4305,9 +4358,9 @@ func delayChainAuto(sys *System, tFinal float64, kind standardInputResponse) (*T
 	if err != nil {
 		return nil, false, err
 	}
-	Y, ok := delayChainStandardResponse(sys, t, dt, kind)
-	if !ok {
-		return nil, false, nil
+	Y, ok, err := delayChainStandardResponse(ctx, sys, t, dt, kind)
+	if err != nil || !ok {
+		return nil, false, err
 	}
 	return &TimeResponse{T: t, Y: Y, OutputName: copyStringSlice(sys.OutputName)}, true, nil
 }
@@ -4462,7 +4515,7 @@ func foldInitial(sys *System, x0 *mat.VecDense, tFinal float64) (*TimeResponse, 
 		if err != nil {
 			return nil, fold, fmt.Errorf("Initial: %w", err)
 		}
-		Y, ok, err := delayChainForcedResponse(free, x0, nil, dt, len(t))
+		Y, ok, err := delayChainForcedResponse(context.Background(), free, x0, nil, dt, len(t))
 		if err != nil {
 			return nil, fold, fmt.Errorf("Initial: %w", err)
 		}
@@ -4481,7 +4534,7 @@ func foldInitial(sys *System, x0 *mat.VecDense, tFinal float64) (*TimeResponse, 
 		ds = zeroInputModel(ds)
 	}
 	_, m, _ := ds.Dims()
-	resp, err := ds.simulate(mat.NewDense(m, plan.steps, nil), x0, nil)
+	resp, err := ds.simulate(context.Background(), mat.NewDense(m, plan.steps, nil), x0, nil)
 	if err != nil {
 		return nil, fold, fmt.Errorf("Initial: %w", err)
 	}
@@ -4559,7 +4612,7 @@ func freePartShare(parts []*System, k int) []float64 {
 // from its share of x0 (freePartShare), sampled exactly as in
 // continuousFreeSamples: output i is delayed by its OutputDelay τ_i, zero
 // before τ_i, and y_i(τ_i) is C_i·x0 itself.
-func sampleFreeParts(sys *System, parts []*System, x0 *mat.VecDense, steps int, dt float64) (*mat.Dense, error) {
+func sampleFreeParts(ctx context.Context, sys *System, parts []*System, x0 *mat.VecDense, steps int, dt float64) (*mat.Dense, error) {
 	_, _, p := sys.Dims()
 	if p == 0 || steps == 0 {
 		return nil, fmt.Errorf("free response needs outputs and samples, got p=%d steps=%d: %w", p, steps, ErrDimensionMismatch)
@@ -4578,7 +4631,9 @@ func sampleFreeParts(sys *System, parts []*System, x0 *mat.VecDense, steps int, 
 			continue
 		}
 		partExp(&ad, part.A, dt)
-		addShiftedPartSamples(Y, rows, taus, part, &ad, freePartShare(parts, pk), dt, partExp)
+		if err := addShiftedPartSamples(ctx, Y, rows, taus, part, &ad, freePartShare(parts, pk), dt, partExp); err != nil {
+			return nil, err
+		}
 	}
 	var y0 mat.VecDense
 	y0.MulVec(sys.C, x0)
@@ -4601,7 +4656,7 @@ func stiffDescriptorInitial(sys *System, parts []*System, x0 *mat.VecDense, tFin
 	if err != nil {
 		return nil, err
 	}
-	Y, err := sampleFreeParts(sys, parts, x0, len(t), dt)
+	Y, err := sampleFreeParts(context.Background(), sys, parts, x0, len(t), dt)
 	if err != nil {
 		return nil, err
 	}
@@ -4643,7 +4698,7 @@ func (sys *System) continuousFreeResponse(x0 *mat.VecDense, tFinal float64) (*Ti
 	if err != nil {
 		return nil, fmt.Errorf("Initial: %w", err)
 	}
-	Y, err := sys.continuousFreeSamples(x0, len(t), dt)
+	Y, err := sys.continuousFreeSamples(context.Background(), x0, len(t), dt)
 	if err != nil {
 		return nil, fmt.Errorf("Initial: %w", err)
 	}
@@ -4656,7 +4711,7 @@ func (sys *System) continuousFreeResponse(x0 *mat.VecDense, tFinal float64) (*Ti
 // output share of Delay into OutputDelay for a nonzero x0. e^{A·dt} is
 // holdExp's, as in Lsim's forced hold. As in addShiftedPartSamples,
 // a delay within gridTol samples of the grid is on it.
-func (sys *System) continuousFreeSamples(x0 *mat.VecDense, steps int, dt float64) (*mat.Dense, error) {
+func (sys *System) continuousFreeSamples(ctx context.Context, x0 *mat.VecDense, steps int, dt float64) (*mat.Dense, error) {
 	n, _, p := sys.Dims()
 	if x0.Len() != n {
 		return nil, fmt.Errorf("x0 length %d != state dimension %d: %w", x0.Len(), n, ErrDimensionMismatch)
@@ -4703,6 +4758,9 @@ func (sys *System) continuousFreeSamples(x0 *mat.VecDense, steps int, dt float64
 		}
 		outputs := byDelay[tau]
 		for k := k0; k < steps; k++ {
+			if err := sampleContextErr(ctx, k-k0); err != nil {
+				return nil, err
+			}
 			for _, i := range outputs {
 				yRaw.Data[i*yRaw.Stride+k] = mat.Dot(sys.C.RowView(i), x)
 			}
@@ -4753,26 +4811,34 @@ func (sys *System) continuousFreeSamples(x0 *mat.VecDense, steps int, dt float64
 // with an error wrapping ErrAccuracyUnverified, and one beyond float64
 // range ErrOverflow and no response.
 func Lsim(sys *System, u *mat.Dense, t []float64, x0 *mat.VecDense) (*TimeResponse, error) {
-	model, drive := timeLsimInput(sys, u, x0)
-	resp, err := checkedLsim(model, drive, t, x0)
-	if model == sys || resp != nil {
-		return resp, err
-	}
-	// Normalizing a tiny signal can overflow an intermediate state even
-	// though the original state and output both fit.
-	stored, serr := checkedLsim(sys, u, t, x0)
-	if serr == nil && stored != nil {
-		serr = fmt.Errorf("Lsim: normalized input simulation unavailable: %w", ErrAccuracyUnverified)
-	}
-	return stored, serr
+	return LsimContext(context.Background(), sys, u, t, x0)
 }
 
-func checkedLsim(sys *System, u *mat.Dense, t []float64, x0 *mat.VecDense) (*TimeResponse, error) {
+// LsimContext is like [Lsim] with cancellation between sample batches.
+// Cancellation returns nil and ctx.Err(). A nil context returns ErrInvalidArgument.
+func LsimContext(ctx context.Context, sys *System, u *mat.Dense, t []float64, x0 *mat.VecDense) (*TimeResponse, error) {
+	return runResponse(ctx, "Lsim", func() (*TimeResponse, error) {
+		model, drive := timeLsimInput(sys, u, x0)
+		resp, err := checkedLsim(ctx, model, drive, t, x0)
+		if model == sys || resp != nil || ctx.Err() != nil {
+			return resp, err
+		}
+		// Normalizing a tiny signal can overflow an intermediate state even
+		// though the original state and output both fit.
+		stored, serr := checkedLsim(ctx, sys, u, t, x0)
+		if serr == nil && stored != nil {
+			serr = fmt.Errorf("Lsim: normalized input simulation unavailable: %w", ErrAccuracyUnverified)
+		}
+		return stored, serr
+	})
+}
+
+func checkedLsim(ctx context.Context, sys *System, u *mat.Dense, t []float64, x0 *mat.VecDense) (*TimeResponse, error) {
 	zeroDrive := func(sys *System, x0 *mat.VecDense) bool {
 		return (x0 == nil || allZeroVec(x0)) && (allZeroDense(sys.B) || allZeroDense(u))
 	}
 	return scaledTimeRun("Lsim", sys, x0, 0, true, u, stiffChecked("Lsim", true, zeroDrive, func(sys *System, x0 *mat.VecDense, _ float64) (*TimeResponse, error) {
-		resp, err := lsim(sys, u, t, x0)
+		resp, err := lsim(ctx, sys, u, t, x0)
 		resp, err = boundedTimeResponse("Lsim", resp, err)
 		if err == nil && sys.reductionUnverified() {
 			err = fmt.Errorf("Lsim: descriptor reduction: %w", ErrAccuracyUnverified)
@@ -4781,7 +4847,10 @@ func checkedLsim(sys *System, u *mat.Dense, t []float64, x0 *mat.VecDense) (*Tim
 	}))
 }
 
-func lsim(sys *System, u *mat.Dense, t []float64, x0 *mat.VecDense) (*TimeResponse, error) {
+func lsim(ctx context.Context, sys *System, u *mat.Dense, t []float64, x0 *mat.VecDense) (*TimeResponse, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if err := requireFiniteSystem("Lsim", sys); err != nil {
 		return nil, err
 	}
@@ -4854,17 +4923,20 @@ func lsim(sys *System, u *mat.Dense, t []float64, x0 *mat.VecDense) (*TimeRespon
 		sys, u = zeroInputModel(sys), mat.NewDense(max(len(t), 1), 1, nil)
 		form.parts, form.explicit = nil, nil
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	plan, uSim, err := timeResponsePlanner{sys: sys, folded: caller.IsDescriptor(), parts: form.parts, explicit: form.explicit}.lsim(u, t)
 	if err != nil {
 		return nil, err
 	}
 	if plan.wasContinuous && (!stiffLFT || stiffLFTChain(caller)) {
-		Y, ok, err := delayChainForcedResponse(sys, x0, uSim, plan.dt, plan.steps)
+		Y, ok, err := delayChainForcedResponse(ctx, sys, x0, uSim, plan.dt, plan.steps)
 		if err != nil {
 			return nil, fmt.Errorf("Lsim: %w", err)
 		}
 		if ok {
-			if err := addStiffFreeSamples(sys, freeX0, free, plan, Y); err != nil {
+			if err := addStiffFreeSamples(ctx, sys, freeX0, free, plan, Y); err != nil {
 				return nil, fmt.Errorf("Lsim: %w", err)
 			}
 			return form.result("Lsim", plan.response(Y))
@@ -4875,23 +4947,26 @@ func lsim(sys *System, u *mat.Dense, t []float64, x0 *mat.VecDense) (*TimeRespon
 	if exactFree {
 		simX0 = nil
 	}
-	resp, err := plan.sim.simulateDriven(uSim, simX0, nil, !plan.wasContinuous)
+	resp, err := plan.sim.simulateDriven(ctx, uSim, simX0, nil, !plan.wasContinuous)
 	if err = form.fold.capture(err); err != nil {
 		return nil, fmt.Errorf("Lsim: %w", err)
 	}
 	if shift > 0 && !plan.wasContinuous {
-		if retry := caller.replayScaledOverflow(resp, plan.sim, shift, uSim, initial, nil); retry != nil {
+		if retry := caller.replayScaledOverflow(ctx, resp, plan.sim, shift, uSim, initial, nil); retry != nil {
 			return plan.response(retry.Y), fmt.Errorf("Lsim: scaled state overflowed, replayed at a smaller scale: %w", ErrAccuracyUnverified)
 		}
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if exactFree && resp.Y != nil {
-		free, err := sys.continuousFreeSamples(x0, plan.steps, plan.dt)
+		free, err := sys.continuousFreeSamples(ctx, x0, plan.steps, plan.dt)
 		if err != nil {
 			return nil, fmt.Errorf("Lsim: %w", err)
 		}
 		resp.Y.Add(resp.Y, free)
 	}
-	if err := addStiffFreeSamples(sys, freeX0, free, plan, resp.Y); err != nil {
+	if err := addStiffFreeSamples(ctx, sys, freeX0, free, plan, resp.Y); err != nil {
 		return nil, fmt.Errorf("Lsim: %w", err)
 	}
 	if stiffLFT {
@@ -4917,7 +4992,7 @@ func lsimRoute(forced, free pencilRoute) pencilRoute {
 // newPencilRoute of stiffFreeParts, kept), else of stiffFreeParts; a nil x0
 // adds nothing. A pencil that does not split (not expected: the split
 // depends on (A, E) only) takes the fold E⁻¹A.
-func addStiffFreeSamples(sys *System, x0 *mat.VecDense, route *pencilRoute, plan timeResponsePlan, Y *mat.Dense) (err error) {
+func addStiffFreeSamples(ctx context.Context, sys *System, x0 *mat.VecDense, route *pencilRoute, plan timeResponsePlan, Y *mat.Dense) (err error) {
 	if x0 == nil {
 		return nil
 	}
@@ -4930,11 +5005,11 @@ func addStiffFreeSamples(sys *System, x0 *mat.VecDense, route *pencilRoute, plan
 		if route.err != nil {
 			return route.err
 		}
-		free, err = sampleFreeParts(sys, route.parts, x0, plan.steps, plan.dt)
+		free, err = sampleFreeParts(ctx, sys, route.parts, x0, plan.steps, plan.dt)
 	} else if fold, k, ferr := sys.explicitForm("explicit form"); ferr != nil {
 		err = ferr
 	} else if x0, err = scaledInitialState(x0, k); err == nil {
-		free, err = fold.continuousFreeSamples(x0, plan.steps, plan.dt)
+		free, err = fold.continuousFreeSamples(ctx, x0, plan.steps, plan.dt)
 	}
 	if err != nil {
 		return err

@@ -30,7 +30,7 @@ func TestStepInternalDelayStiffDescriptorRouteFollowsAutoGrid(t *testing.T) {
 		if !ok {
 			t.Fatalf("k %g: parts refused", k)
 		}
-		want, ok, err := delayChainAuto(ex, 1, stepResponse)
+		want, ok, err := delayChainAuto(t.Context(), ex, 1, stepResponse)
 		if err != nil || !ok || !mat.Equal(st.Y, want.Y) || len(st.T) != len(want.T) {
 			t.Fatalf("k %g: expected the split delay chain: %v", k, err)
 		}

@@ -173,6 +173,51 @@ func exactPencilSystem(ps *poleSchurData, pt frequencyPoint) (a, cHat []*big.Int
 	return a, cHat, qr, qi, shift + max(k, 0)
 }
 
+// exactDiskPole fills channel limits at a singular pencil. Adding xI to
+// both diagonal blocks of the real embedding shifts the complex pencil
+// by the same real x. A pole in either component is a pole of the channel.
+func exactDiskPole(ps *poleSchurData, pt frequencyPoint, dst []complex128) {
+	n, m, p := ps.n, ps.m, ps.p
+	a, c, qr, qi, shift := exactPencilSystem(ps, pt)
+	h, w := 2*n, 2*n+m
+	pencil := exactLimitPencil{
+		n: h, m: m, p: 2 * p, shift: shift,
+		matrix: make([]*big.Int, h*h),
+		input:  make([]*big.Int, h*m),
+		output: make([]*big.Int, 2*p*h),
+	}
+	for i := range h {
+		copy(pencil.matrix[i*h:], a[i*w:i*w+h])
+		copy(pencil.input[i*m:], a[i*w+h:(i+1)*w])
+	}
+	// Multiplication by −qC in real and imaginary blocks.
+	for i := range p {
+		for j, v := range c[i*n : i*n+n] {
+			r := new(big.Int).Mul(qr, v)
+			r.Neg(r)
+			s := new(big.Int).Mul(qi, v)
+			pencil.output[i*h+j] = r
+			pencil.output[i*h+n+j] = s
+			pencil.output[(i+p)*h+j] = new(big.Int).Neg(s)
+			pencil.output[(i+p)*h+n+j] = r
+		}
+	}
+	d := mat.NewDense(2*p, m, nil)
+	copy(d.RawMatrix().Data, ps.d)
+	poles := make([]bool, 2*p*m)
+	values, _ := pencil.limit(d, poles)
+	for i := range p {
+		re, im := values.RawRowView(i), values.RawRowView(i+p)
+		for j := range m {
+			k := i*m + j
+			dst[k] = complex(re[j], im[j])
+			if poles[k] || poles[k+p*m] {
+				dst[k] = poleResponse
+			}
+		}
+	}
+}
+
 // exactNonsingularModP reports whether the leading n×n block of the
 // integer matrix a (row stride w) is nonsingular modulo the prime
 // modPPrime: its determinant is then a nonzero integer. false decides

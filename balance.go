@@ -389,19 +389,21 @@ func ddProductTN(lo, lc []dd, dst []float64, n int) {
 // the directions whose Hankel singular values are at most n·ε·σ₁ or,
 // failing their certificate, at most 2¹²·n·ε·σ₁; MatchDC then keeps the
 // DC gain to within twice the sum of the truncated Hankel singular values.
-// An order above the certified one returns ErrSingularTransform. When σ₁
-// is below the double-double resolution of the gramians, as for Balreal,
-// a reduction on either path is returned with ErrAccuracyUnverified.
+// If the requested order cannot be certified, Balred returns
+// ErrSingularTransform and no model. When σ₁ is below the double-double
+// resolution of the gramians, as for Balreal, a reduction on either path
+// is returned with ErrAccuracyUnverified.
 //
 // Balanced truncation and singular perturbation are stable for σ_order >
 // σ_order+1 but give no stability margin: an order splitting a near-equal
 // pair can keep a pole within IsStable's boundary band, or within IsStable's
 // rounding of it, as when a slow pole lies below ε·‖A‖_F beside a fast one
-// that MatchDC creates. For order < n, a
-// reduction that IsStable does not confirm is returned with
-// ErrAccuracyUnverified (with ErrSingularTransform and no model when the
-// transformation is not certified), as is Balreal's realization at order
-// n. MatchDC returns ErrSingularA22 when the residualized block (A22, or
+// that MatchDC creates. If IsStable does not confirm stability and the
+// full transformation is certified, Balred returns the model with
+// ErrAccuracyUnverified, including at order n. If only the leading states
+// are certified and their reduction fails the stability check, Balred
+// returns ErrSingularTransform and no model.
+// MatchDC returns ErrSingularA22 when the residualized block (A22, or
 // A22 − I for discrete models) of the balanced realization is singular
 // within its rounding, σmin ≤ 4·n·ε·‖A‖_F, as for Hankel singular values
 // equal to rounding.

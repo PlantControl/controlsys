@@ -623,14 +623,12 @@ func poleLimitInto(eval func(frequencyPoint, []complex128) error, sys *System, p
 	return legacyPoleLimit(eval, sys, s, rho, dst, singularErr)
 }
 
-// errPoleLimitDisk rejects a point inside the dc rounding disk, off DC,
-// where pI + qA is exactly singular (A2OX65).
 // errExactOffDC is certifiedPoleLimit's success with the stored model's
 // exact response off DC (exactResponseAt): a solved value, which
 // evalWithPoleLimitGated returns without the double-double demotion.
 var errExactOffDC = errors.New("exact response off DC")
 
-var errPoleLimitDisk = fmt.Errorf("pole limit inside the dc rounding disk: response not resolved: %w", ErrAccuracyUnverified)
+var errPoleLimitDisk = fmt.Errorf("pole limit inside the DC rounding disk: %w", ErrAccuracyUnverified)
 
 // certifiedPoleLimit is the structured residue test (structuredResidue,
 // A2OX65) of an explicit delay-free sys with an eigenvalue inside its own
@@ -643,10 +641,9 @@ var errPoleLimitDisk = fmt.Errorf("pole limit inside the dc rounding disk: respo
 // (eigenvalues samples cannot tell from DC) is nonempty and dc·I − A is
 // exactly nonsingular, the response at DC is instead the stored model's
 // exact one (exactDC), where DCGain certifies that value too (CORE-CONFLICT
-// ruling). A point off DC inside the disk is no pole of the stored model:
-// its response is the exact one there (exactResponseAt, Q1 ruling (c)),
-// Inf only where that exact value overflows float64, and
-// ErrAccuracyUnverified where pI + qA is exactly singular. Where
+// ruling). Off DC inside the disk, exactResponseAt evaluates a regular
+// point. At an exactly singular point, exactDiskPole computes the limit
+// entry by entry and the call retains ErrAccuracyUnverified. Where
 // DCGain instead keeps the rounded integrator's signed Inf (N4GQHT), the
 // structured test stands, so the two agree. done is false, leaving dst unchanged, outside
 // that scope (n > exactDetMaxOrder included) or where any entry stays
@@ -671,6 +668,7 @@ func certifiedPoleLimit(eval func(frequencyPoint, []complex128) error, sys *Syst
 	if s != dc {
 		g, _, ok := exactResponseAt(ps, pt)
 		if !ok {
+			exactDiskPole(ps, pt, dst)
 			return true, fmt.Errorf("%w (%w)", errPoleLimitDisk, singularErr)
 		}
 		copy(dst, g)
