@@ -1,6 +1,7 @@
 package controlsys
 
 import (
+	"context"
 	"fmt"
 	"math"
 	"slices"
@@ -314,7 +315,7 @@ type chainInjection struct {
 	amp          []float64
 }
 
-func (c *delayChain) injections(sources []chainSource) []chainInjection {
+func (c *delayChain) injections(ctx context.Context, sources []chainSource) ([]chainInjection, error) {
 	var out []chainInjection
 	for _, s := range sources {
 		start := slices.IndexFunc(s.amp, func(a float64) bool { return a != 0 })
@@ -328,6 +329,9 @@ func (c *delayChain) injections(sources []chainSource) []chainInjection {
 		amp := s.amp[start:end]
 		dir := mat.NewVecDense(c.na, s.dir)
 		for i := range c.blocks {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
 			phi := s.shift + float64(i)*c.tau
 			first := math.Ceil(phi/c.dt - gridTol)
 			if first >= float64(c.steps) {
@@ -352,26 +356,28 @@ func (c *delayChain) injections(sources []chainSource) []chainInjection {
 			out = append(out, chainInjection{start: m0 + start, block: i - top, vec: vec, amp: amp})
 		}
 	}
-	return out
+	return out, nil
 }
 
 // simulate sets row rowOffset+r of Y to output r sampled at k·dt for each
 // r in rows. Each sample adds the same products in the same order as the
 // plain block recurrence next_i = Σ_j F_j·ξ_{i+j}, y = Σ_i out_i·ξ_i, so
 // results do not depend on the kernel chosen for na.
-func (c *delayChain) simulate(sources []chainSource, Y *mat.Dense, rowOffset int, rows []int) {
+func (c *delayChain) simulate(ctx context.Context, sources []chainSource, Y *mat.Dense, rowOffset int, rows []int) error {
 	if c.substeps > 0 {
-		c.simulateHistory(sources, Y, rowOffset, rows)
-		return
+		return c.simulateHistory(ctx, sources, Y, rowOffset, rows)
 	}
 	na := c.na
 	yRaw := Y.RawMatrix()
-	injections := c.injections(sources)
+	injections, err := c.injections(ctx, sources)
+	if err != nil {
+		return err
+	}
 	if len(injections) == 0 {
 		for _, r := range rows {
 			clear(yRaw.Data[(rowOffset+r)*yRaw.Stride : (rowOffset+r)*yRaw.Stride+c.steps])
 		}
-		return
+		return nil
 	}
 	prop := make([]float64, (c.order+1)*na*na)
 	for j, f := range c.prop[:c.order+1] {
@@ -409,6 +415,9 @@ func (c *delayChain) simulate(sources []chainSource, Y *mat.Dense, rowOffset int
 	propagate := chainKernel(prop, na, c.order)
 	hi := -1
 	for m := range c.steps {
+		if err := sampleContextErr(ctx, m); err != nil {
+			return err
+		}
 		if m > 0 && hi >= 0 {
 			propagate(next, xi, hi)
 			xi, next = next, xi
@@ -455,6 +464,7 @@ func (c *delayChain) simulate(sources []chainSource, Y *mat.Dense, rowOffset int
 			yRaw.Data[(rowOffset+r)*yRaw.Stride+m] = acc
 		}
 	}
+	return nil
 }
 
 // chainKernel returns propagateChain for prop, through a kernel that
@@ -1069,7 +1079,7 @@ func propagateChain4(next, xi []float64, prop [][16]float64, hi int) {
 
 // response runs the chain once per group of outputs sharing source shifts
 // (external input/output delays) and fills rows rowOffset+r of Y.
-func (c *delayChain) response(Y *mat.Dense, rowOffset int, sourcesFor func(r int) []chainSource) {
+func (c *delayChain) response(ctx context.Context, Y *mat.Dense, rowOffset int, sourcesFor func(r int) []chainSource) error {
 	groups := make(map[string][]int)
 	var keys []string
 	sources := make(map[string][]chainSource)
@@ -1086,8 +1096,11 @@ func (c *delayChain) response(Y *mat.Dense, rowOffset int, sourcesFor func(r int
 		groups[key.String()] = append(groups[key.String()], r)
 	}
 	for _, key := range keys {
-		c.simulate(sources[key], Y, rowOffset, groups[key])
+		if err := c.simulate(ctx, sources[key], Y, rowOffset, groups[key]); err != nil {
+			return err
+		}
 	}
+	return nil
 }
 
 func outputDelayAt(sys *System, r int) float64 {
@@ -1123,54 +1136,65 @@ func delayShiftCount(sys *System) int {
 // delayChainStandardResponse samples the step or impulse response of a
 // continuous model with equal internal delays. When the exponential chain
 // is too large a step may still admit collocation.
-func delayChainStandardResponse(sys *System, t []float64, dt float64, kind standardInputResponse) (*mat.Dense, bool) {
+func delayChainStandardResponse(ctx context.Context, sys *System, t []float64, dt float64, kind standardInputResponse) (*mat.Dense, bool, error) {
 	explicit, tau, ok := delayChainModel(sys)
 	if !ok {
-		return nil, false
+		return nil, false, nil
 	}
 	n, m, p := explicit.Dims()
 	if m == 0 || p == 0 {
-		return nil, false
+		return nil, false, nil
 	}
 	steps := len(t)
 	Y := mat.NewDense(p*m, steps, nil)
 	if kind == impulseResponse {
 		c, ok := responseChain(sys, explicit, tau, nil, dt, steps, nil, explicit.B)
 		if !ok {
-			return nil, false
+			return nil, false, nil
 		}
 		for in := range m {
+			if err := ctx.Err(); err != nil {
+				return nil, false, err
+			}
 			dir := make([]float64, n)
 			for s := range n {
 				dir[s] = explicit.B.At(s, in)
 			}
-			c.response(Y, in*p, func(r int) []chainSource {
+			if err := c.response(ctx, Y, in*p, func(r int) []chainSource {
 				return []chainSource{{shift: inputShiftAt(sys, r, in), dir: dir, amp: []float64{1}}}
-			})
+			}); err != nil {
+				return nil, false, err
+			}
 		}
-		return Y, true
+		return Y, true, nil
 	}
 	for in := range m {
+		if err := ctx.Err(); err != nil {
+			return nil, false, err
+		}
 		c, ok := responseChain(sys, explicit, tau, []int{in}, dt, steps, nil, nil)
 		if !ok && kind == stepResponse {
-			return delayCollocation(sys, explicit, tau, dt, steps, nil)
+			y, solved := delayCollocation(ctx, sys, explicit, tau, dt, steps, nil)
+			return y, solved, ctx.Err()
 		}
 		if !ok {
-			return nil, false
+			return nil, false, nil
 		}
 		dir := make([]float64, n+1)
 		dir[n] = 1
-		c.response(Y, in*p, func(r int) []chainSource {
+		if err := c.response(ctx, Y, in*p, func(r int) []chainSource {
 			return []chainSource{{shift: inputShiftAt(sys, r, in), dir: dir, amp: []float64{1}}}
-		})
+		}); err != nil {
+			return nil, false, err
+		}
 	}
-	return Y, true
+	return Y, true, nil
 }
 
 // delayChainForcedResponse samples the response to x0 and the ZOH input u
 // (m×steps). Only the free response can use the collocation fallback.
 // Input delays do not act on x0.
-func delayChainForcedResponse(sys *System, x0 *mat.VecDense, u *mat.Dense, dt float64, steps int) (*mat.Dense, bool, error) {
+func delayChainForcedResponse(ctx context.Context, sys *System, x0 *mat.VecDense, u *mat.Dense, dt float64, steps int) (*mat.Dense, bool, error) {
 	explicit, tau, ok := delayChainModel(sys)
 	if !ok {
 		return nil, false, nil
@@ -1189,10 +1213,13 @@ func delayChainForcedResponse(sys *System, x0 *mat.VecDense, u *mat.Dense, dt fl
 			inputs[i] = i
 		}
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, false, err
+	}
 	c, ok := responseChain(sys, explicit, tau, inputs, dt, steps, x0, u)
 	if !ok && u == nil && x0 != nil {
-		y, solved := delayCollocation(sys, explicit, tau, dt, steps, x0)
-		return y, solved, nil
+		y, solved := delayCollocation(ctx, sys, explicit, tau, dt, steps, x0)
+		return y, solved, ctx.Err()
 	}
 	if !ok {
 		return nil, false, nil
@@ -1211,6 +1238,9 @@ func delayChainForcedResponse(sys *System, x0 *mat.VecDense, u *mat.Dense, dt fl
 		jumps[in] = make([]float64, steps)
 		prev := 0.0
 		for k, v := range u.RawRowView(in)[:steps] {
+			if err := sampleContextErr(ctx, k); err != nil {
+				return nil, false, err
+			}
 			jumps[in][k] = v - prev
 			prev = v
 		}
@@ -1218,7 +1248,7 @@ func delayChainForcedResponse(sys *System, x0 *mat.VecDense, u *mat.Dense, dt fl
 		dirs[in][n+in] = 1
 	}
 	Y := mat.NewDense(p, steps, nil)
-	c.response(Y, 0, func(r int) []chainSource {
+	if err := c.response(ctx, Y, 0, func(r int) []chainSource {
 		var src []chainSource
 		if xDir != nil {
 			src = append(src, chainSource{shift: outputDelayAt(sys, r), dir: xDir, amp: []float64{1}})
@@ -1227,6 +1257,8 @@ func delayChainForcedResponse(sys *System, x0 *mat.VecDense, u *mat.Dense, dt fl
 			src = append(src, chainSource{shift: inputShiftAt(sys, r, in), dir: dirs[in], amp: jumps[in]})
 		}
 		return src
-	})
+	}); err != nil {
+		return nil, false, err
+	}
 	return Y, true, nil
 }

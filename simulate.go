@@ -1,6 +1,7 @@
 package controlsys
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"math"
@@ -80,13 +81,21 @@ type SimulateOpts struct {
 // Without FinalState only Y is checked: the state one step past the last
 // sample may overflow while every sample of Y is finite.
 func (sys *System) Simulate(u *mat.Dense, x0 *mat.VecDense, opts *SimulateOpts) (*Response, error) {
-	if err := requireFiniteSystem("Simulate", sys); err != nil {
-		return nil, err
-	}
-	if err := requireFiniteSignals("Simulate", u, x0); err != nil {
-		return nil, err
-	}
-	return boundedSimulation(sys.simulateChecked(u, x0, opts, true, true))
+	return sys.SimulateContext(context.Background(), u, x0, opts)
+}
+
+// SimulateContext is like [System.Simulate] with cancellation between sample batches.
+// Cancellation returns nil and ctx.Err(). A nil context returns ErrInvalidArgument.
+func (sys *System) SimulateContext(ctx context.Context, u *mat.Dense, x0 *mat.VecDense, opts *SimulateOpts) (*Response, error) {
+	return runResponse(ctx, "Simulate", func() (*Response, error) {
+		if err := requireFiniteSystem("Simulate", sys); err != nil {
+			return nil, err
+		}
+		if err := requireFiniteSignals("Simulate", u, x0); err != nil {
+			return nil, err
+		}
+		return boundedSimulation(sys.simulateChecked(ctx, u, x0, opts, true, true))
+	})
 }
 
 // boundedSimulation is resp and err of Simulate, or an error wrapping
@@ -112,15 +121,18 @@ func boundedSimulation(resp *Response, err error) (*Response, error) {
 // simulate is Simulate without the finiteness checks of its data and result,
 // for the time responses of finite models whose discretization overflowed;
 // those responses bound their own samples (boundedTimeResponse).
-func (sys *System) simulate(u *mat.Dense, x0 *mat.VecDense, opts *SimulateOpts) (*Response, error) {
-	return sys.simulateDriven(u, x0, opts, false)
+func (sys *System) simulate(ctx context.Context, u *mat.Dense, x0 *mat.VecDense, opts *SimulateOpts) (*Response, error) {
+	return sys.simulateDriven(ctx, u, x0, opts, false)
 }
 
-func (sys *System) simulateDriven(u *mat.Dense, x0 *mat.VecDense, opts *SimulateOpts, protect bool) (*Response, error) {
-	return sys.simulateChecked(u, x0, opts, protect, false)
+func (sys *System) simulateDriven(ctx context.Context, u *mat.Dense, x0 *mat.VecDense, opts *SimulateOpts, protect bool) (*Response, error) {
+	return sys.simulateChecked(ctx, u, x0, opts, protect, false)
 }
 
-func (sys *System) simulateChecked(u *mat.Dense, x0 *mat.VecDense, opts *SimulateOpts, protect, states bool) (*Response, error) {
+func (sys *System) simulateChecked(ctx context.Context, u *mat.Dense, x0 *mat.VecDense, opts *SimulateOpts, protect, states bool) (*Response, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if err := requireSystem("Simulate", sys); err != nil {
 		return nil, err
 	}
@@ -179,7 +191,7 @@ func (sys *System) simulateChecked(u *mat.Dense, x0 *mat.VecDense, opts *Simulat
 			runOpts = &SimulateOpts{Workspace: opts.Workspace}
 		}
 		d := simulationDispatcher{sys: sim, finalState: finalState, states: states}
-		resp, shift, err := d.runDriven(u, simX0, runOpts, protect)
+		resp, shift, err := d.runDriven(ctx, u, simX0, runOpts, protect)
 		if err != nil {
 			if resp == nil || !errors.Is(err, ErrAccuracyUnverified) {
 				return nil, err
@@ -190,8 +202,11 @@ func (sys *System) simulateChecked(u *mat.Dense, x0 *mat.VecDense, opts *Simulat
 			resp.Y = nil
 		}
 		if k > 0 {
-			if retry := sys.replayScaledOverflow(resp, folded, k, drive, x0, opts); retry != nil {
+			if retry := sys.replayScaledOverflow(ctx, resp, folded, k, drive, x0, opts); retry != nil {
 				return retry, fmt.Errorf("Simulate: scaled state overflowed, replayed at a smaller scale: %w", ErrAccuracyUnverified)
+			}
+			if err := ctx.Err(); err != nil {
+				return nil, err
 			}
 		}
 		return unscaleFinalState(resp, k, shift, warning)
@@ -199,7 +214,7 @@ func (sys *System) simulateChecked(u *mat.Dense, x0 *mat.VecDense, opts *Simulat
 	if opts != nil {
 		opts = &SimulateOpts{yBuf: opts.yBuf, duBuf: opts.duBuf}
 	}
-	return simulationDispatcher{sys: sim}.run(u, nil, opts)
+	return simulationDispatcher{sys: sim}.run(ctx, u, nil, opts)
 }
 
 // Undo as much of x̄ = 2ᵏ·x as possible without losing any bit of
@@ -226,7 +241,7 @@ func (folded *System) smallerInputShift(k int) (*System, int) {
 	return out, k - drop
 }
 
-func (sys *System) replayScaledOverflow(resp *Response, folded *System, shift int, u *mat.Dense, x0 *mat.VecDense, opts *SimulateOpts) *Response {
+func (sys *System) replayScaledOverflow(ctx context.Context, resp *Response, folded *System, shift int, u *mat.Dense, x0 *mat.VecDense, opts *SimulateOpts) *Response {
 	if _, err := boundedSimulation(resp, nil); err == nil {
 		return nil
 	}
@@ -237,10 +252,13 @@ func (sys *System) replayScaledOverflow(resp *Response, folded *System, shift in
 	if x, err := scaledInitialState(x0, k); err == nil {
 		var retry *Response
 		if k < shift {
-			retry, err = boundedSimulation(model.simulateDriven(u, x, opts, true))
+			retry, err = boundedSimulation(model.simulateDriven(ctx, u, x, opts, true))
+		}
+		if err := ctx.Err(); err != nil {
+			return nil
 		}
 		if (retry == nil || err != nil) && u != nil && !model.HasInternalDelay() {
-			if wide, ok := model.replayStateRange(u, x, opts != nil && opts.FinalState, k); ok {
+			if wide, ok := model.replayStateRange(ctx, u, x, opts != nil && opts.FinalState, k); ok {
 				return wide
 			}
 		}
@@ -254,11 +272,14 @@ func (sys *System) replayScaledOverflow(resp *Response, folded *System, shift in
 	}
 	// A growing free state may need all the headroom even at the
 	// cost of losing a tiny input. Keep the original estimate.
+	if err := ctx.Err(); err != nil {
+		return nil
+	}
 	stored, k, err := sys.explicitForm("simulation replay")
 	if err != nil || k != 0 {
 		return nil
 	}
-	retry, err := boundedSimulation(stored.simulate(u, x0, opts))
+	retry, err := boundedSimulation(stored.simulate(ctx, u, x0, opts))
 	if err != nil {
 		return nil
 	}
@@ -269,7 +290,7 @@ func (sys *System) replayScaledOverflow(resp *Response, folded *System, shift in
 // common float64 scale. Replay in the folded coordinates, rounding only
 // visible outputs and the requested final state back to float64.
 // A nil response with ok signals overflow in caller units.
-func (model *System) replayStateRange(u *mat.Dense, x0 *mat.VecDense, final bool, k int) (*Response, bool) {
+func (model *System) replayStateRange(ctx context.Context, u *mat.Dense, x0 *mat.VecDense, final bool, k int) (*Response, bool) {
 	if systemMatricesFinite(model, ErrOverflow) != nil || requireFiniteSignals("simulation replay", u, x0) != nil {
 		return nil, false
 	}
@@ -277,7 +298,7 @@ func (model *System) replayStateRange(u *mat.Dense, x0 *mat.VecDense, final bool
 	_, steps := u.Dims()
 	inputLag, ok := model.stateInputLags(steps)
 	if ok {
-		return model.replayWithInputLags(u, x0, final, k, inputLag)
+		return model.replayWithInputLags(ctx, u, x0, final, k, inputLag)
 	}
 	if final || x0 != nil && !allZeroVec(x0) {
 		return nil, false
@@ -296,7 +317,7 @@ func (model *System) replayStateRange(u *mat.Dense, x0 *mat.VecDense, final bool
 		if !ok {
 			return nil, false
 		}
-		r, ok := row.replayWithInputLags(u, nil, false, k, lag)
+		r, ok := row.replayWithInputLags(ctx, u, nil, false, k, lag)
 		if !ok || r == nil {
 			return r, ok
 		}
@@ -305,7 +326,7 @@ func (model *System) replayStateRange(u *mat.Dense, x0 *mat.VecDense, final bool
 	return &Response{Y: y}, true
 }
 
-func (model *System) replayWithInputLags(u *mat.Dense, x0 *mat.VecDense, final bool, k int, inputLag []int) (*Response, bool) {
+func (model *System) replayWithInputLags(ctx context.Context, u *mat.Dense, x0 *mat.VecDense, final bool, k int, inputLag []int) (*Response, bool) {
 	n, m, p := model.Dims()
 	in := u.RawMatrix()
 	steps := in.Cols
@@ -348,6 +369,9 @@ func (model *System) replayWithInputLags(u *mat.Dense, x0 *mat.VecDense, final b
 	}
 	var dot replayDot
 	for t := range end {
+		if err := sampleContextErr(ctx, t); err != nil {
+			return nil, false
+		}
 		for j, lag := range inputLag {
 			value := 0.0
 			if t >= lag {
@@ -465,8 +489,11 @@ type simulationDispatcher struct {
 	delay      *driveScale
 }
 
-func (d simulationDispatcher) run(u *mat.Dense, x0 *mat.VecDense, opts *SimulateOpts) (*Response, error) {
-	resp, err := d.simulate(u, x0, opts)
+func (d simulationDispatcher) run(ctx context.Context, u *mat.Dense, x0 *mat.VecDense, opts *SimulateOpts) (*Response, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	resp, err := d.simulate(ctx, u, x0, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -476,7 +503,7 @@ func (d simulationDispatcher) run(u *mat.Dense, x0 *mat.VecDense, opts *Simulate
 	return resp, nil
 }
 
-func (d simulationDispatcher) simulate(u *mat.Dense, x0 *mat.VecDense, opts *SimulateOpts) (*Response, error) {
+func (d simulationDispatcher) simulate(ctx context.Context, u *mat.Dense, x0 *mat.VecDense, opts *SimulateOpts) (*Response, error) {
 	internal := d.sys.HasInternalDelay()
 	if internal && (d.sys.Delay != nil || d.sys.InputDelay != nil || d.sys.OutputDelay != nil) {
 		merged, err := d.sys.pullDelaysToLFT()
@@ -501,13 +528,13 @@ func (d simulationDispatcher) simulate(u *mat.Dense, x0 *mat.VecDense, opts *Sim
 		defer probe.record(d.sys.A.RawMatrix(), d.watch)
 	}
 	if internal {
-		return d.sys.simulateWithInternalDelay(u, x0, opts, d.watch, d.delay, d.finalState, probe)
+		return d.sys.simulateWithInternalDelay(ctx, u, x0, opts, d.watch, d.delay, d.finalState, probe)
 	}
 	if d.sys.HasDelay() {
-		return d.sys.simulateWithDelay(u, x0, opts, d.finalState, probe)
+		return d.sys.simulateWithDelay(ctx, u, x0, opts, d.finalState, probe)
 	}
 
-	return d.sys.simulateNoDelay(u, x0, opts, probe)
+	return d.sys.simulateNoDelay(ctx, u, x0, opts, probe)
 }
 
 func (sys *System) validateSimulateInputs(u *mat.Dense, x0 *mat.VecDense, opts *SimulateOpts) error {
@@ -606,7 +633,7 @@ func (p simulationProblem) newY() *mat.Dense {
 	return mat.NewDense(p.p, p.steps, nil)
 }
 
-func (sys *System) simulateNoDelay(u *mat.Dense, x0 *mat.VecDense, opts *SimulateOpts, probe stateProbe) (*Response, error) {
+func (sys *System) simulateNoDelay(ctx context.Context, u *mat.Dense, x0 *mat.VecDense, opts *SimulateOpts, probe stateProbe) (*Response, error) {
 	problem := newSimulationProblem(sys, u, x0, opts)
 	n, m, p, steps := problem.n, problem.m, problem.p, problem.steps
 
@@ -640,6 +667,9 @@ func (sys *System) simulateNoDelay(u *mat.Dense, x0 *mat.VecDense, opts *Simulat
 			uColVec := blas64.Vector{N: m, Inc: 1, Data: uColData}
 
 			for k := range steps {
+				if err := sampleContextErr(ctx, k); err != nil {
+					return nil, err
+				}
 				blas64.Gemv(blas.NoTrans, 1, cGen, xVec, 0, ykVec)
 				for i := range p {
 					yRaw.Data[i*yRaw.Stride+k] = ykData[i]
@@ -658,6 +688,9 @@ func (sys *System) simulateNoDelay(u *mat.Dense, x0 *mat.VecDense, opts *Simulat
 			}
 		} else {
 			for k := range steps {
+				if err := sampleContextErr(ctx, k); err != nil {
+					return nil, err
+				}
 				blas64.Gemv(blas.NoTrans, 1, cGen, xVec, 0, ykVec)
 				for i := range p {
 					yRaw.Data[i*yRaw.Stride+k] = ykData[i]
@@ -674,6 +707,9 @@ func (sys *System) simulateNoDelay(u *mat.Dense, x0 *mat.VecDense, opts *Simulat
 	}
 
 	if m > 0 {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		var du *mat.Dense
 		if opts != nil && opts.duBuf != nil {
 			du = opts.duBuf
@@ -693,7 +729,7 @@ func (sys *System) simulateNoDelay(u *mat.Dense, x0 *mat.VecDense, opts *Simulat
 	}, nil
 }
 
-func (sys *System) simulateWithDelay(u *mat.Dense, x0 *mat.VecDense, opts *SimulateOpts, finalState bool, probe stateProbe) (*Response, error) {
+func (sys *System) simulateWithDelay(ctx context.Context, u *mat.Dense, x0 *mat.VecDense, opts *SimulateOpts, finalState bool, probe stateProbe) (*Response, error) {
 	problem := newSimulationProblem(sys, u, x0, opts)
 	n, m, p, steps := problem.n, problem.m, problem.p, problem.steps
 
@@ -739,6 +775,9 @@ func (sys *System) simulateWithDelay(u *mat.Dense, x0 *mat.VecDense, opts *Simul
 			probe.end -= first
 		}
 		for k := range steps {
+			if err := sampleContextErr(ctx, k); err != nil {
+				return nil, err
+			}
 			yk.MulVec(sys.C, x)
 			for i := range p {
 				if k+outputLag[i] < steps {
@@ -796,6 +835,9 @@ func (sys *System) simulateWithDelay(u *mat.Dense, x0 *mat.VecDense, opts *Simul
 	}
 
 	for k := range steps {
+		if err := sampleContextErr(ctx, k); err != nil {
+			return nil, err
+		}
 		if xFinal != nil {
 			addLaggedStates(xFinal, xCols, stateLag, steps-k)
 		}
@@ -995,7 +1037,7 @@ func (e *delayEquation) exact(row int, s *delaySignals) float64 {
 	return v
 }
 
-func (sys *System) simulateWithInternalDelay(u *mat.Dense, x0 *mat.VecDense, opts *SimulateOpts, watch, delay *driveScale, final bool, probe stateProbe) (*Response, error) {
+func (sys *System) simulateWithInternalDelay(ctx context.Context, u *mat.Dense, x0 *mat.VecDense, opts *SimulateOpts, watch, delay *driveScale, final bool, probe stateProbe) (*Response, error) {
 	problem := newSimulationProblem(sys, u, x0, opts)
 	n, m, p, steps := problem.n, problem.m, problem.p, problem.steps
 	N := sys.internalDelayCount()
@@ -1067,6 +1109,9 @@ func (sys *System) simulateWithInternalDelay(u *mat.Dense, x0 *mat.VecDense, opt
 	uColVec := blas64.Vector{N: m, Inc: 1, Data: uColData}
 
 	for k := range steps {
+		if err := sampleContextErr(ctx, k); err != nil {
+			return nil, err
+		}
 		for j := range N {
 			dj := delays[j]
 			if dj == 0 {

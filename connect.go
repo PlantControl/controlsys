@@ -1218,7 +1218,7 @@ func blkDiag(systems ...*System) (*System, error) {
 	}
 
 	var inNames, outNames, stNames [][]string
-	for _, s := range systems {
+	for _, s := range srcs {
 		inNames = append(inNames, s.InputName)
 		outNames = append(outNames, s.OutputName)
 		stNames = append(stNames, s.StateName)
@@ -1600,6 +1600,7 @@ func connectWithDelay(op string, sys *System, Q *mat.Dense, inputs, outputs []in
 
 	result.InputName = selectStringSlice(sys.InputName, inputs)
 	result.OutputName = selectStringSlice(sys.OutputName, outputs)
+	result.StateName = copyStringSlice(sLFT.StateName)
 
 	return result, nil
 }

@@ -28,7 +28,9 @@ func TestDelayChainPaddedJumps(t *testing.T) {
 		run := func(amp []float64) []float64 {
 			y := mat.NewDense(1, steps, nil)
 			src := []chainSource{{shift: shift, dir: []float64{0, 0, 1}, amp: amp}}
-			c.simulate(src, y, 0, []int{0})
+			if err := c.simulate(t.Context(), src, y, 0, []int{0}); err != nil {
+				t.Fatal(err)
+			}
 			return y.RawRowView(0)
 		}
 		want := run(pulse)

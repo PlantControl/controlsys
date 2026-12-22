@@ -393,7 +393,7 @@ func TestFreqResponse_StateUnderflowNamesFrequency(t *testing.T) {
 	}
 	e := newFrequencyEvaluator(sys)
 	data := make([]complex128, 3)
-	err = e.sweepInto([]float64{1, 2.5, 4}, data, singularAtSolver{2.5, errStateUnderflow})
+	err = e.sweepInto(t.Context(), []float64{1, 2.5, 4}, data, singularAtSolver{2.5, errStateUnderflow})
 	if !errors.Is(err, ErrOverflow) || !strings.Contains(err.Error(), "ω = 2.5") {
 		t.Errorf("sweep error = %v, want ErrOverflow naming ω = 2.5", err)
 	}

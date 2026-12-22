@@ -66,7 +66,7 @@ func TestLsimDescriptorReductionUnverifiedAsStep(t *testing.T) {
 		if resp == nil || (err != nil) != unv || (err != nil && !errors.Is(err, ErrAccuracyUnverified)) {
 			t.Fatalf("%s: Lsim response %t, err %v; reduction unverified %t", k.name, resp != nil, err, unv)
 		}
-		raw, rerr := lsim(sys, u, tt, nil)
+		raw, rerr := lsim(t.Context(), sys, u, tt, nil)
 		if rerr != nil {
 			t.Fatalf("%s: lsim: %v", k.name, rerr)
 		}

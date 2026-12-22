@@ -36,7 +36,9 @@ func BenchmarkDelayChainSimulate(b *testing.B) {
 	c, src := benchDelayChain(b)
 	Y := mat.NewDense(c.p, c.steps, nil)
 	for b.Loop() {
-		c.simulate(src, Y, 0, []int{0})
+		if err := c.simulate(b.Context(), src, Y, 0, []int{0}); err != nil {
+			b.Fatal(err)
+		}
 	}
 }
 

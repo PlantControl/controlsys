@@ -166,7 +166,7 @@ func TestFreqResponseWithinTermsSweepSolvers(t *testing.T) {
 				for _, solver := range []frequencyPointSolver{newBalancedDense(sys, n, 2, 2), newHessenbergSweep(sys, n, 2, 2)} {
 					name := fmt.Sprintf("%v/dt=%g/n=%d/%T", kind, dt, n, solver)
 					data := make([]complex128, len(ws)*4)
-					if err := e.sweepInto(ws, data, solver); err != nil {
+					if err := e.sweepInto(t.Context(), ws, data, solver); err != nil {
 						t.Errorf("%s: %v", name, err)
 						continue
 					}

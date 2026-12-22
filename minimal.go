@@ -109,26 +109,26 @@ type ReduceResult struct {
 //
 // G, R and X = (sI−A)⁻¹B exact for the stored data; the terms Σ|C||X| exceed
 // |G_ij| only where the response cancels, as at a transmission zero, below
-// which no cut computed in floating point places the zero. Consequences for
-// poles within rounding of the axis: a cut that keeps one, as a rotated
-// cut keeps a continuous integrator at s = 0 or a discrete one at z = 1
-// only to rounding, is judged outside the window of that shared pole and
-// accepted; a cut that drops one is refused (a rotated realization of an
-// uncontrollable or unobservable mode on the axis, an integrator at s = 0
-// or z = 1, a mode at z = −1, e^{jθ} or ±jω, which the stored data leave
-// with a rounding-level residue that is O(1) of the response beside it,
-// keeps that state: order 3 for a rotated third-order model with one
-// uncontrollable integrator); a cut that moves a shared pole the data
-// place off the axis within that pole's rounding bound is judged against
-// the stored model inside its window too, and refused where it is wrong
-// there (a contract change: such windows were exempt before, and a cut
-// wrong only inside one was accepted); and a cut that moves an exact
-// integrator of the stored model off the axis (a spectral-gap split
-// folding a coupling into it) is refused at every Tol. It is checked at
-// points beside every eigenvalue, on a fixed grid and on a decade grid:
-// none may refute it or fail to verify it where the model's own rounding
-// bound determines its response, and the points that verify it within the
-// rounding bounds of both responses must fix a difference of degree n + nr
+// which no cut computed in floating point places the zero.
+//
+// A pole within rounding of the axis gets an exclusion window only if
+// both models share it. A cut that drops the pole must satisfy the bound
+// beside it. For example, rotating an uncontrollable integrator can leave
+// a tiny residue that dominates the response near the pole. If the error
+// exceeds the bound there, Reduce keeps the integrator. For a rotated
+// unobservable mode, the terms of C·X can grow much larger than their
+// sum near the pole. The bound can then allow the cut.
+//
+// If the stored model places a shared pole off the axis by less than its
+// rounding bound, Reduce also checks the cut inside the window and
+// refuses it where it violates the bound. A cut that moves an exact
+// integrator off the axis is refused at every Tol.
+//
+// Reduce checks points beside every eigenvalue, on a fixed grid and on a
+// decade grid. No point may refute the cut or fail to verify it where the
+// model's own rounding bound determines its response, and the points
+// that verify it within the rounding bounds of both responses must fix a
+// difference of degree n + nr
 // (the orders of the model and the cut), with every group of poles
 // at or below a scale given as many conditions as it has poles by points
 // that see it to tol (points far above the group fix only its leading

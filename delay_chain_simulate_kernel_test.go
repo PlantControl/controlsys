@@ -1,6 +1,7 @@
 package controlsys
 
 import (
+	"context"
 	"math"
 	"math/rand/v2"
 	"slices"
@@ -38,7 +39,7 @@ func chainPlainPropagate(next, xi []float64, prop []*mat.Dense, na, order, hi in
 func chainPlainSimulate(c *delayChain, sources []chainSource) *mat.Dense {
 	na := c.na
 	Y := mat.NewDense(c.p, c.steps, nil)
-	injections := c.injections(sources)
+	injections, _ := c.injections(context.Background(), sources)
 	if len(injections) == 0 {
 		return Y
 	}
@@ -229,7 +230,9 @@ func TestDelayChainSimulateMatchesPlainLoopBits(t *testing.T) {
 				got.Set(r, k, mark)
 			}
 		}
-		c.simulate(sources, got, 1, rows)
+		if err := c.simulate(t.Context(), sources, got, 1, rows); err != nil {
+			t.Fatal(err)
+		}
 		for r := range p + 1 {
 			listed := r > 0 && slices.Contains(rows, r-1)
 			for k := range steps {

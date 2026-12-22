@@ -385,7 +385,7 @@ func TestFrequencySweepPoleLimitAppliesExternalDelaysOnce(t *testing.T) {
 			grid[k] = e.pointAt(w).value()
 		}
 		data := make([]complex128, len(omega)*e.p*e.m)
-		if err := e.sweepInto(omega, data, gridSingularSolver{e.pointSolver(1), grid}); err != nil {
+		if err := e.sweepInto(t.Context(), omega, data, gridSingularSolver{e.pointSolver(1), grid}); err != nil {
 			t.Fatal(err)
 		}
 		for k, w := range omega {

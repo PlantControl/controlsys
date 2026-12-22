@@ -1,6 +1,7 @@
 package controlsys
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"math"
@@ -1733,13 +1734,13 @@ func exactPencilBlockSingular(e, a []float64, n int, block []int, pt frequencyPo
 // ω by closedLFT.pointInto with the I/O delay factors, every point filled
 // and the first unverified ω named, as sweepInto; any other error fails
 // the sweep.
-func (e frequencyEvaluator) lftResponse(omega []float64, pointwise bool) (*FreqResponseMatrix, error) {
+func (e frequencyEvaluator) lftResponse(ctx context.Context, omega []float64, pointwise bool) (*FreqResponseMatrix, error) {
 	if core, ok := lftCore(e.sys); ok {
 		ce := newFrequencyEvaluator(core)
 		if pointwise {
 			return ce.responsePointwise(omega)
 		}
-		return ce.response(omega)
+		return ce.response(ctx, omega)
 	}
 	pm := e.p * e.m
 	data := make([]complex128, len(omega)*pm)
@@ -1747,6 +1748,9 @@ func (e frequencyEvaluator) lftResponse(omega []float64, pointwise bool) (*FreqR
 	cl := newClosedLFT(e.sys)
 	var unverified error
 	for k, w := range omega {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		pt := e.pointAt(w)
 		dst := data[k*pm : (k+1)*pm]
 		dc, err := cl.pointInto(pt, dst)

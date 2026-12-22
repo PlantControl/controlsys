@@ -1,6 +1,7 @@
 package controlsys
 
 import (
+	"context"
 	"math"
 	"testing"
 
@@ -195,12 +196,12 @@ func TestTimeFoldCompleteDelayChain(t *testing.T) {
 	for k := range tt {
 		tt[k] = float64(k) * dt
 	}
-	ys, ok := delayChainStandardResponse(sys, tt, dt, stepResponse)
-	if !ok {
-		t.Fatal("step fell back to a sampled hold")
+	ys, ok, err := delayChainStandardResponse(context.Background(), sys, tt, dt, stepResponse)
+	if err != nil || !ok {
+		t.Fatalf("step chain: ok=%v, err=%v", ok, err)
 	}
 	x0 := mat.NewVecDense(4, []float64{1, 0, 0, 0})
-	yf, ok, err := delayChainForcedResponse(sys, x0, nil, dt, len(tt))
+	yf, ok, err := delayChainForcedResponse(context.Background(), sys, x0, nil, dt, len(tt))
 	if err != nil || !ok {
 		t.Fatalf("free response: ok=%v, err=%v", ok, err)
 	}

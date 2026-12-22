@@ -93,7 +93,7 @@ func TestStepInternalDelayStiffDescriptorKeepsPartsWhenFoldChainOverBudget(t *te
 	if err != nil {
 		t.Fatal(err)
 	}
-	want, err := plan.allInputResponse(stepResponse)
+	want, err := plan.allInputResponse(t.Context(), stepResponse)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,7 +119,7 @@ func TestStepInternalDelayStiffDescriptorKeepsPartsWhenFoldChainOverBudget(t *te
 	}
 	_, m, _ := plani.sim.Dims()
 	u := mat.NewDense(m, plani.steps, nil)
-	resp, err := plani.sim.simulate(u, simX0, nil)
+	resp, err := plani.sim.simulate(t.Context(), u, simX0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,6 +1,7 @@
 package controlsys
 
 import (
+	"context"
 	"math"
 
 	"plantcontrol.org/v1/gonum/mat"
@@ -240,7 +241,7 @@ func (c *delayChain) historyRows(sources []chainSource) ([]historyRow, int) {
 	return rows, span
 }
 
-func (c *delayChain) simulateHistory(sources []chainSource, Y *mat.Dense, rowOffset int, outputs []int) {
+func (c *delayChain) simulateHistory(ctx context.Context, sources []chainSource, Y *mat.Dense, rowOffset int, outputs []int) error {
 	rows, span := c.historyRows(sources)
 	limit := len(rows)
 	delay := c.tau / c.dt
@@ -265,6 +266,9 @@ func (c *delayChain) simulateHistory(sources []chainSource, Y *mat.Dense, rowOff
 	}
 	y := Y.RawMatrix()
 	for m := range c.steps {
+		if err := sampleContextErr(ctx, m); err != nil {
+			return err
+		}
 		z := sample(m)
 		clear(z)
 		for i, r := range rows {
@@ -322,4 +326,5 @@ func (c *delayChain) simulateHistory(sources []chainSource, Y *mat.Dense, rowOff
 			y.Data[(rowOffset+r)*y.Stride+m/c.substeps] = sum
 		}
 	}
+	return nil
 }
