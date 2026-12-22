@@ -20,10 +20,18 @@ const (
 	rlExactMaxSteps = 4000
 )
 
+type exactLocus struct {
+	points     []complex128
+	degree     int
+	negative   bool
+	unresolved []*big.Int
+	exponent   int
+}
+
 // systemExactBreakaway returns the break points of the explicit
 // delay-absorbed loop sys by exactBreakaway, from the delay-free undelayed
 // loop with delay extra poles at z = 0 when there is one.
-func systemExactBreakaway(sys, undelayed *System, delay int) ([]complex128, bool) {
+func systemExactBreakaway(sys, undelayed *System, delay int) (*exactLocus, bool) {
 	ex, exDelay := sys, 0
 	if delay > 0 && undelayed != nil {
 		ex, exDelay = undelayed, delay
@@ -53,7 +61,7 @@ func systemExactBreakaway(sys, undelayed *System, delay int) ([]complex128, bool
 // signs. The points are rounded to float64 and sorted. ok is false when the
 // loop is outside the exact path's size gates (rlExactMaxStates,
 // rlExactBitBudget).
-func exactBreakaway(a, b, c []float64, d float64, n, delay int) (pts []complex128, ok bool) {
+func exactBreakaway(a, b, c []float64, d float64, n, delay int) (*exactLocus, bool) {
 	if n < 1 || n > rlExactMaxStates {
 		return nil, false
 	}
@@ -102,7 +110,7 @@ func exactBreakaway(a, b, c []float64, d float64, n, delay int) (pts []complex12
 	}
 	den := intCharPoly(m)
 	cp := intCharPoly(p)
-	keep := xpMarkovKeep(m, xpDyadicInts(bd), xpDyadicInts(cd))
+	keep, negative := xpMarkovKeep(m, xpDyadicInts(bd), xpDyadicInts(cd))
 	num := make([]*big.Int, n+1)
 	for i := range num {
 		num[i] = new(big.Int)
@@ -122,6 +130,14 @@ func exactBreakaway(a, b, c []float64, d float64, n, delay int) (pts []complex12
 			}
 		}
 	}
+	locus := &exactLocus{degree: n + delay - keep, negative: negative}
+	if d != 0 {
+		locus.degree, locus.negative = delay, d < 0
+	} else if keep == n {
+		locus.degree = n + delay + 1
+		locus.unresolved = xpTrim(num)
+		locus.exponent = emin
+	}
 	for range delay {
 		den = append(den, new(big.Int))
 	}
@@ -129,7 +145,7 @@ func exactBreakaway(a, b, c []float64, d float64, n, delay int) (pts []complex12
 	if !ok {
 		return nil, false
 	}
-	pts = []complex128{}
+	pts := []complex128{}
 	for _, r := range roots {
 		f := new(big.Float).SetInt(r.m)
 		f.SetMantExp(f, r.e+emin)
@@ -140,7 +156,63 @@ func exactBreakaway(a, b, c []float64, d float64, n, delay int) (pts []complex12
 		pts = append(pts, complex(x, 0))
 	}
 	slices.SortFunc(pts, func(x, y complex128) int { return cmp.Compare(real(x), real(y)) })
-	return slices.Compact(pts), true
+	locus.points = slices.Compact(pts)
+	return locus, true
+}
+
+// A run of exactly zero Markov parameters bounds the numerator degree
+// even when all remaining parameters are within the rounding level.
+func (l *exactLocus) unresolvedAngles(sys *System, zeros []complex128, unverified bool) ([]complex128, bool, bool) {
+	p := l.unresolved
+	d := len(p) - 1
+	if d < 0 {
+		return nil, false, false
+	}
+	m := make([]*big.Rat, d+1)
+	for i, c := range p {
+		// p is in x·2^(-exponent). Clear the common power of two.
+		shift := i * l.exponent
+		if l.exponent < 0 {
+			shift = (i - d) * l.exponent
+		}
+		m[d-i] = new(big.Rat).SetInt(new(big.Int).Lsh(c, uint(shift)))
+	}
+	// An unverified pencil can report more zeros than the exact
+	// determinant allows. A constant or linear polynomial leaves no
+	// root selection to resolve. The caller keeps the original warning.
+	if unverified && d <= 1 && d < len(zeros) {
+		if d == 0 {
+			return nil, p[0].Sign() < 0, true
+		}
+		root, _ := new(big.Rat).Quo(new(big.Rat).Neg(m[0]), m[1]).Float64()
+		if isFinite(root) && (root != 0 || m[0].Sign() == 0) {
+			return []complex128{complex(root, 0)}, p[0].Sign() < 0, true
+		}
+		return nil, false, false
+	}
+	z, ok := zerosPolyRoots(m)
+	if !ok {
+		return nil, false, false
+	}
+	z, ok = matchedConjugateClosed(z)
+	if !ok {
+		return nil, false, false
+	}
+	sortZeros(z)
+	if zerosCertify(sys, z, zerosModeCand).verdict != zerosCertVerified {
+		return nil, false, false
+	}
+	if d != len(zeros) && d < sys.n()-1 {
+		return z, p[0].Sign() < 0, true
+	}
+	// The leading coefficient may be rounding noise. Use the coefficient
+	// at the retained degree, as for a numerator trimmed to that degree.
+	if len(zeros) <= d {
+		if sign := p[d-len(zeros)].Sign(); sign != 0 {
+			return zeros, sign < 0, true
+		}
+	}
+	return nil, false, false
 }
 
 // xpDyadicInts returns v·2^−e as integers, e the least exponent of its
@@ -162,7 +234,8 @@ func xpDyadicInts(v []dyadic) []*big.Int {
 	return out
 }
 
-// xpMarkovKeep returns the highest power of x kept in the numerator of
+// xpMarkovKeep returns the leading power and whether the first resolved
+// Markov parameter is negative. The power refers to the numerator of
 // C(xI−A)⁻¹B for A = m, B = b, C = c (each a power-of-two multiple of the
 // data): n − r for r the relative degree of markovResolved's rule, decided
 // on the exact hₖ = C·A^(k−1)·B and sensₖ (markov), so the trim depends on
@@ -170,7 +243,7 @@ func xpDyadicInts(v []dyadic) []*big.Int {
 // tell a rounding-level hₖ from an exact one (a realization whose exact h₂
 // is at ρ 0.03 beside a rounding-level h₁ at 0.35), and the numerator of
 // the data as given is kept whole.
-func xpMarkovKeep(m [][]*big.Int, b, c []*big.Int) int {
+func xpMarkovKeep(m [][]*big.Int, b, c []*big.Int) (int, bool) {
 	n := len(m)
 	abs := func(v []*big.Int) []*big.Int {
 		out := make([]*big.Int, len(v))
@@ -197,6 +270,7 @@ func xpMarkovKeep(m [][]*big.Int, b, c []*big.Int) int {
 	var lAbs, arAbs [][]*big.Int
 	r, l := b, c
 	rho := make([]*big.Rat, n)
+	neg := make([]bool, n)
 	for k := 1; k <= n; k++ {
 		if k > 1 {
 			nr, nl := make([]*big.Int, n), make([]*big.Int, n)
@@ -221,6 +295,7 @@ func xpMarkovKeep(m [][]*big.Int, b, c []*big.Int) int {
 		lAbs = append(lAbs, abs(l))
 		arAbs = append(arAbs, ar)
 		h := dot(c, r)
+		neg[k-1] = h.Sign() < 0
 		sens := dot(lAbs[k-1], bAbs)
 		sens.Add(sens, dot(cAbs, rAbs))
 		for j := 0; j <= k-2; j++ {
@@ -245,13 +320,13 @@ func xpMarkovKeep(m [][]*big.Int, b, c []*big.Int) int {
 			}
 		}
 		if ok {
-			return n - k - 1
+			return n - k - 1, neg[k]
 		}
 		if rk.Cmp(prev) > 0 {
 			prev.Set(rk)
 		}
 	}
-	return n
+	return n, false
 }
 
 // xpRoot is the dyadic m·2^e.

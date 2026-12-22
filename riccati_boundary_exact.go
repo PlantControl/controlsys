@@ -225,6 +225,11 @@ func boundaryCandidate(continuous bool, L, M []float64, N int) bool {
 // false when their nonzero entries span more than exactPencilMaxBits
 // binary orders.
 func integerPencil(L, M []float64) (li, mi []*big.Int, ok bool) {
+	return integerPencilLimit(L, M, exactPencilMaxBits)
+}
+
+func integerPencilLimit(L, M []float64, bits int) (li, mi []*big.Int, ok bool) {
+
 	lo, hi := math.MaxInt, math.MinInt
 	for _, v := range [][]float64{L, M} {
 		for _, x := range v {
@@ -238,7 +243,7 @@ func integerPencil(L, M []float64) (li, mi []*big.Int, ok bool) {
 	if lo == math.MaxInt {
 		lo, hi = 0, 0
 	}
-	if hi-lo > exactPencilMaxBits {
+	if hi-lo > bits {
 		return nil, nil, false
 	}
 	conv := func(v []float64) []*big.Int {

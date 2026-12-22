@@ -21,68 +21,7 @@ func feedbackPoles(lp *loopPolys, gain float64) ([]complex128, bool) {
 			x.Lsh(x, uint(i*lp.k))
 		}
 	}
-	q := ipolyReverse(p)
-	out := make([]complex128, 0, len(p)-1)
-	for len(q) > 1 {
-		f, g, ok := rootFactor(q)
-		if !ok {
-			return nil, false
-		}
-		roots, ok := feedbackSimplePoles(f)
-		if !ok {
-			return nil, false
-		}
-		out = append(out, roots...)
-		q = g
-	}
-	return out, len(out) == len(p)-1
-}
-
-// Disjoint disks around the high-precision iterates account for the full
-// degree. Distinct roots can round to the same complex128.
-func feedbackSimplePoles(f ipoly) ([]complex128, bool) {
-	n := len(f) - 1
-	roots, ok := aberthFactor(f)
-	if !ok {
-		return nil, false
-	}
-	z, ok := roundedPolyRoots(roots)
-	if !ok || len(z) != n {
-		return nil, false
-	}
-	z, ok = matchedConjugateClosed(z)
-	if !ok {
-		return nil, false
-	}
-	x := zpkExactRoots{cp: f}
-	radii := make([]float64, n)
-	for i, v := range z {
-		mag := cmplx.Abs(v)
-		if math.IsInf(mag, 1) || math.IsNaN(mag) || v == 0 && f[n].Sign() != 0 {
-			return nil, false
-		}
-		// Scale the radius before rounding it, including for subnormal poles.
-		frac, e := math.Frexp(mag)
-		x.e = -e
-		w := zpkBigC{roots[i].re, roots[i].im}
-		r := x.bound(w)
-		delta := w.sub(zpkBigCOf(v))
-		delta.re.SetMantExp(delta.re, -e)
-		delta.im.SetMantExp(delta.im, -e)
-		if !(r+delta.abs() <= 1e-12*frac) {
-			return nil, false
-		}
-		if r > 0 {
-			r = math.Nextafter(math.Ldexp(r, e), math.Inf(1))
-		}
-		for j := range i {
-			if w.sub(zpkBigC{roots[j].re, roots[j].im}).abs() <= 2*(r+radii[j]) {
-				return nil, false
-			}
-		}
-		radii[i] = r
-	}
-	return z, true
+	return verifiedIntegerRoots(ipolyReverse(p))
 }
 
 // A backward error of n·ε on the spectral scale costs more than

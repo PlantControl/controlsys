@@ -59,7 +59,11 @@ type ZerosResult struct {
 // of the pencil) are returned unjudged, except where G ≡ 0 exactly, whose
 // zero count is checked exactly (follow-up 6UHLZO); square models with
 // more than four inputs, non-square models and descriptor models are not
-// checked (follow-ups SGROCT, 43EIC7).
+// checked in general (follow-ups SGROCT, 43EIC7). For an explicit
+// rectangular model with a single input or output, if a resolved entry
+// disproves a zero rank, the rank is corrected to one. The finite zeros
+// are recomputed from exact maximal minors within a work limit (up to
+// 11 states) or the original estimates returned with ErrAccuracyUnverified.
 func (sys *System) Zeros() ([]complex128, error) {
 	res, err := sys.zerosDetail("Zeros")
 	if res == nil {
