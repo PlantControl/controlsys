@@ -65,10 +65,14 @@ import (
 // is the pencil's Σ|C_i||X_j| + |D_ij|. Where C2, D21 and D22 are zero
 // the delayed signals vanish, and g0 and the bar are those of the
 // delay-free core. An entry where g0 is infinite (a pole at DC) is not
-// checked; where other entries are, there is no bar and the model of a
-// descriptor is unverified, while that of an explicit model is returned
-// unchecked with nil. Where the ZOH or FOH model of a dense A (E⁻¹A of a
-// descriptor) without internal delays fails that check, C2D discretizes its
+// checked. Without internal delays, a finite entry beside such a pole
+// must agree within u·(2|g0 − D| + |D|) with both the exact stored limit
+// and DCGain, using each as g0. This check covers orders up to 16 and
+// returns the model with ErrAccuracyUnverified if inconclusive. With
+// internal delays, mixed gains remain unverified for descriptors and
+// unchecked for explicit models. Where the ordinary nonsingular check of
+// a ZOH or FOH model with dense A (E⁻¹A of a descriptor)
+// without internal delays fails, C2D discretizes its
 // real Schur form instead and returns that result where it passes: it has
 // new state coordinates and no state names, explicit model or descriptor.
 // The model is returned with an error wrapping ErrAccuracyUnverified where
@@ -177,12 +181,9 @@ func (sys *System) c2dExplicitGated(dt float64, opts C2DOptions, rec *c2dCoords)
 	if (opts.Method == "" || opts.Method == C2DMethodZOH) && lostZOHTransition(sys, out, dt) {
 		return out, holdUnverified("ZOH exceeds the verified range of the state and input matrices")
 	}
-	gate := newHoldGate(sys)
-	if gate.besidePole {
-		return out, nil
-	}
+	gate := newC2DGate(sys)
 	gerr := gate.check(out)
-	if gerr == nil || gate.err != nil || upperQuasiTriangular(sys.A) {
+	if gerr == nil || gate.err != nil || gate.besidePole != nil || upperQuasiTriangular(sys.A) {
 		return out, gerr
 	}
 	plan, err := newC2DPlan(sys, dt, opts)
@@ -319,7 +320,7 @@ func (sys *System) c2dUnchecked(dt float64, opts C2DOptions, use c2dUse, rec *c2
 			if sys.IsDiscrete() {
 				return nil, fmt.Errorf("system already discrete: %w", ErrWrongDomain)
 			}
-			return sys.discretizeImpulseParity(dt)
+			return sys.discretizeImpulseParity(dt, nil)
 		case C2DMethodMatched:
 			return sys.discretizeMatched(dt, sys)
 		}
@@ -343,7 +344,7 @@ func (sys *System) c2dUnchecked(dt float64, opts C2DOptions, use c2dUse, rec *c2
 // standard form failing the gate is discretized again in real Schur
 // coordinates (c2dPlan.discretizeMethod).
 func (sys *System) c2dDescriptorGated(dt float64, opts C2DOptions, rec *c2dCoords) (*System, error) {
-	gate := newHoldGate(sys)
+	gate := newC2DGate(sys)
 	limit := stiffSplitLimit(opts.Method, true)
 	original := sys
 	if rec == nil && canRefineLFT(sys, dt, opts.Method) {
@@ -1134,7 +1135,7 @@ func discretizeStiffDescriptor(sys *System, parts []*System, dt float64, opts C2
 		case C2DMethodFOH:
 			d, err = part.discretizeModifiedFOH(dt)
 		case C2DMethodImpulse:
-			d, err = part.discretizeImpulseParity(dt)
+			d, err = part.discretizeImpulseParity(dt, nil)
 		default:
 			d, err = part.discretizeZOH(dt)
 		}

@@ -116,9 +116,22 @@ func matchedExactLaurent(E, A, B, C, D *mat.Dense, x0 float64) (order int, lead 
 // matchedExactExpansion is matchedExactLaurent with the orders of the
 // lowest terms of the numerator and of det(σÊ + P̂) apart.
 func matchedExactExpansion(E, A, B, C, D *mat.Dense, x0 float64) (zeros, poles int, lead float64, ok bool) {
+	zeros, poles, ratio, shift := pencilLeadingRatio(E, A, B, C, D, x0)
+	if ratio == nil || zeros < 0 {
+		return 0, 0, 0, false
+	}
+	v := new(big.Float).SetRat(ratio)
+	lead, _ = v.SetMantExp(v, -shift).Float64()
+	return zeros, poles, lead, true
+}
+
+// pencilLeadingRatio returns the lowest numerator and denominator orders
+// and their coefficient ratio scaled by 2^shift. A zero numerator has
+// order −1. A nil ratio means the pencil could not be resolved.
+func pencilLeadingRatio(E, A, B, C, D *mat.Dense, x0 float64) (zeros, poles int, ratio *big.Rat, shift int) {
 	n, _ := A.Dims()
 	if n == 0 || n > exactDetMaxOrder {
-		return 0, 0, 0, false
+		return 0, 0, nil, 0
 	}
 	emin := 1
 	note := func(m *mat.Dense) {
@@ -188,13 +201,13 @@ func matchedExactExpansion(E, A, B, C, D *mat.Dense, x0 float64) (zeros, poles i
 	}
 	od, dLow := lowestNonzero(newtonAscending(nodes, dVals))
 	on, nLow := lowestNonzero(newtonAscending(nodes, nVals))
-	if od < 0 || on < 0 {
-		return 0, 0, 0, false
+	if od < 0 {
+		return 0, 0, nil, 0
 	}
-	f := new(big.Float).SetRat(new(big.Rat).Quo(nLow, dLow))
-	shift := 53 - emin
-	lead, _ = f.SetMantExp(f, -shift).Float64()
-	return on, od, lead, true
+	if on < 0 {
+		return -1, od, new(big.Rat), 0
+	}
+	return on, od, new(big.Rat).Quo(nLow, dLow), 53 - emin
 }
 
 // matchedMarkDCPair marks the roots at DC of a root set whose transfer

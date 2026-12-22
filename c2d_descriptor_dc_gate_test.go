@@ -248,8 +248,7 @@ func integratorDescriptor(t *testing.T, decoupled bool) *System {
 
 // An entry of DCGain that is infinite (a pole at DC) is not checked: a
 // SISO descriptor with an integrator keeps its nil ZOH, FOH and Tustin.
-// Where another entry is finite no bar exists for it, and the result is
-// unverified.
+// The finite entry of the mixed model is within the singular-pencil bound.
 func TestC2DDescriptorDCContractIntegrator(t *testing.T) {
 	siso := integratorDescriptor(t, false)
 	g, err := siso.DCGain()
@@ -265,8 +264,8 @@ func TestC2DDescriptorDCContractIntegrator(t *testing.T) {
 		if out, err := siso.C2D(0.1, C2DOptions{Method: m}); err != nil || out == nil {
 			t.Errorf("SISO %s: %v, want nil", m, err)
 		}
-		if out, err := mixed.C2D(0.1, C2DOptions{Method: m}); !errors.Is(err, ErrAccuracyUnverified) || out == nil {
-			t.Errorf("mixed %s: %v, want a model with ErrAccuracyUnverified", m, err)
+		if out, err := mixed.C2D(0.1, C2DOptions{Method: m}); err != nil || out == nil {
+			t.Errorf("mixed %s: %v, want a verified model", m, err)
 		}
 	}
 }
@@ -304,8 +303,8 @@ func TestC2DDescriptorDCGateErrorBounds(t *testing.T) {
 	}
 }
 
-// A pole at DC beside a finite entry leaves that entry without a bar, so
-// the result is unverified. A's 2×2 block is the singular [3 6; 1 2]: with
+// A's 2×2 block is the singular [3 6; 1 2]. The other channel has DC
+// gain 1/2 and must pass the finite-entry bound independently. With
 // a fused multiply-add the LU pivot 2 − (1/3)·6 is 2⁻⁵² and not 0, so the
 // descriptor bar of that LU would pass anything; without one it is 0.
 func TestC2DDescriptorDCContractPoleBesideFiniteEntry(t *testing.T) {
@@ -325,8 +324,8 @@ func TestC2DDescriptorDCContractPoleBesideFiniteEntry(t *testing.T) {
 		t.Fatalf("setup: DCGain %v, %v; want ±Inf and a finite entry", g, err)
 	}
 	for _, m := range []C2DMethod{C2DMethodZOH, C2DMethodFOH, C2DMethodTustin} {
-		if out, err := sys.C2D(0.1, C2DOptions{Method: m}); !errors.Is(err, ErrAccuracyUnverified) || out == nil {
-			t.Errorf("%s: %v, want a model with ErrAccuracyUnverified", m, err)
+		if out, err := sys.C2D(0.1, C2DOptions{Method: m}); err != nil || out == nil {
+			t.Errorf("%s: %v, want a verified model", m, err)
 		}
 	}
 }

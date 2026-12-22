@@ -31,6 +31,7 @@ type c2dPlan struct {
 	workSys         *System
 	lsSlow          *System
 	matchedRef      *System
+	impulse         *impulseTransition
 	// gate judges the result of a public ZOH, FOH or Tustin C2D of a
 	// descriptor, or ZOH or FOH of an explicit model (holdGate); nil
 	// otherwise.
@@ -90,6 +91,9 @@ func newC2DPlan(sys *System, dt float64, opts C2DOptions) (c2dPlan, error) {
 		foldScale:       foldScale,
 		reduced:         reduced,
 	}
+	if method == C2DMethodImpulse && !reduced && foldScale == 0 {
+		plan.impulse = newImpulseTransition(ref, sys, dt)
+	}
 	plan.workSys.InputDelay = nil
 	plan.workSys.OutputDelay = nil
 	if sys.Delay != nil && (opts.ThiranOrder > 0 || ((method == C2DMethodZOH || method == C2DMethodFOH) && conversionHasFractionalPathDelay(sys.Delay, dt))) {
@@ -120,7 +124,7 @@ func newC2DPlan(sys *System, dt float64, opts C2DOptions) (c2dPlan, error) {
 func (p c2dPlan) run() (*System, error) {
 	if !p.sys.HasInternalDelay() && (p.method == C2DMethodZOH || p.method == C2DMethodFOH || p.method == C2DMethodImpulse) {
 		if conversionHasFractionalPathDelay(p.workSys.Delay, p.dt) || ((p.method == C2DMethodFOH || p.method == C2DMethodImpulse) && conversionHasFractionalExternalDelay(p.sys, p.dt)) {
-			out, err := p.use.discretizeDelayedChannels(p.sys, p.dt, p.opts)
+			out, err := p.use.discretizeDelayedChannels(p.sys, p.dt, p.opts, p.impulse)
 			if err != nil || p.gate == nil {
 				return out, err
 			}
@@ -186,7 +190,7 @@ func (p c2dPlan) discretizeMethod() (*System, *System, *mat.Dense, error) {
 			return disc, p.workSys, nil, err
 		}
 		gerr = p.gate.check(disc)
-		if gerr == nil || p.gate.refused != nil || p.gate.err != nil || (p.method != C2DMethodZOH && p.method != C2DMethodFOH) || upperQuasiTriangular(p.workSys.A) {
+		if gerr == nil || p.gate.refused != nil || p.gate.err != nil || p.gate.besidePole != nil || (p.method != C2DMethodZOH && p.method != C2DMethodFOH) || upperQuasiTriangular(p.workSys.A) {
 			return disc, p.workSys, nil, gerr
 		}
 	}
@@ -216,7 +220,7 @@ func (p c2dPlan) discretizeWith(sys *System) (*System, error) {
 	case C2DMethodLeastSquares:
 		return sys.discretizeLeastSquares(p.dt, p.opts.FitOrder, p.lsSlow)
 	case C2DMethodImpulse:
-		return sys.discretizeImpulseParity(p.dt)
+		return sys.discretizeImpulseParity(p.dt, p.impulse)
 	case C2DMethodMatched:
 		if sys.IsDescriptor() {
 			return discretizeMatchedDescriptor(sys, p.dt, p.matchedRef)

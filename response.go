@@ -3488,6 +3488,11 @@ func Damp(sys *System) ([]DampInfo, error) {
 // A failed DC check or the LU fold of E returns the response with an
 // error wrapping ErrAccuracyUnverified. A refused split at a condition
 // estimate of at least 1e6 returns ErrSchurFailed.
+// Even below a condition estimate of 1e4, folding can lose a slow
+// mode when E⁻¹A is large. For up to 24 states, Step, Impulse, Initial
+// and Lsim may then separate fast modes of the original pencil before
+// sampling. With internal delays the same fallback can apply below 1e6.
+// This does not change the rank decision or clear a split warning.
 // A continuous explicit model whose A is stiff on the sample grid
 // (‖A‖₁·dt ≥ 1e3) and not quasi-triangular is held, for Step, Impulse,
 // Initial and Lsim alike, in coordinates that balance A by powers of two
@@ -3664,8 +3669,9 @@ func partsHoldVerdict(sys, sim *System) foldVerdict {
 // for one common delay length within the chain budget, else by the
 // approximate ZOH discretization). A continuous descriptor with internal
 // delays, D21 = 0 and a full-rank E with an LU condition estimate of 1e4
-// or more follows its LU fold E⁻¹A: off the exact chain, without I/O
-// delays, each input's response is the free response of the fold from
+// or more uses an explicit realization of E⁻¹A. Below 1e6 this can
+// separate fast modes as in Step. Off the exact chain, without I/O
+// delays, each input's response is the free response from
 // x(0⁺) = (E⁻¹B)_j with zero delay history, sampled as Initial; a nil
 // error then means that response below 1e6, while from 1e6 the fold is
 // outside its certificate and the response comes with an error wrapping
@@ -3730,7 +3736,7 @@ func impulse(sys *System, tFinal float64) (*TimeResponse, error) {
 }
 
 // foldImpulse is the impulse response of sys on the automatic grid to
-// tFinal through timeResponseForm, the LU fold of a full-rank E, with its
+// tFinal through timeResponseForm, the explicit form of a full-rank E, with its
 // verdict. A continuous descriptor with internal delays and a full-rank E
 // whose LU condition estimate is illConditionedECond or more (stiffLFTFold)
 // takes the fold's exact delay chain where it fits, else, without I/O
@@ -3963,7 +3969,7 @@ func (v foldVerdict) result(op string, resp *TimeResponse) (*TimeResponse, error
 	case v.refused != nil && !finite:
 		return nil, fmt.Errorf("%s: %w", op, v.refused)
 	case v.refused != nil:
-		return resp, fmt.Errorf("%s: pencil split refused, LU fold simulated: %v: %w", op, v.refused, ErrAccuracyUnverified)
+		return resp, fmt.Errorf("%s: pencil split refused, fallback simulated: %v: %w", op, v.refused, ErrAccuracyUnverified)
 	case !finite:
 		return nil, fmt.Errorf("%s: response exceeds float64 range: %w", op, ErrOverflow)
 	case v.warning != nil:
@@ -3971,7 +3977,7 @@ func (v foldVerdict) result(op string, resp *TimeResponse) (*TimeResponse, error
 	case v.why != "":
 		return resp, fmt.Errorf("%s: stiff E: %s: %w", op, v.why, ErrAccuracyUnverified)
 	}
-	return resp, fmt.Errorf("%s: pencil parts do not apply, LU fold of a stiff E simulated: %w", op, ErrAccuracyUnverified)
+	return resp, fmt.Errorf("%s: stiff descriptor response outside the certified pencil split: %w", op, ErrAccuracyUnverified)
 }
 
 // zeroStateForm is the model the zero-state Step and Lsim simulate
@@ -4325,7 +4331,8 @@ func delayChainAuto(sys *System, tFinal float64, kind standardInputResponse) (*T
 // For a stiff descriptor with internal delays, Initial maps x0 to the
 // coordinates of the certified parts. As in Step, active feedback uses
 // their exact chain when it fits. The same verification rules apply to
-// the hold of the parts and the LU fold.
+// the hold of the parts and the fallback, including the separation of
+// fast modes described in Step.
 // A continuous explicit model whose A is stiff
 // on the grid is held and verified as in Step, including the refusal of an
 // output peak far in the subnormal range. A model whose state scale (that
@@ -4394,7 +4401,7 @@ func initial(sys *System, x0 *mat.VecDense, tFinal float64) (*TimeResponse, erro
 }
 
 // foldInitial is the free response of sys from x0 on the automatic grid to
-// tFinal through timeResponseForm, the LU fold of a full-rank E, or the
+// tFinal through timeResponseForm, the explicit form of a full-rank E, or the
 // stiff internal-delay route, with the verdict of that route
 // (stiffLFTSampledAuto, partsHoldVerdict).
 func foldInitial(sys *System, x0 *mat.VecDense, tFinal float64) (*TimeResponse, foldVerdict, error) {
@@ -4647,7 +4654,8 @@ func (sys *System) continuousFreeResponse(x0 *mat.VecDense, tFinal float64) (*Ti
 // (zero before), τ_i the output delay, exactly at t = k·dt. Input delays do
 // not act on the free response; timeResponseForm has already moved the
 // output share of Delay into OutputDelay for a nonzero x0. e^{A·dt} is
-// holdExp's, as in Lsim's forced hold.
+// holdExp's, as in Lsim's forced hold. As in addShiftedPartSamples,
+// a delay within gridTol samples of the grid is on it.
 func (sys *System) continuousFreeSamples(x0 *mat.VecDense, steps int, dt float64) (*mat.Dense, error) {
 	n, _, p := sys.Dims()
 	if x0.Len() != n {
@@ -4687,7 +4695,7 @@ func (sys *System) continuousFreeSamples(x0 *mat.VecDense, steps int, dt float64
 		}
 		k0 := max(int(first), 0)
 		x.CopyVec(x0)
-		if lead := float64(k0)*dt - tau; lead > 0 {
+		if lead := math.FMA(float64(k0), dt, -tau); lead > gridTol*dt {
 			var lag mat.Dense
 			holdExp(&lag, sys.A, lead)
 			next.MulVec(&lag, x0)
@@ -4712,7 +4720,7 @@ func (sys *System) continuousFreeSamples(x0 *mat.VecDense, steps int, dt float64
 // whose algebraic part follows every input jump at once; with a nonzero
 // x0 a continuous delay-free descriptor takes its generalized Schur parts
 // where both the forced split (of B) and the free split (of [E·x0, A·x0],
-// as Initial) are certified, and otherwise the LU fold of the whole
+// as Initial) are certified, and otherwise the explicit form of the whole
 // response under the routes of Step (with I/O delays the parts from an LU
 // condition estimate of E of 1e6). With singular E a nonzero x0
 // returns ErrDescriptorInitialState, as in MATLAB, and a nonzero x0 of a

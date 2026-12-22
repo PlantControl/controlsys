@@ -233,18 +233,7 @@ func newStiffLFTSplitCore(sys *System, x0 *mat.VecDense, limit float64, riders *
 	g := conversionAugmentedRational(sys)
 	g.E = sys.E
 	cols := m + len(sys.LFT.Tau)
-	if x0 != nil {
-		rows, _ := g.D.Dims()
-		b, d := newDense(n, cols+2), newDense(rows, cols+2)
-		setBlock(b, 0, 0, g.B)
-		setBlock(d, 0, 0, g.D)
-		var ex, ax mat.VecDense
-		ex.MulVec(sys.E, x0)
-		ax.MulVec(sys.A, x0)
-		b.SetCol(cols, ex.RawVector().Data)
-		b.SetCol(cols+1, ax.RawVector().Data)
-		g.B, g.D = b, d
-	}
+	appendFreeInputs(g, x0)
 	if sampled && band && n <= 24 {
 		var rec c2dCoords
 		riders = rec.riders(sys)
@@ -318,7 +307,10 @@ func (sp *stiffLFTSplit) explicit() (*System, *mat.VecDense, bool) {
 	if err != nil {
 		return nil, nil, false
 	}
-	out := splitConversionRational(explicit, m, p, sys.LFT.Tau)
+	out := explicit
+	if sys.LFT != nil {
+		out = splitConversionRational(explicit, m, p, sys.LFT.Tau)
+	}
 	delays := sys.Copy()
 	out.Delay, out.InputDelay, out.OutputDelay = delays.Delay, delays.InputDelay, delays.OutputDelay
 	propagateNames(out, sys)
@@ -375,7 +367,7 @@ func splitFreeShareColumns(parts []*System, cols, n int) (*mat.VecDense, []*Syst
 
 // In a well-separated pencil the normwise error of the Schur split
 // can dominate the slow block. Reproject the original pencil in the
-// accepted coordinates, keeping the original decision and input shares.
+// accepted coordinates, keeping the original split decision.
 func (sp *stiffLFTSplit) refineSampledSlow() {
 	if len(sp.pre) != 2 || !sp.band() {
 		return
@@ -385,7 +377,12 @@ func (sp *stiffLFTSplit) refineSampledSlow() {
 	slow := sp.parts[0]
 	r, _, _ := slow.Dims()
 	scale := norm(slow.A)
-	if !(scale > 0 && scale < math.Sqrt(eps())*norm(sp.parts[1].A)) {
+	limit := math.Sqrt(eps())
+	below := sp.cond < illConditionedECond
+	if below {
+		limit = math.Cbrt(eps())
+	}
+	if !(scale > 0 && scale < limit*norm(sp.parts[1].A)) {
 		return
 	}
 
@@ -419,7 +416,13 @@ func (sp *stiffLFTSplit) refineSampledSlow() {
 	sf := norm(h.Slice(0, r, r, n))
 	fs := norm(h.Slice(r, n, 0, r))
 	inv := mat.Cond(fast, math.Inf(1)) / norm(fast)
-	if !(inv*(scale+sf+fs) < math.Sqrt(eps()) && sf*inv*fs <= float64(n)*eps()*scale) {
+	if !(inv*(scale+sf+fs) < limit) {
+		return
+	}
+	if below && sp.projectTimeParts(t, a, h) {
+		return
+	}
+	if !(sf*inv*fs <= float64(n)*eps()*scale) {
 		return
 	}
 
@@ -428,4 +431,146 @@ func (sp *stiffLFTSplit) refineSampledSlow() {
 	if refined, _, ok := realSchurPartZ(&p); ok {
 		sp.parts[0] = refined
 	}
+}
+
+func appendFreeInputs(g *System, x0 *mat.VecDense) {
+	if x0 == nil {
+		return
+	}
+	n, cols, rows := g.Dims()
+	b, d := newDense(n, cols+2), newDense(rows, cols+2)
+	setBlock(b, 0, 0, g.B)
+	setBlock(d, 0, 0, g.D)
+	var ex, ax mat.VecDense
+	ex.MulVec(g.E, x0)
+	ax.MulVec(g.A, x0)
+	b.SetCol(cols, ex.RawVector().Data)
+	b.SetCol(cols+1, ax.RawVector().Data)
+	g.B, g.D = b, d
+}
+
+// The LU fold may lose a slow pole at the rounding scale of E⁻¹A even
+// for a well-conditioned E. Expose separated fast modes of the original
+// pencil before sampling, in the same coordinates for every delay path.
+func separatedTimeFold(sys, fold *System, x0 *mat.VecDense) (*System, *mat.VecDense, bool) {
+	n, _, _ := sys.Dims()
+	if !sys.IsDescriptor() || !sys.IsContinuous() || n < 2 || n > 24 || upperQuasiTriangular(fold.A) || eps()*mat.Norm(fold.A, 1) < 1e-8 {
+		return nil, nil, false
+	}
+	var lu mat.LU
+	lu.Factorize(sys.E)
+	cond := lu.Cond()
+	if !(cond < illConditionedECond || sys.HasInternalDelay() && cond < foldAccurateECond) {
+		return nil, nil, false
+	}
+	g := ioDelayFreeCore(sys)
+	if sys.LFT != nil {
+		g = conversionAugmentedRational(sys)
+		g.E = sys.E
+	}
+	_, cols, _ := g.Dims()
+	appendFreeInputs(g, x0)
+	if x0 != nil && !allFiniteDense(g.B) {
+		return nil, nil, false
+	}
+	var rec c2dCoords
+	parts, zeta, err, ok, riders := splitFastPencilRiders(g, rec.riders(sys))
+	if !ok || err != nil || !(zeta <= 1) || len(parts) < 2 {
+		return nil, nil, false
+	}
+	sp := stiffLFTSplit{sys: sys, x0: x0, parts: parts, cols: cols, cond: cond,
+		pre: slices.Clone(parts), riders: riders, zs: make([]*mat.Dense, len(parts))}
+	if !sp.schurPart(0) {
+		return nil, nil, false
+	}
+	out, xt, ok, _ := sp.sampledParts()
+	if !ok || xt != nil && !allFinite(xt.RawVector().Data) {
+		return nil, nil, false
+	}
+	return out, xt, true
+}
+
+// With a small slow input or output, an accurate pole alone is
+// insufficient. In H = T E⁻¹ A T⁻¹ the first-order row correction is
+// [-Hsf Hff⁻¹ Tf; Hff⁻¹ Hfs Ts]. Reproject before rounding B, C or x0.
+func (sp *stiffLFTSplit) projectTimeParts(t, a encBig, h *mat.Dense) bool {
+	n, r := t.r, sp.parts[0].n()
+	_, _, p := sp.parts[0].Dims()
+	if p == 0 || sp.cols == 0 || max(p, sp.cols) > 4*24 {
+		return false
+	}
+	ar := t.ar
+	block := func(i, k, j, l int) *mat.Dense { return h.Slice(i, k, j, l).(*mat.Dense) }
+	for range 2 {
+		ff := encBigOf(ar, block(r, n, r, n))
+		u, ok := ff.t().solve(encBigOf(ar, block(0, r, r, n)).t())
+		if !ok {
+			return false
+		}
+		v, ok := ff.solve(encBigOf(ar, block(r, n, 0, r)))
+		if !ok {
+			return false
+		}
+		change := eyeDense(n)
+		setBlock(change, 0, r, u.t().scale(-1).round())
+		setBlock(change, r, 0, v.round())
+		if !allFiniteDense(change) {
+			return false
+		}
+		t = encBigOf(ar, change).mul(t, false)
+		w, ok := t.t().solve(t.mul(a, false).t())
+		if !ok {
+			return false
+		}
+		h = w.t().round()
+		if !allFiniteDense(h) {
+			return false
+		}
+	}
+	norm := func(m *mat.Dense) float64 { return mat.Norm(m, math.Inf(1)) }
+	if max(norm(block(0, r, r, n)), norm(block(r, n, 0, r))) > float64(n)*eps()*norm(block(0, r, 0, r)) {
+		return false
+	}
+	g := sp.sys
+	if g.LFT != nil {
+		g = conversionAugmentedRational(g)
+	}
+	l, ok := encBigOf(ar, sp.sys.E).t().solve(t.t())
+	if !ok {
+		return false
+	}
+	ct, ok := t.t().solve(encBigOf(ar, g.C).t())
+	if !ok {
+		return false
+	}
+	b := l.mul(encBigOf(ar, g.B), true).round()
+	c := ct.t().round()
+	m := sp.cols
+	if sp.x0 != nil {
+		x := newDense(n, 1)
+		x.SetCol(0, mat.Col(nil, 0, sp.x0))
+		col := encBigOf(ar, x)
+		cols := newDense(n, m+2)
+		setBlock(cols, 0, 0, b)
+		setBlock(cols, 0, m, t.mul(col, false).round())
+		setBlock(cols, 0, m+1, t.mul(a.mul(col, false), false).round())
+		b = cols
+		m += 2
+	}
+	if !allFiniteDense(b) || !allFiniteDense(c) {
+		return false
+	}
+	part := func(idx, i, k int) *System {
+		q := *sp.parts[idx]
+		q.A = mat.DenseCopyOf(block(i, k, i, k))
+		q.B = b.Slice(i, k, 0, m).(*mat.Dense)
+		q.C = c.Slice(0, p, i, k).(*mat.Dense)
+		return &q
+	}
+	slow, _, ok := realSchurPartZ(part(0, 0, r))
+	if !ok {
+		return false
+	}
+	sp.parts[0], sp.parts[1] = slow, part(1, r, n)
+	return true
 }

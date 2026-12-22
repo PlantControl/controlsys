@@ -861,7 +861,9 @@ func conversionStandardFormScaled(sys *System, context string) (out *System, red
 
 // timeResponseForm returns sys without E for time-domain simulation, as
 // MATLAB's step, impulse, initial and lsim do for dss models. Invertible E
-// is folded by explicitForState. Its state scaling also applies to x0.
+// is folded by explicitForState. A continuous response may instead use
+// separated modes of the original pencil. Both the state scaling and
+// the change of basis, where used, also apply to x0.
 // An unresolved fold returns the model with ErrAccuracyUnverified. Singular E is
 // reduced by properExplicitForm, whose state is the slow subsystem only;
 // as in MATLAB, a nonzero x0 is then rejected with ErrDescriptorInitialState
@@ -892,7 +894,8 @@ func (sys *System) timeResponseFormScaled(x0 *mat.VecDense, free bool) (*System,
 		unforced := *sys
 		_, m, _ := sys.Dims()
 		unforced.B = mat.NewDense(n, m, nil)
-		explicit, k, err = unforced.explicitForState("explicit form", x0, false)
+		sys = &unforced
+		explicit, k, err = sys.explicitForState("explicit form", x0, false)
 	}
 	if explicit != nil && (err == nil || errors.Is(err, ErrAccuracyUnverified)) {
 		x, xerr := scaledInitialState(x0, k)
@@ -905,6 +908,11 @@ func (sys *System) timeResponseFormScaled(x0 *mat.VecDense, free bool) (*System,
 					err = fmt.Errorf("explicit form: scaling rounded x0[%d]: %w", i, ErrAccuracyUnverified)
 					break
 				}
+			}
+		}
+		if k == 0 && err == nil {
+			if out, xt, ok := separatedTimeFold(sys, explicit, x); ok {
+				return out, xt, false, 0, nil
 			}
 		}
 		return explicit, x, false, k, err
