@@ -80,9 +80,8 @@ func TestC2DExplicitDCGateStiffTriangular(t *testing.T) {
 	}
 }
 
-// One channel through an exact integrator: DCGain has a ±Inf and a finite
-// entry; no bar exists beside the DC pole (7IXZEV), so the model is
-// returned as converted, nil.
+// Both input and output integrators leave a finite decoupled entry.
+// At the smallest period a rounded pole can move its DC gain past the bound.
 func TestC2DExplicitDCGateIntegratorBesidePole(t *testing.T) {
 	for _, name := range []string{"integx/1/k1", "integx/2/k2"} {
 		sys := explicitDCGateSystem(t, name)
@@ -103,7 +102,7 @@ func TestC2DExplicitDCGateIntegratorBesidePole(t *testing.T) {
 		}
 		for _, dt := range []float64{1e-4, 1e-2, 1} {
 			for _, meth := range []C2DMethod{C2DMethodZOH, C2DMethodFOH, C2DMethodTustin} {
-				assertExplicitDCGate(t, sys, dt, meth, false)
+				assertExplicitDCGate(t, sys, dt, meth, dt == 1e-4)
 			}
 		}
 	}

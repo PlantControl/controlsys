@@ -11,7 +11,8 @@ import (
 // can be reused at earlier samples instead of advancing a block for every
 // delay in the horizon.
 func responseChain(sys, explicit *System, tau float64, inputs []int, dt float64, steps int, x0 *mat.VecDense, drive *mat.Dense) (*delayChain, bool) {
-	c, ok := newDelayChain(explicit, tau, inputs, dt, steps, delayShiftCount(sys))
+	shifts := delayShiftCount(sys)
+	c, ok := newDelayChain(explicit, tau, inputs, dt, steps, shifts)
 	if ok && c.order == c.blocks-1 {
 		return c, true
 	}
@@ -31,7 +32,24 @@ func responseChain(sys, explicit *System, tau float64, inputs []int, dt float64,
 			return c, true
 		}
 	}
-	return historyChain(explicit, tau, inputs, dt, steps, amplitude)
+	if h, valid := historyChain(explicit, tau, inputs, dt, steps, amplitude); valid {
+		return h, true
+	}
+	// A small last block can stop the search before the norm bound
+	// certifies its tail. A complete chain has no omitted terms.
+	if !ok || c.blocks > delayChainMaxExpm/c.na {
+		return nil, false
+	}
+	// Earlier trials double the order. Their cubic setup costs together
+	// are bounded by twice the cost of the last trial.
+	spent := 2 * delayChainWork(1, 0, float64(c.order), float64(c.na), 1)
+	order := c.blocks - 1
+	if spent+delayChainWork(float64(c.blocks), float64(steps), float64(order), float64(c.na), float64(shifts)) > delayChainMaxWork {
+		return nil, false
+	}
+	c.order = order
+	c.prop = c.expBlocks(dt)
+	return c, true
 }
 
 // With D22=0 the only generator blocks are M0=[A B; 0 0] and

@@ -649,7 +649,7 @@ func discretizeFOHFractionalChannel(cont *System, dt, tau float64) (*System, err
 	return attachConversionInputHistory(out, oldB, oldD, newDense(1, 1)), nil
 }
 
-func (use c2dUse) discretizeDelayedChannels(sys *System, dt float64, opts C2DOptions) (*System, error) {
+func (use c2dUse) discretizeDelayedChannels(sys *System, dt float64, opts C2DOptions, trans *impulseTransition) (*System, error) {
 	_, m, p := sys.Dims()
 	if sys.HasInternalDelay() {
 		return nil, ErrFeedbackDelay
@@ -660,7 +660,7 @@ func (use c2dUse) discretizeDelayedChannels(sys *System, dt float64, opts C2DOpt
 	stack := conversionChannelStack{m: m, p: p}
 	for i := range p {
 		for j := range m {
-			disc, err := use.discretizeConversionChannel(sys, i, j, dt, opts)
+			disc, err := use.discretizeConversionChannel(sys, i, j, dt, opts, trans)
 			if err != nil {
 				return nil, err
 			}
@@ -677,7 +677,7 @@ func (use c2dUse) discretizeDelayedChannels(sys *System, dt float64, opts C2DOpt
 
 // discretizeConversionChannel discretizes the SISO path from input j to
 // output i of sys with its total I/O delay, delays pulled into LFT form.
-func (use c2dUse) discretizeConversionChannel(sys *System, i, j int, dt float64, opts C2DOptions) (*System, error) {
+func (use c2dUse) discretizeConversionChannel(sys *System, i, j int, dt float64, opts C2DOptions, trans *impulseTransition) (*System, error) {
 	n, _, _ := sys.Dims()
 	tau := 0.
 	if len(sys.InputDelay) > 0 {
@@ -707,7 +707,7 @@ func (use c2dUse) discretizeConversionChannel(sys *System, i, j int, dt float64,
 	case C2DMethodFOH:
 		disc, err = discretizeFOHFractionalChannel(cont, dt, tau)
 	case C2DMethodImpulse:
-		disc, err = discretizeImpulseDelayedChannel(cont, dt, tau)
+		disc, err = discretizeImpulseDelayedChannel(cont, dt, tau, trans)
 	default:
 		return nil, fmt.Errorf("method %q with fractional channel delays: %w", opts.Method, ErrOptionUnsupported)
 	}
@@ -809,26 +809,35 @@ func conversionHasFractionalPathDelay(delay *mat.Dense, dt float64) bool {
 	return false
 }
 
-func discretizeImpulseDelayedChannel(cont *System, dt, tau float64) (*System, error) {
+func discretizeImpulseDelayedChannel(cont *System, dt, tau float64, trans *impulseTransition) (*System, error) {
 	if tau < 0 || math.IsNaN(tau) || math.IsInf(tau, 0) {
 		return nil, ErrNegativeDelay
 	}
 	steps := tau / dt
+	offset := 0.
 	if isIntegerSampleDelay(steps) {
+		// A rounded residual on an aligned path can move a fast mode by O(1).
 		steps = math.Round(steps)
 	} else {
 		steps = math.Ceil(steps)
+		offset = math.FMA(steps, dt, -tau)
 	}
 	if math.IsInf(steps, 0) {
 		return nil, ErrOverflow
 	}
-	out, err := cont.discretizeImpulseParity(dt)
+	out, err := cont.discretizeImpulseParity(dt, trans)
 	if err != nil {
 		return nil, err
 	}
 	n, _, _ := cont.Dims()
-	if n > 0 {
-		shift, _ := conversionZOHKernel(cont.A, newDense(n, 0), steps*dt-tau)
+	if n > 0 && offset != 0 {
+		var shift *mat.Dense
+		if trans != nil {
+			shift = trans.exp(offset)
+		}
+		if shift == nil {
+			shift, _ = conversionZOHKernel(cont.A, newDense(n, 0), offset)
+		}
 		out.C.Mul(cont.C, shift)
 		out.D.Mul(out.C, cont.B)
 		out.D.Scale(dt, out.D)

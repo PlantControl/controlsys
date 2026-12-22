@@ -32,16 +32,22 @@ func holdGated(sys *System, method C2DMethod) bool {
 	return sys.IsContinuous()
 }
 
-// explicitHoldCheck is the verdict of holdGate on out, the ZOH, FOH or
-// Tustin C2D of the continuous explicit sys, the caller's model. Where
-// some entries of DCGain of sys are ±Inf and others finite (an integrator
-// in one channel), out is not gated: no bar exists beside a DC pole yet.
 func explicitHoldCheck(sys, out *System) error {
+	return newC2DGate(sys).check(out)
+}
+
+// newC2DGate enables the finite-channel check for public conversions.
+// Time-response checks have their own error bounds and use newHoldGate.
+func newC2DGate(sys *System) *holdGate {
 	gate := newHoldGate(sys)
-	if gate.besidePole {
-		return nil
+	if gate.besidePole != nil && sys.IsContinuous() {
+		if !sys.HasInternalDelay() {
+			gate.err = nil
+		} else if !sys.IsDescriptor() {
+			return &holdGate{}
+		}
 	}
-	return gate.check(out)
+	return gate
 }
 
 // holdGate is the DC gate of ZOH, FOH and Tustin C2D of a descriptor: the
@@ -57,8 +63,9 @@ func explicitHoldCheck(sys, out *System) error {
 // terms, and I − Φ is not near singular: a poor realization inflates its
 // own S. The test is |ĥ − g0| + err(ĥ) + err(g0) ≤ bar, err(g0) = ε·T0 +
 // ½ulp by the DCGain contract and err(ĥ) DCGain's bound on the result. An
-// entry of g0 that is ±Inf (a pole at DC) is not gated; where other
-// entries are, no bar exists and the model is unverified. refused marks a
+// entry of g0 that is ±Inf (a pole at DC) is not gated. Finite entries
+// beside it use checkMixed on public conversions without internal delays.
+// refused marks a
 // fold taken for a stiff split that was not certified: always unverified.
 //
 // With internal delays, g0 is the DC gain of the closed DC pencil
@@ -76,8 +83,8 @@ type holdGate struct {
 	bar     dcBar
 	gated   bool
 	refused error
-	// besidePole reports g0 with both ±Inf and finite entries.
-	besidePole bool
+	// besidePole holds the source when g0 has both ±Inf and finite entries.
+	besidePole *System
 }
 
 func newHoldGate(sys *System) *holdGate {
@@ -121,7 +128,7 @@ func newHoldGate(sys *System) *holdGate {
 		return gate
 	}
 	if gate.err != nil {
-		gate.besidePole = true
+		gate.besidePole = ref
 		return gate
 	}
 	if channels == 0 {
@@ -152,6 +159,9 @@ func (g *holdGate) check(out *System) error {
 	if err := finiteSystemMatrices("result", out, ErrOverflow); err != nil {
 		return holdUnverified("%v", err)
 	}
+	if g.besidePole != nil {
+		return g.checkMixed(out)
+	}
 	if L := out.LFT; L != nil && allZeroDense(L.C2) && allZeroDense(L.D21) && allZeroDense(L.D22) {
 		core := *out
 		core.LFT = nil
@@ -178,6 +188,74 @@ func (g *holdGate) check(out *System) error {
 		}
 	}
 	return nil
+}
+
+// checkMixed checks finite entries against the singular-pencil floor
+// u·(2|g0 − D| + |D|). At a common pole, even a tiny residual in a
+// cancelled channel can give an infinite limit. Compare the exact limits
+// of the stored pencils and require the same bound against DCGain.
+func (g *holdGate) checkMixed(out *System) error {
+	ref := g.besidePole
+	n, m, p := ref.Dims()
+	if _, mo, po := out.Dims(); mo != m || po != p || out.HasInternalDelay() {
+		return holdUnverified("cannot check finite DC entries beside a pole")
+	}
+	u := new(big.Rat).SetFloat64(4 * float64(n+5) * 0x1p-52)
+	for i := range p {
+		for j, observed := range g.g0.RawRowView(i) {
+			if math.IsInf(observed, 0) {
+				continue
+			}
+			src := finiteDCEntry(ref, i, j)
+			dst := finiteDCEntry(out, i, j)
+			reported := new(big.Rat).SetFloat64(observed)
+			if src == nil || dst == nil || reported == nil {
+				return holdUnverified("finite DC limit not resolved at entry (%d,%d)", i, j)
+			}
+			d := new(big.Rat).SetFloat64(ref.D.At(i, j))
+			if !withinDCFloor(src, dst, d, u) || !withinDCFloor(reported, dst, d, u) {
+				return holdUnverified("DC gain of the result at entry (%d,%d) is outside the finite-entry bound beside a pole", i, j)
+			}
+		}
+	}
+	return nil
+}
+
+func withinDCFloor(g, h, d, u *big.Rat) bool {
+	var b, r big.Rat
+	b.Sub(g, d)
+	b.Abs(&b)
+	b.Add(&b, &b)
+	b.Add(&b, r.Abs(d))
+	b.Mul(&b, u)
+	r.Sub(h, g)
+	return r.Abs(&r).Cmp(&b) <= 0
+}
+
+// finiteDCEntry returns nil for a pole or an unresolved pencil.
+func finiteDCEntry(s *System, i, j int) *big.Rat {
+	n, _, _ := s.Dims()
+	if n == 0 {
+		return new(big.Rat).SetFloat64(s.D.At(i, j))
+	}
+	x0 := 0.
+	if s.IsDiscrete() {
+		x0 = 1
+	}
+	b := s.B.Slice(0, n, j, j+1).(*mat.Dense)
+	c := s.C.Slice(i, i+1, 0, n).(*mat.Dense)
+	d := s.D.Slice(i, i+1, j, j+1).(*mat.Dense)
+	z, p, lead, shift := pencilLeadingRatio(s.E, s.A, b, c, d, x0)
+	switch {
+	case lead == nil:
+		return nil
+	case z < 0 || z > p:
+		return new(big.Rat)
+	case z < p:
+		return nil
+	}
+	den := new(big.Int).Lsh(lead.Denom(), uint(shift))
+	return new(big.Rat).SetFrac(lead.Num(), den)
 }
 
 // lftClosedAtDC returns the DC pencil of the delay-free sys or of sys with

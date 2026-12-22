@@ -94,9 +94,9 @@ func (p c2dPlan) refinedLFT(src *System) (*System, *mat.Dense) {
 
 // At ‖x‖₁ ≤ 1/8 the omitted tail of φ₂ after x¹⁸/20! is below 2⁻¹²⁰.
 // Form φ₁ = I + x φ₂ and exp(x) = I + x φ₁ without an inverse or subtraction.
-func scaledHoldPhi(a encDD, bound float64, foh bool) (ad, phi1, phi2 encDD) {
+func smallHoldPhi(a encDD, bound float64) (s int, ad, phi1, phi2 encDD) {
 	n := a.r
-	s := max(0, int(math.Ceil(math.Log2(8*bound))))
+	s = max(0, int(math.Ceil(math.Log2(8*bound))))
 	x := a.scale(math.Ldexp(1, -s))
 	var coef [21]dd
 	coef[2] = dd{hi: .5}
@@ -119,6 +119,11 @@ func scaledHoldPhi(a encDD, bound float64, foh bool) (ad, phi1, phi2 encDD) {
 	}
 	phi1 = id.add(x.mul(phi2, false), 1)
 	ad = id.add(x.mul(phi1, false), 1)
+	return s, ad, phi1, phi2
+}
+
+func scaledHoldPhi(a encDD, bound float64, foh bool) (ad, phi1, phi2 encDD) {
+	s, ad, phi1, phi2 := smallHoldPhi(a, bound)
 	for range s {
 		if foh {
 			phi2 = phi2.add(phi1.mul(phi1, false), .5).scale(.5)
