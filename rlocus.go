@@ -62,6 +62,10 @@ func (r *RootLocusResult) AsymptoteCentroid() (centroid float64, ok bool) {
 // zeros are those of the undelayed model. Where Zeros does not certify the
 // loop's zeros within the data's rounding terms, the locus is computed
 // from them and returned with an error wrapping ErrAccuracyUnverified.
+// When strong feedback or widely separated pole magnitudes can erase
+// poles, RootLocus checks the roots of the exact characteristic
+// polynomial through order 24. Unresolved cases return the computed
+// locus with ErrAccuracyUnverified.
 //
 // A loop whose high-frequency gain (D, or the first Markov parameter
 // C·A^(r−1)·B resolved by the coefficients) is negative follows the 0°
@@ -70,6 +74,11 @@ func (r *RootLocusResult) AsymptoteCentroid() (centroid float64, ok bool) {
 // beyond the n − r finite ones of relative degree r are rounding noise
 // (MATLAB reports them as infinite) and are left out of the asymptotes and
 // angles.
+//
+// Departure and arrival angles use the poles computed for the stored
+// realization and the retained finite zeros. An ill-conditioned change
+// of basis can move these poles and angles far from those of the
+// original transfer function even when the zeros are well determined.
 //
 // Breakaway follows python-control's root_locus break points: the distinct
 // real roots of N'D − ND' with K = −D/N ≥ 0, where K = 0 is a multiple pole
@@ -169,9 +178,23 @@ func RootLocus(sys *System, gains []float64) (*RootLocusResult, error) {
 	bRaw := sys.B.RawMatrix()
 	cRaw := sys.C.RawMatrix()
 	bc := make([]float64, n*n)
+	var feedback, open, largest float64
+	smallest := math.Inf(1)
+	lost := false
+	for _, pole := range poles {
+		mag := cmplx.Abs(pole)
+		open = max(open, mag)
+		smallest = min(smallest, mag)
+	}
 	for i := range n {
 		for j := range n {
-			bc[i*n+j] = bRaw.Data[i*bRaw.Stride] * cRaw.Data[j]
+			b, c := bRaw.Data[i*bRaw.Stride], cRaw.Data[j]
+			bc[i*n+j] = b * c
+			largest = max(largest, math.Abs(bc[i*n+j]))
+			if i == j {
+				feedback += math.Abs(bc[i*n+j])
+			}
+			lost = lost || math.IsInf(bc[i*n+j], 0) || math.Abs(bc[i*n+j]) < 0x1p-1022 && b != 0 && c != 0
 		}
 	}
 
@@ -184,14 +207,53 @@ func RootLocus(sys *System, gains []float64) (*RootLocusResult, error) {
 	allEigs := make([][]complex128, len(gains))
 	work := make([]float64, n*n)
 
+	var exact *loopPolys
+	var tried, uncertain bool
+	exactAt := func(k float64) ([]complex128, bool) {
+		if !tried {
+			exact = loopPolysOf(sys)
+			tried = true
+		}
+		z, ok := feedbackPoles(exact, k)
+		uncertain = uncertain || k != 0 && !ok
+		return z, ok
+	}
 	for gi, K := range gains {
-		den := 1 + K*d
+		den := math.FMA(K, d, 1)
 		if den == 0 {
 			return nil, fmt.Errorf("%s: 1+K·D = 0 at K=%g: %w", op, K, ErrAlgebraicLoop)
 		}
 		kEff := K / den
-		for i := 0; i < n*n; i++ {
+
+		if K == 0 {
+			// Graded similarities can change even the sign of a near-zero
+			// eigenvalue within backward error. Refine it when possible.
+			allEigs[gi] = poles
+			if feedbackSmall(n, smallest, open) {
+				if z, ok := exactAt(0); ok {
+					allEigs[gi] = z
+				}
+			}
+			continue
+		}
+		// Sum |B_i C_i| is invariant to diagonal state scaling. A ratio
+		// above 2^20 can spend over 1e-10 of the open-loop pole scale
+		// just forming the feedback matrix.
+		strength := math.Abs(kEff) * feedback
+		checked := lost || math.IsInf(den, 0) || math.IsInf(kEff, 0) ||
+			math.IsInf(math.Abs(kEff)*largest, 1) || math.IsInf(strength, 1) ||
+			n > 1 && strength > 0x1p20*open
+		if checked {
+			if roots, ok := exactAt(K); ok {
+				allEigs[gi] = roots
+				continue
+			}
+		}
+		for i := range work {
 			work[i] = aFlat[i] - kEff*bc[i]
+		}
+		if checked && !allFinite(work) {
+			return nil, fmt.Errorf("%s: feedback matrix at K=%g: %w", op, K, ErrOverflow)
 		}
 		M := mat.NewDense(n, n, work)
 		var eig storedEigen
@@ -199,6 +261,11 @@ func RootLocus(sys *System, gains []float64) (*RootLocusResult, error) {
 			return nil, fmt.Errorf("%s: eigenvalues of A-BKC at K=%g: %w", op, K, ErrSchurFailed)
 		}
 		vals := eig.Values(nil)
+		if !checked && feedbackSpread(vals, open) {
+			if roots, ok := exactAt(K); ok {
+				vals = roots
+			}
+		}
 		allEigs[gi] = vals
 	}
 
@@ -303,6 +370,9 @@ func RootLocus(sys *System, gains []float64) (*RootLocusResult, error) {
 	if zerr != nil {
 		return res, fmt.Errorf("%s: %w", op, zerr)
 	}
+	if uncertain {
+		return res, fmt.Errorf("%s: closed-loop poles: %w", op, ErrAccuracyUnverified)
+	}
 	return res, nil
 }
 
@@ -344,7 +414,7 @@ func makeBranches(allEigs [][]complex128, nStates, nGains int) [][]complex128 {
 					continue
 				}
 				d := cmplx.Abs(prev[i] - cur[j])
-				if d < bestDist {
+				if bestJ < 0 || d < bestDist {
 					bestDist = d
 					bestJ = j
 				}

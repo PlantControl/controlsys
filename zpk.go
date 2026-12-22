@@ -264,7 +264,9 @@ func (tf *TransferFunc) ZPK() (*ZPK, error) {
 // verifies against the stored model's response: the poles eig(A) and
 // invariant zeros of the row's structurally minimal part, reduced or with
 // certified pole-zero cancellations, the transfer-function zeros with
-// eig(A), or the roots of the transfer-function polynomials.
+// eig(A), or the roots of the transfer-function polynomials. If these
+// fail on an unreduced row, it also tries the pencil poles and gains
+// with zeros computed from the exact channel determinants.
 //
 // A nil error certifies, for every output row i of such a model, within
 // the limits of the sampled check (zpkRowCheck), at every axis point s

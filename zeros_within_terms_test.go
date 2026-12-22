@@ -196,8 +196,7 @@ func TestZerosTextbookCertified(t *testing.T) {
 }
 
 // matchedClusteredZerosModel is a matched discretization whose five zeros
-// cluster at z = −1 (zz row matched/3, GVD7AS): neither the computed
-// zeros nor those of the exact pencil certify within terms.
+// cluster at z = −1 (zz row matched/3, GVD7AS).
 func matchedClusteredZerosModel(t *testing.T) *System {
 	t.Helper()
 	sys, err := New(
@@ -216,8 +215,38 @@ func matchedClusteredZerosModel(t *testing.T) *System {
 	return sys
 }
 
-func TestZerosUnverifiedReturnsValue(t *testing.T) {
+func TestZerosMatchedCluster(t *testing.T) {
 	sys := matchedClusteredZerosModel(t)
+	res, err := sys.ZerosDetail()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Roots of the stored pencil, evaluated at 165 decimal digits.
+	want := []float64{-0.9999999854872502, -0.9999999931922524, -1, -1.0000000068077477, -1.00000001451275}
+	if res.Rank != 1 || len(res.Zeros) != len(want) {
+		t.Fatalf("got %+v", res)
+	}
+	for _, x := range want {
+		if !slices.ContainsFunc(res.Zeros, func(z complex128) bool { return cmplx.Abs(z-complex(x, 0)) <= 2*eps() }) {
+			t.Errorf("missing zero %.17g in %v", x, res.Zeros)
+		}
+	}
+}
+
+// The frozen RV5/10817 realization still has five uncertified zeros.
+func unverifiedZerosModel(t *testing.T) *System {
+	t.Helper()
+	cs := rvSweep5.frozenCases(t)
+	c := cs[10817-cs[0].ID]
+	sys, err := NewFromSlices(c.N, 1, 1, c.A, c.B, c.C, []float64{c.D}, c.Dt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sys
+}
+
+func TestZerosUnverifiedReturnsValue(t *testing.T) {
+	sys := unverifiedZerosModel(t)
 	res, err := sys.ZerosDetail()
 	if !errors.Is(err, ErrAccuracyUnverified) {
 		t.Fatalf("ZerosDetail error %v, want ErrAccuracyUnverified", err)
@@ -232,7 +261,7 @@ func TestZerosUnverifiedReturnsValue(t *testing.T) {
 }
 
 func TestPzmapRootLocusPropagateUnverifiedZeros(t *testing.T) {
-	sys := matchedClusteredZerosModel(t)
+	sys := unverifiedZerosModel(t)
 	pz, err := Pzmap(sys)
 	if !errors.Is(err, ErrAccuracyUnverified) || pz == nil || len(pz.Zeros) != 5 || len(pz.Poles) != 6 {
 		t.Fatalf("Pzmap = %+v, %v; want poles, zeros and ErrAccuracyUnverified", pz, err)

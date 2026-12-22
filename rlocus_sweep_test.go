@@ -702,10 +702,10 @@ func rlswCheckUnv(t *testing.T, sweep string, unv int) {
 var rlswUnvPinned = map[string]map[string]int{
 	"pair":                                {"arm64": 3, "amd64": 1},
 	"testdata/rlocus_sweep_base.json":     {"arm64": 2, "amd64": 3},
-	"testdata/rlocus_sweep_dbl_base.json": {"arm64": 33, "amd64": 31},
+	"testdata/rlocus_sweep_dbl_base.json": {"arm64": 32, "amd64": 30},
 	"testdata/rlocus_sweep_ext_base.json": {"arm64": 17, "amd64": 15},
 	"testdata/rlocus_sweep_rv_base.json":  {"arm64": 0, "amd64": 0},
-	"testdata/rlocus_sweep_rv5_base.json": {"arm64": 21, "amd64": 24},
+	"testdata/rlocus_sweep_rv5_base.json": {"arm64": 13, "amd64": 15},
 }
 
 func rlswHex(v []int) string {
