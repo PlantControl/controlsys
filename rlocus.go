@@ -75,6 +75,16 @@ func (r *RootLocusResult) AsymptoteCentroid() (centroid float64, ok bool) {
 // (MATLAB reports them as infinite) and are left out of the asymptotes and
 // angles.
 //
+// Within the exact break-point limits below, the same exact Markov
+// test supplies the degree and sign of the asymptotes. When no
+// parameter resolves, a certified numerator with exact leading zeros
+// fixes the degree. Keep the zeros returned by Zeros when their count
+// agrees. An unverified pencil with excess roots also defers
+// to a constant or linear numerator, keeping its warning. Otherwise
+// use the retained finite-zero count. Take the sign from the certified
+// numerator at that degree when possible, then from the floating-point
+// Markov sequence. This choice of asymptotes does not trim break points.
+//
 // Departure and arrival angles use the poles computed for the stored
 // realization and the retained finite zeros. An ill-conditioned change
 // of basis can move these poles and angles far from those of the
@@ -276,24 +286,31 @@ func RootLocus(sys *System, gains []float64) (*RootLocusResult, error) {
 		bCol[i] = bRaw.Data[i*bRaw.Stride]
 	}
 	lp := rlocusLoop{n: n, a: aFlat, b: bCol, c: cRaw.Data[:n], d: d}
-	lp.relDeg, lp.negGain = lp.highFrequencyGain()
-	lp.spRelDeg = lp.relDeg
-	if d != 0 {
-		lp.spRelDeg, _ = lp.markovRelDegree()
+	locus, ok := systemExactBreakaway(sys, undelayed, delay)
+	var breakaway []complex128
+	if ok {
+		breakaway = locus.points
+		lp.relDeg, lp.negGain = locus.degree, locus.negative
+	} else {
+		lp.relDeg, lp.negGain = lp.highFrequencyGain()
 	}
 	if d == 0 {
 		if lp.relDeg <= n {
 			zeros = lp.finiteZeros(zeros, poles, lp.relDeg)
+		} else if ok {
+			if z, neg, found := locus.unresolvedAngles(zsys, zeros, zerr != nil); found {
+				zeros = z
+				lp.relDeg, lp.negGain = n-len(z), neg
+			}
 		}
 		if r := n - len(zeros); r >= 1 && r != lp.relDeg {
-			// Zeros() fixes the asymptote count; the angles, the 0° rule and
-			// the eig path's numerator trim follow the Markov parameter of
-			// that degree.
 			lp.relDeg, lp.negGain = r, lp.markovSign(r)
-			lp.spRelDeg = r
 		}
 	}
-	breakaway, ok := systemExactBreakaway(sys, undelayed, delay)
+	lp.spRelDeg = lp.relDeg
+	if !ok && d != 0 {
+		lp.spRelDeg, _ = lp.markovRelDegree()
+	}
 	if !ok {
 		breakaway, err = computeBreakaway(sys, undelayed, delay, &lp, poles, zeros)
 		if err != nil {
@@ -765,7 +782,8 @@ func (lp *rlocusLoop) markovSign(r int) bool {
 // beside 9e10). Where no ρ reaches that (exact h₂…h₆ at 0.1…1.5 of a
 // realization with sens 1e17…1e25), none is resolved and RootLocus takes
 // the relative degree of the asymptotes and of the eig path from the zero
-// count (the exact break-point path, xpMarkovKeep, keeps the numerator).
+// count on the approximate path. The exact path uses unresolvedAngles
+// for angles and keeps the whole numerator for break points.
 func (lp *rlocusLoop) markovResolved() (h []float64, ok []bool) {
 	var rho []float64
 	lp.markov(func(k int, hk, sens float64) bool {
@@ -799,10 +817,12 @@ func (lp *rlocusLoop) markov(f func(k int, h, sens float64) bool) {
 		}
 		return out
 	}
+	// Round each product explicitly. Fusing it with the sum can
+	// reverse the sign when every parameter is unresolved.
 	dot := func(x, y []float64) float64 {
 		var s float64
 		for i := range x {
-			s += x[i] * y[i]
+			s += float64(x[i] * y[i])
 		}
 		return s
 	}
@@ -817,7 +837,7 @@ func (lp *rlocusLoop) markov(f func(k int, h, sens float64) bool) {
 				row := lp.a[i*n : i*n+n]
 				nr[i] = dot(row, r)
 				for j, aij := range row {
-					nl[j] += l[i] * aij
+					nl[j] += float64(l[i] * aij)
 				}
 			}
 			r, l = nr, nl

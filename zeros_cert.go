@@ -1430,6 +1430,25 @@ func zerosVerdictB(sys *System, zeros []complex128, rank int, b *zerosBudget) ze
 	return zerosCertOpen
 }
 
+// zerosIntegerPencil represents [sI-A -B; -C -D] up to a common power of two.
+func zerosIntegerPencil(sys *System, bits int) (li, mi []*big.Int, ok bool) {
+	n, m, p := sys.Dims()
+	stride := n + m
+	l, r := make([]float64, (n+p)*stride), make([]float64, (n+p)*stride)
+	for i := range n {
+		l[i*stride+i] = 1
+	}
+	put := func(block *mat.Dense, i, j int) {
+		raw := block.RawMatrix()
+		copyBlock(r, stride, i, j, raw.Data, raw.Stride, 0, 0, raw.Rows, raw.Cols)
+	}
+	put(sys.A, 0, 0)
+	put(sys.B, 0, n)
+	put(sys.C, n, 0)
+	put(sys.D, n, n)
+	return integerPencilLimit(l, r, bits)
+}
+
 // zerosExactZeroCount returns the number of finite zeros, with
 // multiplicity, of the system pencil P(s) = [sI − A, −B; −C, −D] of normal
 // rank n (G ≡ 0): the degree of the gcd of det(Q₁P(s)Q₂) over three fixed
@@ -1440,25 +1459,7 @@ func zerosVerdictB(sys *System, zeros []complex128, rank int, b *zerosBudget) ze
 func zerosExactZeroCount(sys *System, b *zerosBudget) (int, bool) {
 	n, m, p := sys.Dims()
 	R, Cc := n+p, n+m
-	L, M := make([]float64, R*Cc), make([]float64, R*Cc)
-	for i := range n {
-		L[i*Cc+i] = 1
-		for j := range n {
-			M[i*Cc+j] = sys.A.At(i, j)
-		}
-		for j := range m {
-			M[i*Cc+n+j] = sys.B.At(i, j)
-		}
-	}
-	for i := range p {
-		for j := range n {
-			M[(n+i)*Cc+j] = sys.C.At(i, j)
-		}
-		for j := range m {
-			M[(n+i)*Cc+n+j] = sys.D.At(i, j)
-		}
-	}
-	li, mi, ok := integerPencil(L, M)
+	li, mi, ok := zerosIntegerPencil(sys, exactPencilMaxBits)
 	if !ok {
 		return 0, false
 	}
@@ -1739,7 +1740,7 @@ func roundedPolyRoots(roots []bigC) ([]complex128, bool) {
 // certifyZeros returns res, the zeros and normal rank mimoZeros computed for
 // the explicit sys, when zerosVerdict verifies them, else Tier 2's
 // (zerosTier2) when it certifies, else res with ErrAccuracyUnverified.
-// Non-square models keep res unchecked.
+// A non-square model normally keeps res unchecked (see zerosRectangular).
 func certifyZeros(sys *System, res *ZerosResult) (*ZerosResult, error) {
 	out, err := certifyZerosRun(sys, res)
 	if certifyZerosHook != nil {
@@ -1759,7 +1760,10 @@ func certifyZerosRun(sys *System, res *ZerosResult) (*ZerosResult, error) {
 // certifyZerosRunB is certifyZerosRun charging b.
 func certifyZerosRunB(sys *System, res *ZerosResult, b *zerosBudget) (*ZerosResult, error) {
 	n, m, p := sys.Dims()
-	if m != p || n == 0 {
+	if m != p {
+		return zerosRectangular(sys, res, b)
+	}
+	if n == 0 {
 		return res, nil
 	}
 	v := zerosVerdictB(sys, res.Zeros, res.Rank, b)
