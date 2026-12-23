@@ -7,10 +7,7 @@ import (
 	"plantcontrol.org/v1/gonum/mat"
 )
 
-// An exact-tier ĥ below float64's normal range, lifted into it by an
-// amplifying I/O delay factor, keeps its value with ErrAccuracyUnverified
-// (MJZHZT): ĥ is rounded where a rounding errs by up to 2⁻¹⁰⁷⁵ absolutely,
-// far beyond its subnormal bar, and the factor lifts that error with it.
+// Rounding the raw response first loses precision that the delay exposes.
 // u-d/0 of the 5RB6J2 census, nil at 1.64× and 2.2·10⁶× δ before.
 func TestEvalFrDelayAmplifiedBelowRange(t *testing.T) {
 	ud, err := New(mat.NewDense(1, 1, []float64{-0x1.da6d0a86faf09p-01}), mat.NewDense(1, 1, []float64{-0x1.a90c67294a2edp-03}),
@@ -31,7 +28,7 @@ func TestEvalFrDelayAmplifiedBelowRange(t *testing.T) {
 		complex(-0x1.cb42cf45a871bp+10, 0x1p-01),
 		complex(-0x1.066f51dea9659p+08, 0x1.38d8c21babf5cp+31),
 	} {
-		wantAmplifiedUnverified(t, ud, s, delayFactorSum(s, ioDelaySum(ud, 0, 0)))
+		wantAmplifiedResponse(t, ud, s, delayFactorSum(s, ioDelaySum(ud, 0, 0)))
 	}
 
 	for _, c := range []float64{0x1p-1030, 0x1p-1040} {
@@ -43,13 +40,11 @@ func TestEvalFrDelayAmplifiedBelowRange(t *testing.T) {
 			t.Fatal(err)
 		}
 		z := cmplx.Rect(0.5, 0.3)
-		wantAmplifiedUnverified(t, dz, z, pointAt(z).sampleDelayFactor(60))
+		wantAmplifiedResponse(t, dz, z, pointAt(z).sampleDelayFactor(60))
 	}
 }
 
-// wantAmplifiedUnverified checks EvalFr at s of the one-channel sys: the
-// exact tier's subnormal ĥ times f, bitwise, normal, and unverified.
-func wantAmplifiedUnverified(t *testing.T, sys *System, s, f complex128) {
+func wantAmplifiedResponse(t *testing.T, sys *System, s, f complex128) {
 	t.Helper()
 	h, _, ok := exactResponseOf(sys, pointAt(s))
 	if !ok || h[0] == 0 || !subnormalModulus(h[0]) {
@@ -61,10 +56,14 @@ func wantAmplifiedUnverified(t *testing.T, sys *System, s, f complex128) {
 	if after[tierExact]-before[tierExact] != 1 {
 		t.Errorf("s = %v: tiers %v → %v, want the exact tier", s, before, after)
 	}
-	want := delayedEntry(h[0], f)
-	if subnormalModulus(want) {
-		t.Fatalf("s = %v: delayed %v, want a normal value", s, want)
+	// These scalar models have D=0. Put C in the normal range before
+	// evaluating the pole term, then undo the scaling on the delay.
+	b, c := sys.B.At(0, 0), sys.C.At(0, 0)
+	want := complex((c*0x1p900)*b, 0) / (s - complex(sys.A.At(0, 0), 0)) * (f * 0x1p-900)
+	if subnormalModulus(want) || g == nil || err != nil {
+		t.Fatalf("s=%v: got %v, %v, want %v", s, g, err, want)
 	}
-	wantBits(t, "amplified exact tier", g[0], []complex128{want})
-	wantBelowRange(t, "amplified exact tier", err)
+	if d := cmplx.Abs(g[0][0] - want); !(d <= 5*eps()*cmplx.Abs(want)) {
+		t.Errorf("s=%v: got %v, want %v within 5ε", s, g[0][0], want)
+	}
 }

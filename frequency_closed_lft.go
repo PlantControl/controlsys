@@ -1337,7 +1337,7 @@ func (cl *closedLFT) outputOK(i, j int, theta float64) bool {
 		o += cl.deltaErr * c * cl.dUp[k] * cl.xm[(n+k)*m+j]
 	}
 	if cl.ioDelayed[i*m+j] {
-		o += cl.ioCharge(i, j) * termsAbs(h)
+		o += cl.ioCharge(cl.pt, i, j, h)
 	}
 	t2 := theta * theta * ct * grow
 	if !(o <= math.MaxFloat64 && t2 <= math.MaxFloat64) {
@@ -1353,23 +1353,24 @@ func (cl *closedLFT) outputOK(i, j int, theta float64) bool {
 	return o+t2 <= bar
 }
 
-// ioCharge bounds the relative error the I/O delay factor of channel
-// (i, j) adds to its entry at cl's point: ioDelayFactorErr of the exact
-// delay sum (continuous); 8ε plus sampleDelayFactorDDErr (discrete),
-// refused (Inf) where sampleDelayFactor does not form z^{−k} to ε, and 0
-// at z = 0, where the delayed entry is the exact pole Inf.
-func (cl *closedLFT) ioCharge(i, j int) float64 {
-	if cl.sys.IsContinuous() {
-		return ioDelayFactorErr(cl.pt.value(), ioDelaySum(cl.sys, i, j))
-	}
-	if cl.pt.p == 0 {
+func (cl *closedLFT) ioCharge(pt frequencyPoint, i, j int, h complex128) float64 {
+	if h == 0 {
 		return 0
 	}
-	k := math.Round(ioDelaySum(cl.sys, i, j).hi)
-	if !(k >= 0 && k < 0x1p52) {
-		return math.Inf(1)
+	rel, abs := ioDelayCharge(cl.sys, pt, i, j)
+	return rel*termsAbs(h) + abs
+}
+
+// Even a structurally exact feedthrough still uses a rounded delay factor.
+// For a normal product the absolute rounding allowance fits 2ε.
+// Products outside the normal range are checked separately.
+func (cl *closedLFT) feedthroughOK(pt frequencyPoint, i, j int) bool {
+	k := i*cl.m + j
+	if !cl.ioDelayed[k] || cl.d[k] == 0 {
+		return true
 	}
-	return 8*termsEps + sampleDelayFactorDDErr(k)
+	rel, _ := ioDelayCharge(cl.sys, pt, i, j)
+	return rel+2*termsEps <= termsU(cl.q)*(1-4*termsEps)
 }
 
 // certify runs the closed-pencil certificate on cl.x and cl.h.
@@ -1408,10 +1409,13 @@ func (cl *closedLFT) certify() (rowsOK, ok bool) {
 
 // columnOK reports whether every entry of column j passes outputOK with
 // the tail formed. The row test having proved the pencil regular, an
-// exactD entry is written as D and passes.
+// exactD entry needs only the charge for its I/O delay factor.
 func (cl *closedLFT) columnOK(j int, theta float64) bool {
 	for i := range cl.p {
 		if cl.exactD[i*cl.m+j] {
+			if !cl.feedthroughOK(cl.pt, i, j) {
+				return false
+			}
 			cl.h[i*cl.m+j] = complex(cl.d[i*cl.m+j], 0)
 			continue
 		}
@@ -1558,21 +1562,18 @@ func (cl *closedLFT) pointInto(pt frequencyPoint, dst []complex128) (dc bool, er
 // belowRange is belowRange for a delay-free descriptor's response dst,
 // certified by pointInto: an exactD entry, written as D, is the exact
 // response, an entry the certificate passed is proved under a normal bar,
-// and a nonzero entry on an I/O-delayed channel is judged after its
-// factor.
-func (cl *closedLFT) belowRange(dst []complex128) bool {
-	var delay *mat.Dense
+// and a delayed entry is checked before its factor can amplify a rounding
+// error. A small exact solve can prove a cancellation the pattern missed.
+func (cl *closedLFT) belowRange(pt frequencyPoint, dst []complex128) bool {
+	var proof tinyResponseProof
 	for k, v := range dst {
 		if !subnormalModulus(v) || cl.exactD[k] && v == complex(cl.d[k], 0) {
 			continue
 		}
-		if delay == nil {
-			delay = effectiveIODelayMatrix(cl.sys, cl.p, cl.m, true)
-		}
-		delayed := delay != nil && delay.At(k/cl.m, k%cl.m) != 0
+		delayed := cl.ioDelayed[k]
 		switch {
-		case delayed && v != 0:
-		case !delayed && cl.barSet && cl.bar[k] >= 0x1p-1022:
+		case (v != 0 || !delayed) && cl.barSet && cl.bar[k] >= 0x1p-1022:
+		case proof.matches(cl.sys, pt, k/cl.m, k%cl.m, v):
 		default:
 			return true
 		}
@@ -1763,8 +1764,12 @@ func (e frequencyEvaluator) lftResponse(ctx context.Context, omega []float64, po
 			}
 		}
 		if !dc && delay != nil {
-			if err := applyIODelayMatrixAtS(e.sys, pt, dst, e.p, e.m, delay); err != nil {
-				return nil, atFrequency(w, err)
+			warning, derr := applyIODelayMatrixChecked(e.sys, pt, dst, e.p, e.m, delay)
+			if derr != nil {
+				return nil, atFrequency(w, derr)
+			}
+			if warning != nil && unverified == nil {
+				unverified = sweepPointErr(w, warning)
 			}
 		}
 	}
@@ -1792,8 +1797,12 @@ func (e frequencyEvaluator) lftEvalAt(pt frequencyPoint) ([][]complex128, error)
 		return nil, err
 	}
 	if !dc {
-		if derr := applyIODelayAtS(e.sys, pt, data, e.p, e.m, true); derr != nil {
+		warning, derr := applyIODelayChecked(e.sys, pt, data, e.p, e.m)
+		if derr != nil {
 			return nil, derr
+		}
+		if err == nil {
+			err = warning
 		}
 	}
 	return complexFlatToGrid(data, e.p, e.m), err

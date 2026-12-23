@@ -1645,7 +1645,14 @@ func exactPencilAt(sys *System, s complex128) (ur, ui [][]*big.Rat) {
 // [B I] together, keeping the inverse columns over the common determinant
 // until rounding. Only the columns of U need reduced fractions.
 func solveExactPencil(sys *System, s complex128, inv []complex128) (ur, ui [][]*big.Rat) {
-	if cmplx.IsInf(s) || cmplx.IsNaN(s) {
+	return solveExactPencilPoint(sys, pointAt(s), inv)
+}
+
+// The discrete point is −p/q exactly. Form (pE + qA)U = −qB
+// so no rounding of the point can turn a tiny response into zero.
+func solveExactPencilPoint(sys *System, pt frequencyPoint, inv []complex128) (ur, ui [][]*big.Rat) {
+	s := pt.p
+	if !finiteComplex(s) || !finiteComplex(pt.q) || pt.q == 0 {
 		return nil, nil
 	}
 	n, m, _ := sys.Dims()
@@ -1653,7 +1660,7 @@ func solveExactPencil(sys *System, s complex128, inv []complex128) (ur, ui [][]*
 		return [][]*big.Rat{}, [][]*big.Rat{}
 	}
 	N, rhs := n, m
-	if imag(s) != 0 {
+	if imag(s) != 0 || imag(pt.q) != 0 {
 		N += n
 	}
 	if inv != nil {
@@ -1661,12 +1668,18 @@ func solveExactPencil(sys *System, s complex128, inv []complex128) (ur, ui [][]*
 	}
 	w := N + rhs
 	ss := floatScale([]float64{real(s), imag(s)})
-	shift := ss
+	qs := 0
+	var qr, qi *big.Int
+	if !pt.isPlain() {
+		qs = floatScale([]float64{real(pt.q), imag(pt.q)})
+		qr, qi = scaledInt(-real(pt.q), qs), scaledInt(-imag(pt.q), qs)
+	}
+	shift := max(ss, qs)
 	for i := range n {
 		shift = max(shift, ss+floatScale(sys.E.RawRowView(i)))
-		shift = max(shift, floatScale(sys.A.RawRowView(i)))
+		shift = max(shift, qs+floatScale(sys.A.RawRowView(i)))
 		if m != 0 {
-			shift = max(shift, floatScale(sys.B.RawRowView(i)))
+			shift = max(shift, qs+floatScale(sys.B.RawRowView(i)))
 		}
 	}
 	sr, si := scaledInt(real(s), ss), scaledInt(imag(s), ss)
@@ -1675,28 +1688,46 @@ func solveExactPencil(sys *System, s complex128, inv []complex128) (ur, ui [][]*
 	for i := range a {
 		a[i] = &slab[i]
 	}
+	var tmp big.Int
+	put := func(row, col int, b *big.Int) {
+		if qr != nil {
+			if N != n {
+				a[(row+n)*w+col].Mul(qi, b)
+			}
+			b.Mul(b, qr)
+		}
+		a[row*w+col] = b
+	}
 	for i := range n {
 		ar, er := sys.A.RawRowView(i), sys.E.RawRowView(i)
 		for j := range n {
 			re := a[i*w+j]
 			e := scaledInt(er[j], shift-ss)
 			re.Mul(sr, e)
-			re.Sub(re, scaledInt(ar[j], shift))
+			v := scaledInt(ar[j], shift-qs)
+			if qr == nil {
+				re.Sub(re, v)
+			} else {
+				re.Sub(re, tmp.Mul(qr, v))
+			}
 			if N != n {
 				im := a[(n+i)*w+j]
 				im.Mul(si, e)
+				if qi != nil {
+					im.Sub(im, tmp.Mul(qi, v))
+				}
 				a[i*w+n+j].Neg(im)
 				a[(n+i)*w+n+j].Set(re)
 			}
 		}
 		if m != 0 {
 			for j, b := range sys.B.RawRowView(i) {
-				a[i*w+N+j] = scaledInt(b, shift)
+				put(i, N+j, scaledInt(b, shift-qs))
 			}
 		}
 		if inv != nil {
 			unit := a[i*w+N+m+i]
-			unit.SetBit(unit, shift, 1)
+			put(i, N+m+i, unit.SetBit(unit, shift-qs, 1))
 		}
 	}
 	y := make([]*big.Int, N*rhs)
@@ -1736,16 +1767,13 @@ func solveExactPencil(sys *System, s complex128, inv []complex128) (ur, ui [][]*
 // summed at exactCertPrec bits so that a |U_lj| beyond float64's range
 // against a C_il that brings it back still counts, then rounded.
 func exactEntry(sys *System, ur, ui [][]*big.Rat, i, j int) (complex128, float64) {
-	n, _, _ := sys.Dims()
-	gr, gi := new(big.Rat).SetFloat64(sys.D.At(i, j)), new(big.Rat)
-	var t big.Rat
+	if len(ur) == 0 {
+		return complex(sys.D.At(i, j), 0), math.Abs(sys.D.At(i, j))
+	}
+	gr, gi := exactOutputEntry(sys, ur, ui, i, j)
 	nw := func() *big.Float { return new(big.Float).SetPrec(exactCertPrec) }
 	T := nw().SetFloat64(math.Abs(sys.D.At(i, j)))
-	for l := range n {
-		cl := sys.C.At(i, l)
-		c := new(big.Rat).SetFloat64(cl)
-		gr.Add(gr, t.Mul(c, ur[l][j]))
-		gi.Add(gi, t.Mul(c, ui[l][j]))
+	for l, cl := range sys.C.RawRowView(i) {
 		if cl == 0 {
 			continue
 		}
@@ -1757,6 +1785,20 @@ func exactEntry(sys *System, ur, ui [][]*big.Rat, i, j int) (complex128, float64
 	b, _ := gi.Float64()
 	tv, _ := T.Float64()
 	return complex(a, b), tv
+}
+
+func exactOutputEntry(sys *System, ur, ui [][]*big.Rat, i, j int) (re, im big.Rat) {
+	var c, t big.Rat
+	re.SetFloat64(sys.D.At(i, j))
+	for k, w := range sys.C.RawRowView(i) {
+		if w == 0 {
+			continue
+		}
+		c.SetFloat64(w)
+		re.Add(&re, t.Mul(&c, ur[k][j]))
+		im.Add(&im, t.Mul(&c, ui[k][j]))
+	}
+	return re, im
 }
 
 // taylorCoef returns c^(m)(λ)/m! for the descending coefficients c.
