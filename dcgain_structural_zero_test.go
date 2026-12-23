@@ -115,21 +115,29 @@ func TestDCGainStructuralZeroUpperBidiagonalConnected(t *testing.T) {
 	}
 }
 
-// State 19 of the graded chain is reached from every input, with gains
-// near 1e-22 below the column bound: the stall is not structural, so the
-// gain stays unverified and its entries nonzero.
-func TestDCGainStructuralZeroGradedStaysUnverified(t *testing.T) {
+// The column bound cannot resolve the entries near 1e-22 that reach
+// state 19. The exact solve can still certify each one.
+func TestDCGainStructuralZeroGraded(t *testing.T) {
 	sys := dcGainBidiagonal(t, 20, 3, 0.3, false, []int{0, 19}, nil, 0)
-	g, err := sys.DCGain()
-	if !errors.Is(err, ErrAccuracyUnverified) {
-		t.Fatalf("DCGain error %v, want ErrAccuracyUnverified", err)
-	}
+	g := checkDCGainStructural(t, sys, []bool{false, true, true, false, false, false})
 	want := []float64{2, 0, 0, 0x1.e478dbde89747p-75, 0x1.93ba0c8ec7e11p-74, 0x1.50705fcc513b9p-72}
 	for k, w := range want {
 		if v := g.At(k/3, k%3); w == 0 && v != 0 || w != 0 && math.Abs(v-w) > 1e-12*w {
 			t.Fatalf("DCGain[%d,%d] = %v, want %v", k/3, k%3, v, w)
 		}
 	}
+	sys = dcGainBidiagonal(t, 24, 3, 0.3, false, []int{0, 19}, nil, 0)
+	sys.A.Set(23, 22, math.SmallestNonzeroFloat64)
+	g, err := sys.DCGain()
+	if g == nil || !errors.Is(err, ErrAccuracyUnverified) {
+		t.Fatalf("beyond budget: gain %v, %v", g, err)
+	}
+	for k, w := range want {
+		if v := g.At(k/3, k%3); !(math.Abs(v-w) <= 1e-12*w) {
+			t.Fatalf("beyond budget: gain %d = %g, want %g", k, v, w)
+		}
+	}
+
 }
 
 // A discrete model whose P = I − A has exact zeros on its diagonal: 2×2

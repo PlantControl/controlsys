@@ -23,8 +23,8 @@ type exactPointResponse struct {
 // at the exact point z̃ = −p/q of pt (p, q exact doubles; for a plain point
 // q = −1, D + C(pI − A)⁻¹B), solved exactly: pI + qA is Gaussian-dyadic, so
 // with A, B, C scaled to integers by exactScaledModel and p, q by a common
-// power of two, its real 2n×2n embedding [[Re, −Im], [Im, Re]] with right
-// side [B; 0] is solved fraction-free by bareissSolve, −q·Cx formed in
+// power of two, the product with the conjugate pencil is solved
+// fraction-free by exactConjugateSolve, −q·Cx formed in
 // integers and each component rounded to nearest by dyadicQuoFloat64, as
 // exactDCGainAtNonsingular does at DC. An entry is ±Inf only where its exact
 // value lies beyond float64's range, which overflow reports. ok is false
@@ -60,14 +60,9 @@ func solveExactAt(ps *poleSchurData, pt frequencyPoint) (g []complex128, overflo
 
 func solveExactPoint(ps *poleSchurData, pt frequencyPoint) exactPointResponse {
 	n, m, p := ps.n, ps.m, ps.p
-	a, cHat, qr, qi, exp := exactPencilSystem(ps, pt)
-	n2 := 2 * n
-	y := make([]*big.Int, n2*m)
-	for i := range y {
-		y[i] = new(big.Int)
-	}
+	a, cHat, qr, qi, exp := exactPencilRows(ps, pt, false)
 	t := new(big.Int)
-	det, ok := bareissSolve(a, y, n2, m, t)
+	y, den, ok := exactConjugateSolve(a, n, m)
 	if !ok {
 		return exactPointResponse{}
 	}
@@ -91,8 +86,8 @@ func solveExactPoint(ps *poleSchurData, pt frequencyPoint) exactPointResponse {
 			vi.Mul(qr, cyi)
 			vi.Add(vi, t.Mul(qi, cyr))
 			vi.Neg(vi)
-			re, zr := dyadicQuo(vr, det, exp, ps.d[i*m+j])
-			im, zi := dyadicQuo(vi, det, exp, 0)
+			re, zr := dyadicQuo(vr, den, exp, ps.d[i*m+j])
+			im, zi := dyadicQuo(vi, den, exp, 0)
 			h := complex(re, im)
 			overflow = overflow || cmplx.IsInf(h)
 			g[i*m+j], zero[i*m+j] = h, zr && zi
@@ -101,10 +96,71 @@ func solveExactPoint(ps *poleSchurData, pt frequencyPoint) exactPointResponse {
 	return exactPointResponse{g: g, zero: zero, overflow: overflow, ok: true}
 }
 
+// P and Q are affine in the same real matrix and commute. For the top
+// block [P −Q | B] of the real embedding, solve (P² + Q²)Z = B, then
+// X = (P − iQ)Z. det(P² + Q²) = |det(P + iQ)|², so the smaller solve
+// detects exactly the same singularities. Return X as [Re; Im] over den.
+func exactConjugateSolve(a []*big.Int, n, m int) (y []*big.Int, den *big.Int, ok bool) {
+	w := 2*n + m
+	h := n + m
+	s := make([]*big.Int, n*h)
+	var t big.Int
+	for i := range n {
+		row := s[i*h : (i+1)*h]
+		for j := range n {
+			row[j] = new(big.Int)
+		}
+		for _, off := range [...]int{0, n} {
+			for k, v := range a[i*w+off : i*w+off+n] {
+				if v.Sign() == 0 {
+					continue
+				}
+				for j, b := range a[k*w+off : k*w+off+n] {
+					if b.Sign() != 0 {
+						row[j].Add(row[j], t.Mul(v, b))
+					}
+				}
+			}
+		}
+		copy(row[n:], a[i*w+2*n:(i+1)*w])
+		stripCommonTwos(row)
+	}
+	z := make([]*big.Int, n*m)
+	for i := range z {
+		z[i] = new(big.Int)
+	}
+	den, ok = bareissSolve(s, z, n, m, &t)
+	if !ok {
+		return nil, nil, false
+	}
+	y = make([]*big.Int, 2*n*m)
+	for i := range y {
+		y[i] = new(big.Int)
+	}
+	for _, off := range [...]int{0, n} {
+		for i := range n {
+			row := y[(i+off)*m : (i+off+1)*m]
+			for k, v := range a[i*w+off : i*w+off+n] {
+				if v.Sign() == 0 {
+					continue
+				}
+				for j, x := range z[k*m : (k+1)*m] {
+					row[j].Add(row[j], t.Mul(v, x))
+				}
+			}
+		}
+	}
+	return y, den, true
+}
+
 // exactPencilSystem is solveExactAt's integer system at pt: the real 2n×2n
 // embedding of pI + qA scaled to integers, with right side [B̂; 0], row-major
 // 2n×(2n+m), and the scaled Ĉ, q and the exponent that undoes the scaling.
 func exactPencilSystem(ps *poleSchurData, pt frequencyPoint) (a, cHat []*big.Int, qr, qi *big.Int, exp int) {
+	return exactPencilRows(ps, pt, true)
+}
+
+func exactPencilRows(ps *poleSchurData, pt frequencyPoint, full bool) (a, cHat []*big.Int, qr, qi *big.Int, exp int) {
 	n, m, p := ps.n, ps.m, ps.p
 	A := mat.NewDense(n, n, ps.a)
 	B := mat.NewDense(n, m, ps.b)
@@ -146,7 +202,11 @@ func exactPencilSystem(ps *poleSchurData, pt frequencyPoint) (a, cHat []*big.Int
 		pi.Lsh(pi, uint(-k))
 	}
 	n2, w := 2*n, 2*n+m
-	a = make([]*big.Int, n2*w)
+	rows := n
+	if full {
+		rows = n2
+	}
+	a = make([]*big.Int, rows*w)
 	for i := range a {
 		a[i] = new(big.Int)
 	}
@@ -156,14 +216,17 @@ func exactPencilSystem(ps *poleSchurData, pt frequencyPoint) (a, cHat []*big.Int
 			if k > 0 {
 				ah.Lsh(ah, uint(k))
 			}
-			re, im := a[i*w+j], a[(n+i)*w+j]
+			re, im := a[i*w+j], a[i*w+n+j]
 			re.Mul(qr, ah)
 			im.Mul(qi, ah)
 			if i == j {
 				re.Add(re, pr)
 				im.Add(im, pi)
 			}
-			a[(n+i)*w+n+j].Set(re)
+			if full {
+				a[(n+i)*w+n+j].Set(re)
+				a[(n+i)*w+j].Set(im)
+			}
 			a[i*w+n+j].Neg(im)
 		}
 		for j := range m {

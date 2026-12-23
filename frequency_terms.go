@@ -763,6 +763,9 @@ var errTermsUnverified = fmt.Errorf("response not certified within the rounding 
 // errBelowNormalRange in place of nil.
 func evalWithinTerms(solver termsSolver, sys *System, pt frequencyPoint, dst []complex128) error {
 	bar, err := settleWithinTerms(solver, sys, pt, dst)
+	if err == errOffDCSingular {
+		return offDCPoleLimit(solver.evalInto, sys, pt, dst)
+	}
 	if err == nil && belowRange(sys, pt, dst, bar) {
 		termsUnverifiedCount.Add(1)
 		return errBelowNormalRange
@@ -772,6 +775,8 @@ func evalWithinTerms(solver termsSolver, sys *System, pt frequencyPoint, dst []c
 
 // settleWithinTerms is evalWithinTerms's chain of tiers, before belowRange,
 // with the bar of the tier that passed where it has one (termsCert.bar).
+// errOffDCSingular asks the caller for the individual channel limits,
+// whose exact calculation checks even entries below the normal range.
 func settleWithinTerms(solver termsSolver, sys *System, pt frequencyPoint, dst []complex128) ([]float64, error) {
 	if cmplx.IsInf(pt.value()) {
 		return nil, evalWithPoleLimit(solver.evalInto, sys, pt, dst)
@@ -821,6 +826,11 @@ func settleWithinTerms(solver termsSolver, sys *System, pt frequencyPoint, dst [
 	}
 	if decided && singular {
 		termsPoleCount.Add(1)
+		if s := pt.value(); s != dcPoint(sys) {
+			if _, inside := inExactDiskScope(sys, s); !inside {
+				return nil, errOffDCSingular
+			}
+		}
 		if err := poleLimit(); err != nil {
 			return nil, err
 		}

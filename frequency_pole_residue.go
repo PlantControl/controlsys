@@ -86,7 +86,17 @@ func cachedPoleSchur(sys *System) (*poleSchurData, bool) {
 	if n == 0 {
 		return nil, false
 	}
-	key := make([]float64, 0, n*n*2+n*m+p*n+p*m+1)
+	if newDescriptorPolicy(sys).isDescriptor() {
+		return nil, false
+	}
+	const side = exactDetMaxOrder + 2
+	var buf [side*side + 1]float64
+	var saved []float64
+	key := buf[:0]
+	if size := (n+p)*(n+m) + 1; size > cap(key) {
+		saved = make([]float64, size)
+		key = saved[:0]
+	}
 	add := func(d *mat.Dense) {
 		if d == nil {
 			key = append(key, math.NaN())
@@ -96,9 +106,6 @@ func cachedPoleSchur(sys *System) (*poleSchurData, bool) {
 		for i := range raw.Rows {
 			key = append(key, raw.Data[i*raw.Stride:i*raw.Stride+raw.Cols]...)
 		}
-	}
-	if newDescriptorPolicy(sys).isDescriptor() {
-		return nil, false
 	}
 	add(sys.A)
 	add(sys.B)
@@ -116,7 +123,10 @@ func cachedPoleSchur(sys *System) (*poleSchurData, bool) {
 			return e.data, e.ok
 		}
 	}
-	e := poleSchurEntry{key: key, dims: dims}
+	if saved == nil {
+		saved = slices.Clone(key)
+	}
+	e := poleSchurEntry{key: saved[:len(key)], dims: dims}
 	e.data, e.ok = newPoleSchurData(sys, n, m, p)
 	if len(c.entries) < poleSchurCacheSize {
 		c.entries = append(c.entries, poleSchurEntry{})

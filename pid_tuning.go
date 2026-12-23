@@ -1015,6 +1015,7 @@ func pidTuningExactRootsStable(p []*big.Int, ln, ld *big.Int, continuous bool) b
 	}
 	rho := new(big.Rat).SetFloat64(1 - tol)
 	intScaleRoots(p, new(big.Int).Mul(ln, rho.Num()), new(big.Int).Mul(ld, rho.Denom()))
+	intContent(p)
 	return intSchur(p)
 }
 
@@ -1194,15 +1195,22 @@ func intShift(p []*big.Int, h *big.Int) []*big.Int {
 
 // intContent divides p by the gcd of its coefficients.
 func intContent(p []*big.Int) {
-	g := new(big.Int)
+	stripCommonTwos(p)
+	var g, rem big.Int
 	for _, v := range p {
-		g.GCD(nil, nil, g, new(big.Int).Abs(v))
+		if v.Sign() == 0 {
+			continue
+		}
+		g.GCD(nil, nil, &g, v)
+		if g.BitLen() == 1 {
+			return
+		}
 	}
-	if g.Sign() == 0 || g.IsInt64() && g.Int64() == 1 {
+	if g.Sign() == 0 {
 		return
 	}
 	for _, v := range p {
-		v.Quo(v, g)
+		v.QuoRem(v, &g, &rem)
 	}
 }
 
@@ -1251,17 +1259,37 @@ func intHurwitz(p []*big.Int) bool {
 // recursion.
 func intSchur(p []*big.Int) bool {
 	c := p
-	t, u := new(big.Int), new(big.Int)
-	for n := len(c) - 1; n > 0; n-- {
-		if t.Abs(c[n]).Cmp(u.Abs(c[0])) >= 0 {
+	var t, rem big.Int
+	var prev *big.Int
+	for n := len(p) - 1; n > 0; n-- {
+		if c[n].CmpAbs(c[0]) >= 0 {
 			return false
 		}
+		if n == 1 {
+			return true
+		}
+		if n == 2 {
+			// Cancel the common |c₀−c₂| from the last inequality.
+			return c[1].CmpAbs(t.Add(c[0], c[2])) < 0
+		}
+
+		// Once c is the first row of the Schur–Cohn matrix, each
+		// reduction is a Bareiss step. For Hᵢⱼ = Hᵢ₋₁,ⱼ₋₁ + pᵢpⱼ − pₙ₋ᵢpₙ₋ⱼ
+		// (zero outside the matrix), cⱼ = H₀ⱼ. The first row after
+		// eliminating H₀₀ is c₀cᵢ − cₙcₙ₋ᵢ up to the previous pivot.
+		// Dividing by it is exact and keeps the entries at minor size.
 		q := make([]*big.Int, n)
 		for i := range q {
-			q[i] = new(big.Int).Mul(c[0], c[i])
-			q[i].Sub(q[i], t.Mul(c[n], c[n-i]))
+			v := new(big.Int).Mul(c[0], c[i])
+			v.Sub(v, t.Mul(c[n], c[n-i]))
+			if prev != nil {
+				v.QuoRem(v, prev, &rem)
+			}
+			q[i] = v
 		}
-		intContent(q)
+		if n < len(p)-1 {
+			prev = c[0]
+		}
 		c = q
 	}
 	return true
