@@ -1515,3 +1515,60 @@
 {"version":1,"task_id":"INYKWK","kind":"done","at":"2026-12-23T06:01:51.090779Z","agent":"coordinator@contracts","text":"#643 EvalFr supplies a pole or a finite limit per entry and warns. Fuzz seed and 270 points pass on each CPU."}
 {"version":1,"task_id":"WYLI33","kind":"done","at":"2026-12-23T06:01:51.121134Z","agent":"coordinator@responses","text":"#643 RootLocus, FreqResponse, Step, Simulate and Lsim support cancellation. 368 calls match per CPU."}
 {"version":1,"task_id":"L7ZGEM","kind":"done","at":"2026-12-23T06:01:51.152914Z","agent":"coordinator@contracts","text":"#643 Reduce now documents the terms bound for removed poles. Verified all 51 accepted cuts in the two-CPU probe."}
+{"version":1,"task_id":"LK4FLP","kind":"result","at":"2026-12-23T06:29:46.335402Z","agent":"coordinator@frequency","text":"Rejected first fix. Double rounding worsened 9 warned values per CPU. Split phase and attenuation. Test at 740+i."}
+{"version":1,"task_id":"2WUKGC","kind":"result","at":"2026-12-23T06:32:27.146207Z","text":"LK4FLP and Z5YVOR. A tiny delay factor can spoil a normal product. Two finite operands can also overflow."}
+{"version":1,"task_id":"UWKLHU","kind":"result","at":"2026-12-23T06:54:28.122829Z","agent":"coordinator@verification","text":"Arm/Intel off DC over bound: loop and contour 42/44, gain 16/18, public FR 0. singnz/140 DC is an exact pole."}
+{"version":1,"task_id":"ETZDDN","kind":"result","at":"2026-12-23T06:54:28.195973Z","agent":"coordinator@verification","text":"360k/CPU, no cut at actual split. Large residual on 2011/2025 core calls. ToExplicit rejects. Check callers."}
+{"version":1,"task_id":"DJMJ7T","kind":"result","at":"2026-12-23T06:54:28.270829Z","agent":"coordinator@frequency","text":"Both CPUs: 28 amplified descriptor entries certified, 7 previously outside. 1077 prior nil lifts checked."}
+{"version":1,"task_id":"AQERMM","kind":"created","at":"2026-12-23T06:57:01.606289Z"}
+{"version":1,"task_id":"AQERMM","kind":"claim","at":"2026-12-23T06:57:01.802262Z","agent":"coordinator@frequency"}
+{"version":1,"task_id":"LK4FLP","kind":"result","at":"2026-12-23T07:00:01.975398Z","agent":"coordinator@frequency","text":"Both CPUs pass 610809 rows and 18304 held. 5340 added, zero new wrong or worse. All 9 rounding issues recovered."}
+{"version":1,"task_id":"AQERMM","kind":"result","at":"2026-12-23T07:00:02.045066Z","agent":"coordinator@frequency","text":"Direct repro x-twind/0 on main. Scaled input 2^-40 gives finite instead of pole on explicit and descriptor in pj25r."}
+{"version":1,"task_id":"LK4FLP","kind":"result","at":"2026-12-23T07:00:13.014969Z","agent":"coordinator@frequency","text":"../wt-LK4FLP holds the frequency response batch. Remove after paired checks, merge and archive. Keep branch."}
+{"version":1,"task_id":"AQERMM","kind":"result","at":"2026-12-23T07:16:47.571295Z","agent":"coordinator@frequency","text":"387eb46e reproduces 36 wrong finite limits and the tiny descriptor residue per CPU. pj25m/fpred-{arm64,amd64}.log."}
+{"version":1,"task_id":"GMIGBI","kind":"created","at":"2026-12-23T07:42:37.876557Z"}
+{"version":1,"task_id":"GMIGBI","kind":"claim","at":"2026-12-23T07:42:42.34407Z","agent":"coordinator@frequency"}
+{"version":1,"task_id":"GMIGBI","kind":"result","at":"2026-12-23T07:51:52.275362Z","agent":"coordinator@frequency","text":"pj25h on 387eb46e ARM/Intel both finite nil for 2^-1076/s and lost live delay in MinimalLFT. fpratred logs."}
+{"version":1,"task_id":"AQERMM","kind":"result","at":"2026-12-23T07:51:52.39538Z","agent":"coordinator@frequency","text":"pj25e ARM/Intel 67 tests green. Per CPU 20808 entries, 4624 regular unchanged, 0 worse or gained wrong. Checking DC."}
+{"version":1,"task_id":"AQERMM","kind":"result","at":"2026-12-23T08:14:15.520064Z","agent":"coordinator@frequency","text":"pj25i exact folds. 20808 cells per CPU, 0 missed poles. All 98 new warnings per CPU replaced wrong successes."}
+{"version":1,"task_id":"GMIGBI","kind":"result","at":"2026-12-23T08:14:15.59959Z","agent":"coordinator@frequency","text":"pj25i corrected 736 nil errors per CPU on 2352 API rows. 264 poor estimates, all warned and order \u003e16. Testing paths."}
+{"version":1,"task_id":"GMIGBI","kind":"result","at":"2026-12-23T08:17:00.236185Z","agent":"coordinator@frequency","text":"pj25k on both CPUs 2352/2352 right. Active paths recovered all 264. 40 zero cancellations still carry warnings."}
+{"version":1,"task_id":"AQERMM","kind":"result","at":"2026-12-23T08:17:00.31333Z","agent":"coordinator@frequency","text":"pj25k per arch 69 focused tests pass. 59380 frequency rows with exact singular checks, 15 better, 0 worse."}
+{"version":1,"task_id":"2WUKGC","kind":"result","at":"2026-12-23T08:24:18.035472Z","text":"AQERMM and GMIGBI. Small pole residues hidden by another channel or erased by rounded delay products. Both CPUs."}
+{"version":1,"task_id":"ETZDDN","kind":"result","at":"2026-12-23T09:04:28.074905Z","agent":"coordinator@verification","text":"2,154/2,134 replays. No actual split. Full-pair residual under 0.12(n+1) eps for Gonum and LAPACK 3.12.1."}
+{"version":1,"task_id":"ETZDDN","kind":"result","at":"2026-12-23T09:04:28.127298Z","agent":"coordinator@verification","text":"TF 1202/1155 inside data only. 694/654 unresolved eta. No new consumer failure. census/etzddn/checked-387eb46e."}
+{"version":1,"task_id":"FSVUMS","kind":"result","at":"2026-12-23T09:04:28.180394Z","text":"ETZDDN archive qx-weighted.json has high-frequency cases. 1202/1155 samples need data allowance, none exceed it."}
+{"version":1,"task_id":"ETZDDN","kind":"done","at":"2026-12-23T09:04:28.229157Z","agent":"coordinator@verification","text":"No cut in 360k/CPU. No wrong public result traced to decoupling. See census/etzddn/checked-387eb46e."}
+{"version":1,"task_id":"F2SBFZ","kind":"created","at":"2026-12-23T09:08:06.294522Z"}
+{"version":1,"task_id":"F2SBFZ","kind":"claim","at":"2026-12-23T09:08:10.40059Z","agent":"coordinator@care"}
+{"version":1,"task_id":"2ARMRV","kind":"open","at":"2026-12-23T09:25:11.11849Z","text":"Verify prior resolution in merged PR 552"}
+{"version":1,"task_id":"2ARMRV","kind":"claim","at":"2026-12-23T09:25:11.172681Z","agent":"coordinator@care"}
+{"version":1,"task_id":"2ARMRV","kind":"result","at":"2026-12-23T09:25:11.248482Z","agent":"coordinator@care","text":"46 archived inputs per API and scaling. 142 successes per CPU. Max X error 7.04e-9 ARM and 8.81e-9 Intel."}
+{"version":1,"task_id":"2ARMRV","kind":"result","at":"2026-12-23T09:25:11.296912Z","agent":"coordinator@care","text":"44 warnings also within 1e-8. No value on 40 calls. GSVIEP, Q55NCO, SEKIS5 remain. rv46 absent from archive."}
+{"version":1,"task_id":"Q55NCO","kind":"result","at":"2026-12-23T09:25:11.34467Z","text":"db96d948 reg 1619 now exact. reg 906 still gives ErrNotConverged without a value on both CPUs. See 2ARMRV."}
+{"version":1,"task_id":"CMKQI6","kind":"result","at":"2026-12-23T09:25:11.391888Z","text":"db96d948 ctrl 870 within 7e-12. ctrl 572 exact with warning on Intel, no ARM result. Keep rescue work open."}
+{"version":1,"task_id":"SEKIS5","kind":"result","at":"2026-12-23T09:25:11.439198Z","text":"db96d948 reg 436 Dare and dual Kalman still return ErrNotConverged on both CPUs. census/2armrv/checked-db96d948."}
+{"version":1,"task_id":"GSVIEP","kind":"result","at":"2026-12-23T09:25:11.486918Z","text":"Reconfirmed db96d948 ctrl 572. ErrNotConverged without a value on ARM, exact with a warning on Intel."}
+{"version":1,"task_id":"F2SBFZ","kind":"result","at":"2026-12-23T09:25:11.534418Z","agent":"coordinator@care","text":"Bisected both CPUs to 855d391c. Optional verified second step recovered all 9 rounded X entries. 2ARMRV was #552."}
+{"version":1,"task_id":"2ARMRV","kind":"done","at":"2026-12-23T09:25:11.58165Z","agent":"coordinator@care","text":"Fixed by #552. Zero false successes on db96d948 across 368 Dare/Kalman replays. census/2armrv/checked-db96d948."}
+{"version":1,"task_id":"Q55NCO","kind":"claim","at":"2026-12-23T09:42:02.78677Z","agent":"coordinator@care"}
+{"version":1,"task_id":"XQQ7BJ","kind":"claim","at":"2026-12-23T09:42:02.877765Z","agent":"coordinator@care"}
+{"version":1,"task_id":"Q55NCO","kind":"result","at":"2026-12-23T09:42:02.957002Z","agent":"coordinator@care","text":"reg 906. Exact spectral radius 0.50038 for stored K. Rounding the loop matrix once gives 13.28 or 10.01."}
+{"version":1,"task_id":"XQQ7BJ","kind":"result","at":"2026-12-23T09:42:03.010745Z","agent":"coordinator@care","text":"zrwbig 10015. Stored oracle K gives radius 0.366, entrywise rounded matrix 251.12. 10446 stored K is unstable."}
+{"version":1,"task_id":"F2SBFZ","kind":"result","at":"2026-12-23T09:45:29.344505Z","agent":"coordinator@care","text":"../wt-F2SBFZ holds Care and Dare accuracy checks. Remove after verification, merge and evidence archive. Keep branch."}
+{"version":1,"task_id":"F2SBFZ","kind":"result","at":"2026-12-23T10:07:37.246017Z","agent":"coordinator@care","text":"855d391c. X and K improve in 732 ARM and 727 Intel calls. See ../census/f2sbfz/checked-db96d948."}
+{"version":1,"task_id":"XQQ7BJ","kind":"result","at":"2026-12-23T10:07:37.338968Z","agent":"coordinator@care","text":"zrwbig 10411 reports 1.2664 instead of 0.25009. Trial fixes 108 such calls in ARM seeds 10000 to 10499."}
+{"version":1,"task_id":"Q55NCO","kind":"result","at":"2026-12-23T10:07:37.431743Z","agent":"coordinator@care","text":"Trial restores reg 906 both CPUs. All 1,635 changed ARM zw46reg calls match the 320-bit reference."}
+{"version":1,"task_id":"ECGUCE","kind":"claim","at":"2026-12-23T10:12:17.553305Z","agent":"coordinator@care"}
+{"version":1,"task_id":"46SKJH","kind":"result","at":"2026-12-23T10:15:22.7862Z","text":"Intel reg 1920 still warns with X and K matching the 320-bit reference. See census/ecguce/checked-db96d948."}
+{"version":1,"task_id":"ECGUCE","kind":"done","at":"2026-12-23T10:15:22.867566Z","agent":"coordinator@care","text":"051f4dca reproduced both. All 48 calls pass on db96d948. Max K error 5.75e-11. census/ecguce/checked-db96d948."}
+{"version":1,"task_id":"4EWL32","kind":"created","at":"2026-12-23T11:38:41.712004Z"}
+{"version":1,"task_id":"XOUPGE","kind":"claim","at":"2026-12-23T11:57:28.922571Z","agent":"coordinator@care"}
+{"version":1,"task_id":"XSZTED","kind":"claim","at":"2026-12-23T11:57:28.954375Z","agent":"coordinator@care"}
+{"version":1,"task_id":"6G55WF","kind":"result","at":"2026-12-23T12:10:27.657989Z","text":"bn4lwb zrwbig 16228, E, no S. Dare warns on both CPUs at db96d948. vs 320-bit X err 1.45e-4, K 1.75e-2."}
+{"version":1,"task_id":"HXSNA5","kind":"claim","at":"2026-12-23T12:17:22.992762Z","agent":"coordinator@care"}
+{"version":1,"task_id":"LK4FLP","kind":"done","at":"2026-12-23T12:22:41.711243Z","agent":"coordinator@frequency","text":"#644 Share delay error bounds. Scale tiny factors. No silent errors across 18,304 cases per target."}
+{"version":1,"task_id":"DJMJ7T","kind":"done","at":"2026-12-23T12:22:41.751717Z","agent":"coordinator@frequency","text":"#644 Check descriptors before amplification. Replace a warning only after proving every channel."}
+{"version":1,"task_id":"WZ7HGQ","kind":"done","at":"2026-12-23T12:22:41.783219Z","agent":"coordinator@frequency","text":"#644 Round after amplification. All 140 lost and 52 incorrect u-d results certified on each CPU."}
+{"version":1,"task_id":"7JM3EO","kind":"done","at":"2026-12-23T12:22:41.814151Z","agent":"coordinator@frequency","text":"#644 Restore all 1,572 single-point cancellations and all 1,082 reported descriptor zeros on both CPUs."}
+{"version":1,"task_id":"Z5YVOR","kind":"done","at":"2026-12-23T12:22:41.844837Z","agent":"coordinator@frequency","text":"#644 Warn on finite product overflow. All 64 per CPU keep values. Poles and factor errors unchanged."}
