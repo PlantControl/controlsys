@@ -238,8 +238,8 @@ var dareEnclosureWCase = dareFloorCase{name: "rv49:1395", n: 3, m: 5,
 
 // dareEnclosureWBoundaryCase is the first W-not-PD row (rv48 219), with
 // the same gate record as dareEnclosureWCase in the census on both arches.
-// Its float64 solve fails in some builds (under the race detector, on main
-// too); the row is skipped only then.
+// If the float64 solve fails, only the enclosure check is skipped.
+// TestDareRoundingBoundary always checks the public result.
 var dareEnclosureWBoundaryCase = dareFloorCase{name: "rv48:219", n: 4, m: 6,
 	a: []float64{0.1472331396165096, -0.6318151067680757, -0.19846021843313708, 0.7954223818423625, 0.5587906169593513, 0.2620840800453749, 0.29408440971845207, -0.231745436260923, -0.39115327509676956, 0.5521671467216436, 0.08748928958891802, 0.48814925527871905, -0.039566407439046054, 0.32978324857696945, 0.21219841301455974, -0.01117093894927656},
 	b: []float64{-1.973906876569897, -0.6159247139407011, 0.3148255995451568, 2.3441555029715833, -1.973906876569897, -0.6159247139407011, 0.5604247306811058, -0.5785951816957013, 0.6633144268145025, -0.78848740163921, 0.5604247306811058, -0.5785951816957013, -0.7959636722143348, -0.1103200545552454, -0.4310682248073344, 0.709670383106431, -0.7959636722143348, -0.1103200545552454, -1.6864037633324405, -0.2731255249521821, 1.2739699581905302, -0.25542046699917587, -1.6864037633324405, -0.2731255249521821},
@@ -299,6 +299,25 @@ func TestDareEnclosureTiers(t *testing.T) {
 		if e := relErr(got.X, ref.X); !(e <= newtonTol) {
 			t.Errorf("%s: X %.3g off the 320-bit solution", tc.c.name, e)
 		}
+	}
+}
+
+// With this nearly singular input cost, disabling fused multiply-add
+// in the solver reproduces the arm64 race build's failed float64 solve.
+// Dare must still return a usable pair, even when it cannot certify it.
+func TestDareRoundingBoundary(t *testing.T) {
+	a, b, q, r, s, e := dareEnclosureWBoundaryCase.dense()
+	ref := riccatiExactReference(false, a, b, q, r, s, e, riccatiExactPrec)
+	if !ref.OK {
+		t.Fatal("no 320-bit reference")
+	}
+	res, err := Dare(a, b, q, r, &RiccatiOpts{S: s, E: e})
+	if res == nil || err != nil && !errors.Is(err, ErrAccuracyUnverified) {
+		t.Fatalf("Dare: %v", err)
+	}
+	dx, dk := relErr(res.X, ref.X), relErr(res.K, ref.K)
+	if !(dx <= newtonTol && dk <= gainFloor) {
+		t.Fatalf("Dare: relative errors X=%g K=%g, error %v", dx, dk, err)
 	}
 }
 

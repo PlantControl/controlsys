@@ -31,7 +31,8 @@ const NormH2 = 2
 // poles are stable, or a finite norm although they are not. The L∞ norm is the peak gain
 // over frequency without regard to stability; it equals the H∞ norm for
 // stable models and is +Inf when a pole lies on the stability boundary
-// (imaginary axis or unit circle). For continuous internal-delay models the
+// (imaginary axis or unit circle). I/O delays are handled as in HinfNorm.
+// For continuous internal-delay models the
 // peak is computed as HinfNorm describes, stable or not; it is +Inf when the
 // characteristic function det(sI−A)·det(I − H22(s)Δ(s)) has a root on the
 // imaginary axis, which like the rational case counts hidden modes.
@@ -451,8 +452,16 @@ func ldexpExact(data []float64, e int) ([]float64, bool) {
 // for the L∞ peak gain of an unstable
 // model.
 //
-// Input, output and I/O delays do not change the norm. Discrete internal
-// delays are absorbed exactly. Descriptor models are handled as in Norm.
+// Input and output delays multiply the response by unitary diagonal
+// matrices, leaving its singular values unchanged. The same holds for
+// an I/O delay matrix that splits into input and output delays. Other
+// I/O delays change relative phases. For a static 2×2 gain, the peak
+// follows from the relative phase of the two determinant terms. Larger
+// static gains with continuous delays use one period of the response
+// or return ErrDelayUnsupported if no exact, tractable period is found.
+// Other models include the remaining I/O delays as internal delays.
+// Discrete internal delays are absorbed exactly. Descriptor models are
+// handled as in Norm.
 //
 // Continuous internal delays leave infinitely many poles, the roots of the
 // entire function χ(s) = det(sI−A)·det(I − H22(s)Δ(s)), with
@@ -485,7 +494,7 @@ func HinfNorm(sys *System) (norm float64, omega float64, err error) {
 	if err := requireFiniteSystem("HinfNorm", sys); err != nil {
 		return 0, 0, err
 	}
-	sys, err = normExplicitForm(sys, "HinfNorm")
+	sys, err = peakGainModel(sys, "HinfNorm")
 	if err != nil {
 		return 0, 0, err
 	}
@@ -504,7 +513,7 @@ func HinfNorm(sys *System) (norm float64, omega float64, err error) {
 	n, m, p := policy.n, policy.m, policy.p
 
 	if n == 0 || m == 0 || p == 0 {
-		sv, w, err := staticPeakGain(sys.D)
+		sv, w, err := staticPeakGain(sys)
 		if err != nil {
 			return 0, 0, fmt.Errorf("HinfNorm: %w", err)
 		}
@@ -531,7 +540,7 @@ func HinfNorm(sys *System) (norm float64, omega float64, err error) {
 // frequency at which it occurs. Poles on the stability boundary give +Inf at
 // the frequency of that pole.
 func linfNorm(sys *System) (norm float64, omega float64, err error) {
-	sys, err = normExplicitForm(sys, "Norm")
+	sys, err = peakGainModel(sys, "Norm")
 	if err != nil {
 		return 0, 0, err
 	}
@@ -548,7 +557,7 @@ func linfNorm(sys *System) (norm float64, omega float64, err error) {
 	}
 	n, m, p := sys.Dims()
 	if n == 0 || m == 0 || p == 0 {
-		sv, w, err := staticPeakGain(sys.D)
+		sv, w, err := staticPeakGain(sys)
 		if err != nil {
 			return 0, 0, fmt.Errorf("Norm: %w", err)
 		}
@@ -574,6 +583,85 @@ func linfNorm(sys *System) (norm float64, omega float64, err error) {
 	return norm, omega, nil
 }
 
+// peakGainModel removes unitary input and output phases. Any remaining
+// relative phase must enter the peak search and its bounds together.
+func peakGainModel(sys *System, op string) (*System, error) {
+	sys, err := normExplicitForm(sys, op)
+	if err != nil || !hasExternalDelay(sys, true) {
+		return sys, err
+	}
+	core := *sys
+	core.InputDelay, core.OutputDelay, core.Delay = nil, nil, nil
+	n, m, p := sys.Dims()
+	if sys.Delay == nil || m < 2 || p < 2 {
+		return &core, nil
+	}
+
+	if n == 0 && m == 2 && p == 2 && !sys.HasInternalDelay() {
+		core.Delay = sys.Delay
+		return &core, nil
+	}
+
+	// Require exact offsets even in continuous time. A tiny residual
+	// delay can reverse the phase of a feedthrough at high frequency.
+	delay := relativePeakDelay(sys.Delay)
+	byRow := p < m
+	groups, _ := residualDelayGroups(delay, byRow, n, true)
+	if len(groups) == 1 {
+		return &core, nil
+	}
+	for i := range groups {
+		g := &groups[i]
+		// Members differ only by a row or column phase. Keep one
+		// representative as stored, without rounding a delay split.
+		if byRow {
+			g.inputDelay, g.outputDelay = mat.Row(nil, g.members[0], delay), nil
+		} else {
+			g.inputDelay, g.outputDelay = nil, mat.Col(nil, g.members[0], delay)
+		}
+	}
+	split := residualDelaySplit{byRow: byRow, n: n, groups: groups}
+	lifted, err := split.apply(&core, (*System).pullDelaysToLFT)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", op, err)
+	}
+	if n == 0 && sys.IsContinuous() && !sys.HasInternalDelay() && lifted.HasInternalDelay() {
+		// A static gain with delays k*h is a polynomial in exp(-jωh).
+		// Search one period, preserving a finite maximizing frequency.
+		tau := lifted.LFT.Tau
+		shifts := commensurateMultiples(tau)
+		if shifts == nil {
+			return nil, fmt.Errorf("%s: %w", op, errDelayPeakUnsupported)
+		}
+		h := tau[0] / float64(shifts[0])
+		if !isFinite(math.Pi / h) {
+			return nil, fmt.Errorf("%s: %w", op, errDelayPeakUnsupported)
+		}
+		for i, k := range shifts {
+			if math.FMA(h, float64(k), -tau[i]) != 0 {
+				return nil, fmt.Errorf("%s: %w", op, errDelayPeakUnsupported)
+			}
+			tau[i] = float64(k)
+		}
+		lifted.Dt = h
+	}
+	return lifted, nil
+}
+
+func relativePeakDelay(delay *mat.Dense) *mat.Dense {
+	in, out, res := splitDelayMatrix(delay, true)
+	raw := delay.RawMatrix()
+	for i, d := range out {
+		row := raw.Data[i*raw.Stride : i*raw.Stride+raw.Cols]
+		for j, r := range res.RawRowView(i) {
+			if (dd{hi: row[j]}).addExact(-in[j]) != (dd{hi: r}).addExact(d) {
+				return delay
+			}
+		}
+	}
+	return res
+}
+
 // peakGain computes sup_ω σ_max(G(jω)) (G(e^{jωT}) for discrete models) of a
 // model with no poles on the stability boundary from the γ-crossings of its
 // extended pencil; stability is not required. A sampled peak, climbed to
@@ -592,14 +680,14 @@ func linfNorm(sys *System) (norm float64, omega float64, err error) {
 // back; a peak beyond float64 range returns ErrOverflow.
 func peakGain(sys *System, poles []complex128) (norm float64, omega float64, err error) {
 	if allZeroDense(sys.B) || allZeroDense(sys.C) {
-		return staticPeakGain(sys.D)
+		return staticPeakGain(sys)
 	}
 	scaled, s := ioScaledSystem(sys)
 	if scaled == nil {
 		return searchPeakGain(sys, poles)
 	}
 	if allZeroDense(scaled.B) || allZeroDense(scaled.C) {
-		return staticPeakGain(sys.D)
+		return staticPeakGain(sys)
 	}
 	norm, omega, err = searchPeakGain(scaled, poles)
 	if err != nil {
@@ -621,17 +709,74 @@ func peakGain(sys *System, poles []complex128) (norm float64, omega float64, err
 	return norm, omega, nil
 }
 
-// staticPeakGain returns σ_max(D) at omega = 0, or ErrOverflow when it is
-// beyond float64 range.
-func staticPeakGain(D *mat.Dense) (float64, float64, error) {
-	sv, err := maxSingularValue(D)
+// staticPeakGain returns the peak of a constant matrix up to row and
+// column phases, or of a 2×2 gain with an additional relative delay.
+func staticPeakGain(sys *System) (float64, float64, error) {
+	d := sys.D
+	w := 0.
+	if sys.Delay != nil {
+		var err error
+		w, err = staticGainPhase(sys)
+		if err != nil {
+			return 0, 0, err
+		}
+		if w != 0 {
+			d = mat.DenseCopyOf(d)
+			r := d.RawMatrix()
+			r.Data[r.Stride+1] = -r.Data[r.Stride+1]
+		}
+	}
+	sv, err := maxSingularValue(d)
 	if err != nil {
 		return 0, 0, err
 	}
 	if !isFinite(sv) {
 		return 0, 0, fmt.Errorf("peak gain exceeds float64 range: %w", ErrOverflow)
 	}
-	return sv, 0, nil
+	return sv, w, nil
+}
+
+// staticGainPhase locates a largest singular value of a real 2×2
+// gain. Row and column phases leave one relative phase. At fixed
+// Frobenius norm the largest singular value peaks at minimum |det|,
+// when the two determinant products have the same phase.
+func staticGainPhase(sys *System) (float64, error) {
+	r := sys.D.RawMatrix()
+	flip := false
+	for i := range 2 {
+		for _, d := range r.Data[i*r.Stride : i*r.Stride+2] {
+			if d == 0 {
+				return 0, nil
+			}
+			if d < 0 {
+				flip = !flip
+			}
+		}
+	}
+	if !flip {
+		return 0, nil
+	}
+	t := sys.Delay.RawMatrix()
+	a := dd{hi: t.Data[0]}.addExact(-t.Data[1])
+	b := dd{hi: t.Data[t.Stride]}.addExact(-t.Data[t.Stride+1])
+	if a == b {
+		return 0, nil
+	}
+
+	// Each offset is exact in two words. Only their difference can
+	// overflow, in which case halve both before subtracting.
+	delta := math.Abs(a.add(b.neg()).hi)
+	w := math.Pi / delta
+	if !isFinite(delta) {
+		w = (math.Pi / 2) / math.Abs(a.hi/2-b.hi/2)
+	}
+	if sys.IsDiscrete() {
+		w /= sys.Dt
+	}
+	if !(w > 0) || !isFinite(w) {
+		return 0, errDelayPeakUnsupported
+	}
+	return w, nil
 }
 
 // peakGainScaleLimit bounds the binary exponents of max|B|, max|C|, max|D|
