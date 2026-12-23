@@ -1024,24 +1024,6 @@ func delayedEntry(x, f complex128) complex128 {
 	return complex(math.FMA(-b, d, float64(a*c)), math.FMA(a, d, float64(b*c)))
 }
 
-func fillComplexPencil(dst []complex128, a []float64, aStride int, e []float64, eStride int, s complex128, n int) {
-	for i := range n {
-		row := i * n
-		aRow := i * aStride
-		if e == nil {
-			for j := range n {
-				dst[row+j] = -complex(a[aRow+j], 0)
-			}
-			dst[row+i] += s
-			continue
-		}
-		eRow := i * eStride
-		for j := range n {
-			dst[row+j] = s*complex(e[eRow+j], 0) - complex(a[aRow+j], 0)
-		}
-	}
-}
-
 func copyRealMatrixToComplex(dst []complex128, src []float64, stride, rows, cols int) {
 	if src == nil {
 		clear(dst[:rows*cols])

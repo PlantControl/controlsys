@@ -1045,23 +1045,6 @@ func foldInaccuratePartsRiders(sys *System, riders *mat.Dense) (stiffSplit, bool
 	return stiffDescriptorPartsRiders(sys, riders)
 }
 
-// splitFastPencil returns explicit parts of the fast descriptor part of
-// stiffPencilSplit, split again by the ordered generalized Schur form at the
-// stiffCut of the moduli of its fold, nominally |λ| < qzLargeRatio·ρ, into
-// the modes below the cut and the rest, recursively. Folded whole by
-// svdExplicit, a fast part with two stiff singular values of E keeps its
-// slower stiff pole only to ε·‖E⁻¹A‖ (1e-6 relative at |λ| ~ 1e4 beside
-// 1e15), while the generalized Schur form resolves it to ε relative and the
-// triangular fold of the leading block keeps it. zeta is the largest ζ″ of
-// the certified splits. A split with modes on both sides of its cut that
-// fails or is not certified returns err (errStiffInseparable) with the
-// fold, which only TransferFunction, judging the sum, takes. ok is false
-// when the fold is exactly singular (deflated).
-func splitFastPencil(fast *System) (parts []*System, zeta float64, err error, ok bool) {
-	parts, zeta, err, ok, _ = splitFastPencilRiders(fast, nil)
-	return
-}
-
 // splitFastPencilRiders is splitFastPencil also taking riders (n×r B-like
 // columns of fast, nil for none) through each part's transformations, one
 // per part.
@@ -1225,13 +1208,6 @@ func ioDelayFreeCore(sys *System) *System {
 	return &core
 }
 
-// realSchurPart returns the explicit part, if its A is not already upper
-// quasi-triangular, in the coordinates of the real Schur form of A.
-func realSchurPart(part *System) (*System, bool) {
-	out, _, ok := realSchurPartZ(part)
-	return out, ok
-}
-
 // realSchurPartZ is realSchurPart also returning the Schur vectors Z (the
 // part's state is Z times the result's); nil when part is returned as is.
 func realSchurPartZ(part *System) (*System, *mat.Dense, bool) {
@@ -1289,23 +1265,6 @@ func parallelExplicit(parts []*System) (*System, error) {
 
 func discretizeWithInternalDelay(sys *System, dt float64, opts C2DOptions) (*System, error) {
 	return discretizeInternalModel(sys, dt, opts)
-}
-
-func isStrictlyUpperTriangular(m *mat.Dense) bool {
-	if m == nil {
-		return true
-	}
-	raw := m.RawMatrix()
-	for i := 0; i < raw.Rows; i++ {
-		bound := min(raw.Cols-1, i)
-		row := raw.Data[i*raw.Stride:]
-		for j := 0; j <= bound; j++ {
-			if row[j] != 0 {
-				return false
-			}
-		}
-	}
-	return true
 }
 
 // D2COptions mirrors MATLAB d2cOptions. The zero Method selects zero-order

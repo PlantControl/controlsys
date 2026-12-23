@@ -859,20 +859,6 @@ func conversionStandardFormScaled(sys *System, context string) (out *System, red
 	return out, true, 0, nil
 }
 
-// timeResponseForm returns sys without E for time-domain simulation, as
-// MATLAB's step, impulse, initial and lsim do for dss models. Invertible E
-// is folded by explicitForState. A continuous response may instead use
-// separated modes of the original pencil. Both the state scaling and
-// the change of basis, where used, also apply to x0.
-// An unresolved fold returns the model with ErrAccuracyUnverified. Singular E is
-// reduced by properExplicitForm, whose state is the slow subsystem only;
-// as in MATLAB, a nonzero x0 is then rejected with ErrDescriptorInitialState
-// and the returned x0 is nil. x0 must have the original state dimension.
-func (sys *System) timeResponseForm(x0 *mat.VecDense) (*System, *mat.VecDense, bool, error) {
-	out, x0, reduced, _, err := sys.timeResponseFormScaled(x0, false)
-	return out, x0, reduced, err
-}
-
 // timeResponseFormScaled also returns the exponent k of the state scaling
 // x̄ = 2ᵏ·x. free indicates a response with no external drive.
 func (sys *System) timeResponseFormScaled(x0 *mat.VecDense, free bool) (*System, *mat.VecDense, bool, int, error) {

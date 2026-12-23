@@ -547,18 +547,6 @@ type pencilRiders struct {
 	eq, slow, fast *mat.Dense
 }
 
-// stiffPencilSplit is the split of stiffExplicitSplit before the fast part
-// is folded: eq is the equilibrated sys, whose svdExplicit is the whole
-// fold, slow the explicit slow part and fast the descriptor fast part (nil
-// when the modes do not split), zeta the split's ζ″ and eCond the LU
-// condition estimate of the E of sys (with ok false, set only when the
-// equilibrated E is well conditioned). err reports a split with modes on
-// both sides that failed or was not certified.
-func stiffPencilSplit(sys *System) (eq, slow, fast *System, zeta, eCond float64, err error, ok bool) {
-	eq, slow, fast, zeta, eCond, err, ok, _ = stiffPencilSplitRiders(sys, nil, splitDefault)
-	return
-}
-
 // stiffPencilSplitRiders is stiffPencilSplit also taking riders (n×r
 // B-like columns, nil for none) through the equilibration and the split.
 func stiffPencilSplitRiders(sys *System, riders *mat.Dense, use stiffSplitUse) (eq, slow, fast *System, zeta, eCond float64, err error, ok bool, rd pencilRiders) {
@@ -750,16 +738,6 @@ func sumTransferFunction(parts []*System, opts *TransferFuncOpts) (*TransferFunc
 		res.MinimalOrder += r.MinimalOrder
 	}
 	return res, nil
-}
-
-// svdExplicit folds a full-rank E into the explicit realization
-// (Σ⁻¹UᵀAV, Σ⁻¹UᵀB, CV, D) from E = UΣVᵀ. Row i is scaled by 1/σᵢ alone,
-// so the result is the exact explicit form of a normwise nearby pencil,
-// with the stiff directions confined to their own rows. The caller decides
-// the rank of E; ok is false only for an exactly singular or non-finite E.
-func svdExplicit(sys *System) (*System, bool) {
-	out, _, ok := svdExplicitRiders(sys, nil)
-	return out, ok
 }
 
 // svdExplicitRiders is svdExplicit also folding riders (n×r B-like

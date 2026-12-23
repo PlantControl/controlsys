@@ -366,30 +366,6 @@ func identityPencil(sys *System) *System {
 	return &System{A: sys.A, B: sys.B, C: sys.C, D: sys.D, E: eyeDense(n), Dt: sys.Dt}
 }
 
-// foldWithinRounding reports whether ex, the explicit form (E⁻¹A,
-// 2ᵏ·E⁻¹B, 2⁻ᵏ·C, D) of the descriptor sys as explicitForm returns it with
-// its state scaling k, is exactly the fold of A + ΔA and B + ΔB with |ΔA| ≤
-// ε|A| and |ΔB| ≤ ε|B| componentwise (foldResidual).
-func foldWithinRounding(sys, ex *System, k int) bool {
-	_, _, gate, _ := foldResidual(sys, ex, k)
-	return gate
-}
-
-// foldResidual bounds the residuals R_A = E·Ā − A and R_B = E·B̄ − 2ᵏ·B of
-// ex, the explicit form (Ā, B̄, C̄, D̄) = (E⁻¹A, 2ᵏ·E⁻¹B, 2⁻ᵏ·C, D) of the
-// descriptor sys as explicitForm returns it with its state scaling k: ra
-// (n×n) and rb (n×m) bound |R_A| and |R_B| componentwise, each formed in
-// compensated arithmetic with its evaluation bound counted, each row of E
-// and column of the solution scaled by a power of two so that no product
-// over- or underflows. gate reports |R_A| ≤ ε|A| and |R_B| ≤ ε|2ᵏB| (a zero
-// entry allowing no residual): ex is then exactly the fold of one
-// ε-rounding of A and B. ok is false, and gate with it, where a scaling is
-// inexact, a bound is not finite, or C̄ and D̄ are not 2⁻ᵏ·C and D exactly.
-func foldResidual(sys, ex *System, k int) (ra, rb []float64, gate, ok bool) {
-	ra, rb, _, _, _, _, gate, ok = foldResidualFull(sys, ex, k)
-	return ra, rb, gate, ok
-}
-
 // foldResidualFull is foldResidual also returning the residuals' computed
 // values raV and rbV and the bounds raE and rbE on their errors.
 func foldResidualFull(sys, ex *System, k int) (ra, rb, raV, rbV, raE, rbE []float64, gate, ok bool) {

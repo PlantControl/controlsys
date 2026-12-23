@@ -764,26 +764,6 @@ type chainVerdict struct {
 	why     string
 }
 
-// exactChainVerdict returns the verdict of the exact tier, false when it
-// does not apply: an explicit model, internal delays, no inputs or outputs,
-// E of full rank, a singular or index-1 pencil, a pencil outside
-// exactPencilWithinBudget, or a convention count of finite poles above the
-// numerical rank of E (stiffChainERank): deg det(sE − A) ≤ rank E, so such
-// a count takes rounded chain eigenvalues for finite poles. There the float
-// path decides alone. The value is the exact num_ij/den of the stored data
-// trimmed, rounded to float64. The coefficient-rounding convention
-// (boundedPoly.dataDegree) gives den's degree nf, a bound of the search;
-// every numerator starts at degree nf, the least-degree (proper) model, and
-// a refutation of entries by descriptorTFJudge raises each refuted
-// numerator's degree by one, up to n, until tf is certified, is only short
-// of verified points, or a refuted entry has no degree left to raise. The
-// last model tried is the value. The convention's numerator degrees are
-// kept as a diagnostic only: a polynomial term the data cannot tell from
-// the tail of a pole beyond the determined band counts as absent.
-func (sys *System) exactChainVerdict() (chainVerdict, bool) {
-	return sys.exactChainVerdictCached(newPencilCache())
-}
-
 // exactChainVerdictCached is exactChainVerdict with c's per-point work
 // (pencilCache), shared across the candidates it judges.
 func (sys *System) exactChainVerdictCached(c *pencilCache) (chainVerdict, bool) {

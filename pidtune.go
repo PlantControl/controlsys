@@ -1937,31 +1937,6 @@ func autoCrossoverChoice(plant *System, wcTarget, pm float64) (float64, pidtuneC
 	return capped(wc), src, capAlt, searched, nil
 }
 
-func plantCrossoverFreq(plant *System) (float64, error) {
-	wc, _, err := plantCrossoverFreqFrom(plant)
-	return wc, err
-}
-
-// plantCrossoverFreqFrom is plantCrossoverFreq, also reporting whether the
-// crossover came from a pole fallback: G has no usable gain crossover,
-// none above pidtuneMinCrossover, and a
-// finite DC gain that is 0 (a zero at the integrator, whose rounded DC gain
-// would give a -3 dB bandwidth at rounding level) or has no -3 dB
-// bandwidth, as for a high-pass plant with |G| < 1, both taking half the
-// slowest pole, or one pidtuneRolloffCrossover finds set by zeros near the
-// integrator of a stable plant without a continuous delay; an unstable one
-// needs the gain the bandwidth gives, which a crossover capped by its roots
-// cannot reach, and a delay's lag at the capped crossover leaves a PDF
-// needing phase lag where the delay-capped bandwidth has a robust design.
-// A DC gain rounded to 0 on a pidtuneRoundedIntegrator plant is infinite.
-// A finite DC gain whose every pole lies in pidtuneIntegratorCluster, as
-// for poles and zeros 1e-9 off z = 1, leaves the pole fallback nothing, so
-// it takes pidtuneIntegratingCrossover as the integrator it clusters into.
-func plantCrossoverFreqFrom(plant *System) (float64, bool, error) {
-	wc, src, err := plantCrossoverSource(plant)
-	return wc, src != pidtuneCrossGain, err
-}
-
 // pidtuneMinCrossover is the lowest usable gain crossover of plant: a
 // design crossing at or below it cannot pass pidTuningPolesStable's exact
 // |z| < 1 − poleStabilityTolerance(1) test, and inside the dc rounding disk
@@ -2026,11 +2001,6 @@ func pidtuneDCLevelCrossover(plant *System) float64 {
 		}
 	}
 	return wc
-}
-
-func plantCrossoverSource(plant *System) (float64, pidtuneCrossover, error) {
-	wc, src, _, _, err := plantCrossoverChoice(plant)
-	return wc, src, err
 }
 
 // pidtuneAltCrossover is the alternate crossover of plantCrossoverChoice,
@@ -2530,14 +2500,6 @@ func (t pidtuneTerms) integral() complex128 { return pidtuneIntegrator(ForwardEu
 
 func (t pidtuneTerms) derivative(tf float64) complex128 {
 	return 1 / (complex(tf, 0) + pidtuneIntegrator(t.dFormula, t.wc, t.dt))
-}
-
-// computePIDGains designs for sign·G and returns the gains scaled by sign,
-// so a negative-DC plant gets the mirror of its positive twin's design.
-// With stableFilter, a discrete forward-Euler derivative whose filter pole
-// 1−Dt/Tf leaves the unit circle is redesigned with backward Euler.
-func computePIDGains(plant *System, pidType PidtuneType, wc, pmDeg, sign float64, stableFilter bool) (*PID, error) {
-	return pidtuneGains(plant, nil, pidType, wc, pmDeg, sign, stableFilter, false, pidtunePDLegacy, pidtunePIDFKeep)
 }
 
 // pidtuneGains is computePIDGains, lagFloor, pd and pidf aside,

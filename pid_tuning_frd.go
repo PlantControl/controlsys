@@ -324,24 +324,6 @@ func pidTuningFRDSampled(p pidTuningPlant) *FRD {
 	return raw
 }
 
-// pidTuningFRDSmoothCrossing re-reads c's gain crossing w, read off the
-// chord inside a step of the strict plant p's samples that no fit follows,
-// along the cubic in ln ω through ln G at the step's samples and their
-// outer neighbours, and returns the crossing of that interpolant nearest
-// w, its margin wrapped as pidTuningMargins, and true; false when w sits
-// on a sample, a step of the four samples is marked or turns G past 30°,
-// the quadratics through the first and last three disagree at w by more
-// than a quarter of the cubic's departure from the chord, as near a mode
-// the samples barely resolve, or the cubic has no crossing there. Across
-// a step where G turns smoothly but c's loop does not, as about a lightly
-// damped zero pair of c that dips |L| through 1 between two samples far
-// above it, the chord's error in G alone can put the margin 5° off; the
-// cubic's is of fourth order in the step.
-func pidTuningFRDSmoothCrossing(p pidTuningPlant, c PID2, w float64) (float64, float64, bool) {
-	v, m, smooth, _, _ := pidTuningFRDStepReading(p, c, w)
-	return v, m, smooth
-}
-
 // pidTuningFRDStepReading is pidTuningFRDSmoothCrossing's re-reading of
 // c's gain crossing w, smooth its gate, with lo and hi the least and
 // greatest margin of the chord at w and, nearest w, of the cubic and

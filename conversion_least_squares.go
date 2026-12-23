@@ -212,68 +212,6 @@ func (sys *System) leastSquaresFit(dt float64, fitOrder int, slow *System) (*Sys
 	return out, fit, nil
 }
 
-// continuousNonStablePoleCount is the number of poles of the explicit
-// continuous sys that IsStable classifies as not stable. The slow part of
-// the pencil split is T11⁻¹·S11 of the generalized Schur form, upper
-// quasi-triangular, whose poles are those of its diagonal blocks. integrators
-// is the multiplicity of the pole at s = 0 (leastSquaresIntegratorLimit): a
-// k-fold chain spreads by roundoff to eps^(1/k)·‖A‖, beyond the IsStable
-// tolerance, so the k poles nearest s = 0 count as not stable by rank.
-func continuousNonStablePoleCount(sys *System, integrators int) (int, error) {
-	var poles []complex128
-	if !sys.IsDescriptor() && upperQuasiTriangular(sys.A) {
-		n, _ := sys.A.Dims()
-		raw := sys.A.RawMatrix()
-		data := raw.Data
-		if raw.Stride != n {
-			data = make([]float64, n*n)
-			for i := range n {
-				copy(data[i*n:(i+1)*n], raw.Data[i*raw.Stride:])
-			}
-		}
-		poles = schurEigenvaluesRaw(data, n)
-	} else {
-		var err error
-		if poles, err = sys.storedPencilPoles(); err != nil {
-			return 0, err
-		}
-	}
-	for k := range min(integrators, len(poles)) {
-		nearest := k
-		for i := k + 1; i < len(poles); i++ {
-			if cmplx.Abs(poles[i]) < cmplx.Abs(poles[nearest]) {
-				nearest = i
-			}
-		}
-		poles[k], poles[nearest] = poles[nearest], poles[k]
-	}
-	count := min(integrators, len(poles))
-	for _, p := range poles[count:] {
-		if poleOnOrOutsideStabilityBoundary(p, true, poleStabilityTolerance(p)) {
-			count++
-		}
-	}
-	return count, nil
-}
-
-// leastSquaresPencilSlow returns, for a descriptor sys whose LU fold E⁻¹A
-// of the delay-free core is inaccurate (foldInaccurateParts), the explicit
-// slow part of that split, which holds any pole at s = 0; it is nil
-// otherwise. When it is non-nil the least-squares fit samples the response
-// of the pencil (sE−A)⁻¹ of that core, as MATLAB c2d fits the continuous
-// response, instead of that of the fold, and counts the integrators on the
-// slow part: the tolerance of leastSquaresIntegratorLimit scales with ‖A‖₁,
-// which the fold inflates to the stiff pole (cond(E)), so a slow pole there
-// passes for one. Coupling within rounding of the slow poles leaves them
-// undetermined by the stored data: F=[-1,c,1;0,-2,1;0,0,-1], W(1,1,1e-13) at
-// c ≥ 3e8 has them unstable under ±1 ulp of the pencil, so the fit is not
-// right there on either split, and is returned with ErrAccuracyUnverified
-// (the routed path).
-func leastSquaresPencilSlow(sys *System) *System {
-	slow, _ := leastSquaresPencilSplit(sys)
-	return slow
-}
-
 // leastSquaresPencilSplit is leastSquaresPencilSlow returning the error of
 // a split that is not certified, so the fit never falls to the fold.
 func leastSquaresPencilSplit(sys *System) (*System, error) {

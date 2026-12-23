@@ -1365,22 +1365,6 @@ func zerosCertDetTermsDD(pt *zerosCertPoint, G []ddComplex, e, tl, th []float64,
 	pt.valid = pt.tLo > 0 && !math.IsInf(pt.tHi, 0) && !math.IsNaN(pt.dd) && !cmplx.IsNaN(pt.d)
 }
 
-// zerosVerdict judges the zeros and normal rank of the explicit square
-// sys within terms: at full rank m the candidate det form (zerosCertify);
-// rank 0 entrywise (every G_ij ≡ 0 within its terms), its zeros not
-// judged (a departure, follow-up 6UHLZO) except where G ≡ 0 exactly,
-// whose zero count must match the exact one (zerosExactZeroCount);
-// otherwise (i) det G ≡ 0 (rank < m, skipped above zerosCertMaxRank,
-// where (ii) and (iii) suffice), (ii) the rows of [C D] and columns of
-// [B; D] of the balanced model dependent on rank of them to rounding
-// (dependentRowBasis, rank ≤ k), and (iii) the candidate on the k×k
-// sub-data of those rows and columns (rank ≥ k and the zeros). It is
-// refuted when any part is, verified when every part is, else open,
-// including a dynamic dependence (ii) does not show.
-func zerosVerdict(sys *System, zeros []complex128, rank int) zerosCertVerdict {
-	return zerosVerdictB(sys, zeros, rank, newZerosBudget())
-}
-
 func zerosVerdictB(sys *System, zeros []complex128, rank int, b *zerosBudget) zerosCertVerdict {
 	n, m, p := sys.Dims()
 	if m != p || n == 0 {
@@ -1595,21 +1579,6 @@ func zerosCertSub(sys *System, k int) (*System, bool) {
 		}
 	}
 	return &System{A: sys.A, B: B, C: C, D: D, Dt: sys.Dt}, true
-}
-
-// zerosTier2 proposes zeros from the exact det of the system pencil of the
-// stored data and returns the first the det form certifies: on sys at
-// full rank m (also when (i) refutes a rank below it), else on the k×k
-// sub-data of zerosCertSub. The pencil P(s) = [A − sI B; C D] is taken
-// exactly within exactPencilWithinBudget (pencilDetBounded); the
-// candidates are the roots (aberthRoots) of det P truncated to degree d,
-// d first the base count baseZ where that lies between its degree to the
-// data (dataDegree, the coefficient-rounding convention) and its exact
-// degree and the base rank stands, then climbing from the degree to the
-// data to the exact degree (GVD7AS ruling 8; least degree is the
-// fallback). All of it is charged to the certification's work budget.
-func zerosTier2(sys *System, rank, baseZ int, rankRefuted bool) ([]complex128, int, bool) {
-	return zerosTier2B(sys, rank, baseZ, rankRefuted, newZerosBudget())
 }
 
 func zerosTier2B(sys *System, rank, baseZ int, rankRefuted bool, b *zerosBudget) ([]complex128, int, bool) {

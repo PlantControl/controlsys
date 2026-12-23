@@ -261,13 +261,6 @@ func pencilPow2Scaled(a, e, b, c []float64, s complex128) (sa, se, sb, sc []floa
 // the returned coefficients.
 const exactCertPrec = 320
 
-// bigPolyAt evaluates the descending float64 coefficients c at s by
-// Horner's rule at exactCertPrec bits, unrounded: its exponent range does
-// not overflow where s^deg does in float64.
-func bigPolyAt(c []float64, s complex128) (re, im *big.Float) {
-	return bigPolyAtOf(bigCoeffs(c), s)
-}
-
 // bigCoeffs converts c to exactCertPrec bits, exactly.
 func bigCoeffs(c []float64) []*big.Float {
 	out := make([]*big.Float, len(c))
@@ -328,12 +321,6 @@ func (d bigDen) quoOf(num []*big.Float, s complex128) (complex128, bool) {
 	a, _ := re.Quo(re, d.d2).Float64()
 	b, _ := im.Quo(im, d.d2).Float64()
 	return complex(a, b), true
-}
-
-// tfEntryAt is num(s)/den(s) of descending float64 coefficients, divided
-// at exactCertPrec bits and rounded once (bigDen.quo).
-func tfEntryAt(num, den []float64, s complex128) (complex128, bool) {
-	return newBigDen(den, s).quo(num, s)
 }
 
 // pencilRefineSteps is the number of refinement steps of the solve in
@@ -678,19 +665,6 @@ type tfWindows struct {
 	m    int
 }
 
-// contain reports whether s lies in any window, pole or zero.
-func (w tfWindows) contain(s complex128) bool {
-	if w.pole.contain(s) {
-		return true
-	}
-	for _, z := range w.zero {
-		if z.contain(s) {
-			return true
-		}
-	}
-	return false
-}
-
 // guards reports whether s lies in a window guarding entry (i, j): a pole
 // window or a window of that entry's own numerator.
 func (w tfWindows) guards(s complex128, i, j int) bool {
@@ -728,21 +702,6 @@ type descriptorTFPoint struct {
 	determined, verified, refuted, open, blocked bool
 	worst                                        float64
 	refutedEntries                               []int
-}
-
-// judgeDescriptorTF judges tf against full, the bounded pencil response of
-// sys at pts (see descriptorTFVerified), with win the windows: an entry
-// inside a window guarding it (tfWindows.guards: a pole window, or a zero
-// window of its own numerator) neither refutes nor triggers exact
-// evaluation.
-func judgeDescriptorTF(sys *System, tf *TransferFunc, pts []complex128, full pencilBoundedResp, win tfWindows) []descriptorTFPoint {
-	return judgeDescriptorTFCached(sys, tf, pts, full, win, nil)
-}
-
-// judgeDescriptorTFCached is judgeDescriptorTF taking exact evaluations of
-// open points from c (nil: none cached).
-func judgeDescriptorTFCached(sys *System, tf *TransferFunc, pts []complex128, full pencilBoundedResp, win tfWindows, c *pencilCache) []descriptorTFPoint {
-	return judgeDescriptorCached(sys, newTFRows(tf), pts, full, win, c)
 }
 
 // descriptorRows evaluates a model judged against a descriptor's pencil
@@ -993,16 +952,6 @@ func (zr zpkRows) at(i int, s complex128, r []complex128, mag []float64) bool {
 	return true
 }
 
-// judgeDescriptorCached is judgeDescriptorTFCached for any model rows
-// evaluate, with the bound 4ε·|tf| replaced by 4ε·mag. A row rows cannot
-// evaluate finitely, a row whose scale is not finite, or an entry with a
-// NaN or ±Inf quantity of the test keeps the point from verifying and
-// refutes nothing itself; the finite entries are judged as ever, so their
-// refutations stand whatever the order of the rows.
-func judgeDescriptorCached(sys *System, rows descriptorRows, pts []complex128, full pencilBoundedResp, win tfWindows, c *pencilCache) []descriptorTFPoint {
-	return judgeDescriptorPoints(sys, rows, pts, full, win, c, true)
-}
-
 // judgeDescriptorPoints is judgeDescriptorCached, evaluating open entries
 // exactly, and the points the float bounds skip by the second tier, only
 // when exact is set; otherwise they are conceded.
@@ -1246,19 +1195,6 @@ func tfVerdictKeyOf(sys *System, tf *TransferFunc, identity bool) string {
 	return string(b)
 }
 
-// descriptorTFVerify is descriptorTFVerified without the memo.
-func descriptorTFVerify(sys *System, tf *TransferFunc) bool {
-	v, _ := descriptorTFJudge(sys, tf)
-	return v
-}
-
-// descriptorTFJudge is descriptorTFVerify also returning, when a point
-// refutes tf, the entries (row-major i·m + j) refuted there; none when tf
-// is only short of verified points or the point at ∞ refutes it.
-func descriptorTFJudge(sys *System, tf *TransferFunc) (bool, []int) {
-	return descriptorTFJudgeCached(sys, tf, nil)
-}
-
 // descriptorTFJudgeCached is descriptorTFJudge with the per-point work on
 // sys, which does not depend on tf, taken from c (nil: none cached).
 func descriptorTFJudgeCached(sys *System, tf *TransferFunc, c *pencilCache) (bool, []int) {
@@ -1459,40 +1395,6 @@ func gapMidpoints(seen, open map[complex128]bool, discrete bool) (mids []complex
 		}
 	}
 	return mids, ends
-}
-
-// descriptorTFPoints returns the points descriptorTFVerified judges for a
-// transfer function with roots: descriptorTFProbes, the upward ladder to
-// dominatedFrequency (continuous), the fixed fill rounds of
-// zpkFillProbes(roots, 4·2^r), r = 0, 1, 2, and the downward ladder to
-// belowLadderFloor; not the shortfall fills, ∞ nor the midpoints of
-// stretches next to unverified points.
-func descriptorTFPoints(sys *System, roots []complex128) []complex128 {
-	pts := descriptorTFProbes(sys, roots)
-	push := func(s complex128) {
-		if !slices.Contains(pts, s) {
-			pts = append(pts, s)
-		}
-	}
-	discrete := sys.Dt != 0
-	if !discrete {
-		_, hi := rootBand(sys, roots)
-		sdom := dominatedFrequency(sys)
-		for k := math.Ceil(2*math.Log10(1e3*hi)) + 1; math.Pow(10, k/2) <= sdom; k++ {
-			push(complex(0, math.Pow(10, k/2)))
-		}
-	}
-	for r := range 3 {
-		for _, s := range zpkFillProbes(roots, nil, discrete, 4<<r) {
-			push(s)
-		}
-	}
-	lo, _ := rootBand(sys, roots)
-	floor := belowLadderFloor(sys)
-	for k := math.Floor(2*math.Log10(1e-3*lo)) - 1; math.Pow(10, k/2) > floor; k-- {
-		push(axisPoint(discrete, math.Pow(10, k/2)))
-	}
-	return pts
 }
 
 // pencilCache holds, for one model, the work of descriptorTFJudge that
@@ -1836,23 +1738,6 @@ func dominatedFrequency(sys *System) float64 {
 		return math.MaxFloat64
 	}
 	return sdom
-}
-
-// descriptorTFInfinityRefutes judges tf of the continuous descriptor sys at
-// s = ∞ through the swapped pencil tA − E at t = 0. Its determinacy η_∞
-// (pencilDeterminacy of GEPP on −E) at or above 1 concedes ∞ (false).
-// Otherwise E is robustly invertible, every model within terms of the data
-// is proper with G(∞) = D, and an entry refutes tf when tf has an s-term
-// (polyDeg ≥ 1) or |t₀ − D| > √ε·max(|t₀|, |D|) + ε|D|/(1 − η_∞), t₀ = tf(∞)
-// in exact rationals. When D = 0 = t₀ the Markov parameters decide: g_k =
-// C(E⁻¹A)^(k−1)E⁻¹B exactly, t_k the s^(−k) coefficient of tf exactly, T_k
-// = Σ_l |C_il||(E⁻¹A)^(k−1)E⁻¹B|_lj, and δ_1 the data bound of the swapped
-// pencil's response at t = 0 (pencilBoundedResp, D = 0); order k refutes when |t_k − g_k| > √ε·max(|t_k|,
-// |g_k|, T_k) + δ_k, and the next order is judged while t_k, g_k and T_k
-// are all 0, up to n orders. δ_k above order 1 is markovBounds.bound over
-// (1 − η_∞)^k.
-func descriptorTFInfinityRefutes(sys *System, tf *TransferFunc) bool {
-	return descriptorTFInfinityRefutesCached(sys, tf, nil)
 }
 
 // descriptorTFInfinityRefutesCached is descriptorTFInfinityRefutes with the

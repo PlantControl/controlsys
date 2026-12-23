@@ -242,15 +242,6 @@ type clusterQuad struct {
 	q2 [][][]complex128
 }
 
-// clusterPencil is clusterPencilN for one phase, q holding Q0, Q1, Q2.
-func (gp *gramPair) clusterPencil(g0, g1, g2, d0, d1, dd0 []complex128, tolMu float64) (q [3][]complex128, r int, mu1, reach float64, ok bool) {
-	k, mu1, reach, ok := gp.clusterPencilN(g0, g1, g2, [][]complex128{d0}, [][]complex128{d1}, [][][]complex128{{dd0}}, tolMu)
-	if !ok {
-		return q, 0, 0, 0, false
-	}
-	return [3][]complex128{k.q0, k.q1[0], k.q2[0][0]}, k.r, mu1, reach, true
-}
-
 // clusterPencilN extends expand to a top eigenvalue λ0 of M0 repeated to
 // repeatedGap, with eigenspace V, along the paths θ = θ* + s·t, s ∈ R^dim,
 // through a maximiser θ* of λ0(θ): G = g0 + t·(g1 + Σ s_i·d0_i) +
@@ -450,11 +441,6 @@ func (h *pencilBoxes) Pop() any {
 	x := old[len(old)-1]
 	*h = old[:len(old)-1]
 	return x
-}
-
-// pencilSup is pencilSupN for K(s) = Q0 + s·Q1 + s²·Q2, s ∈ R.
-func pencilSup(q [3][]complex128, r int) (lo, hi float64, ok bool) {
-	return pencilSupN(clusterQuad{r: r, q0: q[0], q1: [][]complex128{q[1]}, q2: [][][]complex128{{q[2]}}})
 }
 
 // pencilSupN returns bounds lo <= sup_s λ_max(K(s)) <= hi over s ∈ R^dim,

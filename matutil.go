@@ -9,20 +9,6 @@ import (
 	"plantcontrol.org/v1/gonum/mat"
 )
 
-func denseCopyTo(dst, src *mat.Dense) {
-	if src == nil {
-		dRaw := dst.RawMatrix()
-		for i := 0; i < dRaw.Rows; i++ {
-			row := dRaw.Data[i*dRaw.Stride : i*dRaw.Stride+dRaw.Cols]
-			for j := range row {
-				row[j] = 0
-			}
-		}
-		return
-	}
-	dst.Copy(src)
-}
-
 func denseCopy(m *mat.Dense) *mat.Dense {
 	if m == nil {
 		return &mat.Dense{}

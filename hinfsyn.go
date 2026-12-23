@@ -960,17 +960,6 @@ func (r *hinfD11ZeroRiccatis) solve(gamma float64) (*mat.Dense, *mat.Dense, erro
 	return X, Y, nil
 }
 
-// solveHamiltonianRiccati returns the stabilizing solution of the Riccati
-// equation with Hamiltonian H. H is rejected when an eigenvalue is on the
-// imaginary axis to within rounding, where the stable/unstable split is
-// arbitrary and yields spurious solutions.
-func solveHamiltonianRiccati(H *mat.Dense, n int) (*mat.Dense, error) {
-	w := newHamiltonianRiccatiWork(n)
-	w.c = 1
-	setBlock(w.H, 0, 0, H)
-	return w.solve()
-}
-
 // riccatiScale returns the power of two nearest √(q/g), the norms of Q and
 // G, or 1 when either is zero or not finite.
 func riccatiScale(g, q float64) float64 {

@@ -1567,20 +1567,6 @@ func exactSolveAtSpend(A, B *mat.Dense, s complex128, spend func(int64) bool) (x
 	return x, chi, false, true
 }
 
-// zpkDDResponse evaluates the strictly proper single-output response
-// ĉ(sI − Â)⁻¹B̂ of br at s by complex double-double GEPP, per input the
-// rounded response with bounds: with u = ddOpErr, γ = zpkGEPPConstant(n,
-// u), the inverse M̂⁻¹ formed in double-double, η = γ·‖|M̂⁻¹|‖_∞·
-// ‖|L_f||U_f|‖_∞ and f = 1/(1 − η), δ_U = f·γ·|M̂⁻¹|Pᵀ(|L_f||U_f||Û|) bounds
-// |U − Û|, so ver = comp = |ĉ|δ_U + γ_{n+3}(u)·|ĉ||Û| + 2ε|Ĝ| (the product
-// in double-double, then the rounding to double) and the terms T̂ = Σ|ĉ||Û|,
-// formed in double from Û rounded, lie within |ĉ|δ_U + γ_{n+5}(ε)·T̂ of
-// the exact ones. zero reports an exactly zero pivot; ok is false when
-// η ≥ 1 or a value is not finite.
-func zpkDDResponse(br *balancedRealization, s complex128) (e []zpkEntryBounds, zero, ok bool) {
-	return zpkDDResponseWork(br, s, &zpkDDWork{})
-}
-
 // zpkDDResponseWork is zpkDDResponse with the buffers of w.
 func zpkDDResponseWork(br *balancedRealization, s complex128, w *zpkDDWork) (e []zpkEntryBounds, zero, ok bool) {
 	n, m := br.n, br.m

@@ -661,11 +661,6 @@ func matchedCascadeDC(zeros, poles []complex128, gain, dt float64) (*System, mat
 	return res.Sys, matchedDC{}, false, nil
 }
 
-func matchedCascadeFinite(zeros, poles []complex128, gain, dt float64) *System {
-	sys, _, _ := matchedCascadeSections(zeros, poles, gain, dt)
-	return sys
-}
-
 // matchedCascadeSections realizes the cascade with the gain on B and D, so
 // every other entry is a copy of a section entry (B and D factors 0 or 1)
 // and the stored model is gain·ΠSᵢ exactly; discrete two-zero sections

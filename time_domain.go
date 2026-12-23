@@ -40,13 +40,6 @@ func (td timeDomain) ensureCompatible(other timeDomain) error {
 	return nil
 }
 
-func (td timeDomain) frequencyVariable(w float64) complex128 {
-	if td.isContinuous() {
-		return complex(0, w)
-	}
-	return cmplx.Exp(complex(0, w*td.dt))
-}
-
 // frequencyPoint is a frequency variable s (z for discrete models) in the
 // resolvent form (sE − A)⁻¹ = −q·(pE + qA)⁻¹, with p and q exact. Unless
 // the point is plain, q = −conj(p) with |p| = 1 to rounding.

@@ -73,12 +73,6 @@ func dcInverseNorm(lu []float64, ipiv []int) dcMagnitude {
 	return dcNorm(blas64.General{Rows: n, Cols: n, Data: inv, Stride: n})
 }
 
-func newMatchedReference(ref *System) matchedReference {
-	free := ioDelayFree(ref)
-	g, err := free.DCGain()
-	return matchedReferenceAt(free, g, err)
-}
-
 // matchedReferenceAt is newMatchedReference of the delay-free free whose
 // DCGain returned g, err.
 func matchedReferenceAt(free *System, g *mat.Dense, err error) matchedReference {
@@ -536,8 +530,6 @@ func matchedHorner(coef []float64, x complex128) (p, dp complex128, bound float6
 	return p, dp, 4 * math.Sqrt2 * float64(len(coef)-1) * 0x1p-53 * s
 }
 
-const matchedDCPrec = 192
-
 // matchedDC is a DC gain hi + lo in double-double arithmetic with an
 // absolute bound err on its rounding, first order in u = 2⁻¹⁰⁰ per
 // operation, against the exact value for the stored entries.
@@ -647,15 +639,6 @@ func matchedExactZero(sys *System) bool {
 		return true
 	}
 	return sys.E == nil && exactZeroTransfer(sys.A, sys.B, sys.C) == transferZero
-}
-
-// matchedSingularLU is the matchedReference of dcBar.singular for the
-// SISO sys of gain g0.
-func matchedSingularLU(sys *System, g0, x0, u, normE, d float64) matchedReference {
-	b := dcBar{m: 1, u: u, x0: x0, normE: dcScale(normE), normA: dcNorm(sys.A.RawMatrix()),
-		normC: []dcMagnitude{dcNorm(sys.C.RawMatrix())}, normB: []dcMagnitude{dcNorm(sys.B.RawMatrix())},
-		absD: []float64{d}, terms: make([]float64, 1)}
-	return b.singular(sys).matched(g0)
 }
 
 // singular is newDCBar where the LU of x0·E − A meets an exactly zero

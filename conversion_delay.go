@@ -287,20 +287,6 @@ func attachConversionInputHistory(sys *System, oldB, oldD, olderD *mat.Dense) *S
 	return sys
 }
 
-func conversionStateAsDelay(sys *System) *System {
-	n, m, p := sys.Dims()
-	if n == 0 {
-		return sys
-	}
-	out := &System{A: newDense(0, 0), B: newDense(0, m), C: newDense(p, 0), D: denseCopy(sys.D), Dt: sys.Dt}
-	out.LFT = &LFTDelay{Tau: make([]float64, n), B2: newDense(0, n), C2: newDense(n, 0), D12: denseCopy(sys.C), D21: denseCopy(sys.B), D22: denseCopy(sys.A)}
-	for i := range n {
-		out.LFT.Tau[i] = 1
-	}
-	propagateIONames(out, sys)
-	return out
-}
-
 func applyConversionThiran(disc *System, input, output []float64, dt float64, opts C2DOptions) (*System, error) {
 	metadata := metadataFromSystem(disc)
 	states, _, _ := disc.Dims()

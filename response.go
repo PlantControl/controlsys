@@ -592,10 +592,6 @@ func (p timeResponsePlan) batchedInputResponse(ctx context.Context, kind standar
 	return p.response(Y), nil
 }
 
-func prepareLsimResponse(sys *System, u *mat.Dense, t []float64) (timeResponsePlan, *mat.Dense, error) {
-	return newTimeResponsePlanner(sys).lsim(u, t)
-}
-
 func (p timeResponsePlanner) lsim(u *mat.Dense, t []float64) (timeResponsePlan, *mat.Dense, error) {
 	if len(t) < 2 {
 		return timeResponsePlan{}, nil, fmt.Errorf("Lsim: need at least 2 time points: %w", ErrDimensionMismatch)
@@ -1567,19 +1563,6 @@ func dcZeroRule(g, tau float64) bool {
 		return tau == 0
 	}
 	return math.Abs(g)*(1-0x1p-52) > tau
-}
-
-// allInf reports whether every entry of g is infinite.
-func allInf(g *mat.Dense) bool {
-	r := g.RawMatrix()
-	for i := range r.Rows {
-		for _, v := range r.Data[i*r.Stride : i*r.Stride+r.Cols] {
-			if !math.IsInf(v, 0) {
-				return false
-			}
-		}
-	}
-	return true
 }
 
 // dcGainWithInfSigns returns g with each entry that is the opposite

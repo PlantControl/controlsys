@@ -178,12 +178,6 @@ func unresolvedSigma1(op string) error {
 	return fmt.Errorf("%s: σ₁ below the double-double resolution of the gramians, Hankel singular values not resolved to %g relative: %w", op, hsvTau, ErrAccuracyUnverified)
 }
 
-// balanceUncertified is Balreal without the certificate of TL·TR = I.
-func balanceUncertified(sys *System) (*BalrealResult, error) {
-	br, _, err := balanceResolved(sys)
-	return br, err
-}
-
 // balanceResolved is balanceUncertified that also reports whether σ̃₁ is
 // below the double-double resolution of the gramians (hsvDDResolved).
 func balanceResolved(sys *System) (br *BalrealResult, unresolved bool, err error) {
