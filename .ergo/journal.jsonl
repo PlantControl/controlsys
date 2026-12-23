@@ -1572,3 +1572,29 @@
 {"version":1,"task_id":"WZ7HGQ","kind":"done","at":"2026-12-23T12:22:41.783219Z","agent":"coordinator@frequency","text":"#644 Round after amplification. All 140 lost and 52 incorrect u-d results certified on each CPU."}
 {"version":1,"task_id":"7JM3EO","kind":"done","at":"2026-12-23T12:22:41.814151Z","agent":"coordinator@frequency","text":"#644 Restore all 1,572 single-point cancellations and all 1,082 reported descriptor zeros on both CPUs."}
 {"version":1,"task_id":"Z5YVOR","kind":"done","at":"2026-12-23T12:22:41.844837Z","agent":"coordinator@frequency","text":"#644 Warn on finite product overflow. All 64 per CPU keep values. Poles and factor errors unchanged."}
+{"version":1,"task_id":"PGHUHK","kind":"result","at":"2026-12-23T12:23:15.201031Z","agent":"coordinator@suite","text":"../wt-PGHUHK holds the frequency and DC gain batch. Remove after paired checks, merge and archive. Keep branch."}
+{"version":1,"task_id":"5NEGM7","kind":"claim","at":"2026-12-23T13:01:56.897117Z","agent":"coordinator@care"}
+{"version":1,"task_id":"AHJYVO","kind":"claim","at":"2026-12-23T13:01:56.931781Z","agent":"coordinator@care"}
+{"version":1,"task_id":"XOUPGE","kind":"result","at":"2026-12-23T13:08:32.969574Z","agent":"coordinator@care","text":"Seeds 709 and 118 split a 2x2 block. The narrower trial restores Intel 1946 exactly in X and leaves 1165 unchanged."}
+{"version":1,"task_id":"XSZTED","kind":"result","at":"2026-12-23T13:08:33.002054Z","agent":"coordinator@care","text":"ARM race and disabling FMA in controlsys have identical traces. Reduced solve fails. Public result correct, warned."}
+{"version":1,"task_id":"F2SBFZ","kind":"result","at":"2026-12-23T13:08:33.034253Z","agent":"coordinator@care","text":"Both CPUs match all 9 X entries. In 5,870 calls per CPU, both X and K improve on 732 ARM and 727 Intel. No losses."}
+{"version":1,"task_id":"BSORLL","kind":"claim","at":"2026-12-23T13:46:17.539587Z","agent":"coordinator@care"}
+{"version":1,"task_id":"JNK3QN","kind":"claim","at":"2026-12-23T13:46:17.60627Z","agent":"coordinator@care"}
+{"version":1,"task_id":"5NEGM7","kind":"done","at":"2026-12-23T13:48:38.715628Z","agent":"coordinator@care","text":"Descriptor xe 1694/1676 ARM/Intel exits. All stable. Zero wrong vs 320-bit. census/5negm7/checked-3618ac41."}
+{"version":1,"task_id":"AHJYVO","kind":"done","at":"2026-12-23T13:48:38.749166Z","agent":"coordinator@care","text":"Reduced inputs 2454/2454 ARM/Intel exits. All stable. Zero wrong vs 320-bit. census/5negm7/checked-3618ac41."}
+{"version":1,"task_id":"W5DUQ7","kind":"created","at":"2026-12-23T14:44:24.106947Z"}
+{"version":1,"task_id":"W5DUQ7","kind":"claim","at":"2026-12-23T14:44:24.24216Z","agent":"coordinator@goals"}
+{"version":1,"task_id":"UER7GS","kind":"created","at":"2026-12-23T14:44:24.369075Z"}
+{"version":1,"task_id":"UER7GS","kind":"claim","at":"2026-12-23T14:44:24.496622Z","agent":"coordinator@goals"}
+{"version":1,"task_id":"AN47QU","kind":"created","at":"2026-12-23T14:44:24.626862Z"}
+{"version":1,"task_id":"AN47QU","kind":"claim","at":"2026-12-23T14:44:24.755142Z","agent":"coordinator@goals"}
+{"version":1,"task_id":"W5DUQ7","kind":"result","at":"2026-12-23T14:48:38.100513Z","agent":"coordinator@goals","text":"Keep /Users/josephj/workspace/wt-W5DUQ7 for #647–649 checks. Archive and remove after verified merge."}
+{"version":1,"task_id":"AN47QU","kind":"result","at":"2026-12-23T14:48:38.144663Z","agent":"coordinator@goals","text":"Keep /Users/josephj/workspace/wt-W5DUQ7 for #647–649 checks. Archive and remove after verified merge."}
+{"version":1,"task_id":"UER7GS","kind":"result","at":"2026-12-23T14:48:38.183594Z","agent":"coordinator@goals","text":"Keep /Users/josephj/workspace/wt-W5DUQ7 for #647–649 checks. Archive and remove after verified merge."}
+{"version":1,"task_id":"PGHUHK","kind":"done","at":"2026-12-23T16:12:07.18645Z","agent":"coordinator@suite","text":"#646 The gate allows 40m. All three sweeps remain intact. Exact pole and Schur work use fewer operations."}
+{"version":1,"task_id":"FNI3FW","kind":"done","at":"2026-12-23T16:12:07.238961Z","agent":"coordinator@suite","text":"#646 Conjugate pencils and exact limits preserve all 4925 reconstructed responses per CPU. Original panel missing."}
+{"version":1,"task_id":"MNNB2J","kind":"done","at":"2026-12-23T16:12:07.29888Z","agent":"coordinator@worker","text":"#646 Exact DC limits extend through order 24 for narrow inputs. All measured boundary cases fit the order-16 budget."}
+{"version":1,"task_id":"K36VWV","kind":"done","at":"2026-12-23T16:12:07.330494Z","agent":"coordinator@suite","text":"#646 Regular, off-pole and both overflow paths now use the same cost limit. Added genuine over-budget controls."}
+{"version":1,"task_id":"7ZT5XQ","kind":"done","at":"2026-12-23T16:12:07.362416Z","agent":"coordinator@suite","text":"#646 The graded bidiagonal check now certifies the reported tiny gain by an exact solve within budget."}
+{"version":1,"task_id":"AQERMM","kind":"done","at":"2026-12-23T16:12:07.393057Z","agent":"coordinator@frequency","text":"#646 Resolve exact off-DC poles per channel. Warn with an estimate where the residue is too small to certify."}
+{"version":1,"task_id":"GMIGBI","kind":"done","at":"2026-12-23T16:12:07.42352Z","agent":"coordinator@frequency","text":"#646 Keep nonzero dyadics that round to zero out of exact closure and reduction. Preserve signed poles."}
