@@ -1452,3 +1452,66 @@
 {"version":1,"task_id":"K3YJSC","kind":"done","at":"2026-12-22T22:14:06.453893Z","agent":"coordinator@discrete","text":"#642 Corrected Intel cdf/502 and cdf/1291, including late finite terms. No regressions in 5784 map checks."}
 {"version":1,"task_id":"GEIDSF","kind":"done","at":"2026-12-22T22:14:06.482398Z","agent":"coordinator@discrete","text":"#642 0.15 plus 0.15 at dt=0.1 now yields 0.1 at tick 3. Checked nearby delays and both output forms on both CPUs."}
 {"version":1,"task_id":"ITUVJW","kind":"done","at":"2026-12-22T22:14:06.512359Z","agent":"coordinator@descriptor","text":"#642 Corrected 480 silent errors in 14272 time checks and 939 in separate cancellation probes. No regression."}
+{"version":1,"task_id":"INYKWK","kind":"result","at":"2026-12-22T22:14:27.885169Z","agent":"coordinator@contracts","text":"../wt-INYKWK holds the response API batch. Remove after paired checks, merge and archive. Keep branch."}
+{"version":1,"task_id":"NHRWG6","kind":"result","at":"2026-12-22T22:20:41.795619Z","agent":"coordinator@matched","text":"Combined replay checks all 17/19 exact-zero D2C cases, including rotPd.280, plus 1536 exact-zero controls per CPU."}
+{"version":1,"task_id":"GTWPF6","kind":"result","at":"2026-12-22T22:20:41.856049Z","agent":"coordinator@suite","text":"10,715 Arm and 10,695 Intel D2C cases. Combined fix clears 144 warnings per CPU and retains every existing model."}
+{"version":1,"task_id":"MNNB2J","kind":"result","at":"2026-12-22T22:20:41.904696Z","agent":"coordinator@worker","text":"1008 exact large-order cases on both CPUs. 225 warnings and 96 overflows recovered per CPU with no worse results."}
+{"version":1,"task_id":"K36VWV","kind":"result","at":"2026-12-22T22:20:41.95301Z","agent":"coordinator@suite","text":"3000 integrators per CPU unchanged, plus 2352 stiff cases with identical FR(0) and EvalFr(0)."}
+{"version":1,"task_id":"3APVLT","kind":"claim","at":"2026-12-22T22:23:32.8022Z","agent":"coordinator@matched"}
+{"version":1,"task_id":"WYLI33","kind":"result","at":"2026-12-22T22:25:42.481299Z","agent":"coordinator@responses","text":"Integrated in aed5b46e. Removed wt-WYLI33 after archive and process checks. Branch retained."}
+{"version":1,"task_id":"TAQOSH","kind":"result","at":"2026-12-22T22:25:42.530709Z","agent":"coordinator@contracts","text":"Integrated in aed5b46e. Removed wt-TAQOSH after verifying patch + fuzz input against backups. Branch retained."}
+{"version":1,"task_id":"INYKWK","kind":"result","at":"2026-12-22T22:25:42.579739Z","agent":"coordinator@contracts","text":"Combined aed5b46e passed 179 evidence checks. Running full local suite from ../wt-INYKWK."}
+{"version":1,"task_id":"FNI3FW","kind":"result","at":"2026-12-22T22:25:42.625744Z","agent":"coordinator@suite","text":"Final row and column tests cover 256 skips, 512 ambiguous residues per CPU. All 4925 public checks identical."}
+{"version":1,"task_id":"EEJUPH","kind":"claim","at":"2026-12-22T22:34:40.966654Z","agent":"coordinator@matched"}
+{"version":1,"task_id":"3APVLT","kind":"result","at":"2026-12-22T22:34:41.195825Z","agent":"coordinator@matched","text":"Trial reuses certified solve up to order 16. All 44512/44484 models and verdicts match the accuracy fixes alone."}
+{"version":1,"task_id":"GTWPF6","kind":"result","at":"2026-12-22T22:34:41.268518Z","agent":"coordinator@suite","text":"Full C2D replay covers 33797 Arm/33789 Intel calls. No verdict or model change. Added 14% and 4e-15 controls."}
+{"version":1,"task_id":"NHRWG6","kind":"result","at":"2026-12-22T22:34:41.332025Z","agent":"coordinator@matched","text":"Red then green on Arm and Intel. D2C rotPd.280 is the only model change in 88996 calls. One-ulp nonzeros retained."}
+{"version":1,"task_id":"FNI3FW","kind":"result","at":"2026-12-22T22:34:41.387318Z","agent":"coordinator@suite","text":"Final 503 pole tests passed per CPU. Comparing Pidtune/TunePID outputs and warnings per the archived A2OX65 ruling."}
+{"version":1,"task_id":"GTWPF6","kind":"result","at":"2026-12-22T22:52:42.34258Z","agent":"coordinator@suite","text":"Extra 880 cases per CPU. Recovered 266/287 C2D and 18/10 D2C. Kept all 381 near-pole warnings, zero new errors."}
+{"version":1,"task_id":"3APVLT","kind":"result","at":"2026-12-22T22:52:42.393889Z","agent":"coordinator@matched","text":"Reusing the solve also preserves every held-out and near-pole row byte-for-byte on arm64 and amd64."}
+{"version":1,"task_id":"EEJUPH","kind":"result","at":"2026-12-22T22:52:42.444313Z","agent":"coordinator@matched","text":"Reproduced 581/604 rejected C2D root sets. Testing exact polynomial refinement with disjoint root bounds."}
+{"version":1,"task_id":"MNNB2J","kind":"result","at":"2026-12-22T22:52:42.492548Z","agent":"coordinator@worker","text":"Verified all 3000 integrator cases unchanged from the response batch per CPU. 2352 stiff pole entries agree."}
+{"version":1,"task_id":"ZTWM6O","kind":"claim","at":"2026-12-22T23:04:23.731111Z","agent":"coordinator@replay"}
+{"version":1,"task_id":"ZTWM6O","kind":"result","at":"2026-12-22T23:04:23.890266Z","agent":"coordinator@replay","text":"Three fz seeds missing. On 0049c58b the W45MGH and stiff regressions pass Arm/Intel/race. #539 requires this split."}
+{"version":1,"task_id":"ZTWM6O","kind":"done","at":"2026-12-22T23:04:24.057465Z","agent":"coordinator@replay","text":"Superseded by #539. Finite EvalFr on nonsingular inputs, DCGain Inf warned. Further DC certification in 7VOLRG."}
+{"version":1,"task_id":"BFGAWS","kind":"claim","at":"2026-12-22T23:25:23.193858Z","agent":"coordinator@matched"}
+{"version":1,"task_id":"Q7CI3R","kind":"claim","at":"2026-12-22T23:29:05.811292Z","agent":"coordinator@matched"}
+{"version":1,"task_id":"BFGAWS","kind":"result","at":"2026-12-22T23:37:02.069414Z","agent":"coordinator@matched","text":"Main 0049c58b. stfr/16,220,618 at dt .01 pass both. All 2628/2631 accepted stiff cases within 0.060 ZPK bars."}
+{"version":1,"task_id":"Q7CI3R","kind":"result","at":"2026-12-22T23:37:02.117555Z","agent":"coordinator@matched","text":"Reproduced strad1m/229, strad2/388. 7/6 warned stfr dt=1 off-DC misses also persist. census/bfgaws/0049c58b."}
+{"version":1,"task_id":"BFGAWS","kind":"done","at":"2026-12-22T23:37:02.366495Z","agent":"coordinator@matched","text":"No repro. census/bfgaws/0049c58b. SWKJW4 separates warned dt=1 cases (Q7CI3R) and reduced E (R76ZDH)."}
+{"version":1,"task_id":"EEJUPH","kind":"result","at":"2026-12-22T23:47:40.489513Z","agent":"coordinator@matched","text":"Exact retry clears 164/155 warnings incl. 75/69 main. Off-DC checked. Relaxing the damping test gives 2/4 misses."}
+{"version":1,"task_id":"GTWPF6","kind":"result","at":"2026-12-22T23:47:40.54301Z","agent":"coordinator@suite","text":"2304-bit check covered a 2^-1074 pole. 144 D2C recoveries per CPU, no lost good results on either CPU."}
+{"version":1,"task_id":"Q7CI3R","kind":"result","at":"2026-12-22T23:47:40.592376Z","agent":"coordinator@matched","text":"Full-order pairing recovered 8 Arm, 11 Intel including strad2/388. All pass DC and off-DC bars. D2C unchanged."}
+{"version":1,"task_id":"B3LWF7","kind":"claim","at":"2026-12-23T00:02:50.358215Z","agent":"coordinator@matched"}
+{"version":1,"task_id":"UIYDKF","kind":"claim","at":"2026-12-23T00:02:50.392698Z","agent":"coordinator@matched"}
+{"version":1,"task_id":"DQ2NB3","kind":"claim","at":"2026-12-23T00:02:50.619602Z","agent":"coordinator@suite"}
+{"version":1,"task_id":"B3LWF7","kind":"result","at":"2026-12-23T00:02:59.749786Z","agent":"coordinator@matched","text":"Extra control, isolated roots at ±0.5i. Intel nil 6939 ZPK bands. /private/tmp/csys-1219/ph/gs_res.py, pj18h fixed/r51."}
+{"version":1,"task_id":"UIYDKF","kind":"result","at":"2026-12-23T00:02:59.798952Z","agent":"coordinator@matched","text":"Rechecking c11 raw data against current explicit clustered-root results with B3LWF7."}
+{"version":1,"task_id":"DQ2NB3","kind":"result","at":"2026-12-23T00:02:59.8459Z","agent":"coordinator@suite","text":"Check exact denominator and numerator order in scaled companions. Share pole proof with K5XSBK on hold conversions."}
+{"version":1,"task_id":"UIYDKF","kind":"result","at":"2026-12-23T00:14:39.063952Z","agent":"coordinator@matched","text":"Raw c11 replay: 16/27 Arm, 8/30 Intel remain high. All 24 unchanged hashes. rotZ.126 \u003e2000 ZPK bands, one common mode."}
+{"version":1,"task_id":"B3LWF7","kind":"result","at":"2026-12-23T00:14:39.116783Z","agent":"coordinator@matched","text":"Recheck 36941/36933 calls with exact transfer retry where cancellation hides large relative root error."}
+{"version":1,"task_id":"3H6K7P","kind":"result","at":"2026-12-23T00:14:39.163098Z","agent":"coordinator@suite","text":"6XEGVF requires signed Inf when the route and exact overflow agree. Verify poles directly in C2D, retain DCGain API."}
+{"version":1,"task_id":"UWKLHU","kind":"claim","at":"2026-12-23T00:17:14.620236Z","agent":"coordinator@verification"}
+{"version":1,"task_id":"ETZDDN","kind":"claim","at":"2026-12-23T00:17:14.650634Z","agent":"coordinator@verification"}
+{"version":1,"task_id":"UWKLHU","kind":"result","at":"2026-12-23T00:20:32.531004Z","agent":"coordinator@verification","text":"Check SISO loop, Hinf and Nyquist paths on archived LFTs and explicit scaled feedback, PPXVDS exact delay oracle."}
+{"version":1,"task_id":"ETZDDN","kind":"result","at":"2026-12-23T00:20:32.584811Z","agent":"coordinator@verification","text":"Testing split boundary and decoupling, then public reduction and exact DC for any suspect EUNKOP cases."}
+{"version":1,"task_id":"7JM3EO","kind":"claim","at":"2026-12-23T00:23:16.836112Z","agent":"coordinator@frequency"}
+{"version":1,"task_id":"DJMJ7T","kind":"claim","at":"2026-12-23T00:34:00.863321Z","agent":"coordinator@frequency"}
+{"version":1,"task_id":"WZ7HGQ","kind":"claim","at":"2026-12-23T00:34:00.895727Z","agent":"coordinator@frequency"}
+{"version":1,"task_id":"LK4FLP","kind":"claim","at":"2026-12-23T00:34:00.927685Z","agent":"coordinator@frequency"}
+{"version":1,"task_id":"3FPTG2","kind":"created","at":"2026-12-23T00:50:40.530301Z"}
+{"version":1,"task_id":"LK4FLP","kind":"result","at":"2026-12-23T05:24:12.750877Z","agent":"coordinator@frequency","text":"E=2 A=-2 B=1 C=2^201 D=0 tau=1 s=740+i, nil exceeds bound by 7.6e11 on both CPUs. Check also k=2^52."}
+{"version":1,"task_id":"Z5YVOR","kind":"created","at":"2026-12-23T05:24:12.860866Z"}
+{"version":1,"task_id":"Z5YVOR","kind":"claim","at":"2026-12-23T05:24:13.185472Z","agent":"coordinator@frequency"}
+{"version":1,"task_id":"LK4FLP","kind":"result","at":"2026-12-23T05:31:05.392545Z","agent":"coordinator@frequency","text":"Reproduced on 387eb46e arm64+amd64. 18,304 rows per CPU identical to combined branch. Split tiny factors."}
+{"version":1,"task_id":"Z5YVOR","kind":"result","at":"2026-12-23T05:31:05.459966Z","agent":"coordinator@frequency","text":"Confirmed on 387eb46e, both CPUs. Both operands finite, -Inf+NaNi with nil. Preserve value and warn."}
+{"version":1,"task_id":"7JM3EO","kind":"result","at":"2026-12-23T05:58:07.45238Z","agent":"coordinator@frequency","text":"Historical pairs restored on both CPUs: 504 explicit, 1,068 descriptor, all 1,082 descriptor zeros incl. sweeps."}
+{"version":1,"task_id":"WZ7HGQ","kind":"result","at":"2026-12-23T05:58:07.50923Z","agent":"coordinator@frequency","text":"Archived u-d: all 140 lost correct and all 52 incorrect results now within bounds on arm64 and amd64."}
+{"version":1,"task_id":"DJMJ7T","kind":"result","at":"2026-12-23T05:58:07.558601Z","agent":"coordinator@frequency","text":"The skip is reachable. No silent u-ed failure in the 54,304-row set. Exact retry recovers 7 over and 21 within."}
+{"version":1,"task_id":"LK4FLP","kind":"result","at":"2026-12-23T05:58:07.61081Z","agent":"coordinator@frequency","text":"18,304 cases/CPU: all 6 arm and 12 Intel silent errors corrected with warnings. 3,848 more certified per CPU."}
+{"version":1,"task_id":"TAQOSH","kind":"done","at":"2026-12-23T06:01:50.99058Z","agent":"coordinator@contracts","text":"#643 ConnectByName carries state names in block order through delay extraction and splitting. Both regressions pass."}
+{"version":1,"task_id":"7SYGWJ","kind":"done","at":"2026-12-23T06:01:51.025883Z","agent":"coordinator@contracts","text":"#643 TunePIDFRD reports that an explicit crossover's sampled peak is a lower bound. Warning text covered."}
+{"version":1,"task_id":"SYWSJ6","kind":"done","at":"2026-12-23T06:01:51.05996Z","agent":"coordinator@contracts","text":"#643 Balred documents ErrSingularTransform with no result and distinguishes it from a warned reduction."}
+{"version":1,"task_id":"INYKWK","kind":"done","at":"2026-12-23T06:01:51.090779Z","agent":"coordinator@contracts","text":"#643 EvalFr supplies a pole or a finite limit per entry and warns. Fuzz seed and 270 points pass on each CPU."}
+{"version":1,"task_id":"WYLI33","kind":"done","at":"2026-12-23T06:01:51.121134Z","agent":"coordinator@responses","text":"#643 RootLocus, FreqResponse, Step, Simulate and Lsim support cancellation. 368 calls match per CPU."}
+{"version":1,"task_id":"L7ZGEM","kind":"done","at":"2026-12-23T06:01:51.152914Z","agent":"coordinator@contracts","text":"#643 Reduce now documents the terms bound for removed poles. Verified all 51 accepted cuts in the two-CPU probe."}
