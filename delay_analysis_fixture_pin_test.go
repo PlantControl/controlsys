@@ -12,7 +12,7 @@ import (
 
 // delayPinFixture is an existing delay test model with the analyses that
 // take it through the delay loops: h HinfNorm (sigma, scan, peak,
-// peakPastLimit, certify, torus scans), l Norm(·, Inf) (linfNormDelayed),
+// certify, torus scans), l Norm(·, Inf) (linfNormDelayed),
 // s IsStable (refine, winding, nyquistGrid, descriptor balance), d DiskMargin
 // (sensitivityPeaks, certifyPeaks, descriptor sensitivity), n Nyquist
 // (neutralLoopRoots), p TunePID (pidLoopCertifier), c IsStable of the unit
@@ -280,13 +280,13 @@ var delayPinGolden = map[string]string{
 	"constant-difference/diagonal-scaling": "h:0x1.663dbe70f1309p+01,0x1.4feff2dcb5e06p-01,<nil>;s:true,<nil>;",
 	"constant-difference/equal-stein":      "h:0x1.47ecbf0631342p+00,0x1.00480f2b13d02p+00,<nil>;s:true,<nil>;",
 	"neutral-pair/k3":                      "h:0x1.54f31d9452359p+02,0x0p+00,<nil>;s:true,<nil>;",
-	"sharp-resonance/0.999":                "h:0x1.1eb245ff85dc9p+09,+Inf,<nil>;",
+	"sharp-resonance/0.999":                "h:0x1.1eb245ff85dc9p+09,+Inf,HinfNorm: " + errDelayPeakAtInfinity.Error() + ";",
 	"feedthrough-difference/commensurate":  "h:0x1.7dfccd2596d16p+02,0x1.908b557e122ccp+00,<nil>;",
 	"expansion/near-90":                    "h:0x1.1df44a4b09495p+02,0x1.66cb46fece102p+06,<nil>;",
-	"expansion/limit":                      "h:0x1.de56d3a776b44p+00,+Inf,<nil>;",
+	"expansion/limit":                      "h:0x1.de56d3a776b44p+00,+Inf,HinfNorm: " + errDelayPeakAtInfinity.Error() + ";",
 	"torus-cluster-siso":                   "h:0x1.29f15249f27e4p+02,0x1.ee18c7a8723b3p+07,<nil>;",
-	"torus-seed/near-three-15":             "h:0x1.9b33dd4936d8cp+00,+Inf,<nil>;",
-	"far-channel":                          "h:0x1.555555c03ac9ap+00,0x1.0fb48f3bf5cbcp+07,<nil>;",
+	"torus-seed/near-three-15":             "h:0x1.9b33dd4936d8cp+00,+Inf,HinfNorm: " + errDelayPeakAtInfinity.Error() + ";",
+	"far-channel":                          "h:0x1.555555c03ac9ap+00,0x1.0fb48f3bf5cbcp+07,HinfNorm: " + errDelayPeakAtInfinity.Error() + ";",
 	"delay-resonance":                      "h:0x1.74626e5fc644fp+00,0x1.45808126322a9p+00,<nil>;",
 	"companion-feedback":                   "h:0x1p+00,0x0p+00,<nil>;",
 	"neutral-parallel":                     "n:0,0,0;",

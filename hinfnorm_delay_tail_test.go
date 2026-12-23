@@ -51,7 +51,7 @@ func TestHinfNormFinitePeakPastGridEnd(t *testing.T) {
 			if best, _, err := e.scan(res.w); err != nil || !(best < lim) {
 				t.Fatalf("grid peak %.12g, %v; must stay below sup |G∞| %.12g", best, err, lim)
 			}
-			got, w, err := HinfNorm(sys)
+			got, w, err := delayedPeak(sys)
 			if err != nil {
 				t.Fatalf("HinfNorm: %v", err)
 			}

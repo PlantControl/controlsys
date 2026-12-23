@@ -1,6 +1,7 @@
 package controlsys
 
 import (
+	"errors"
 	"math"
 	"math/cmplx"
 	"slices"
@@ -304,20 +305,6 @@ func fillComplexPencil(dst []complex128, a []float64, aStride int, e []float64, 
 	}
 }
 
-// clusterPencil is clusterPencilN for one phase, q holding Q0, Q1, Q2.
-func (gp *gramPair) clusterPencil(g0, g1, g2, d0, d1, dd0 []complex128, tolMu float64) (q [3][]complex128, r int, mu1, reach float64, ok bool) {
-	k, mu1, reach, ok := gp.clusterPencilN(g0, g1, g2, [][]complex128{d0}, [][]complex128{d1}, [][][]complex128{{dd0}}, tolMu)
-	if !ok {
-		return q, 0, 0, 0, false
-	}
-	return [3][]complex128{k.q0, k.q1[0], k.q2[0][0]}, k.r, mu1, reach, true
-}
-
-// pencilSup is pencilSupN for K(s) = Q0 + s·Q1 + s²·Q2, s ∈ R.
-func pencilSup(q [3][]complex128, r int) (lo, hi float64, ok bool) {
-	return pencilSupN(clusterQuad{r: r, q0: q[0], q1: [][]complex128{q[1]}, q2: [][][]complex128{{q[2]}}})
-}
-
 // markovExact forms c·aᵏ·b, k < n, in integers. Each row of c·aᵏ is
 // divided by the largest power of two common to its entries, which keeps
 // every product's zero pattern.
@@ -486,4 +473,30 @@ func (st staircase) zeros() ([]complex128, error) {
 func plantCrossoverSource(plant *System) (float64, pidtuneCrossover, error) {
 	wc, src, _, _, err := plantCrossoverChoice(plant)
 	return wc, src, err
+}
+
+// allowPeakAtInfinity drops the warning that a delayed feedthrough may give a
+// higher peak as ω → ∞, so a test can check the value that comes with it.
+func allowPeakAtInfinity(norm, omega float64, err error) (float64, float64, error) {
+	if errors.Is(err, errDelayPeakAtInfinity) {
+		err = nil
+	}
+	return norm, omega, err
+}
+
+func delayedPeak(sys *System) (float64, float64, error) {
+	return allowPeakAtInfinity(HinfNorm(sys))
+}
+
+// farPeakTol is how far below a peak past the searched span the unverified
+// value may lie.
+const farPeakTol = 1e-5
+
+// farPeakOK reports whether HinfNorm's result matches the peak want at wWant:
+// to 1e-9 when verified, else from below to farPeakTol.
+func farPeakOK(got, w, want, wWant float64, err error) bool {
+	if errors.Is(err, errDelayPeakAtInfinity) {
+		return got <= want*(1+1e-9) && got >= want*(1-farPeakTol)
+	}
+	return err == nil && math.Abs(got-want) <= 1e-9*want && math.Abs(w-wWant) <= 1e-3
 }

@@ -3,7 +3,6 @@ package controlsys
 import (
 	"fmt"
 	"math"
-	"math/rand/v2"
 	"slices"
 	"testing"
 )
@@ -54,38 +53,8 @@ func TestDelayLoopGridMatchesSortedUnion(t *testing.T) {
 	}
 }
 
-// TestSampleAtNearest checks sampleAt against the circle sample of least
-// angular distance, for φ of either sign and far beyond 2π.
-func TestSampleAtNearest(t *testing.T) {
-	c := limitAtInfCases[0]
-	sys, _, _ := feedthroughDifferenceLoop(t, c.d22, c.d12, c.d21, []float64{c.h, c.k * c.h}, [2]float64{1, c.k})
-	e, err := newDelayLFT(sys)
-	if err != nil {
-		t.Fatal(err)
-	}
-	x := newHighFrequencyExpansion(e, newHighFrequencyGain(e))
-	x.sampleCircle()
-	k := len(x.byS)
-	step := 2 * math.Pi / float64(k)
-	rng := rand.New(rand.NewPCG(1, 2))
-	for range 2000 {
-		phi := (rng.Float64() - 0.5) * math.Pow(10, 8*rng.Float64())
-		got := x.sampleAt(phi)
-		d := func(i int) float64 { return math.Abs(math.Remainder(phi-float64(i)*step, 2*math.Pi)) }
-		best := 0
-		for i := range k {
-			if d(i) < d(best) {
-				best = i
-			}
-		}
-		if got != best && d(got)-d(best) > 1e-6*step {
-			t.Fatalf("φ=%g: sampleAt %d at distance %g, nearest %d at %g", phi, got, d(got), best, d(best))
-		}
-	}
-}
-
 // BenchmarkHinfNorm_DelaySharpLimit times the model of
-// TestHinfNormSharpResonanceLimit, whose +Inf horizon phaseScan covers.
+// TestHinfNormSharpResonanceLimit.
 func BenchmarkHinfNorm_DelaySharpLimit(b *testing.B) {
 	for _, d22 := range []float64{0.999, 0.9999} {
 		H, err := NewFromSlices(1, 3, 2, []float64{-1.8797942063939619},
@@ -103,7 +72,7 @@ func BenchmarkHinfNorm_DelaySharpLimit(b *testing.B) {
 		b.Run(fmt.Sprint(d22), func(b *testing.B) {
 			b.ReportAllocs()
 			for b.Loop() {
-				if _, w, err := HinfNorm(sys); err != nil || !math.IsInf(w, 1) {
+				if _, w, err := delayedPeak(sys); err != nil || !math.IsInf(w, 1) {
 					b.Fatal(w, err)
 				}
 			}

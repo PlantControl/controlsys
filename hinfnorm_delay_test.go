@@ -1,6 +1,7 @@
 package controlsys
 
 import (
+	"errors"
 	"math"
 	"math/cmplx"
 	"testing"
@@ -171,8 +172,8 @@ func TestHinfNormContinuousInternalDelayPeakAtInfinity(t *testing.T) {
 	// and tends to 0.5, so |S| approaches its supremum 2 only as ω → ∞.
 	_, S := delayedSensitivity(t, 1, []float64{-1}, []float64{1}, []float64{-0.4}, []float64{0.5}, 1, 1)
 	got, w, err := HinfNorm(S)
-	if err != nil {
-		t.Fatal(err)
+	if !errors.Is(err, ErrAccuracyUnverified) {
+		t.Fatalf("err = %v, want ErrAccuracyUnverified", err)
 	}
 	if math.Abs(got-2) > 1e-9 || !math.IsInf(w, 1) {
 		t.Fatalf("HinfNorm = (%.15g, %g), want (2, +Inf)", got, w)
@@ -317,10 +318,10 @@ func TestHinfNormContinuousInternalDelayUnstableDifferenceOperator(t *testing.T)
 		t.Fatalf("HinfNorm = %g, %v; want +Inf", n, err)
 	}
 	n, w, err := linfNormDelayed(S)
-	if err != nil || math.Abs(n-5) > 1e-9*5 || !math.IsInf(w, 1) {
+	if !errors.Is(err, ErrAccuracyUnverified) || math.Abs(n-5) > 1e-9*5 || !math.IsInf(w, 1) {
 		t.Fatalf("L∞ = %.15g at ω = %g, %v; want 5 at +Inf", n, w, err)
 	}
-	if n, err := Norm(S, math.Inf(1)); err != nil || math.Abs(n-5) > 1e-9*5 {
+	if n, err := Norm(S, math.Inf(1)); !errors.Is(err, ErrAccuracyUnverified) || math.Abs(n-5) > 1e-9*5 {
 		t.Fatalf("Norm(Inf) = %.15g, %v; want 5", n, err)
 	}
 }

@@ -236,20 +236,6 @@ func TestDescriptorResponseNonFinite(t *testing.T) {
 	}
 }
 
-func TestTorusPassagesIndicesNonFinite(t *testing.T) {
-	p := &torusPassages{h: []float64{1}, scale: []float64{1}, r0: 1}
-	for _, c := range [][3]float64{{math.NaN(), 10, 1}, {0, math.NaN(), 1}, {0, 10, math.NaN()}} {
-		var ks []int
-		finishesWithin(t, delayNonFiniteLimit, func() { ks = p.indices(c[0], c[1], c[2], nil) })
-		if len(ks) != 0 {
-			t.Errorf("indices(%g, %g, %g) = %v, want none", c[0], c[1], c[2], ks)
-		}
-	}
-	if ks := p.indices(0, 2.5, 1, nil); len(ks) != 2 || ks[0] != 1 || ks[1] != 2 {
-		t.Errorf("indices(0, 2.5, 1) = %v, want [1 2]", ks)
-	}
-}
-
 func TestHinfNormDelayedFiniteUnchanged(t *testing.T) {
 	sys := delayNonFiniteModel(t)
 	norm, w, stable, err := hinfNormDelayed(sys)

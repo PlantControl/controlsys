@@ -90,7 +90,7 @@ func TestHinfNormDelayDuplicatedLightlyDamped(t *testing.T) {
 		t.Fatalf("oracle root %v", s)
 	}
 
-	want, wantW, err := HinfNorm(p.siso(t))
+	want, wantW, err := delayedPeak(p.siso(t))
 	if err != nil || math.IsInf(want, 1) {
 		t.Fatalf("SISO HinfNorm = %g, %v", want, err)
 	}
@@ -98,7 +98,7 @@ func TestHinfNormDelayDuplicatedLightlyDamped(t *testing.T) {
 		t.Fatalf("SISO peak at %g, root at %g", wantW, imag(s))
 	}
 	for _, ks := range [][]float64{{1, 1}, {1, 1 - 1e-9}, {1, 1, 1, 1}, {1, 1 - 1e-9, 1 + 1e-9, 1}} {
-		got, w, err := HinfNorm(p.replicate(t, ks...))
+		got, w, err := delayedPeak(p.replicate(t, ks...))
 		if err != nil {
 			t.Fatalf("ks=%v: %v", ks, err)
 		}
@@ -118,7 +118,7 @@ func TestHinfNormDelayDuplicateSweep(t *testing.T) {
 	unstable := 0
 	for seed := range seeds {
 		p := randomSISODelayLoop(rand.New(rand.NewSource(int64(seed))))
-		want, _, err := HinfNorm(p.siso(t))
+		want, _, err := delayedPeak(p.siso(t))
 		if err != nil {
 			continue
 		}
@@ -126,7 +126,7 @@ func TestHinfNormDelayDuplicateSweep(t *testing.T) {
 			unstable++
 		}
 		for _, ks := range [][]float64{{1, 1}, {1, 1, 1, 1}} {
-			got, _, err := HinfNorm(p.replicate(t, ks...))
+			got, _, err := delayedPeak(p.replicate(t, ks...))
 			switch {
 			case err != nil:
 				t.Errorf("seed %d, %d copies: %v (SISO %g)", seed, len(ks), err, want)
@@ -325,7 +325,7 @@ func TestHinfNormDelayNearNeutralReplica(t *testing.T) {
 			if got := c.p.rectRoots(); got != c.roots {
 				t.Fatalf("oracle %d RHP roots, want %d", got, c.roots)
 			}
-			want, _, err := HinfNorm(c.p.siso(t))
+			want, _, err := delayedPeak(c.p.siso(t))
 			if err != nil || math.IsInf(want, 1) != (c.roots > 0) {
 				t.Fatalf("SISO HinfNorm = %g, %v; oracle %d roots", want, err, c.roots)
 			}
@@ -336,7 +336,7 @@ func TestHinfNormDelayNearNeutralReplica(t *testing.T) {
 				if got := q.rectRoots(); got != c.roots {
 					t.Fatalf("perturbed oracle %d RHP roots", got)
 				}
-				wq, _, err := HinfNorm(q.siso(t))
+				wq, _, err := delayedPeak(q.siso(t))
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -351,7 +351,7 @@ func TestHinfNormDelayNearNeutralReplica(t *testing.T) {
 			if err != nil || res.roots != n*c.roots {
 				t.Errorf("%d RHP roots, %v; oracle %d", res.roots, err, n*c.roots)
 			}
-			got, _, err := HinfNorm(sys)
+			got, _, err := delayedPeak(sys)
 			switch {
 			case err != nil:
 				t.Errorf("HinfNorm: %v", err)

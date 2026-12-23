@@ -610,3 +610,11 @@ func pidIdealDerivativeLoop(plant *System, c *PID2) (*System, error) {
 	}
 	return loop, nil
 }
+
+func cFrobenius(g []complex128) float64 {
+	var s float64
+	for _, v := range g {
+		s += real(v)*real(v) + imag(v)*imag(v)
+	}
+	return math.Sqrt(s)
+}

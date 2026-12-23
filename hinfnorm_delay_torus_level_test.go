@@ -9,11 +9,9 @@ import (
 // TestHinfNormTorusLevelTail pins BIGRKC: G2 = G + kr/(s + p)² of
 // torusClusterModel, alone and as U·diag(G, G2), with a finite peak barely
 // above the torus sup of |G∞|. A grid sample exceeds that sup, so
-// levelBelow certifies a level between them and torusPastLimit is skipped;
-// tailGain then closes the tail only far past the delay span, which used to
-// fail ("delay grid exceeds"), and torusTailBelow must close it instead.
-// The first and last cases, from the report, pass without it. The oracle is a dense ω scan of the closed-form
-// gain, refined by golden section, past the peak HinfNorm reports, and the
+// levelBelow certifies a level between them, and tailGain closes the tail
+// only far past the delay span. The oracle is a dense ω scan of the
+// closed-form gain, refined by golden section, past the peak HinfNorm reports, and the
 // torus sup of |G∞| from a grid search.
 func TestHinfNormTorusLevelTail(t *testing.T) {
 	t.Parallel()
@@ -44,7 +42,7 @@ func TestHinfNormTorusLevelTail(t *testing.T) {
 				} else {
 					sys, _, _ = torusClusterModel(t, c, tc.kr, tc.p, rot[0])
 				}
-				got, w, err := HinfNorm(sys)
+				got, w, err := delayedPeak(sys)
 				if err != nil || math.Abs(got-fin) > 1e-8*fin || math.Abs(w-wf) > 1e-3 {
 					t.Fatalf("HinfNorm = %.15g @%g, %v; want %.15g @%g", got, w, err, fin, wf)
 				}
