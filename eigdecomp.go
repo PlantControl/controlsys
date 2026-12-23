@@ -964,17 +964,6 @@ func decomposeGeneralizedQZ(sys *System, isGroup1 func(complex128) bool, certify
 	return group1, group2, err
 }
 
-// decomposeGeneralizedQZZeta is the certified decomposeGeneralizedQZ also
-// returning the split's ζ″ (descriptorBudget.zeta), 0 when the modes do not
-// split, for the stiff splits of stiffExplicitSplit, whose consumers take
-// the parts at their own ζ″ limit. A non-nil recut maps the moduli |α/β|
-// (β ≠ 0) of the first ordered QZ to the selection actually split, which
-// reorders that QZ only when it moves a mode across the cut.
-func decomposeGeneralizedQZZeta(sys *System, isGroup1 func(complex128) bool, recut func(mods []float64) func(complex128) bool) (group1, group2 *System, zeta float64, err error) {
-	group1, group2, zeta, _, _, err = decomposeGeneralizedQZCore(sys, isGroup1, recut, qzSplitZeta, nil)
-	return group1, group2, zeta, err
-}
-
 // decomposeGeneralizedQZZetaRiders is decomposeGeneralizedQZZeta also
 // taking riders through the split (splitGeneralizedSchurRiders); r1 and r2
 // are nil unless both groups have modes.

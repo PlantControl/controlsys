@@ -467,16 +467,6 @@ func prescaledStaircaseZerosWork(sys, zs *System, w *zerosWork) ([]complex128, i
 	return zr, raw.rank, nil
 }
 
-// capSISOZeros keeps the n−r smallest zeros when the staircase returned
-// more, r being the relative degree from sisoRelativeDegree: a SISO pencil
-// has exactly n−r finite zeros, and the extra ones are the rounding-noise
-// zeros a rank decision on a vanishing Markov parameter leaves far out
-// (MATLAB tzero returns those as infinite). A conjugate pair straddling the
-// cut is kept whole.
-func capSISOZeros(sys *System, zeros []complex128) []complex128 {
-	return capSISOZerosWork(sys, zeros, new(zerosWork))
-}
-
 func capSISOZerosWork(sys *System, zeros []complex128, w *zerosWork) []complex128 {
 	n, _, _ := sys.Dims()
 	r, ok := sisoRelativeDegreeWork(sys, w)
@@ -707,10 +697,6 @@ type staircase struct {
 	margin   float64
 }
 
-func reduceStaircase(sys *System) staircase {
-	return reduceStaircaseWork(sys, new(zerosWork), 0)
-}
-
 // reduceStaircaseWork is reduceStaircase with the buffers of w; the reduced
 // pencil lives in output slot 0 or 1 of w until the next reduction into it.
 func reduceStaircaseWork(sys *System, w *zerosWork, slot int) staircase {
@@ -836,22 +822,6 @@ const rankMarginMin = 100
 // dInvCondMax is the condition number of D up to which mimoZeros uses
 // eig(A − B·D⁻¹·C) even when det D is tiny.
 const dInvCondMax = 1e12
-
-// staircaseZeros returns the finite eigenvalues of the staircase-reduced
-// pencil, the normal rank and the smallest rank-decision margin.
-func staircaseZeros(sys *System) ([]complex128, int, float64, error) {
-	st := reduceStaircase(sys)
-	z, err := st.zeros()
-	if err != nil {
-		return nil, 0, 0, err
-	}
-	return z, st.rank, st.margin, nil
-}
-
-// zeros returns the finite eigenvalues of the reduced pencil.
-func (st staircase) zeros() ([]complex128, error) {
-	return st.zerosWork(new(zerosWork))
-}
 
 func (st staircase) zerosWork(w *zerosWork) ([]complex128, error) {
 	afData, bfData, nu := st.af, st.bf, st.nu

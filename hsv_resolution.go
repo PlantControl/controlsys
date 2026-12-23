@@ -340,13 +340,6 @@ func addModP(s, x, q uint64) uint64 {
 	return s
 }
 
-// markovExact forms c·aᵏ·b, k < n, in integers. Each row of c·aᵏ is
-// divided by the largest power of two common to its entries, which keeps
-// every product's zero pattern.
-func markovExact(a, b, c dyadicImage) exactZeroVerdict {
-	return markovExactSteps(a, b, c, a.rows)
-}
-
 // markovExactSteps is markovExact for k < steps.
 func markovExactSteps(a, b, c dyadicImage, steps int) exactZeroVerdict {
 	n, m, p := a.rows, b.cols, c.rows

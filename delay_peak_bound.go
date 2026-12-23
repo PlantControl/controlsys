@@ -227,10 +227,6 @@ type descriptorSample struct {
 	regular                   bool
 }
 
-func (r *descriptorResponse) sample(w float64) *descriptorSample {
-	return r.sampleInto(r.newSample(), w)
-}
-
 func (r *descriptorResponse) newSample() *descriptorSample {
 	gs := make([]complex128, 2*r.p*r.m)
 	return &descriptorSample{g: gs[:r.p*r.m], g1: gs[r.p*r.m:]}

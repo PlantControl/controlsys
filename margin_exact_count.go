@@ -368,13 +368,6 @@ func scaledInt(v float64, k int) *big.Int {
 	return z
 }
 
-// charpolyInt is det(tI − M) for the integer matrix M by Berkowitz's
-// division-free algorithm, ascending coefficients.
-func charpolyInt(n int, M []*big.Int) ipoly {
-	_, full := charpolyLeading(n, M)
-	return full
-}
-
 // charpolyLeading is det(tI − M) and det(tI − M₁₁) of its leading block of
 // order n−1, from one Berkowitz pass.
 func charpolyLeading(n int, M []*big.Int) (lead, full ipoly) {
@@ -509,14 +502,6 @@ type crossingCounter struct {
 	k  int
 	dt float64
 	s  signScratch
-}
-
-func newCrossingCounter(n int, a, b, c []float64, d, dt, gamma float64) (*crossingCounter, bool) {
-	lp, ok := newLoopPolys(n, a, b, c, d, dt)
-	if !ok {
-		return nil, false
-	}
-	return lp.crossingCounter(gamma)
 }
 
 func (lp *loopPolys) crossingCounter(gamma float64) (*crossingCounter, bool) {

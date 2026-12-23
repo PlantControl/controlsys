@@ -173,7 +173,6 @@ func (x dd) addExact(y float64) dd {
 // toolchain changed a primitive, and the charges are derived again.
 const (
 	sincosPairErrSmall = 0.6 * termsEps
-	sincosPairErr      = 1.25 * termsEps
 	sincosPairErrLarge = 1.8 * termsEps
 	expRelErr          = 1.5 * termsEps
 	complexProductErr  = 1.21 * termsEps

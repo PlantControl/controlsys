@@ -8,19 +8,6 @@ import (
 	"plantcontrol.org/v1/gonum/mat"
 )
 
-// stiffLFTExplicit returns, for a continuous descriptor sys with internal
-// delays, the explicit model with the same delay feedback whose descriptor
-// part G = (A, E, [B B2], [C; C2], [D D12; D21 D22]) is replaced by the
-// parallel connection of the foldInaccurateParts of G, each in real Schur
-// form: MATLAB keeps H = lft(G, delay) and G its pencil, so the poles are
-// those of (A, E) rather than of the LU fold E⁻¹A. The I/O delays and names
-// of sys carry over; state names are dropped. ok is false when sys has no
-// internal delays or G does not need the split.
-func stiffLFTExplicit(sys *System) (*System, bool) {
-	out, ok, err := stiffLFTExplicitWithin(sys, 1, nil)
-	return out, ok && err == nil
-}
-
 // stiffLFTExplicitWithin is stiffLFTExplicit returning the error of a
 // split of G not certified within limit (stiffSplit.within), for C2D. A
 // non-nil rec records the map of the descriptor state into the state of
@@ -61,15 +48,6 @@ func stiffLFTChain(sys *System) bool {
 	}
 	stiff, cond := stiffLFTFold(sys)
 	return stiff && cond < foldAccurateECond
-}
-
-// stiffLFTSampled selects the fallback for a grid with no budget
-// for the exact chain of the parts. For a common delay above the
-// band, the LU fold wins when cond(E)·ε ≤ dt·ρ. With unequal delays
-// both routes use a hold and the parts are kept.
-func stiffLFTSampled(sys *System, x0 *mat.VecDense, dt float64) (*System, *mat.VecDense, bool) {
-	out, xt, ok, _, err := stiffLFTSampledWithin(sys, x0, dt, 0)
-	return out, xt, ok && err == nil
 }
 
 // A feedback delay can amplify the O(dt) hold error far beyond dt·ρ.
@@ -162,18 +140,6 @@ func (sp *stiffLFTSplit) foldAccurate(dt float64) bool {
 	return chain && sp.cond*0x1p-52 <= dt*schurSpectralRadius(sp.parts[0].A)
 }
 
-// stiffLFTExplicitState is stiffLFTExplicit that also maps a non-nil x0 to
-// the coordinates of the returned model: each part takes its share of x0
-// from the input columns E·x0 and A·x0 appended to G (freePartShare), so
-// the free response of the returned model from xt is that of sys from x0.
-func stiffLFTExplicitState(sys *System, x0 *mat.VecDense) (*System, *mat.VecDense, bool) {
-	sp, ok, err := newStiffLFTSplitWithin(sys, x0, 1)
-	if !ok || err != nil {
-		return nil, nil, false
-	}
-	return sp.explicit()
-}
-
 // stiffLFTSplit is the generalized Schur split of the descriptor part G of
 // stiffLFTExplicitState, with the LU condition estimate of E; the slow
 // (first) part is in real Schur form. With riders, pre holds the parts
@@ -197,19 +163,6 @@ type stiffLFTSplit struct {
 // parts return nil and they take the exact delay chain where it fits.
 func (sp *stiffLFTSplit) band() bool {
 	return sp.cond < foldAccurateECond
-}
-
-// newStiffLFTSplitWithin splits G from an LU condition estimate of E of
-// illConditionedECond; ok is false when the split does not apply, and err
-// reports a split not certified within limit (stiffSplit.within),
-// certified with G's own B and C. With ok false, sp is non-nil where E is
-// of full rank, in the band (stiffLFTSplit.band) or at foldAccurateECond
-// or more, and the parts do not apply (stiffSplit.foldUncertified, a part
-// without a real Schur form, or in the band any exit): the LU fold is then
-// outside its certificate. In the band a refused split returns sp with
-// refused set, ok false and a nil err.
-func newStiffLFTSplitWithin(sys *System, x0 *mat.VecDense, limit float64) (*stiffLFTSplit, bool, error) {
-	return newStiffLFTSplitRiders(sys, x0, limit, nil)
 }
 
 // newStiffLFTSplitRiders is newStiffLFTSplitWithin taking riders through

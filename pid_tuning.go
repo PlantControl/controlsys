@@ -4979,13 +4979,6 @@ func (t *pidMarkovRealization) at(w float64, p int) float64 {
 	return best
 }
 
-// pidDerivTail bounds |s·G(s)| for Re s ≥ 0, |s| ≥ w of a strictly proper
-// SISO plant G, delays excluded.
-func pidDerivTail(plant *System) func(float64) float64 {
-	t := newPIDMarkovTail(plant)
-	return func(w float64) float64 { return t.at(w, 1) }
-}
-
 // pidTuningMaxTail bounds limsup |L(jω)| of a delayed loop with an ideal
 // derivative. Above 1 the loop is unstable; near 1 the neutral root chain at
 // Re s = ln|L(j∞)|/τ that Kd·CB sets is barely damped, which no finite-band
