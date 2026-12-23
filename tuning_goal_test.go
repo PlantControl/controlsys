@@ -150,6 +150,9 @@ func goalLoop(t *testing.T, dt float64) (*GeneralizedClosedLoop, *System, *mat.D
 	plant := goalMIMOPlant(t, dt)
 	plant.InputName = expandName("u", 2)
 	K := mat.NewDense(2, 2, []float64{0.8, -0.2, 0.3, 0.5})
+	if dt > 0 {
+		K.Scale(0.2, K)
+	}
 	ctrl := mustOK(NewGain(K, dt))
 	ctrl.InputName, ctrl.OutputName = expandName("e", 2), expandName("u", 2)
 	loop := mustOK(NewGeneralizedClosedLoop("cl", plant, fixedBlockT(t, ctrl), "y"))
