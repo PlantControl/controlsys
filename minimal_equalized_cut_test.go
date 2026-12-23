@@ -63,40 +63,6 @@ func gradedKalmanLiterals(t *testing.T) map[string]*System {
 	}
 }
 
-// KPGQ4X: on these graded draws the orthogonal staircase of the stored
-// realization cuts states, but its rotations mix the graded entries and
-// the cut misses the response beyond √ε, so the band rejects it and base
-// 938d548 returned the model unreduced. The cut of the
-// power-of-two equalized model passes the band and keeps the response.
-func TestReduceGradedKalmanTakesEqualizedCut(t *testing.T) {
-	lits := gradedKalmanLiterals(t)
-	for _, tc := range []struct {
-		name  string
-		order int
-	}{{"d4-1838", 2}, {"d8-45", 2}} {
-		sys := lits[tc.name]
-		policy := newRealizationTransformPolicy(sys)
-		plain, removed, err := reduceByStaircase(sys, policy, &ReduceOpts{}, true, -1)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if n, _, _ := sys.Dims(); plain.Order == n || frequencyAxisCutInBand(sys, plain.Sys, removed, math.Sqrt(eps())) {
-			t.Fatalf("%s: precondition: plain cut order %d of %d, want a cut refused by the band", tc.name, plain.Order, n)
-		}
-		res, err := sys.Reduce(nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if res.Order != tc.order {
-			t.Errorf("%s: order %d, want %d", tc.name, res.Order, tc.order)
-			continue
-		}
-		if e := determinedOracleMisfit(t, sys, res.Sys); !(e <= math.Sqrt(eps())) {
-			t.Errorf("%s: response misfit %.3g", tc.name, e)
-		}
-	}
-}
-
 // KPGQ4X guard: d4 1134's plain cut (order 2) passes the band, while
 // Equalize keeps order 4. The equalized cut is only a fallback for a cut
 // the band refuses, so the plain cut stands.

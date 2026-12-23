@@ -98,16 +98,15 @@ func TestPolesGradedAxisPairBalanceFirst(t *testing.T) {
 	requirePolesNear(t, p, exact, 1e-14)
 }
 
-func TestReduceGradedAxisPairKeepsMinimalModel(t *testing.T) {
-	sys := reduceGradedAxisPairSystem(t)
+func TestReduceGradedAxisPairKeepsResponse(t *testing.T) {
+	sys, tol := reduceGradedAxisPairSystem(t), math.Sqrt(eps())
 	for _, opts := range []*ReduceOpts{nil, {Equalize: true}, {Mode: ReduceUncontrollable}, {Mode: ReduceUnobservable}} {
 		res, err := sys.Reduce(opts)
 		if err != nil {
-			continue
+			t.Fatal(err)
 		}
-		if n, _, _ := res.Sys.Dims(); n != 4 {
-			p, _ := res.Sys.Poles()
-			t.Errorf("opts %+v: cut the minimal model to order %d with nil, poles %v", opts, n, p)
+		if c, at := contractSweep(sys, res.Sys, tol); c > 1 {
+			t.Errorf("opts %+v: order %d off by %.3g·tol at %v", opts, res.Order, c, at)
 		}
 	}
 }

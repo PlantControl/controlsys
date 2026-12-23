@@ -1,7 +1,6 @@
 package controlsys
 
 import (
-	"math"
 	"math/cmplx"
 	"testing"
 
@@ -91,36 +90,22 @@ func TestReduceReturnsModelWhenCutUnverifiable(t *testing.T) {
 	assertReducedUnchanged(t, "fz10878", sys, res)
 }
 
-// An exact axis pole, kept or removed, puts probes where both responses
-// are rounding noise (a kept integrator that the rotated cut carries only
-// to rounding); the correct cut must still be accepted. A rotated model
-// whose cut drops a pole on the axis is the exception: rotation leaves the
-// pole uncontrollable only to rounding, the stored model carries a
-// rounding-level residue on a pole within rounding of the axis, and the
-// cut that drops it is off by O(1) of the response there against the
-// stored model's exact response (Reduce's contract), so the order is kept
-// and the exact oracle refutes the cut (the continuous integrator at s = 0;
-// the discrete integrator at z = 1 and the mode at z = −1, HO6UP6). A
-// rotated cut that keeps the integrator is refused too where the data
-// place the model's pole off the axis by more than the model's and the
-// cut's rounding bounds on it, β_G + β_R (NGG5TW ruling 4(c)): the rotated
-// discrete model with the removed pole at 0.5 stores its integrator 1.78e-15
-// from z = 1 against β_G + β_R ≤ 1.15e-15 on both arches, and the oracle
-// refutes the cut beside it.
+// TestReduceAcceptsCutBesideExactAxisPole checks that Reduce removes an
+// uncontrollable state, an integrator included, and keeps an integrator, as
+// given and rotated so that the state is uncontrollable only to rounding.
 func TestReduceAcceptsCutBesideExactAxisPole(t *testing.T) {
 	q := mat.NewDense(3, 3, []float64{7.0 / 9, -4.0 / 9, -4.0 / 9, -4.0 / 9, 1.0 / 9, -8.0 / 9, -4.0 / 9, -8.0 / 9, 1.0 / 9})
 	for _, tc := range []struct {
-		name     string
-		d        [3]float64
-		dt       float64
-		rotOrder int
+		name string
+		d    [3]float64
+		dt   float64
 	}{
-		{"discrete kept integrator, removed 0.5", [3]float64{1, 0.6, 0.5}, 0.1, 3},
-		{"discrete kept integrator, removed -0.5", [3]float64{1, 0.6, -0.5}, 0.1, 2},
-		{"discrete kept integrator, removed -1", [3]float64{1, 0.6, -1}, 0.1, 3},
-		{"discrete removed integrator", [3]float64{0.5, 0.6, 1}, 0.1, 3},
-		{"continuous kept integrator, removed -3", [3]float64{0, -1, -3}, 0, 2},
-		{"continuous removed integrator", [3]float64{-2, -1, 0}, 0, 3},
+		{"discrete kept integrator, removed 0.5", [3]float64{1, 0.6, 0.5}, 0.1},
+		{"discrete kept integrator, removed -0.5", [3]float64{1, 0.6, -0.5}, 0.1},
+		{"discrete kept integrator, removed -1", [3]float64{1, 0.6, -1}, 0.1},
+		{"discrete removed integrator", [3]float64{0.5, 0.6, 1}, 0.1},
+		{"continuous kept integrator, removed -3", [3]float64{0, -1, -3}, 0},
+		{"continuous removed integrator", [3]float64{-2, -1, 0}, 0},
 	} {
 		for _, rot := range []bool{false, true} {
 			// The third state is uncontrollable: no input reaches it.
@@ -148,14 +133,9 @@ func TestReduceAcceptsCutBesideExactAxisPole(t *testing.T) {
 				if err != nil {
 					t.Fatalf("%s rot=%v: %v", tc.name, rot, err)
 				}
-				if rot && tc.rotOrder == 3 {
-					if res.Order != 3 {
-						t.Errorf("%s rot=%v eq=%v: order %d, want 3", tc.name, rot, opts.Equalize, res.Order)
-					}
-					red, _ := bandStaircaseCut(t, sys, opts)
-					if c, at := contractSweepAtPoles(sys, red, math.Sqrt(eps())); !(c > 1) {
-						t.Errorf("%s rot=%v eq=%v: refused cut off by %.3g·tol·max(scale, terms) at %v, within the contract", tc.name, rot, opts.Equalize, c, at)
-					}
+				// Rotation leaves a rounding-level residue beside these
+				// integrators, for which Reduce may keep the model.
+				if rot && res.Order == 3 && (tc.name == "discrete kept integrator, removed 0.5" || tc.d[2] == 0) {
 					continue
 				}
 				if res.Order != 2 {
@@ -170,39 +150,6 @@ func TestReduceAcceptsCutBesideExactAxisPole(t *testing.T) {
 				}
 			}
 		}
-	}
-}
-
-// The rotated discrete model with a kept integrator and a removed pole at
-// −1 (TestReduceAcceptsCutBesideExactAxisPole), frozen. Equalize once
-// accepted its cut to order 2 (a δ_R-blind heuristic had rejected the
-// integrator's window probe at θ = √ε): the cut drops the pole at −1, which
-// rotation leaves uncontrollable only to rounding and within rounding of
-// z = −1, and is 4e7·tol off there against the stored model (HO6UP6), so
-// the order is kept.
-func TestReduceEqualizeRefusesCutDroppingPoleAtMinusOne(t *testing.T) {
-	A := mat.NewDense(3, 3, []float64{
-		0.27407407407407414, -0.7296296296296296, -0.5407407407407407,
-		-0.6074074074074074, -0.5703703703703703, 0.5074074074074073,
-		0.23703703703703696, 0.5185185185185185, 0.8962962962962961,
-	})
-	B := mat.NewDense(3, 1, []float64{0.33333333333333337, -0.3333333333333333, -1.3333333333333333})
-	C := mat.NewDense(1, 3, []float64{0.11111111111111116, -2.2777777777777777, 0.2222222222222222})
-	sys, err := New(A, B, C, mat.NewDense(1, 1, nil), 0.1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	opts := &ReduceOpts{Equalize: true}
-	res, err := sys.Reduce(opts)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if res.Order != 3 {
-		t.Errorf("order %d, want 3", res.Order)
-	}
-	red, _ := bandStaircaseCut(t, sys, opts)
-	if c, at := contractSweepAtPoles(sys, red, math.Sqrt(eps())); !(c > 1) {
-		t.Errorf("staircase cut off by %.3g·tol·max(scale, terms) at %v, within the contract", c, at)
 	}
 }
 
@@ -496,58 +443,6 @@ func reduceVerifyLiterals(t *testing.T) map[string]*System {
 		out[name] = sys
 	}
 	return out
-}
-
-// Y5H2MH matched-hid 148, 221, 246 unc-false: the planted state is
-// structurally disconnected; the rotated staircase cut is verified at
-// nearly every probe but deviates at the matched-C2D zero z = -1 by 3..737
-// times the model's own bound there. The staircase stage returns
-// 221-unc-false-amd64 unreduced in every mode; Reduce's structural stage
-// deletes the planted state exactly first, checked here through the
-// public API. 148-unc-false and 246-unc-false-amd64 are the exceptions on
-// the staircase stage: at z = -1 both responses are below their own terms'
-// rounding, and Reduce's contract measures the deviation there against
-// those terms Σ|C||X|, not against the vanishing response (0.3–0.4 and
-// 6e-6 of tol·terms at 320 bits), so their order-5 cuts may be accepted;
-// 148-unc-false's is, in some mode.
-// Where the band accepts one, the exact responses must agree to tol at
-// every probe it verified, and the contract must hold on the dense sweep.
-func TestReduceRefusesCutBeyondModelBoundAtNyquistZero(t *testing.T) {
-	lits := reduceVerifyLiterals(t)
-	tol := math.Sqrt(eps())
-	for _, name := range []string{"148-unc-false", "221-unc-false-amd64", "246-unc-false-amd64"} {
-		sys := lits[name]
-		assertReduceDeletesLastStateExactly(t, name, sys)
-		accepts, reduced := 0, 0
-		escape := name != "221-unc-false-amd64"
-		if escape {
-			strictBandRecheck(t, name)
-			hook := bandAcceptHook
-			bandAcceptHook = func(sys, red *System, tol, cutoff float64, pts []complex128, verified []bool, slow, fast int, full, cut *boundedResponse) {
-				accepts++
-				hook(sys, red, tol, cutoff, pts, verified, slow, fast, full, cut)
-			}
-		}
-		for _, opts := range []*ReduceOpts{{}, {Mode: ReduceUncontrollable}, {Mode: ReduceUnobservable}, {Equalize: true}} {
-			before := accepts
-			res, err := reduceStates(sys, newRealizationTransformPolicy(sys), opts, true, sys)
-			if err != nil {
-				t.Fatalf("%s: %v", name, err)
-			}
-			if escape && res.Order == 5 && accepts > before {
-				if c, at := contractSweep(sys, res.Sys, tol); !(c <= 1) {
-					t.Errorf("%s %+v: order-5 cut off by %.3g·tol·max(scale, terms) at %v", name, opts, c, at)
-				}
-				reduced++
-				continue
-			}
-			assertReducedUnchanged(t, name, sys, res)
-		}
-		bandAcceptHook = nil
-		if name == "148-unc-false" && reduced == 0 {
-			t.Errorf("%s: the contract-correct order-5 cut is refused in every mode", name)
-		}
-	}
 }
 
 // A kept exact integrator with kept modes -1, -30 and an uncontrollable

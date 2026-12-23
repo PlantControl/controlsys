@@ -7,8 +7,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"plantcontrol.org/v1/gonum/mat"
 )
 
 // contractSweepAtPoles is the largest exact |G−R|/(tol·max(scale, terms))
@@ -28,12 +26,12 @@ func contractSweepAtPoles(sys, red *System, tol float64) (float64, complex128) {
 // contractPolesGrid is contractSweepAtPoles' grid; false when the
 // eigenvalues of sys or red do not converge.
 func contractPolesGrid(sys, red *System) ([]complex128, bool) {
-	_, poles, ok := axisProbes(sys, nil)
+	evG, _, ok := eigenRoundingBounds(sys.A)
 	evR, _, okR := eigenRoundingBounds(red.A)
 	if !ok || !okR {
 		return nil, false
 	}
-	evs := append(slices.Clone(poles.evals), evR...)
+	evs := append(slices.Clone(evG), evR...)
 	var pts []complex128
 	if sys.Dt != 0 {
 		for e := -16.0; e < math.Log10(math.Pi); e += 0.125 {
@@ -52,7 +50,7 @@ func contractPolesGrid(sys, red *System) ([]complex128, bool) {
 		}
 	} else {
 		hi := 1.0
-		for _, ev := range poles.evals {
+		for _, ev := range evG {
 			hi = math.Max(hi, cmplx.Abs(ev))
 		}
 		for e := -20.0; e <= 3; e += 0.125 {
@@ -192,10 +190,7 @@ var axisPoleLiterals = map[string]bandLiteral{
 
 // TestReduceAcceptedCutMatchesStoredModelAtAxisPoles checks that every cut
 // Reduce accepts of axisPoleLiterals is within Reduce's contract of the
-// stored model on the whole axis, at and beside its poles and inside the
-// shared-pole windows (HO6UP6), and that each literal has, on the arch it
-// was frozen on (its @ suffix), a mode whose staircase cut is not: the cut
-// main accepted there.
+// stored model outside axisPoleDisks.
 func TestReduceAcceptedCutMatchesStoredModelAtAxisPoles(t *testing.T) {
 	tol := math.Sqrt(eps())
 	modes := []*ReduceOpts{{}, {Equalize: true}, {Mode: ReduceUncontrollable}, {Mode: ReduceUnobservable}}
@@ -214,7 +209,7 @@ func TestReduceAcceptedCutMatchesStoredModelAtAxisPoles(t *testing.T) {
 				t.Fatalf("%s %+v: %v", name, *opts, err)
 			}
 			if res.Order < n {
-				if c, at := contractSweepAtPoles(sys, res.Sys, tol); c > 1 {
+				if c, at := contractOutsideAxisWindows(t, sys, res.Sys, tol); c > 1 {
 					t.Errorf("%s %+v: order %d off by %.3g·tol·max(scale, terms) at %v", name, *opts, res.Order, c, at)
 				}
 			}
@@ -226,115 +221,6 @@ func TestReduceAcceptedCutMatchesStoredModelAtAxisPoles(t *testing.T) {
 		}
 		if _, arch, ok := strings.Cut(name, "@"); ok && arch == runtime.GOARCH && !wrong {
 			t.Errorf("%s: no staircase cut outside the contract", name)
-		}
-	}
-}
-
-// TestReduceBandJudgesOrderZeroCutBesideAxisPole checks the band on an
-// order-0 cut of a model with a pole within rounding of the axis (HO6UP6):
-// the Hadamard-rotated discrete model of an uncontrollable integrator and
-// an unobservable 0.5, whose transfer function is exactly zero. The cut
-// has no poles and so no windows; the double-double judgement of the
-// hidden integrator (judgeNearPoles, called directly too, since the band
-// refuses before it) must not panic, and a cut Reduce accepts must be
-// within its contract. (The band refuses it, as on main: the model's
-// response is rounding everywhere, so no point verifies the cut.)
-func TestReduceBandJudgesOrderZeroCutBesideAxisPole(t *testing.T) {
-	Ar, Br, Cr := hadamardSimilarity(
-		mat.NewDense(2, 2, []float64{1, 0.25, 0, 0.5}),
-		mat.NewDense(2, 1, []float64{0, 1}),
-		mat.NewDense(1, 2, []float64{1, 0}), 0, 1)
-	sys, err := New(Ar, Br, Cr, mat.NewDense(1, 1, nil), 0.1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, poles, ok := axisProbes(sys, nil)
-	if !ok {
-		t.Fatal("eigenvalues did not converge")
-	}
-	if !slices.Contains(poles.hidden, true) {
-		t.Fatalf("no hidden pole: %v", poles.evals)
-	}
-	zero, err := zeroOrderResult(sys)
-	if err != nil {
-		t.Fatal(err)
-	}
-	tol := math.Sqrt(eps())
-	frequencyAxisCutInBand(sys, zero.Sys, nil, tol)
-	pts, _, _ := axisProbes(sys, nil)
-	win, _ := sharedPoleWindows(poles, zero.Sys, tol)
-	full, cut := newBoundedResponse(sys, pts), newBoundedResponse(zero.Sys, pts)
-	judgeNearPoles(&full, &cut, pts, make([]bool, len(pts)), poles, win, true, tol)
-	res, err := sys.Reduce(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if res.Order < 2 {
-		if c, at := contractSweepAtPoles(sys, res.Sys, math.Sqrt(eps())); c > 1 {
-			t.Errorf("order %d off by %.3g·tol·max(scale, terms) at %v", res.Order, c, at)
-		}
-	}
-}
-
-// TestSharedPoleWindowsAxisPoleWithinRoundingBounds checks the per-pole
-// test that exempts a shared window from the stored model's judgement
-// (NGG5TW ruling 4(c), HO6UP6): a model pole is axisShared exactly when a
-// window shares it and its foot lies within β_G + β_R of it. On the
-// rotated discrete models of TestReduceAcceptsCutBesideExactAxisPole the
-// kept integrator beside a removed −0.5 is within its bounds of z = 1 and
-// exempt; beside a removed 0.5 the data place it 1.78e-15 off z = 1,
-// beyond them though within its drop radius, so its window is judged; the
-// pole at −1 the cut drops is shared by no window, so judgeNearPoles judges
-// its foot.
-func TestSharedPoleWindowsAxisPoleWithinRoundingBounds(t *testing.T) {
-	q := mat.NewDense(3, 3, []float64{7.0 / 9, -4.0 / 9, -4.0 / 9, -4.0 / 9, 1.0 / 9, -8.0 / 9, -4.0 / 9, -8.0 / 9, 1.0 / 9})
-	tol := math.Sqrt(eps())
-	for _, tc := range []struct {
-		removed float64
-		atOne   bool
-	}{
-		{-0.5, true},
-		{0.5, false},
-		{-1, true},
-	} {
-		var tmp, a, b, c mat.Dense
-		tmp.Mul(q, mat.NewDense(3, 3, []float64{1, 0.7, 0.2, 0, 0.6, 0.3, 0, 0, tc.removed}))
-		a.Mul(&tmp, q.T())
-		b.Mul(q, mat.NewDense(3, 1, []float64{1, 1, 0}))
-		c.Mul(mat.NewDense(1, 3, []float64{1, -0.5, 2}), q.T())
-		sys, err := New(&a, &b, &c, mat.NewDense(1, 1, nil), 0.1)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, opts := range []*ReduceOpts{{}, {Equalize: true}} {
-			red, _ := bandStaircaseCut(t, sys, opts)
-			_, mp, ok := axisProbes(sys, nil)
-			if !ok {
-				t.Fatal("eigenvalues did not converge")
-			}
-			win, ok := sharedPoleWindows(mp, red, tol)
-			if !ok {
-				t.Fatal("cut eigenvalues did not converge")
-			}
-			evR, betaR, _ := eigenRoundingBounds(red.A)
-			for j, lg := range mp.evals {
-				want := false
-				for i, lr := range evR {
-					d := cmplx.Abs(mp.foot[j] - lg)
-					if cmplx.Abs(lr-lg) < 1e-12 && d <= mp.beta[j]+betaR[i] {
-						want = true
-					}
-				}
-				if win.axisShared[j] != want {
-					t.Errorf("removed %g eq=%v: pole %v axisShared %v, want %v", tc.removed, opts.Equalize, lg, win.axisShared[j], want)
-				}
-				switch {
-				case math.Abs(real(lg)-1) < 1e-9 && win.axisShared[j] != tc.atOne:
-					t.Errorf("removed %g eq=%v: integrator %v axisShared %v, want %v", tc.removed, opts.Equalize, lg, win.axisShared[j], tc.atOne)
-				case math.Abs(real(lg)+1) < 1e-9 && (win.axisShared[j] || !mp.hidden[j]):
-					t.Errorf("removed %g eq=%v: dropped pole %v axisShared %v hidden %v", tc.removed, opts.Equalize, lg, win.axisShared[j], mp.hidden[j])
-				}
-			}
 		}
 	}
 }

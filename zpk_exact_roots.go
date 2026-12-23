@@ -202,34 +202,6 @@ func (x *zpkExactRoots) locate(A *mat.Dense, scale []float64, evals []complex128
 	return true
 }
 
-// distance returns lo ≤ |s − λ| ≤ hi for the exact eigenvalue λ of disk k
-// (locate): the distance to its dyadic centre, formed in zpkRootPrec bits
-// and rounded, widened by the disk's radius and that rounding.
-func (x *zpkExactRoots) distance(s complex128, k int) (lo, hi float64) {
-	d := x.scaled(s).sub(x.disk[k].w)
-	dr, _ := zpkBigF().SetMantExp(d.re, x.e).Float64()
-	di, _ := zpkBigF().SetMantExp(d.im, x.e).Float64()
-	c := math.Hypot(dr, di)
-	return max(0, (c*(1-4*eps())-x.disk[k].r)*(1-2*eps())), (c+x.disk[k].r)*(1+4*eps()) + 4*math.SmallestNonzeroFloat64
-}
-
-// footDistance bounds |foot(λ) − λ| from above for the exact eigenvalue λ
-// of disk k: |Re λ| on the imaginary axis, ||λ| − 1| on the unit circle.
-func (x *zpkExactRoots) footDistance(k int, discrete bool) float64 {
-	w := x.disk[k].w
-	var f *big.Float
-	if discrete {
-		m := zpkBigF().Add(zpkBigF().Mul(w.re, w.re), zpkBigF().Mul(w.im, w.im))
-		m.Sqrt(m)
-		m.SetMantExp(m, x.e)
-		f = m.Sub(m, zpkBigF().SetInt64(1))
-	} else {
-		f = zpkBigF().SetMantExp(w.re, x.e)
-	}
-	v, _ := f.Float64()
-	return (math.Abs(v)+x.disk[k].r)*(1+4*eps()) + 4*math.SmallestNonzeroFloat64
-}
-
 // scaled is s·2^−e, exact.
 func (x *zpkExactRoots) scaled(s complex128) zpkBigC {
 	w := zpkBigCOf(s)

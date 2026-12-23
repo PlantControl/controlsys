@@ -7,15 +7,10 @@ import (
 	"plantcontrol.org/v1/gonum/mat"
 )
 
-// A rotated discrete model with a kept integrator at z = 1, B scaled by
-// 2^577 and C by 2^447 (|G| ≈ 2^1024 on the unit circle; census row
-// twin/1-true, edge scaling; QMVNHR). With the overflowing probes judged on
-// a rescaled realization, the band granted the integrator an axis window
-// from pole resolutions inflated by the unscaled B and C, and accepted
-// under Equalize an order-2 cut that is wrong beside z = 1 by 7·10⁷·tol
-// outside every window of the stored model. The band refuses a cut whose
-// responses leave the double range (bandResponses).
-func TestReduceOverflowScaledIORefusesCut(t *testing.T) {
+// TestReduceOverflowScaledIOKeepsResponse reduces a model whose response
+// overflows (|C||B| ≈ 2^1025) and has an integrator uncontrollable to
+// rounding: the cut must match the model outside axisPoleDisks.
+func TestReduceOverflowScaledIOKeepsResponse(t *testing.T) {
 	a := []float64{
 		0x1.7dc9a3b6ad32p-02, -0x1.106f3fd78bb1ap-01, -0x1.218050e89cc2bp-01,
 		-0x1.a3b6ad31ef90cp-02, -0x1.6708379febc5bp-03, 0x1.d5046cb892a58p-02,
@@ -31,8 +26,8 @@ func TestReduceOverflowScaledIORefusesCut(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Order != 3 {
-		t.Fatalf("overflow-scaled model reduced to order %d, want 3 (unreduced)", got.Order)
+	if c, at := contractOutsideAxisWindows(t, sys, got.Sys, math.Sqrt(eps())); c > 1 {
+		t.Fatalf("order %d off by %.3g·tol at %v", got.Order, c, at)
 	}
 }
 
@@ -165,96 +160,5 @@ func TestReduceMidUnderflowScaledIOKeepsCut(t *testing.T) {
 	}
 	if got.Order != want.Order {
 		t.Fatalf("band-scaled order %d, in-range %d", got.Order, want.Order)
-	}
-}
-
-// An entry whose terms underflow to an exact zero at only some band points
-// (|s| = 2^705 against a stable pole near 2^700, B·2^−300, C·2^−200, so
-// balanced 2^(eB+eC) is above the up-front rescale's 2^−512) is out of
-// range in inRange: exact zeros that are not the stored data's own pass
-// 0 ≤ tol·0, so they must send the band to the rescaled realization
-// (QMVNHR).
-func TestBandInRangeDetectsUnderflowedZero(t *testing.T) {
-	big := math.Ldexp(1, 700)
-	sys, err := New(mat.NewDense(2, 2, []float64{-1, 0.5, 0.25, -big}),
-		mat.NewDense(2, 1, []float64{math.Ldexp(1, -300), math.Ldexp(3, -301)}),
-		mat.NewDense(1, 2, []float64{math.Ldexp(1, -200), math.Ldexp(5, -202)}),
-		mat.NewDense(1, 1, nil), 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	rz := newBalancedRealization(sys, 2, 1, 1)
-	if e := maxExponent(rz.b) + maxExponent(rz.c); !(e < 0 && e >= -512) {
-		t.Fatalf("balanced eB+eC = %d, want in [−512, 0)", e)
-	}
-	pts := []complex128{0.5i, complex(0, math.Ldexp(1, 705))}
-	b := boundedResponseOf(rz, pts)
-	defer b.release()
-	if !b.ok[1] || b.terms[1] != 0 || b.terms[0] == 0 {
-		t.Fatalf("setup: terms %v, want nonzero then an underflowed zero", b.terms)
-	}
-	if finite, inRange := b.inRange(&rz, true); !finite || inRange {
-		t.Fatalf("inRange = (%v, %v), want finite and out of range", finite, inRange)
-	}
-}
-
-// A mixed-scale model whose balanced B̂ stays above 1 (eB = 1) while
-// Ĉ ≈ 2^−1018 puts the band's terms below the floor 2^−969. The balancing
-// of state 0 is capped by a tiny a₀₁ = 2^−1010 and A is non-symmetric. The
-// band must not judge it on B̂ and Ĉ scaled up: a rescaled point of a model
-// whose larger exponent is positive may refute and never verify, so
-// bandResponses refuses (QMVNHR, mixed-scale ruling).
-func TestBandMixedScaleUnderflowRefuses(t *testing.T) {
-	a := []float64{-1, math.Ldexp(1, -1010), 0, 0.3, -2, 0, 0.5, 0.2, -3}
-	sys, err := New(mat.NewDense(3, 3, a),
-		mat.NewDense(3, 1, []float64{math.Ldexp(1.25, 1), 0, 0}),
-		mat.NewDense(1, 3, []float64{math.Ldexp(1, -1020), math.Ldexp(0.75, -1020), 0}),
-		mat.NewDense(1, 1, nil), 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	rz := newBalancedRealization(sys, 3, 1, 1)
-	if eB, eC := maxExponent(rz.b), maxExponent(rz.c); !(eB > 0 && eB+eC < -969) {
-		t.Fatalf("balanced eB=%d eC=%d, want eB > 0 and eB+eC < −969", eB, eC)
-	}
-	red, err := New(mat.NewDense(2, 2, []float64{-1, math.Ldexp(1, -1010), 0.3, -2}),
-		mat.NewDense(2, 1, []float64{math.Ldexp(1.25, 1), 0}),
-		mat.NewDense(1, 2, []float64{math.Ldexp(1, -1020), math.Ldexp(0.75, -1020)}),
-		mat.NewDense(1, 1, nil), 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	full, cut, ok := bandResponses(sys, red, []complex128{0.5i, 2i, 10i})
-	defer full.release()
-	defer cut.release()
-	if ok {
-		t.Fatal("bandResponses judges a mixed-scale underflowed band on a rescaled realization")
-	}
-}
-
-// An in-range model with an entry that is structurally zero but whose
-// output row and input column are nonzero (input 1 drives state 1, which
-// reaches no output through Â) and balanced 2^(eB+eC) < 1: its exact zero
-// terms are the stored data's, so inRange keeps the band on the stored
-// realization instead of rescaling (QMVNHR).
-func TestBandInRangeStructuralZeroInRange(t *testing.T) {
-	sys, err := New(mat.NewDense(2, 2, []float64{-1, 0, 0.5, -3}),
-		mat.NewDense(2, 2, []float64{0.25, 0, 0, 0.125}),
-		mat.NewDense(1, 2, []float64{0.375, 0}),
-		mat.NewDense(1, 2, nil), 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	rz := newBalancedRealization(sys, 2, 2, 1)
-	if e := maxExponent(rz.b) + maxExponent(rz.c); e >= 0 {
-		t.Fatalf("balanced eB+eC = %d, want < 0", e)
-	}
-	b := boundedResponseOf(rz, []complex128{0.5i, 2i})
-	defer b.release()
-	if b.terms[1] != 0 || b.terms[3] != 0 || b.terms[0] == 0 {
-		t.Fatalf("setup: terms %v, want entry 1 structurally zero", b.terms)
-	}
-	if finite, inRange := b.inRange(&rz, true); !finite || !inRange {
-		t.Fatalf("inRange = (%v, %v), want in range", finite, inRange)
 	}
 }

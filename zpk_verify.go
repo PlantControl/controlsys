@@ -272,9 +272,8 @@ func (c *zpkRowCheck) gap() (float64, bool) {
 // it nowhere between them. While short of the count, up to three rounds of
 // zpkFillProbes add a geometric fill of ⌈s/2⌉·2^r points in round r, s the
 // shortfall after the structured points. Across a resolved spectral gap of
-// a continuous ref (gap) each side needs its own count, by
-// frequencyAxisCutAcrossGap's rule, with the eigenvalues of ref and the
-// poles of cand in the roles of the model's and the cut's.
+// a continuous ref (gap) each side needs its own count, one more
+// than the eigenvalues of ref and the poles of cand on that side.
 //
 // Every structured point double leaves undetermined is judged in
 // double-double before the row is accepted: a refutation there drops cand,
@@ -1644,19 +1643,6 @@ func zpkDDSolve(br *balancedRealization, s complex128, w *zpkDDWork) (zero, ok b
 	return false, true
 }
 
-// zpkDDEntry is the response Ĝ of output row c to input j from the solve
-// stage and its terms T̂ = Σ|c||X̂|, formed as zpkDDEntryBounds forms them.
-func zpkDDEntry(c []float64, w *zpkDDWork, n, m, j int) (complex128, float64) {
-	x := w.x
-	var gs ddComplex
-	t := 0.0
-	for l := range n {
-		gs = gs.add(ddComplex{re: dd{c[l], 0}}.mul(x[l*m+j]))
-		t += math.Abs(c[l]) * cabs(x[l*m+j].complex128())
-	}
-	return gs.complex128(), t
-}
-
 // zpkDDBound is zpkDDResponse's bound stage, continuing from zpkDDSolve's
 // w: the inverse M̂⁻¹, |L_f||U_f| and η, and per input j the bound δ_U on
 // |U − Û| in w.du; false when η ≥ 1.
@@ -1791,7 +1777,7 @@ func zpkFillProbes(evals, zeros []complex128, discrete bool, k int) []complex128
 	return pts
 }
 
-// zpkSharedPoleWindows is sharedPoleWindows for poles, the per-channel poles
+// zpkSharedPoleWindows returns the windows of poles, the per-channel poles
 // of a candidate row, exact data
 // with no rounding bound or resolution of their own: a pole of z shares a
 // model pole λ_G within β_G + ρ_G of it, and its window, the disk of

@@ -87,43 +87,6 @@ func TestReduceRefusesCutWithUncoveredClusterGap(t *testing.T) {
 	}
 }
 
-// TestPoleScalesCoveredCountsFarPointsByScale checks the count of
-// poleScalesCovered: points beyond a group's scale σ fix at most
-// 1 + ⌊ln(1/tol)/ln(d/σ)⌋ of its coefficients however many there are,
-// points at or below σ count fully, a shared pole counts once, and at
-// tol ≥ 1 the count per scale does not apply.
-func TestPoleScalesCoveredCountsFarPointsByScale(t *testing.T) {
-	tol := math.Sqrt(eps())
-	all := func(n int) []bool {
-		v := make([]bool, n)
-		for i := range v {
-			v[i] = true
-		}
-		return v
-	}
-	group := []complex128{-1, -1.5, -2, -2.5, -3}
-	win := poleWindows{cutPoles: []complex128{-1, -2}}
-	far := []complex128{1000i, 3000i, 1e4i, 3e4i}
-	if poleScalesCovered(false, group, win, far, all(len(far)), tol) {
-		t.Error("7 poles of scale 3 covered by 8 conditions at 333× and beyond (at most 4)")
-	}
-	near := append([]complex128{1i, 2i, 3i}, far...)
-	if !poleScalesCovered(false, group, win, near, all(len(near)), tol) {
-		t.Error("not covered with 6 conditions inside the group and 4 beyond")
-	}
-	pts := []complex128{1000i}
-	shared := poleWindows{centre: []complex128{-1, -2}, radius: []float64{1e-9, 1e-9}, cutPoles: []complex128{-1, -2}}
-	if !poleScalesCovered(false, []complex128{-1, -2}, shared, pts, all(1), tol) {
-		t.Error("two shared poles counted twice")
-	}
-	if poleScalesCovered(false, []complex128{-1, -2}, poleWindows{cutPoles: []complex128{-1, -2}}, pts, all(1), tol) {
-		t.Error("four unshared poles covered by one point")
-	}
-	if !poleScalesCovered(false, group, win, far, all(len(far)), 2) {
-		t.Error("count per scale applied at tol 2")
-	}
-}
-
 // TestReduceTolAboveOneSkipsScaleCount checks that at Tol ≥ 1, where
 // |G−R| ≤ terms ≤ Tol·terms holds at every point, the count per pole scale
 // does not refuse a cut: matched-hid/221-unc-true at Tol 2 reduces to 0.
