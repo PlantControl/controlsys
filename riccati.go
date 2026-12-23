@@ -349,7 +349,11 @@ func (ws *RiccatiWorkspace) fits(n, m int) error {
 // and EᵀΔE), as Dare does
 // with Hewer's step: the Hamiltonian forms BR⁻¹Bᵀ, which under cheap
 // control (R ≪ BᵀXB) swamps A and loses digits the Riccati residual does
-// not show. An X the step moves by more than 1e-8 relative is refined by
+// not show. For small explicit problems (2n+m ≤ 40), a first step that
+// moves X by more than 1e-10 but at most 1e-8 can also improve X. Care
+// keeps the correction only if the closed loop remains stable and a
+// second step moves both X and its gain by at most 1e-10 relative.
+// An X the step moves by more than 1e-8 relative is refined by
 // Newton's method, and an iterate is kept only once Newton has converged
 // (a step within 1e-10); when that fails (or A − BK is unstable, or the
 // Hamiltonian solve fails, or E is given) Care solves the extended pencil
@@ -1263,7 +1267,7 @@ func dareInputs(A, B, Q, R *mat.Dense, opts *RiccatiOpts) (*RiccatiResult, error
 			return res, err
 		}
 		if !rLost(B, R, res.X) {
-			if res.channelLost || res.xe != nil || pencilGainResolved(A, B, R, opts, res) {
+			if res.xe != nil || pencilGainResolved(A, B, R, opts, res) {
 				return res, nil
 			}
 			if r, _, ok := resolvedGain(A, B, Q, R, opts, res, gainMissIn(A, B, R, opts, nil, res)); ok {
@@ -1417,9 +1421,10 @@ func (red *reducedInputs) solve(A, B, Q *mat.Dense, opts *RiccatiOpts) *RiccatiR
 	return nil
 }
 
-// closedLoopStable reports whether the eigenvalues of A − BK (with E, of
-// E⁻¹(A − BK)), A − BK formed in double-double, lie inside the unit
-// circle, and writes them to eig when they do. Dare checks the K of the
+// closedLoopStable checks the poles of A − BK (with E, of E⁻¹(A − BK))
+// and writes them to eig when all are inside the unit circle. It forms
+// A − BK in double-double and uses the exact pencil on small, highly
+// non-normal loops when possible. Dare checks the K of the
 // inputs u it returns: under cheap control ‖K‖ ≈ 1e13 rounds by 1e-3 in
 // every direction of u, which BV₁ = O(1) can carry to an unstable A − BK
 // although that of the inputs w is stable.
@@ -1442,15 +1447,12 @@ func closedLoopStable(A, B, K, E *mat.Dense, eig []complex128) bool {
 		}
 		acl = &f
 	}
-	var ed storedEigen
-	if !ed.Factorize(acl, mat.EigenNone) {
-		return false
+	vals, resolved := exactDarePoles(A, B, K, E, mat.Norm(acl, 2))
+	if !resolved {
+		vals = loopEig(acl)
 	}
-	vals := ed.Values(nil)
-	for _, v := range vals {
-		if !(cmplx.Abs(v) < 1) {
-			return false
-		}
+	if !darePolesStable(vals, n) {
+		return false
 	}
 	copy(eig, vals)
 	return true
@@ -1461,9 +1463,10 @@ func closedLoopStable(A, B, K, E *mat.Dense, eig []complex128) bool {
 // closedLoopPencilEig, leaving res at Accuracy 1 where they are not
 // certified: the unbalanced E⁻¹(A − BK) of the state-scaled solve put Lqr's
 // Eig 2.6e-2 off with blkdiag(10⁻¹⁵E, I) and 2e-5 off with E's rows scaled
-// by 2³⁰, K exact. The Eig of an extended-precision solve (kw set), its
-// exact closed loop rounded once, is kept: there 1/σ_min(E) ~ 1e15 carries
-// the rounding of A − BK to O(1) in any float64 pencil.
+// by 2³⁰, K exact. Keep the poles of an extended solve (kw set).
+// Its explicit loop was formed at high precision, and it may already have
+// poles verified on the original data. A float64 pencil rounds A − BK,
+// which can cost O(1) in the poles when 1/σ_min(E) is around 1e15.
 func descriptorClosedLoopEig(continuous bool, A, B *mat.Dense, opts *RiccatiOpts, res *RiccatiResult, err error) {
 	if err != nil || res == nil || res.K == nil || res.kw != nil || opts == nil || opts.E == nil || isIdentityDescriptor(opts.E) {
 		return
@@ -1525,6 +1528,14 @@ func closedLoopPencilEig(continuous bool, A, B, K, E *mat.Dense) ([]complex128, 
 		}
 		for j := range n {
 			na, ne = math.Hypot(na, d[i]*a[i*n+j]), math.Hypot(ne, d[i]*e[i*n+j])
+		}
+	}
+	// QZ would round A − BK even when the solver has already
+	// verified the poles of the exact pencil. Test its equilibrated
+	// scale before replacing them, including for the estimator dual.
+	if !continuous {
+		if eig, resolved := exactDarePoles(A, B, K, E, na/ne); resolved {
+			return eig, eig != nil
 		}
 	}
 	w := &closedLoopQZ{n: n, a: a, e: e, d: d, na: na, ne: ne, continuous: continuous,
@@ -2858,10 +2869,16 @@ func gainMissOf(n int, res *RiccatiResult, gain func(X *mat.Dense) (*mat.Dense, 
 	}
 	nk := mat.Norm(K, 1)
 	if nk == 0 {
-		if mat.Norm(res.K, 1) == 0 {
-			return gainDist{0, 1}
+		if !zeroDense(res.K) {
+			return fail
 		}
-		return fail
+		if res.x1 != nil {
+			k1, _, ok := gain(res.x1)
+			if !ok || !zeroDense(k1) {
+				return fail
+			}
+		}
+		return gainDist{0, 1}
 	}
 	tol := 0.0
 	xp := mat.NewDense(n, n, nil)
@@ -2932,7 +2949,9 @@ func (g gainDist) units(floor float64) float64 {
 // condition ‖|M⁻¹|·(|R| + |B|ᵀ|X||B|)·|K| + |M⁻¹|·(|B|ᵀ|X||A| +
 // |S|ᵀ)‖₁/‖K‖₁ of K, M = R + BᵀXB, the
 // relative error of K per unit rounding of its double-double operations;
-// ok is false when a pivot vanishes or K is not finite.
+// ok is false when a pivot vanishes, K is not finite or its relative
+// condition is unresolved. For a structurally zero numerator, K stays
+// zero under componentwise perturbations and its condition is taken as zero.
 func ddGain(A, B, R, S, X *mat.Dense) (K *mat.Dense, cond float64, ok bool) {
 	xRaw := X.RawMatrix()
 	return ddGainOf(A, B, R, S, xRaw.Data, nil, xRaw.Stride)
@@ -3011,6 +3030,10 @@ func ddGainOf(A, B, R, S *mat.Dense, xh, xl []float64, ldx int) (K *mat.Dense, c
 	if !finiteSlice(kRaw.Data) {
 		return nil, 0, false
 	}
+	nk := mat.Norm(K, 1)
+	if nk == 0 {
+		return K, 0, zeroGainNumerator(aRaw, bRaw, S, xh, xl, ldx)
+	}
 	abs := func(d []float64, r, cols, stride int) *mat.Dense {
 		out := mat.NewDense(r, cols, nil)
 		o := out.RawMatrix().Data
@@ -3041,8 +3064,40 @@ func ddGainOf(A, B, R, S *mat.Dense, xh, xl []float64, ldx int) (K *mat.Dense, c
 	}
 	t.Reset()
 	t.Mul(minv, &mag)
-	cond = mat.Norm(&t, 1) / mat.Norm(K, 1)
+	cond = mat.Norm(&t, 1) / nk
 	return K, cond, !math.IsInf(cond, 0) && !math.IsNaN(cond)
+}
+
+// zeroGainNumerator checks each product in BᵀXA + Sᵀ before rounding.
+// An evaluated zero could also come from cancellation or underflow.
+func zeroGainNumerator(a, b blas64.General, s *mat.Dense, xh, xl []float64, ldx int) bool {
+	if s != nil && !zeroDense(s) {
+		return false
+	}
+	active := func(g blas64.General, i int) bool {
+		for _, v := range g.Data[i*g.Stride : i*g.Stride+g.Cols] {
+			if v != 0 {
+				return true
+			}
+		}
+		return false
+	}
+	rows := make([]bool, a.Rows)
+	for j := range rows {
+		rows[j] = active(a, j)
+	}
+	for i := range b.Rows {
+		if !active(b, i) {
+			continue
+		}
+		for j, used := range rows {
+			k := i*ldx + j
+			if used && (xh[k] != 0 || xl != nil && xl[k] != 0) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // nullExact reports whether columns r.. of V span a null space of B
@@ -3215,6 +3270,7 @@ func (problem *riccatiProblem) pencilRiccati(continuous bool) (*mat.Dense, *mat.
 // verifyRiccati accepts.
 func (problem *riccatiProblem) lastResort(continuous bool, eig []complex128) (*mat.Dense, *mat.Dense, float64, error) {
 	problem.resolved = true
+	triedSplit := false
 	tried := func(sigma float64) bool {
 		for _, c := range problem.candidates {
 			if c.sigma == sigma {
@@ -3233,6 +3289,15 @@ func (problem *riccatiProblem) lastResort(continuous bool, eig []complex128) (*m
 		problem.pencilNorms()
 		problem.sigma, problem.balanced = sigma, true
 		subspace, err := problem.generalizedStableSubspace(continuous, problem.pencil())
+		if err == errSplitQZ && !continuous && !triedSplit {
+			triedSplit = true
+			if x := problem.splitDareSeed(); x != nil {
+				rc := placedRcnd(x.RawMatrix().Data, problem.n)
+				if k, e := problem.acceptRiccati(false, x, eig, rc); e == nil {
+					return x, k, rc, nil
+				}
+			}
+		}
 		if err != nil {
 			continue
 		}
@@ -3485,6 +3550,8 @@ func (boundaryBandError) Error() string {
 }
 
 func (boundaryBandError) Is(target error) bool { return target == errBoundaryUnstabilizable }
+
+var errSplitQZ = fmt.Errorf("selected subspace cuts a Schur block: %w", ErrSchurFailed)
 
 // errNoCandidate reports a Riccati solve with no candidate X accepted: a
 // float64 stable count of the Hamiltonian or pencil other than n, a
@@ -3880,9 +3947,12 @@ func (problem *riccatiProblem) gain(continuous bool, xData []float64) (*mat.Dens
 // careGain returns K = R⁻¹(BᵀXE + Sᵀ) (E = I when absent) in ws.kData;
 // R is Cholesky-factored in ws.rChol.
 func (problem *riccatiProblem) careGain(xData []float64) *mat.Dense {
+	return problem.careGainTo(problem.ws.kData[:problem.m*problem.n], xData)
+}
+
+func (problem *riccatiProblem) careGainTo(kData, xData []float64) *mat.Dense {
 	n, m, ws := problem.n, problem.m, problem.ws
 	bRaw := problem.B.RawMatrix()
-	kData := ws.kData[:m*n]
 	btx := kData
 	if problem.E != nil {
 		btx = ws.btx[:m*n]
@@ -3955,7 +4025,8 @@ func (problem *riccatiProblem) dareGain(xData []float64) (*mat.Dense, error) {
 // iterate X₁ = X + Δ of newtonCost (Newton–Kleinman for Care, Hewer for
 // Dare), whose Δ solves the Lyapunov (Stein) equation of A − BK for the
 // double-double Riccati residual of X: to first order the forward error
-// of X. X is kept when its step is within newtonTol with A − BK stable.
+// of X. A first step within newtonTol with A − BK stable certifies X.
+// For explicit Care, refineCareStep can improve this result further.
 //
 // The relative Riccati residual is no certificate: under cheap control
 // the rounded stabilizing X has a residual of 1e-6 of its terms while an
@@ -4039,6 +4110,9 @@ func (problem *riccatiProblem) verifyRiccati(continuous bool, X, K *mat.Dense, e
 					return nil, fail
 				}
 				problem.certStep, problem.certX1 = step, nil
+				if continuous && problem.E == nil && step > newtonRefineTol && !problem.gainUncertified {
+					problem.refineCareStep(xData, x1, K, eig)
+				}
 				if problem.xe == nil {
 					problem.certX1 = c1
 				}
@@ -4183,7 +4257,7 @@ func (problem *riccatiProblem) newtonCost(continuous bool, K *mat.Dense, xData [
 	}
 	problem.newtonDelta(x1)
 	if continuous && problem.E == nil && 2*problem.n+problem.m <= exactPencilMaxDim {
-		problem.gainUncertified = problem.careGainMoves(K, x1)
+		problem.gainUncertified = problem.careGainMoves(K, x1, gainTol)
 	}
 	if !continuous && !problem.noDelta {
 		problem.lastDelta = append(problem.lastDelta[:0], x1...)
@@ -4378,7 +4452,12 @@ func (problem *riccatiProblem) descriptorGainCertified(continuous bool, K *mat.D
 		move, xeStep = problem.gainStep(continuous, K, xData, x1)
 	}
 	problem.xeStep = xeStep
-	if cE <= nearSingularCancelLimit && xeStep <= newtonRefineTol && (!continuous || move <= newtonRefineTol) {
+	// A new cost scale after a split block can move the gain
+	// through rounding of X even when EᵀXE is well resolved.
+	// For cheap control the cancellation ratio alone can
+	// overestimate the error by orders of magnitude.
+	gainOK := move <= newtonRefineTol || !continuous && (!problem.splitQZ || cK*eps() <= newtonTol)
+	if cE <= nearSingularCancelLimit && xeStep <= newtonRefineTol && gainOK {
 		return true
 	}
 	if continuous && problem.refineDescriptorGain(K, xData, eig) ||
@@ -5674,6 +5753,10 @@ func (problem *riccatiProblem) generalizedStableSubspace(continuous bool, d ricc
 
 	sdim, ok := stableDeflatingQZ(nn, h, j, hLeft[m*nn:], jLeft[m*nn:], stable, alphaR, alphaI, beta, vectors, &ws.work, bwork)
 	if !ok {
+		if sdim == n && splitsQZBlock(h, j, nn, sdim) {
+			problem.splitQZ = true
+			return riccatiSubspace{}, errSplitQZ
+		}
 		return riccatiSubspace{}, ErrSchurFailed
 	}
 	if sdim != n {
@@ -5713,7 +5796,7 @@ func stableDeflatingQZ(nn int, h, j, h0, j0 []float64, stable func(ar, ai, b flo
 	sdim, ok = impl.Dgges(lapack.SchurNone, lapack.SchurHess, lapack.SortSelected, stable,
 		nn, h, nn, j, nn, alphaR, alphaI, beta, nil, 1, vectors, nn, *work, lwork, bwork)
 	if ok {
-		return sdim, true
+		return sdim, !splitsQZBlock(h, j, nn, sdim)
 	}
 	first := make([]float64, 3*nn)
 	copy(first, alphaR)
@@ -5727,5 +5810,5 @@ func stableDeflatingQZ(nn int, h, j, h0, j0 []float64, stable func(ar, ai, b flo
 	for i := range nn {
 		alphaR[i], alphaI[i], beta[i] = qzReciprocal(alphaR[i], alphaI[i], beta[i])
 	}
-	return sdim, ok && qzRetryConsistent(first, alphaR, alphaI, beta, stable)
+	return sdim, ok && !splitsQZBlock(h, j, nn, sdim) && qzRetryConsistent(first, alphaR, alphaI, beta, stable)
 }

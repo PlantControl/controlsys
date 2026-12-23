@@ -106,7 +106,7 @@ func careRetryStep(A, B, Q, R, S, X *mat.Dense) (float64, bool) {
 // Include the gain residual G left by riccatiResidual. Even with B=0
 // an ill-conditioned R can spoil K. The correction in the original
 // coordinates is R⁻¹(G+BᵀΔX)T before ΔX rounds away in X+ΔX.
-func (problem *riccatiProblem) careGainMoves(K *mat.Dense, delta []float64) bool {
+func (problem *riccatiProblem) careGainMoves(K *mat.Dense, delta []float64, tol float64) bool {
 	n, m, ws := problem.n, problem.m, problem.ws
 	g := ws.gainRes[:m*n]
 	blas64.Gemm(blas.Trans, blas.NoTrans, 1, problem.B.RawMatrix(),
@@ -127,7 +127,7 @@ func (problem *riccatiProblem) careGainMoves(K *mat.Dense, delta []float64) bool
 		}
 		dn, kn = max(dn, dc), max(kn, kc)
 	}
-	return !isFinite(kn) || !(dn <= gainTol*kn)
+	return !isFinite(kn) || !(dn <= tol*kn)
 }
 
 func careDistance(x, y xMat) float64 {
@@ -194,4 +194,29 @@ func refineCareGain(A, B, Q, R, S *mat.Dense, res *RiccatiResult) bool {
 	res.K.Copy(gain)
 	copy(res.Eig, vals)
 	return true
+}
+
+// The next Lyapunov solve overwrites x1. Stage both X and K outside
+// its workspace so a failed correction leaves the certified pair intact.
+func (problem *riccatiProblem) refineCareStep(x, x1 []float64, K *mat.Dense, eig []complex128) {
+	if !canRefineRiccati(problem.B, problem.Q, problem.R) {
+		return
+	}
+	ws := problem.ws
+	trial := ws.u11[:len(x1)]
+	copy(trial, x1)
+	k1 := problem.careGainTo(ws.rinvSt[:problem.m*problem.n], trial)
+	delta, err := problem.newtonSolve(true, k1, trial, nil)
+	if err != nil || problem.careGainMoves(k1, delta, newtonRefineTol) {
+		return
+	}
+	for i, v := range trial {
+		delta[i] += v
+	}
+	if step := problem.newtonStep(delta, trial); step <= newtonRefineTol {
+		copy(x, trial)
+		K.Copy(k1)
+		problem.closedLoopEig(eig)
+		problem.certStep = step
+	}
 }

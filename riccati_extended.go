@@ -226,12 +226,12 @@ var (
 // ‖Y‖ + ‖Q‖, once more at 64 bits more on a miss; K is formed from it in
 // the same precision and rounded, and the closed loop of the rounded K
 // is shown stable in extended precision: ‖(Ae − BeK)^(2^j)‖_∞ ≤ ½ for
-// some j. Eig is the float64 eigenvalues of that extended-precision
-// Ae − BeK rounded once, the exact eig(A − BK, E): a float64 A − BK
-// errs by eps·|B||K|, which 1/σ_min(E) carries to O(1) in the QZ of
-// (A − BK, E) (|λ| 1.27 for an exact 0.58). Any failure, an iteration
-// cap hit or a failed perturbed solve included, keeps err or the float64
-// result, so no value it returned before changes.
+// some j. Ordinarily Eig comes from that explicit loop rounded once.
+// Forming a float64 A − BK first would cost eps·|B||K|, magnified by
+// 1/σ_min(E). Even rounding the explicit loop can move poles across the
+// unit circle when the loop is highly non-normal. On small problems
+// exactDarePoles can then recover them from the stored A, B, K and E.
+// A failed solve or perturbation check leaves the earlier result in place.
 //
 // Y and K carry Accuracy 0 (Dlqr, Lqg: xeCertified) when they move by at
 // most newtonTol under each of two componentwise eps perturbations of A,
@@ -262,12 +262,9 @@ func candidateLost(err error) bool {
 	return noSolution(err) || errors.Is(err, ErrSchurFailed)
 }
 
-// lostCandidateKept reports whether to keep an extended solution:
-// certified, or with Eig, its extended-precision closed loop rounded
-// once, inside the unit circle. stableLoop proves the exact loop of the
-// rounded K stable, but with ‖K‖ 1.4e11 and B, K cancelling in A − BK
-// its float64 eigenvalues reached ±271 (zrw big 10015, delta 2e-10):
-// an uncertified X whose Eig is unstable is no result.
+// lostCandidateKept keeps a certified extended solution or one whose
+// reported poles are inside the unit circle. The extended stability test
+// alone cannot guarantee that the reported poles survive rounding.
 func lostCandidateKept(r *RiccatiResult) bool {
 	if r.xeCertified {
 		return true
@@ -380,7 +377,13 @@ func extendedDareSolve(A, B, Q, R *mat.Dense, opts *RiccatiOpts, cond float64) (
 		r := d.roundedWarning(opts, sol, K)
 		return r, r != nil
 	}
-	eig := loopEig(acl)
+	loop := acl.dense()
+	eig, resolved := exactDarePoles(A, B, K, opts.E, mat.Norm(loop, 2))
+	if !resolved {
+		eig = loopEig(loop)
+	} else if eig == nil {
+		return nil, false
+	}
 	x, ok := sol.xOf(sol.y)
 	if !ok {
 		return nil, false
@@ -482,6 +485,7 @@ type extendedDare struct {
 // and the data, y = EᵀXE and the unrounded gain k.
 type extendedSol struct {
 	e, ae, be, q, r, s, y, k xMat
+	doublings                int
 }
 
 func (d extendedDare) model(prec uint, perturb func(xMat) xMat) (sol extendedSol, ok bool) {
@@ -506,6 +510,43 @@ func (d extendedDare) model(prec uint, perturb func(xMat) xMat) (sol extendedSol
 // solve runs at most extendedDoublings SDA doublings; capped reports that
 // it did not converge within them, so a retry at higher precision cannot.
 func (d extendedDare) solve(prec uint) (sol extendedSol, capped, ok bool) {
+	return d.solveLimited(prec, extendedDoublings)
+}
+
+// A split stable block near the unit circle can leave no usable Schur
+// vectors. On small descriptor problems try doubling for an initial X.
+// If only a later scaling split the block, leave solutions within the
+// usual budget to extendedDareSolve and its perturbation checks. A split
+// on the first pass loses the primary Newton seed itself. Allow eight
+// extra doublings for poles as close as 1−2⁻⁴⁸. The gain, stability and
+// Newton checks still apply.
+func (problem *riccatiProblem) splitDareSeed() *mat.Dense {
+	if problem.E == nil || !canRefineRiccati(problem.B, problem.Q, problem.R) {
+		return nil
+	}
+	cond, ok := extendedDareCond(problem.B, &RiccatiOpts{E: problem.E})
+	if !ok || cond*eps() > newtonTol {
+		return nil
+	}
+	d := extendedDare{A: problem.A, B: problem.B, Q: problem.Q, R: problem.R, S: problem.S, E: problem.E}
+	sol, _, ok := d.solveLimited(extendedPrec(cond), extendedDoublings+8)
+	if !ok || problem.rescueErr != errSplitQZ && sol.doublings <= extendedDoublings {
+		return nil
+	}
+	x, ok := sol.xOf(sol.y)
+	if !ok {
+		return nil
+	}
+	X := x.dense()
+	raw := X.RawMatrix()
+	symmetrize(raw.Data, problem.n, raw.Stride)
+	if !finiteSlice(raw.Data) {
+		return nil
+	}
+	return X
+}
+
+func (d extendedDare) solveLimited(prec uint, limit int) (sol extendedSol, capped, ok bool) {
 	sol, ok = d.model(prec, nil)
 	if !ok {
 		return sol, false, false
@@ -527,7 +568,7 @@ func (d extendedDare) solve(prec uint) (sol extendedSol, capped, ok bool) {
 	eye := xEye(n, prec)
 	tol := math.Ldexp(1, -int(prec/2))
 	conv := false
-	for range extendedDoublings {
+	for range limit {
 		w := xAdd(eye, xMul(g, h), 1)
 		wa, ok1 := xSolve(w, a)
 		wg, ok2 := xSolve(w, g)
@@ -545,6 +586,7 @@ func (d extendedDare) solve(prec uint) (sol extendedSol, capped, ok bool) {
 		if !(hm < math.Ldexp(1, int(prec/2))) {
 			return sol, false, false
 		}
+		sol.doublings++
 		if dh <= tol*hm {
 			conv = true
 			break
@@ -787,11 +829,10 @@ func smithStein(f, w xMat) (xMat, bool) {
 	return y, false
 }
 
-// loopEig is the float64 eigenvalues of the closed loop Ae − BeK formed
-// in extended precision and rounded once; nil if they do not converge.
-func loopEig(acl xMat) []complex128 {
+// loopEig returns the float64 poles, or nil on failure.
+func loopEig(acl *mat.Dense) []complex128 {
 	var ed storedEigen
-	if !ed.Factorize(acl.dense(), mat.EigenNone) {
+	if !ed.Factorize(acl, mat.EigenNone) {
 		return nil
 	}
 	return ed.Values(nil)

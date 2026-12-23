@@ -323,14 +323,14 @@ func welchMIMO(input, output *mat.Dense, m, p int, plan freqRespEstPlan) freqRes
 			fft.Coefficients(yFlat[ch*nFreq:(ch+1)*nFreq], seg)
 		}
 
-		// Fused accumulation: iterate channel pairs, then sweep frequencies
+		// Syu = H Suu requires Suu = u uᴴ, including the off-diagonal phases.
 		for j1 := range m {
 			u1 := uFlat[j1*nFreq : (j1+1)*nFreq]
 			for j2 := range m {
 				u2 := uFlat[j2*nFreq : (j2+1)*nFreq]
 				off := j1*m + j2
 				for f := range nFreq {
-					Suu[f*mm+off] += cmplx.Conj(u1[f]) * u2[f]
+					Suu[f*mm+off] += u1[f] * cmplx.Conj(u2[f])
 				}
 			}
 		}
@@ -340,7 +340,7 @@ func welchMIMO(input, output *mat.Dense, m, p int, plan freqRespEstPlan) freqRes
 				uj := uFlat[j*nFreq : (j+1)*nFreq]
 				off := i*m + j
 				for f := range nFreq {
-					Syu[f*pm+off] += cmplx.Conj(uj[f]) * yi[f]
+					Syu[f*pm+off] += yi[f] * cmplx.Conj(uj[f])
 				}
 			}
 		}
@@ -350,7 +350,7 @@ func welchMIMO(input, output *mat.Dense, m, p int, plan freqRespEstPlan) freqRes
 				y2 := yFlat[i2*nFreq : (i2+1)*nFreq]
 				off := i1*p + i2
 				for f := range nFreq {
-					Syy[f*pp+off] += cmplx.Conj(y1[f]) * y2[f]
+					Syy[f*pp+off] += y1[f] * cmplx.Conj(y2[f])
 				}
 			}
 		}

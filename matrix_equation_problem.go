@@ -33,6 +33,9 @@ type riccatiProblem struct {
 	// rescueErr is the error of a failed first pencil solve that
 	// pencilSolution rescued.
 	rescueErr error
+	// A rejected QZ block may force a different cost scale even
+	// when the first solve succeeded and rescueErr is nil.
+	splitQZ bool
 	// resolved reports that pencilSolution solved more than one pencil;
 	// with collecting, candidates holds the solutions it did not return.
 	resolved, collecting bool

@@ -218,6 +218,43 @@ func TestFreqRespEst_FFTMethod(t *testing.T) {
 	}
 }
 
+func TestFreqRespEstComplexInputSpectrum(t *testing.T) {
+	const n = 16
+	u, y := mat.NewDense(2, 2*n, nil), mat.NewDense(2, 2*n, nil)
+	u.Set(0, 0, 1)
+	u.Set(1, 1, 1)
+	u.Set(1, n, 1)
+	// In each segment y1 = u1 + 2 u2 and y2 = z^-2 u1 - u2.
+	y.Set(0, 0, 1)
+	y.Set(0, 1, 2)
+	y.Set(0, n, 2)
+	y.Set(1, 2, 1)
+	y.Set(1, 1, -1)
+	y.Set(1, n, -1)
+	zero := 0
+	est, err := FreqRespEst(u, y, 1, &FreqRespEstOpts{NFFT: n, NOverlap: &zero, Window: window.Rectangular})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(est.Omega) != n/2+1 {
+		t.Fatalf("got %d bins, want %d", len(est.Omega), n/2+1)
+	}
+	for k, w := range est.Omega {
+		q := cmplx.Exp(complex(0, -w))
+		for i, row := range [2][2]complex128{{1, 2}, {q * q, -1}} {
+			for j, want := range row {
+				if got := est.H.At(k, i, j); !(cmplx.Abs(got-want) < 1e-12) {
+					t.Errorf("bin %d H[%d,%d] = %v, want %v", k, i, j, got, want)
+				}
+			}
+		}
+		power := 5 + 4*math.Cos(w)
+		if got, ok := est.CoherenceAt(k, 0, 0); !ok || !(math.Abs(got-power/(power+4)) < 1e-12) {
+			t.Errorf("bin %d coherence(y1,u1) = %g, %t, want %g", k, got, ok, power/(power+4))
+		}
+	}
+}
+
 func TestFreqRespEst_MIMO(t *testing.T) {
 	dt := 0.01
 	sys, err := NewFromSlices(2, 2, 2,

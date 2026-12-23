@@ -1100,7 +1100,7 @@ func splitGeneralizedSchur(policy realizationTransformPolicy, sys *System, s, t,
 func splitGeneralizedSchurRiders(policy realizationTransformPolicy, sys *System, s, t, q, z []float64, n1 int, recip bool, budget *descriptorBudget, riders *mat.Dense) (group1, group2 *System, r1, r2 *mat.Dense, err error) {
 	n, m, p := sys.Dims()
 	n2 := n - n1
-	if n1 > 0 && n2 > 0 && (s[n1*n+n1-1] != 0 || t[n1*n+n1-1] != 0) {
+	if splitsQZBlock(s, t, n, n1) {
 		return nil, nil, nil, nil, errModesInseparable()
 	}
 
@@ -1341,6 +1341,12 @@ func isConjugate(a, b complex128) bool {
 		math.Abs(imag(a)+imag(b)) < 1e-10*math.Max(1, math.Abs(imag(a)))
 }
 
+// A near-defective 2×2 block can be counted as two real roots
+// without a split in S (or T for the reciprocal pencil).
+func splitsQZBlock(s, t []float64, n, order int) bool {
+	return splitsSchurBlock(s, n, order) || splitsSchurBlock(t, n, order)
+}
+
 // orderedQZ writes the generalized Schur form Qᵀ(A, E)Z = (S, T) of the
 // n×n pencil (a, e) to s and t, Q to q and Z to z, with eigenvalues
 // (α_r + iα_i)/β, ordered so that the n1 selected by selct lead. Dgges,
@@ -1363,7 +1369,7 @@ func orderedQZ(n int, a, e blas64.General, selct func(ar, ai, b float64) bool,
 	n1, ok = impl.Dgges(lapack.SchurHess, lapack.SchurHess, lapack.SortSelected, selct, n, s, n, t, n,
 		alphar, alphai, beta, q, n, z, n, work, len(work), bwork)
 	if ok || n1 == 0 {
-		return n1, false, ok
+		return n1, false, ok && !splitsQZBlock(s, t, n, n1)
 	}
 
 	first := make([]float64, 3*n)
@@ -1380,7 +1386,7 @@ func orderedQZ(n int, a, e blas64.General, selct func(ar, ai, b float64) bool,
 	for i := range n {
 		alphar[i], alphai[i], beta[i] = qzReciprocal(alphar[i], alphai[i], beta[i])
 	}
-	if !okr || n1r != n1 || !qzRetryConsistent(first, alphar, alphai, beta, selct) {
+	if !okr || n1r != n1 || splitsQZBlock(s, t, n, n1) || !qzRetryConsistent(first, alphar, alphai, beta, selct) {
 		return n1, false, false
 	}
 	return n1, true, true

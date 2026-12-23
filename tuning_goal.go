@@ -102,7 +102,8 @@ type TuningGoal struct {
 // TuningGoalResult is the evaluation of one goal. Value is MATLAB's
 // normalized goal value f (evalGoal): the goal is met when f ≤ Limit = 1.
 // Violation is max(0, f − 1). Diagnostics holds the measured physical
-// quantities. An unstable loop gives f = +Inf for Poles and Margins.
+// quantities. An unstable closed loop gives f = +Inf for Poles, Margins
+// and verified frequency sweeps, even when the focus excludes the pole.
 type TuningGoalResult struct {
 	GoalName    string
 	Pass        bool
@@ -154,8 +155,9 @@ func NewTrackingGoal(inputname, outputname string, responsetime, dcerror, peaker
 
 // NewGainGoal returns MATLAB TuningGoal.Gain(inputname, outputname,
 // gainvalue): the largest singular value of the closed loop from inputname
-// to outputname stays below gainvalue, f = max σmax(T)/gainvalue. A
-// non-positive or non-finite gainvalue or an empty name returns
+// to outputname stays below gainvalue, f = max σmax(T)/gainvalue. An
+// unstable closed loop gives f = +Inf. A non-positive or non-finite
+// gainvalue or an empty name returns
 // ErrInvalidArgument. See
 // https://www.mathworks.com/help/control/ref/tuninggoal.gain.html.
 func NewGainGoal(inputname, outputname string, gainvalue float64) (TuningGoal, error) {
@@ -412,7 +414,9 @@ func (g TuningGoal) WithFocus(wmin, wmax float64) (TuningGoal, error) {
 // Evaluate measures the goal on model, as MATLAB evalGoal. Where a
 // frequency response a Tracking, Gain, WeightedGain, Rejection, Sensitivity
 // or LoopShape goal measures leaves a point unverified
-// (ErrAccuracyUnverified), the result is returned in full with that error.
+// (ErrAccuracyUnverified), the grid estimate is returned in full with
+// that error. A verified sweep checks stability of the measured closed
+// loop, including the feedback responses of a LoopShape goal.
 // Any other error, ErrAccuracyUnverified from the step response of an
 // Overshoot goal or the disk margin of a Margins goal included, comes with a
 // zero TuningGoalResult.
@@ -633,26 +637,40 @@ func (g TuningGoal) evaluateSystem(sys *System) (TuningGoalResult, error) {
 
 // frequencyGrid returns the focus band grid, or the response's default grid.
 func (g TuningGoal) frequencyGrid(sys *System) ([]float64, error) {
+	grid, _, err := g.sweepGrid(sys)
+	return grid, err
+}
+
+// sweepGrid reuses the default grid's poles when they are the same
+// ones IsStable would check. A focus band supplies no pole information.
+func (g TuningGoal) sweepGrid(sys *System) (grid []float64, knownStable bool, err error) {
 	if g.focus[1] == 0 {
 		poles, err := sys.storedPencilPoles()
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		lo, hi := autoFreqRange(sys, poles, systemDelays(sys))
 		omega := logspace(math.Log10(lo), math.Log10(hi), tuningGoalGridPoints)
 		omega[len(omega)-1] = hi
-		return omega, nil
+		knownStable = sys.LFT == nil && !sys.IsDescriptor()
+		for _, pole := range poles {
+			if poleOnOrOutsideStabilityBoundary(pole, sys.IsContinuous(), poleStabilityTolerance(pole)) {
+				knownStable = false
+				break
+			}
+		}
+		return omega, knownStable, nil
 	}
 	lo, hi := g.focus[0], g.focus[1]
 	if sys.IsDiscrete() {
 		hi = math.Min(hi, math.Pi/sys.Dt)
 		if lo >= hi {
-			return nil, fmt.Errorf("focus [%g, %g] lies above the Nyquist frequency %g: %w", g.focus[0], g.focus[1], hi, ErrInvalidArgument)
+			return nil, false, fmt.Errorf("focus [%g, %g] lies above the Nyquist frequency %g: %w", g.focus[0], g.focus[1], hi, ErrInvalidArgument)
 		}
 	}
 	omega := logspace(math.Log10(lo), math.Log10(hi), tuningGoalGridPoints)
 	omega[0], omega[len(omega)-1] = lo, hi
-	return omega, nil
+	return omega, false, nil
 }
 
 // profileMagnitude evaluates |G| along omega, at jω for a continuous G and
@@ -688,7 +706,7 @@ func (g TuningGoal) result(f float64, diag map[string]float64) TuningGoalResult 
 }
 
 func (g TuningGoal) evaluateTracking(sys *System) (TuningGoalResult, error) {
-	omega, err := g.frequencyGrid(sys)
+	omega, stable, err := g.sweepGrid(sys)
 	if err != nil {
 		return TuningGoalResult{}, err
 	}
@@ -697,7 +715,7 @@ func (g TuningGoal) evaluateTracking(sys *System) (TuningGoalResult, error) {
 		s := complex(0, omega[k])
 		return sigma * cmplx.Abs((s+complex(wc, 0))/(complex(g.peakError, 0)*s+complex(wc*g.dcError, 0)))
 	}
-	f, at, err := gainSweep{minusIdentity: true, scale: scale}.peak(sys, omega)
+	f, at, err := gainSweep{knownStable: stable, minusIdentity: true, scale: scale}.peak(sys, omega)
 	var unverified unverifiedSlot
 	if err := unverified.keep(err); err != nil {
 		return TuningGoalResult{}, err
@@ -706,11 +724,11 @@ func (g TuningGoal) evaluateTracking(sys *System) (TuningGoalResult, error) {
 }
 
 func (g TuningGoal) evaluateGain(sys *System) (TuningGoalResult, error) {
-	omega, err := g.frequencyGrid(sys)
+	omega, stable, err := g.sweepGrid(sys)
 	if err != nil {
 		return TuningGoalResult{}, err
 	}
-	peak, at, err := gainSweep{}.peak(sys, omega)
+	peak, at, err := gainSweep{knownStable: stable}.peak(sys, omega)
 	var unverified unverifiedSlot
 	if err := unverified.keep(err); err != nil {
 		return TuningGoalResult{}, err
@@ -719,11 +737,11 @@ func (g TuningGoal) evaluateGain(sys *System) (TuningGoalResult, error) {
 }
 
 func (g TuningGoal) evaluateWeightedGain(sys *System) (TuningGoalResult, error) {
-	omega, err := g.frequencyGrid(sys)
+	omega, stable, err := g.sweepGrid(sys)
 	if err != nil {
 		return TuningGoalResult{}, err
 	}
-	f, at, err := gainSweep{outputWeight: g.wl, inputWeight: g.wr}.peak(sys, omega)
+	f, at, err := gainSweep{knownStable: stable, outputWeight: g.wl, inputWeight: g.wr}.peak(sys, omega)
 	var unverified unverifiedSlot
 	if err := unverified.keep(err); err != nil {
 		return TuningGoalResult{}, err
@@ -732,7 +750,7 @@ func (g TuningGoal) evaluateWeightedGain(sys *System) (TuningGoalResult, error) 
 }
 
 func (g TuningGoal) evaluateSensitivity(sys *System) (TuningGoalResult, error) {
-	omega, err := g.frequencyGrid(sys)
+	omega, stable, err := g.sweepGrid(sys)
 	if err != nil {
 		return TuningGoalResult{}, err
 	}
@@ -746,7 +764,7 @@ func (g TuningGoal) evaluateSensitivity(sys *System) (TuningGoalResult, error) {
 			scale[k] = 1 / scale[k]
 		}
 	}
-	f, at, err := gainSweep{scale: func(k int, sigma float64) float64 { return sigma * scale[k] }}.peak(sys, omega)
+	f, at, err := gainSweep{knownStable: stable, scale: func(k int, sigma float64) float64 { return sigma * scale[k] }}.peak(sys, omega)
 	if err := unverified.keep(err); err != nil {
 		return TuningGoalResult{}, err
 	}
@@ -880,6 +898,7 @@ func (g TuningGoal) evaluateOvershoot(sys *System) (TuningGoalResult, error) {
 
 // gainSweep measures the weighted peak of σmax(WL·(H − I?)·WR) over the grid.
 type gainSweep struct {
+	knownStable               bool
 	outputWeight, inputWeight *System
 	minusIdentity             bool
 	scale                     func(k int, sigma float64) float64
@@ -967,6 +986,16 @@ func (s gainSweep) peak(sys *System, omega []float64) (peak, at float64, err err
 		if sigma > peak {
 			peak, at = sigma, w
 		}
+	}
+	if s.knownStable || unverified.err != nil {
+		return peak, at, unverified.err
+	}
+	stable, err := sys.IsStable()
+	if err := unverified.keep(err); err != nil {
+		return 0, 0, err
+	}
+	if !stable {
+		return math.Inf(1), math.Inf(1), unverified.err
 	}
 	return peak, at, unverified.err
 }
