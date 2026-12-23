@@ -61,7 +61,7 @@ func BenchmarkHinfNorm_DelayMatrixLimitAtInf(b *testing.B) {
 			b.Run(c.name+"/"+m.name, func(b *testing.B) {
 				b.ReportAllocs()
 				for b.Loop() {
-					if _, w, err := HinfNorm(ms); err != nil || !math.IsInf(w, 1) {
+					if _, w, err := delayedPeak(ms); err != nil || !math.IsInf(w, 1) {
 						b.Fatal(w, err)
 					}
 				}
