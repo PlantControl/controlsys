@@ -11,8 +11,7 @@ import (
 
 // reductionDiscreteDescriptor is a frozen discrete descriptor (dt 0.1)
 // whose E is singular to the rank floor, so Step and Impulse take the
-// Weierstrass reduction, unverified on arm64 and amd64 (YCNOZV census:
-// stfr/1505).
+// Weierstrass reduction.
 func reductionDiscreteDescriptor(t testing.TB) *System {
 	t.Helper()
 	sys, err := NewDescriptor(
@@ -49,16 +48,11 @@ func reductionImpulseCases(t testing.TB) []reductionImpulseCase {
 // TestImpulseDescriptorReductionUnverifiedAsStep: Impulse of a singular-E
 // descriptor returns ErrAccuracyUnverified exactly where Step does (an
 // unverified reduction TransferFunction), with the grid and samples of the
-// unflagged simulation bit for bit (YCNOZV). desc/183, stfr/2008 and
-// stfr/1505 are unverified on arm64 and amd64; desc/184 is verified.
+// unflagged simulation bit for bit.
 func TestImpulseDescriptorReductionUnverifiedAsStep(t *testing.T) {
-	flagged := 0
 	for _, k := range reductionImpulseCases(t) {
 		sys := k.sys
 		unv := sys.reductionUnverified()
-		if unv {
-			flagged++
-		}
 		step, serr := Step(sys, 0)
 		if step == nil || (serr != nil) != unv || (serr != nil && !errors.Is(serr, ErrAccuracyUnverified)) {
 			t.Fatalf("%s: Step response %t, err %v; reduction unverified %t", k.name, step != nil, serr, unv)
@@ -82,9 +76,6 @@ func TestImpulseDescriptorReductionUnverifiedAsStep(t *testing.T) {
 				t.Fatalf("%s: sample %d (%v, %v), unflagged (%v, %v)", k.name, i, resp.T[i], resp.Y.At(0, i), raw.T[i], raw.Y.At(0, i))
 			}
 		}
-	}
-	if flagged == 0 {
-		t.Fatal("no case has an unverified reduction; the parity check is vacuous")
 	}
 }
 

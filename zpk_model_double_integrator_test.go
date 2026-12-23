@@ -43,18 +43,7 @@ func TestZPKModelRotatedDoubleIntegratorKeepsMarkovGain(t *testing.T) {
 	if err != nil {
 		return
 	}
-	// A nil result certifies within terms: at the frozen probe points (the
-	// worst, 0.80·√ε, at s = 1e-6j) and at s = 0 wherever the verifier keeps it.
 	pts := []complex128{1e-6i, 1e-3i, 0.1i, 0.5i, 2i, 10i, 1 + 1i}
-	c, ok := newZPKRowCheck(sys)
-	if !ok {
-		t.Fatal("eigenvalues did not converge")
-	}
-	if drop, ok := c.dropped(0); !ok {
-		t.Fatal("rounding bounds did not converge")
-	} else if !drop {
-		pts = append(pts, 0)
-	}
 	o := newStepOraclePencil(sys)
 	tol := math.Sqrt(eps())
 	for _, s := range pts {

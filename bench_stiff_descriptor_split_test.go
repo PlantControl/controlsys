@@ -135,12 +135,6 @@ func BenchmarkTransferFunctionStiffDescriptor(b *testing.B) {
 		name, sys := bc.name, bc.sys
 		b.Run(name, func(b *testing.B) {
 			for b.Loop() {
-				tfVerdicts.Lock()
-				tfVerdicts.m = nil
-				tfVerdicts.Unlock()
-				chainRegimes.Lock()
-				chainRegimes.m = nil
-				chainRegimes.Unlock()
 				sys.TransferFunction(nil)
 			}
 		})

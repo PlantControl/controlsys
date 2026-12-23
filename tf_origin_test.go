@@ -38,7 +38,7 @@ func TestTransferFunctionGradedIntegrator(t *testing.T) {
 				// A small shift in the pole at the origin concealed by changing time units.
 				bad := frozenSISOTF([]float64{-0.7270822307859673, -1.1774179617504972, -0.5087354607917517, 0.0033369827445488276}, []float64{1, 3.8311868293935643, 3.425917903524101, 0.8556541317685107, 1.313706088357236e-14})
 				for _, s := range []*System{base, pow2ScaledSystem(t, base, 0, 0, 0, tc.exps)} {
-					if explicitTFVerified(s, tfRouteExplicit, bad, nil) {
+					if explicitTFVerified(s, bad) {
 						t.Error("verified a shifted integrator")
 					}
 				}
@@ -55,6 +55,9 @@ func TestTransferFunctionGradedIntegrator(t *testing.T) {
 				t.Run(v.name, func(t *testing.T) {
 					sys := pow2ScaledSystem(t, base, 0, v.eb, v.ec, v.grade)
 					res, err := sys.TransferFunction(nil)
+					if v.grade != nil {
+						err = valueErr(err)
+					}
 					if err != nil {
 						t.Fatal(err)
 					}

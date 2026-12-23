@@ -37,12 +37,3 @@ func TestTunePIDGridSampleOnImaginaryAxisModeIsNotFatal(t *testing.T) {
 		pidTuningCheckStableOrUnattainable(t, "I", sys, nil, nil, r, err)
 	}
 }
-
-func fzHasMode(eig []complex128, m complex128) bool {
-	for _, e := range eig {
-		if cmplx.Abs(e-m) < 1e-12*cmplx.Abs(m) {
-			return true
-		}
-	}
-	return false
-}

@@ -258,172 +258,20 @@ func (tf *TransferFunc) ZPK() (*ZPK, error) {
 	return z, nil
 }
 
-// ZPKModel returns the zero-pole-gain form of sys, as MATLAB zpk(ss). The
-// orders are those of TransferFunction. For an explicit, delay-free model
-// each output row takes the first of its candidates (zpkModelRows) that
-// verifies against the stored model's response: the poles eig(A) and
-// invariant zeros of the row's structurally minimal part, reduced or with
-// certified pole-zero cancellations, the transfer-function zeros with
-// eig(A), or the roots of the transfer-function polynomials. If these
-// fail on an unreduced row, it also tries the pencil poles and gains
-// with zeros computed from the exact channel determinants.
+// ZPKModel returns the zero-pole-gain form of sys, as MATLAB zpk(ss), with
+// the orders of TransferFunction. For an explicit, delay-free model each
+// output row takes the poles eig(A) and the invariant zeros of its
+// structurally minimal part, or the roots of the transfer-function
+// polynomials where those do not match the model's response
+// (zpkModelRows). Other models take the polynomial roots.
 //
-// A nil error certifies, for every output row i of such a model, within
-// the limits of the sampled check (zpkRowCheck), at every axis point s
-// outside the windows of the poles the row shares with the model
-// (zpkSharedPoleWindows),
-//
-//	|G_ij(s) − Z_ij(s)| ≤ tol·max(max_j |G_ij(s)|, max_j |Z_ij(s)|, Σ_l |C_il||X_lj(s)| + |D_ij|), tol = √ε,
-//
-// G and X = (sI−A)⁻¹B exact for the stored data and Z the returned roots
-// and gains evaluated exactly. The terms exceed |G_ij| only where the
-// response cancels, as at a transmission zero, below which no roots
-// computed in floating point place the zero; a row whose response lies
-// below its terms at every axis point is not determined by its data in
-// floating point, and any Z within tol of those terms certifies it, as
-// TransferFunction's rank floor already resolves it. The row is verified
-// where the data determine the terms: at points where the first-order
-// bound on the computed terms reaches the terms themselves, as beside a
-// tight cluster of poles, a point verifies only against the larger
-// response, and otherwise neither verifies nor refutes. The check uses
-// points beside every pole and zero of Z and every eigenvalue of the row's
-// structurally minimal part, the static point (and z = −1 for a discrete
-// model), each verified or conceded, and a geometric fill, with
-// n_r + d_i + 1 verified points (n_r the order of that part, d_i the row
-// degree), counted on each side of a resolved spectral gap; agreement there
-// fixes a rational difference of that degree in exact arithmetic but does
-// not bound it between the points. No location accuracy of individual
-// roots is certified: a k-fold root is determined only to ε^{1/k} and a
-// pole in a shared window only to its rounding bound. A row no candidate
-// verifies is returned with the roots tried first, the pencil roots (poles
-// eig(A), zeros of the system pencil, as MATLAB zpk(ss)) where they fit the
-// response as well as the polynomial roots, else the polynomial roots,
-// and an error wrapping ErrAccuracyUnverified.
-//
-// The transfer function is taken from TransferFunction without its
-// explicit and E⁻¹-fold certificate, which this form's own replaces: an
-// unverified explicit or fold TransferFunction does not by itself make
-// the form unverified.
-//
-// A delay-free descriptor model (no LFT) keeps the transfer-function
-// roots, verified against the pencil sE − A by TransferFunction's
-// descriptor certificate with Z in place of the coefficients
-// (descriptorZPKVerified): a nil error certifies |G − Z| ≤ tol·max(scale,
-// T), U = (sE − A)⁻¹B in the terms, at n + nf + polyDeg + 1 axis points
-// where GEPP on sE − A determines the response (n the order, nf the
-// largest row denominator degree, polyDeg the polynomial degree), and that
-// no judged point outside the windows of the roots puts |G − Z| beyond
-// tol·max(scale, T) + δ_data, δ_data the change of G when every stored
-// entry moves by ε relative, as TransferFunction's own certificate; as
-// there, only the in-band response is certified, at the points judged and
-// nowhere between them. A form that does not verify is returned with an
-// error wrapping ErrAccuracyUnverified. Delayed and LFT models keep the transfer-function
-// roots with no such certificate.
-//
-// Where TransferFunction's own route is unverified (a descriptor reduction
-// or split it does not certify), the form built from its value is returned
-// with an error wrapping ErrAccuracyUnverified, whatever the checks above
-// find. So is a form with a nonzero subnormal gain: a gain that underflowed
-// is not a valid value. An error with no value is returned only where no
-// form exists.
-//
-// An explicit, delay-free model with finite data is converted in its I/O
-// normal form: all of B scaled by one power of two, each row of C by one,
-// D to match, so the largest |entry| of B and of each row of C is in
-// [1, 2). Everything above runs on that form, and each gain is mapped back
-// by its row's powers of two; a mapped gain that is not exact is returned
-// with an error wrapping ErrAccuracyUnverified. Two models that differ by
-// such exact scalings thus return the same zeros and poles, the gains
-// scaled exactly, and the same verdict, where that verdict is nil. Where
-// the scaling is not exact, the normal form gives no value, or a mapped
-// gain overflows, the stored model is converted as given. opts apply to
-// the model converted: the normal form, or the stored model.
-//
-// Where the normal form's own form is unverified, TransferFunction's
-// order can depend on the I/O scaling, so the stored model is converted
-// too: when its row degrees are at least the normal form's in every row
-// and greater in one, its form is returned instead, with an error wrapping
-// ErrAccuracyUnverified (R2.7; states controllable in some exact scaling
-// are kept). An unverified form may therefore differ between scalings.
+// The form of a delay-free model is compared with its response at sampled
+// frequencies (zpkMatchesResponse), and one that does not match to about √ε,
+// or that comes from an unverified transfer function, is returned with an
+// error wrapping ErrAccuracyUnverified. The location of individual roots is
+// not certified: a k-fold root is determined only to ε^{1/k}.
 func (sys *System) ZPKModel(opts *TransferFuncOpts) (*ZPKResult, error) {
-	if n, _, _ := sys.Dims(); n > 0 && !sys.IsDescriptor() && !sys.HasDelay() && sys.LFT == nil && requireFiniteSystem("ZPKModel", sys) == nil {
-		if nf, eb, ec, ok := ioNormalized(sys); ok && nf != sys {
-			if res, own, err := zpkModelMapped(nf, opts, eb, ec); res != nil {
-				if own {
-					if st, serr := sys.zpkModelMoreStates(opts, res.RowDegrees); st != nil {
-						return st, serr
-					}
-				}
-				res.ZPK.InputName = copyStringSlice(sys.InputName)
-				res.ZPK.OutputName = copyStringSlice(sys.OutputName)
-				return res, err
-			}
-		}
-	}
-	return sys.zpkModel(opts)
-}
-
-// zpkModelMapped runs ZPKModel on nf, the I/O normal form of a model
-// (ioNormalized), and maps the gains back by 2^(eb+ec[i]). It returns no
-// value where nf gives none or a mapped gain is not finite; the stored
-// model decides then. own reports that nf's own form is unverified, not
-// only a mapped gain.
-func zpkModelMapped(nf *System, opts *TransferFuncOpts, eb int, ec []int) (res *ZPKResult, own bool, err error) {
-	res, err = nf.zpkModel(opts)
-	if res == nil {
-		return nil, false, nil
-	}
-	own = err != nil
-	for i, row := range res.ZPK.Gain {
-		for j, k := range row {
-			x := math.Ldexp(k, eb+ec[i])
-			if math.IsInf(x, 0) {
-				return nil, false, nil
-			}
-			if err == nil && (!exactLdexp(k, eb+ec[i]) || (x != 0 && math.Abs(x) < 0x1p-1022)) {
-				err = fmt.Errorf("ZPKModel: output %d, input %d: gain %g underflows to %g: %w", i, j, k, x, ErrAccuracyUnverified)
-			}
-			row[j] = x
-		}
-	}
-	return res, own, err
-}
-
-// zpkModelMoreStates is the stored model's form where its transfer
-// function's row degrees are at least deg in every row and greater in
-// one, returned with an error wrapping ErrAccuracyUnverified (R2.7); nil
-// otherwise.
-func (sys *System) zpkModelMoreStates(opts *TransferFuncOpts, deg []int) (*ZPKResult, error) {
 	tfResult, tfErr := sys.transferFunction(opts, false)
-	if tfResult == nil || len(tfResult.RowDegrees) != len(deg) {
-		return nil, nil
-	}
-	more := false
-	for i, d := range tfResult.RowDegrees {
-		if d < deg[i] {
-			return nil, nil
-		}
-		more = more || d > deg[i]
-	}
-	if !more {
-		return nil, nil
-	}
-	res, err := sys.zpkModelFrom(tfResult, tfErr)
-	if res == nil {
-		return nil, nil
-	}
-	if err == nil {
-		err = fmt.Errorf("ZPKModel: I/O normal form not verified; the stored model's conversion keeps more states: %w", ErrAccuracyUnverified)
-	}
-	return res, err
-}
-
-func (sys *System) zpkModel(opts *TransferFuncOpts) (*ZPKResult, error) {
-	tfResult, tfErr := sys.transferFunction(opts, false)
-	return sys.zpkModelFrom(tfResult, tfErr)
-}
-
-func (sys *System) zpkModelFrom(tfResult *TransferFuncResult, tfErr error) (*ZPKResult, error) {
 	if tfErr != nil && (tfResult == nil || !errors.Is(tfErr, ErrAccuracyUnverified)) {
 		return nil, fmt.Errorf("ZPKModel: %w", tfErr)
 	}
@@ -432,7 +280,7 @@ func (sys *System) zpkModelFrom(tfResult *TransferFuncResult, tfErr error) (*ZPK
 		return nil, fmt.Errorf("ZPKModel: %w", err)
 	}
 	bad := sys.zpkModelRows(zpk, tfResult.RowDegrees)
-	descBad := tfErr == nil && sys.IsDescriptor() && !sys.HasDelay() && sys.LFT == nil && !descriptorZPKVerified(sys, tfResult.TF, zpk)
+	descBad := tfErr == nil && sys.IsDescriptor() && !sys.HasDelay() && sys.LFT == nil && !zpkMatchesResponse(sys, zpk)
 	zpk.InputName = copyStringSlice(sys.InputName)
 	zpk.OutputName = copyStringSlice(sys.OutputName)
 	res := &ZPKResult{

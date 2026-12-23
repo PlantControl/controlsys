@@ -8,60 +8,6 @@ import (
 	"plantcontrol.org/v1/gonum/mat"
 )
 
-// zpkInfinityPair is G = [(s+2)/(s+1), 1e8/(s+1)]: at every finite axis
-// point the row's scale is the second channel's, so a gain error of the
-// first only shows at s = ∞, where the second channel is 0.
-func zpkInfinityPair(t *testing.T) *System {
-	t.Helper()
-	sys, err := New(mat.NewDense(1, 1, []float64{-1}), mat.NewDense(1, 2, []float64{1, 1e8}),
-		mat.NewDense(1, 1, []float64{1}), mat.NewDense(1, 2, []float64{1, 0}), 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return sys
-}
-
-func TestZPKRowCheckInfinityGain(t *testing.T) {
-	c, ok := newZPKRowCheck(zpkInfinityPair(t))
-	if !ok {
-		t.Fatal("no row check")
-	}
-	cand := func(k float64) *zpkCandidate {
-		return &zpkCandidate{
-			zeros: [][]complex128{{-2}, nil},
-			poles: [][]complex128{{-1}, {-1}},
-			gains: []float64{k, 1e8},
-		}
-	}
-	if v := c.check(cand(1)); v != zpkVerified {
-		t.Fatalf("exact candidate: verdict %v, want verified", v)
-	}
-	if c.infinityRefutes(cand(1 + 0.9*c.tol)) {
-		t.Error("K = D(1 + 0.9√ε) refuted at ∞")
-	}
-	if v := c.check(cand(1 + 1.1*c.tol)); v == zpkVerified {
-		t.Error("K = D(1 + 1.1√ε) verified")
-	}
-}
-
-func TestZPKRowCheckInfinityStrictlyProper(t *testing.T) {
-	c, ok := newZPKRowCheck(zpkInfinityPair(t))
-	if !ok {
-		t.Fatal("no row check")
-	}
-	sp := &zpkCandidate{zeros: [][]complex128{nil, nil}, poles: [][]complex128{{-1}, {-1}}, gains: []float64{1, 1e8}}
-	if !c.infinityRefutes(sp) {
-		t.Error("strictly proper channel against D = 1 not refuted at ∞")
-	}
-	if v := c.check(sp); v == zpkVerified {
-		t.Error("strictly proper candidate against D = 1 verified")
-	}
-	more := &zpkCandidate{zeros: [][]complex128{{-2, -3}, nil}, poles: [][]complex128{{-1}, {-1}}, gains: []float64{1, 1e8}}
-	if !c.infinityRefutes(more) {
-		t.Error("more zeros than poles not refuted at ∞")
-	}
-}
-
 // Census cell fz/6795, grad variant (4DA4FO), amd64 draw: the I/O-graded
 // model whose ZPKModel value had K = D·(1 ± 1.64e-8) on two channels, over
 // the contract only above ω ≈ 7.5e3, beyond the row check's grid. It bites

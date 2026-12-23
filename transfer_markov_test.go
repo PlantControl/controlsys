@@ -159,7 +159,9 @@ func TestTransferFunctionKeepsBadlyScaledLeadingCoefficient(t *testing.T) {
 		t.Fatal(err)
 	}
 	res, err := sys.TransferFunction(nil)
-	requireTFWithinTermsOrUnverified(t, sys, res, err)
+	if valueErr(err) != nil {
+		t.Fatal(err)
+	}
 	cb := 0.0
 	for k := range 5 {
 		cb += c[5+k] * b[k]

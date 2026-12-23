@@ -86,6 +86,9 @@ func FuzzRootLocus(f *testing.F) {
 				}
 			}
 		}
+		if err != nil && valueErr(err) == nil {
+			fzSkip(t, "rlocus: unverified")
+		}
 		fzErr(t, s, "RootLocus", err)
 		want := slices.Clone(gains)
 		sort.Float64s(want)

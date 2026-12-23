@@ -11,15 +11,12 @@ import (
 // zpkModelRows sets, row by row, the zero-pole-gain form of z (the ZPK of
 // the transfer function of sys, with row degrees deg) for an explicit,
 // delay-free, finite model, and returns the first row no candidate verifies
-// against the stored model's response (zpkRowCheck), −1 when every row
+// against the stored model's response (zpkCandidate.matches), −1 when every row
 // verifies or sys is not such a model. A row of degree 0 is the constant
 // Z = D: nil when its structurally minimal part has no states, else
 // verified as any candidate (its dynamics lie under TransferFunction's
-// rank floor). A row of nonzero degree first tries the form ZPKModel
-// selected before it verified rows, (a) when it fits ref as well as the
-// polynomial roots (zpkPencilFitsAsWell) and (d) otherwise, so a row that
-// verifies keeps that result unchanged; then the candidates, in order, the
-// first verified kept:
+// rank floor). A row of nonzero degree takes the first of these candidates
+// that verifies:
 //
 //   - (a) the roots MATLAB zpk(ss) takes on the row's structurally minimal
 //     part ref (Sminreal): poles eig(A), per channel the invariant zeros of
@@ -30,20 +27,12 @@ import (
 //     default tolerance, as MATLAB zpk(ss) cancels them; the reduction is
 //     kept only when it adds no unstable pole to eig(A) of ref or to the
 //     polynomial poles (zpkReducedStabilityKept);
-//   - (b) for a part above the row degree, eig(A) and the invariant zeros of
-//     ref with the closest pole-zero pairs cancelled, each a certified
-//     dropped factor (zpkCancelledRow);
-//   - (c) for a part of the row degree, eig(A) of ref with the
-//     transfer-function zeros and a gain fitted at a low-frequency probe;
-//   - (d) the roots of the transfer-function polynomials, which lose tight
+//   - (b) the roots of the transfer-function polynomials, which lose tight
 //     root clusters, e.g. discrete poles near z = 1 leave the unit circle
-//     (HP3RZO);
-//   - (e) for an unreduced row, the pencil poles and gains with zeros
-//     refined from the exact channel determinants.
+//     (HP3RZO).
 //
-// Each channel keeps the orders of the transfer function. A row no
-// candidate verifies keeps the first candidate tried; every candidate has the
-// transfer function's orders, so the result keeps RowDegrees.
+// Each channel keeps the orders of the transfer function, and a row no
+// candidate verifies keeps the first there is.
 func (sys *System) zpkModelRows(z *ZPK, deg []int) int {
 	n, m, p := sys.Dims()
 	if n == 0 || sys.IsDescriptor() || sys.HasDelay() || sys.LFT != nil || len(deg) != p {
@@ -63,11 +52,10 @@ func (sys *System) zpkModelRows(z *ZPK, deg []int) int {
 }
 
 // zpkCandidate is a zero-pole-gain form of one row: per channel its zeros,
-// poles and gain; win caches its shared-pole windows (zpkRowCheck).
+// poles and gain.
 type zpkCandidate struct {
 	zeros, poles [][]complex128
 	gains        []float64
-	win          *poleWindows
 }
 
 // zpkRowCandidate returns the candidate of row i of z with the roots and
@@ -111,118 +99,20 @@ func (sys *System) zpkModelRow(z *ZPK, i, deg int, w *zpkPencilWork) bool {
 		if nr == 0 {
 			return true
 		}
-		check, ok := newZPKRowCheck(ref)
-		return ok && check.check(c) == zpkVerified
+		return c.matches(ref)
 	}
-	check, ok := newZPKRowCheck(ref)
-	var first *zpkCandidate
-	try := func(c *zpkCandidate) bool {
-		if c == nil {
-			return false
-		}
-		if first == nil {
-			first = c
-		}
-		return ok && check.check(c) == zpkVerified
-	}
-	keep := func(c *zpkCandidate) {
-		for j := range m {
-			z.Zeros[i][j], z.Poles[i][j], z.Gain[i][j] = c.zeros[j], c.poles[j], c.gains[j]
-		}
-	}
-	pencil := sys.zpkPencilRow(z, i, deg, ref, w)
-	tf := zpkRowCandidate(z, i, nil, nil, nil)
-	prior := tf
-	if pencil != nil && sys.zpkPencilFitsAsWell(z, i, ref, pencil, w) {
-		prior = pencil
-	}
-	cands := []func() *zpkCandidate{
-		func() *zpkCandidate { return prior },
-		func() *zpkCandidate {
-			if pencil == prior {
-				return nil
-			}
-			return pencil
-		},
-		func() *zpkCandidate {
-			if nr <= deg || !ok {
-				return nil
-			}
-			return zpkCancelledRow(z, i, deg, ref, check, w)
-		},
-		func() *zpkCandidate {
-			if nr != deg || !ok {
-				return nil
-			}
-			return zpkEigenTFZerosRow(z, i, ref, check, w)
-		},
-		func() *zpkCandidate {
-			if tf == prior {
-				return nil
-			}
+	c := sys.zpkPencilRow(z, i, deg, ref, w)
+	ok := c != nil && c.matches(ref)
+	if !ok {
+		if tf := zpkRowCandidate(z, i, nil, nil, nil).matches(ref); tf || c == nil {
 			return tf
-		},
-		func() *zpkCandidate {
-			if !ok || nr != deg || pencil == nil {
-				return nil
-			}
-			return zpkRefinedZerosRow(ref, pencil)
-		},
-	}
-	for k, f := range cands {
-		if c := f(); try(c) {
-			if zpkRouteHook != nil {
-				zpkRouteHook(i, k)
-			}
-			keep(c)
-			return true
 		}
 	}
-	if zpkRouteHook != nil {
-		zpkRouteHook(i, -1)
+	for j := range m {
+		z.Zeros[i][j], z.Poles[i][j], z.Gain[i][j] = c.zeros[j], c.poles[j], c.gains[j]
 	}
-	keep(first)
-	return false
+	return ok
 }
-
-// zpkRefinedZerosRow keeps the pencil poles and gains. A tight cluster
-// can spoil the pencil zeros even when the exact determinant resolves
-// them. Share the exact work budget across channels and preserve every
-// channel's degree.
-func zpkRefinedZerosRow(ref *System, pencil *zpkCandidate) *zpkCandidate {
-	n, m, _ := ref.Dims()
-	budget := newZerosBudget()
-	var roots [][]complex128
-	for j, z := range pencil.zeros {
-		if len(z) < 2 || pencil.gains[j] == 0 {
-			continue
-		}
-		ch := ref
-		if m > 1 {
-			ch = &System{A: ref.A, B: ref.B.Slice(0, n, j, j+1).(*mat.Dense), C: ref.C, D: ref.D.Slice(0, 1, j, j+1).(*mat.Dense), Dt: ref.Dt}
-		}
-		q, _, ok := zerosTier2B(ch, 1, len(z), false, budget)
-		if !ok || len(q) != len(z) {
-			continue
-		}
-		q, ok = matchedConjugateClosed(q)
-		if !ok {
-			continue
-		}
-		if roots == nil {
-			roots = slices.Clone(pencil.zeros)
-		}
-		roots[j] = q
-	}
-	if roots == nil {
-		return nil
-	}
-	return &zpkCandidate{zeros: roots, poles: pencil.poles, gains: pencil.gains}
-}
-
-// zpkRouteHook is a test-only seam, nil outside tests: it sees, per row, the
-// index of the verified candidate, −1 when none verifies.
-var zpkRouteHook func(row, candidate int)
 
 // zpkPencilWork holds the buffers zpkPencilRow reuses across rows and
 // channels; full caches eig(A), the poles of every row whose structurally
@@ -305,7 +195,7 @@ func (sys *System) zpkPencilRow(z *ZPK, i, deg int, ref *System, w *zpkPencilWor
 	if len(poles) != deg {
 		return nil
 	}
-	zeros, ps, gains, ok := sys.zpkPencilChannels(z, i, deg, row, ref, poles, nil, w)
+	zeros, ps, gains, ok := sys.zpkPencilChannels(z, i, deg, row, ref, poles, w)
 	if !ok {
 		return nil
 	}
@@ -320,7 +210,7 @@ func (sys *System) zpkPencilRow(z *ZPK, i, deg int, ref *System, w *zpkPencilWor
 // non-nil, replaces a channel's zeros and poles (zpkCancelledRow) before
 // the gain fit. False when a channel's zero count differs from the
 // transfer function's or a gain is not determined.
-func (sys *System) zpkPencilChannels(z *ZPK, i, deg int, row, ref *System, poles []complex128, drop func(j int, zeros []complex128) ([]complex128, []complex128, bool), w *zpkPencilWork) ([][]complex128, [][]complex128, []float64, bool) {
+func (sys *System) zpkPencilChannels(z *ZPK, i, deg int, row, ref *System, poles []complex128, w *zpkPencilWork) ([][]complex128, [][]complex128, []float64, bool) {
 	_, m, _ := sys.Dims()
 	nr, _, _ := row.Dims()
 	zeros, chPoles, gains := make([][]complex128, m), make([][]complex128, m), make([]float64, m)
@@ -355,20 +245,11 @@ func (sys *System) zpkPencilChannels(z *ZPK, i, deg int, row, ref *System, poles
 			return nil, nil, nil, false
 		}
 		rel[j] = nr - len(zs)
-		ps := poles
-		if drop != nil {
-			if zs, ps, ok = drop(j, zs); !ok {
-				return nil, nil, nil, false
-			}
-		}
-		if len(zs) != len(z.Zeros[i][j]) || len(ps) != deg {
+		if len(zs) != len(z.Zeros[i][j]) || len(poles) != deg {
 			return nil, nil, nil, false
 		}
-		zeros[j], chPoles[j] = zs, ps
+		zeros[j], chPoles[j] = zs, poles
 		roots = append(roots, zs, z.Zeros[i][j])
-		if drop != nil {
-			roots = append(roots, ps)
-		}
 		active = true
 	}
 	if !active {
@@ -414,172 +295,6 @@ func zpkFittedGain(zeros, poles []complex128, s0, v complex128) (float64, bool) 
 		return 0, false
 	}
 	return real(q), true
-}
-
-// zpkPencilFitsAsWell reports whether the pencil candidate c of row i fits
-// the response of ref, at the low-frequency probe and at a probe on the
-// scale of its largest root (zpkProbePoints), no worse than the
-// transfer-function roots of z do, to 1e-12 and 1e-9 relative: the
-// selection ZPKModel made before it verified rows, whose result is tried
-// first, so a row that verifies keeps it unchanged.
-func (sys *System) zpkPencilFitsAsWell(z *ZPK, i int, ref *System, c *zpkCandidate, w *zpkPencilWork) bool {
-	_, m, _ := sys.Dims()
-	var poles []complex128
-	roots := w.roots[:0]
-	for j := range m {
-		if z.Gain[i][j] != 0 {
-			poles = c.poles[j]
-			break
-		}
-	}
-	roots = append(roots, poles)
-	for j := range m {
-		if z.Gain[i][j] != 0 {
-			roots = append(roots, c.zeros[j], z.Zeros[i][j])
-		}
-	}
-	for j := range m {
-		roots = append(roots, z.Poles[i][j])
-	}
-	w.roots = roots
-	_, s1, sh := zpkProbePoints(sys.Dt, roots, &w.probe)
-	eval := newFrequencyEvaluator(ref).pointSolver(1).evalInto
-	g1, gh := w.g[:m], w.g[m:2*m]
-	if evalWithPoleLimit(eval, ref, pointAt(s1), g1) != nil || evalWithPoleLimit(eval, ref, pointAt(sh), gh) != nil {
-		return false
-	}
-	misfit := func(zs, ps []complex128, k float64, s, v complex128) float64 {
-		return cmplx.Abs(complex(k, 0)*matchedRootRatio(zs, ps, s)-v) / cmplx.Abs(v)
-	}
-	for j := range m {
-		if z.Gain[i][j] == 0 {
-			continue
-		}
-		v1, vh := g1[j], gh[j]
-		if !zpkFiniteNonzero(v1) || !zpkFiniteNonzero(vh) {
-			return false
-		}
-		if e := misfit(c.zeros[j], c.poles[j], c.gains[j], s1, v1); !(e <= math.Max(2*misfit(z.Zeros[i][j], z.Poles[i][j], z.Gain[i][j], s1, v1), 1e-12)) {
-			return false
-		}
-		if e := misfit(c.zeros[j], c.poles[j], c.gains[j], sh, vh); !(e <= math.Max(2*misfit(z.Zeros[i][j], z.Poles[i][j], z.Gain[i][j], sh, vh), 1e-9)) {
-			return false
-		}
-	}
-	return true
-}
-
-// zpkCancelledRow returns candidate (b) of row i of z: the poles eig(A) of
-// ref, of order nr above the row degree, and per channel its invariant
-// zeros, with nr − deg pole-zero pairs cancelled, closest first by
-// |p − z|/max(d(p), ρ₀), d the distance of p to the axis (|Re p|, or
-// ||p| − 1| for a discrete model) and ρ₀ the resolution of ref
-// (zpkRowCheck), a conjugate pair with its conjugates. Each cancelled pair
-// must satisfy |p − z| ≤ tol·d(p): then |(s − z)/(s − p) − 1| ≤ |p − z|/|s − p|
-// ≤ tol at every axis point, a certified dropped factor. Nil when a channel
-// has too few zeros, a pair is not so certified, or a gain is not
-// determined. The Markov gain is that of ref, unchanged by the cancellation.
-func zpkCancelledRow(z *ZPK, i, deg int, ref *System, check *zpkRowCheck, w *zpkPencilWork) *zpkCandidate {
-	nr, _, _ := ref.Dims()
-	all, ok := matchedConjugateClosed(check.evals)
-	if !ok || len(all) != nr {
-		return nil
-	}
-	tol, discrete := math.Sqrt(eps()), ref.Dt != 0
-	axisDist := func(p complex128) float64 {
-		if discrete {
-			return math.Abs(cmplx.Abs(p) - 1)
-		}
-		return math.Abs(real(p))
-	}
-	drop := func(_ int, zs []complex128) ([]complex128, []complex128, bool) {
-		ps, zs := slices.Clone(all), slices.Clone(zs)
-		for need := nr - deg; need > 0; {
-			bi, bk, best := -1, -1, math.Inf(1)
-			for a, p := range ps {
-				if imag(p) < 0 {
-					continue
-				}
-				for b, q := range zs {
-					if imag(q) < 0 || (imag(p) > 0) != (imag(q) > 0) {
-						continue
-					}
-					if sc := cmplx.Abs(p-q) / math.Max(axisDist(p), check.rho0); sc < best {
-						bi, bk, best = a, b, sc
-					}
-				}
-			}
-			if bi < 0 {
-				return nil, nil, false
-			}
-			p, q := ps[bi], zs[bk]
-			if !(cmplx.Abs(p-q) <= tol*axisDist(p)) {
-				return nil, nil, false
-			}
-			ps, zs = slices.Delete(ps, bi, bi+1), slices.Delete(zs, bk, bk+1)
-			need--
-			if imag(p) > 0 {
-				ci, ck := zpkNearest(ps, cmplx.Conj(p)), zpkNearest(zs, cmplx.Conj(q))
-				if need == 0 || ci < 0 || ck < 0 {
-					return nil, nil, false
-				}
-				ps, zs = slices.Delete(ps, ci, ci+1), slices.Delete(zs, ck, ck+1)
-				need--
-			}
-		}
-		return zs, ps, true
-	}
-	zeros, poles, gains, ok := ref.zpkPencilChannels(z, i, deg, ref, ref, all, drop, w)
-	if !ok {
-		return nil
-	}
-	return zpkRowCandidate(z, i, zeros, poles, gains)
-}
-
-// zpkNearest is the index of the root of rs nearest r, −1 for none.
-func zpkNearest(rs []complex128, r complex128) int {
-	best, d := -1, math.Inf(1)
-	for k, q := range rs {
-		if e := cmplx.Abs(q - r); e < d {
-			best, d = k, e
-		}
-	}
-	return best
-}
-
-// zpkEigenTFZerosRow returns candidate (c) of row i of z: the poles eig(A)
-// of ref, of the row degree, with the transfer-function zeros of each
-// channel and its gain fitted at a low-frequency probe, nil when the gain
-// is not determined.
-func zpkEigenTFZerosRow(z *ZPK, i int, ref *System, check *zpkRowCheck, w *zpkPencilWork) *zpkCandidate {
-	_, m, _ := ref.Dims()
-	poles, ok := matchedConjugateClosed(check.evals)
-	if !ok {
-		return nil
-	}
-	roots := append(w.roots[:0], poles)
-	for j := range m {
-		roots = append(roots, z.Zeros[i][j], z.Poles[i][j])
-	}
-	w.roots = roots
-	s0, _, _ := zpkProbePoints(ref.Dt, roots, &w.probe)
-	g0 := w.g[2*m:]
-	eval := newFrequencyEvaluator(ref).pointSolver(1).evalInto
-	if evalWithPoleLimit(eval, ref, pointAt(s0), g0) != nil {
-		return nil
-	}
-	zeros, ps, gains := make([][]complex128, m), make([][]complex128, m), make([]float64, m)
-	for j := range m {
-		if z.Gain[i][j] == 0 {
-			continue
-		}
-		k, ok := zpkFittedGain(z.Zeros[i][j], poles, s0, g0[j])
-		if !ok {
-			return nil
-		}
-		zeros[j], ps[j], gains[j] = z.Zeros[i][j], poles, k
-	}
-	return zpkRowCandidate(z, i, zeros, ps, gains)
 }
 
 // zpkReducedStabilityKept reports whether the poles of the reduced row have

@@ -559,6 +559,9 @@ func matchedRootRatio(zeros, poles []complex128, s complex128) complex128 {
 			r /= s - p
 		}
 	}
+	for _, z := range zeros[min(len(zeros), len(poles)):] {
+		r *= s - z
+	}
 	return r
 }
 

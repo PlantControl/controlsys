@@ -23,17 +23,6 @@ func (sys *System) recoveredPencil() *balancedPencil {
 	return bp
 }
 
-// The stored transfer-function convention can certify a polynomial part
-// under a different rounding of E. Keep the recovered value but distinguish
-// that conflict from agreement on a proper model.
-func (sys *System) recoveredRankWarning(op string) error {
-	rg := sys.chainRegime()
-	if rg.kind == regimeExact && rg.v.polyDeg > 0 || rg.certified && !rg.mainRes.TF.isProper() {
-		return fmt.Errorf("%s: balanced rank disagrees with the certified polynomial part: %w", op, ErrAccuracyUnverified)
-	}
-	return nil
-}
-
 // model carries the input and output maps through Dl·(sE−A)·Dr.
 // Reject even a partially rounded subnormal.
 func (bp *balancedPencil) model(sys *System) (*System, bool) {
@@ -234,7 +223,7 @@ func (bp *balancedPencil) foldInputs(sys *System, check bool) (*System, error) {
 	if descriptorFoldInaccurate(bp.e) {
 		return out, fmt.Errorf("ToExplicit: ill-conditioned balanced E: %w", ErrAccuracyUnverified)
 	}
-	return out, sys.recoveredRankWarning("ToExplicit")
+	return out, nil
 }
 
 // Resolve the horizon before changing coordinates. Reducing as stored
@@ -278,9 +267,6 @@ func descriptorInputResponse(sys *System, tFinal float64, kind standardInputResp
 			if resp, err := run(eq, tFinal); resp != nil {
 				if err == nil && (!safe || candidate != scaled) {
 					err = fmt.Errorf("%s: balanced input cannot be normalized: %w", op, ErrAccuracyUnverified)
-				}
-				if err == nil {
-					err = sys.recoveredRankWarning(op)
 				}
 				return resp, err
 			}

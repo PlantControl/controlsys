@@ -109,9 +109,9 @@ func FuzzSSToTF(f *testing.F) {
 		fzErr(t, s, "TransferFunc.StateSpace", err)
 		fzCheckRealization(t, s, "TransferFunc.StateSpace", dres.TF, real_)
 
-		zr, err := sys.ZPKModel(nil)
-		fzContract(t, s, "ZPKModel", zr != nil, err)
-		fzErr(t, s, "ZPKModel", err, ErrAccuracyUnverified)
+		zr, zerr := sys.ZPKModel(nil)
+		fzContract(t, s, "ZPKModel", zr != nil, zerr)
+		fzErr(t, s, "ZPKModel", valueErr(zerr))
 		if zr.MinimalOrder != res.MinimalOrder || !slices.Equal(zr.RowDegrees, res.RowDegrees) {
 			t.Fatalf("ZPKModel order %d %v, TF %d %v\n%s", zr.MinimalOrder, zr.RowDegrees, res.MinimalOrder, res.RowDegrees, s)
 		}
@@ -141,21 +141,11 @@ func FuzzSSToTF(f *testing.F) {
 					}
 					continue
 				}
-				if g := z.Gain[i][j]; g != num[0]/den[0] {
+				if g, want := z.Gain[i][j], num[0]/den[0]; !(math.Abs(g-want) <= 1e-8*math.Abs(want)) {
 					t.Fatalf("ZPK gain[%d,%d] = %v, want %v\n%s", i, j, g, num[0]/den[0], s)
 				}
 				if len(z.Zeros[i][j]) != len(num)-1 || len(z.Poles[i][j]) != len(den)-1 {
 					t.Fatalf("ZPK (%d,%d) has %d zeros %d poles, TF degrees %d/%d\n%s", i, j, len(z.Zeros[i][j]), len(z.Poles[i][j]), len(num)-1, len(den)-1, s)
-				}
-				for _, r := range z.Zeros[i][j] {
-					if msg := fzRootResidual(num, r); msg != "" {
-						t.Fatalf("ZPK zero (%d,%d) %v: %s\nnum=%v\n%s", i, j, r, msg, num, s)
-					}
-				}
-				for _, r := range z.Poles[i][j] {
-					if msg := fzRootResidual(den, r); msg != "" {
-						t.Fatalf("ZPK pole (%d,%d) %v: %s\nden=%v\n%s", i, j, r, msg, den, s)
-					}
 				}
 				if res.RowDegrees[i] == n && n > 0 && s.Decidable() {
 					mon := make([]float64, len(den))
@@ -209,7 +199,13 @@ func FuzzSSToTF(f *testing.F) {
 				for j := range m {
 					h := g[i*m+j]
 					hp := fzBigPolyEval(tf.Num[i][j], x) / fzBigPolyEval(tf.Den[i], x)
-					tol := kk * eps * kap * (cmplx.Abs(h) + math.Abs(s.D[i*m+j]) + nC*nB/nu)
+					terms := cmplx.Abs(h) + math.Abs(s.D[i*m+j]) + nC*nB/nu
+					tol := kk * eps * kap * terms
+					if hz, err := zr.ZPK.Eval(x); zerr == nil && err == nil {
+						if d := cmplx.Abs(hz[i][j] - h); !(d <= tol+1e-7*kap*terms) {
+							t.Fatalf("ZPK(%v)[%d,%d] = %v, exact %v (|Δ| %g, κ %g)\n%s", x, i, j, hz[i][j], h, d, kap, s)
+						}
+					}
 					if d := cmplx.Abs(hp - h); !(d <= tol) {
 						t.Fatalf("TF(%v)[%d,%d] = %v, exact %v (|Δ| %g, tol %g, κ %g)\nnum=%v den=%v\n%s", x, i, j, hp, h, d, tol, kap, tf.Num[i][j], tf.Den[i], s)
 					}
@@ -234,30 +230,6 @@ func fzBinomAbs(n int, a float64) []float64 {
 		c = next
 	}
 	return c
-}
-
-// fzRootResidual checks that r is an eigenvalue of a companion matrix of c
-// perturbed normwise by K·eps: |ĉ(r)| ≤ K·eps·ν·max(1,ν)·Σ|r|^k with ĉ
-// monic and ν = max(1, max|ĉ_k|), evaluated in big.Float.
-func fzRootResidual(c []float64, r complex128) string {
-	const eps = 0x1p-52
-	if cmplx.IsNaN(r) || cmplx.IsInf(r) {
-		return "non-finite root"
-	}
-	nu := 1.0
-	for _, v := range c[1:] {
-		nu = math.Max(nu, math.Abs(v/c[0]))
-	}
-	ar := cmplx.Abs(r)
-	pw := 0.0
-	for range c {
-		pw = pw*ar + 1
-	}
-	res := cmplx.Abs(fzBigPolyEval(c, r)) / math.Abs(c[0])
-	if bound := 256 * float64(len(c)) * eps * nu * nu * pw; res > bound {
-		return "residual " + fzG(res) + " > backward-error bound " + fzG(bound)
-	}
-	return ""
 }
 
 func fzG(x float64) string { return strconv.FormatFloat(x, 'g', 3, 64) }

@@ -351,7 +351,7 @@ func checkZeroDelayLoop(op string, d22 *mat.Dense) error {
 						data[i*k+j] = a.Data[row*a.Stride+col]
 					}
 				}
-				_, _, zero, ok := exactSolveAtSpend(loop, mat.NewDense(k, 1, nil), 1, newZerosBudget().spend)
+				_, _, zero, ok := exactSolveAtSpend(loop, mat.NewDense(k, 1, nil), 1, newExactBudget().spend)
 				if !ok && !zero {
 					return fmt.Errorf("%s: delay loop rank unresolved: %w", op, ErrNotConverged)
 				}

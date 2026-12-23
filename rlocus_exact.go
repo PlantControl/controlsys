@@ -21,11 +21,9 @@ const (
 )
 
 type exactLocus struct {
-	points     []complex128
-	degree     int
-	negative   bool
-	unresolved []*big.Int
-	exponent   int
+	points   []complex128
+	degree   int
+	negative bool
 }
 
 // systemExactBreakaway returns the break points of the explicit
@@ -135,8 +133,6 @@ func exactBreakaway(a, b, c []float64, d float64, n, delay int) (*exactLocus, bo
 		locus.degree, locus.negative = delay, d < 0
 	} else if keep == n {
 		locus.degree = n + delay + 1
-		locus.unresolved = xpTrim(num)
-		locus.exponent = emin
 	}
 	for range delay {
 		den = append(den, new(big.Int))
@@ -158,61 +154,6 @@ func exactBreakaway(a, b, c []float64, d float64, n, delay int) (*exactLocus, bo
 	slices.SortFunc(pts, func(x, y complex128) int { return cmp.Compare(real(x), real(y)) })
 	locus.points = slices.Compact(pts)
 	return locus, true
-}
-
-// A run of exactly zero Markov parameters bounds the numerator degree
-// even when all remaining parameters are within the rounding level.
-func (l *exactLocus) unresolvedAngles(sys *System, zeros []complex128, unverified bool) ([]complex128, bool, bool) {
-	p := l.unresolved
-	d := len(p) - 1
-	if d < 0 {
-		return nil, false, false
-	}
-	m := make([]*big.Rat, d+1)
-	for i, c := range p {
-		// p is in x·2^(-exponent). Clear the common power of two.
-		shift := i * l.exponent
-		if l.exponent < 0 {
-			shift = (i - d) * l.exponent
-		}
-		m[d-i] = new(big.Rat).SetInt(new(big.Int).Lsh(c, uint(shift)))
-	}
-	// An unverified pencil can report more zeros than the exact
-	// determinant allows. A constant or linear polynomial leaves no
-	// root selection to resolve. The caller keeps the original warning.
-	if unverified && d <= 1 && d < len(zeros) {
-		if d == 0 {
-			return nil, p[0].Sign() < 0, true
-		}
-		root, _ := new(big.Rat).Quo(new(big.Rat).Neg(m[0]), m[1]).Float64()
-		if isFinite(root) && (root != 0 || m[0].Sign() == 0) {
-			return []complex128{complex(root, 0)}, p[0].Sign() < 0, true
-		}
-		return nil, false, false
-	}
-	z, ok := zerosPolyRoots(m)
-	if !ok {
-		return nil, false, false
-	}
-	z, ok = matchedConjugateClosed(z)
-	if !ok {
-		return nil, false, false
-	}
-	sortZeros(z)
-	if zerosCertify(sys, z, zerosModeCand).verdict != zerosCertVerified {
-		return nil, false, false
-	}
-	if d != len(zeros) && d < sys.n()-1 {
-		return z, p[0].Sign() < 0, true
-	}
-	// The leading coefficient may be rounding noise. Use the coefficient
-	// at the retained degree, as for a numerator trimmed to that degree.
-	if len(zeros) <= d {
-		if sign := p[d-len(zeros)].Sign(); sign != 0 {
-			return zeros, sign < 0, true
-		}
-	}
-	return nil, false, false
 }
 
 // xpDyadicInts returns v·2^−e as integers, e the least exponent of its

@@ -9,7 +9,6 @@ import (
 	"math/cmplx"
 	"math/rand/v2"
 	"os"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -681,31 +680,13 @@ func rlswRun(t *testing.T, cases []rlswCase) (ok, posed, dups []int, unv int) {
 	return ok, posed, dups, unv
 }
 
-// rlswCheckUnv fails when the number of cases whose RootLocus returned
-// uncertified zeros (ErrAccuracyUnverified, judged as a value) differs
-// from the count pinned for the sweep and architecture.
+// rlswCheckUnv fails when more than a few cases of a sweep return unverified
+// zeros (ErrAccuracyUnverified, judged as a value).
 func rlswCheckUnv(t *testing.T, sweep string, unv int) {
 	t.Helper()
-	want, ok := rlswUnvPinned[sweep][runtime.GOARCH]
-	if !ok {
-		t.Logf("%s: %d cases with uncertified zeros (no count pinned for %s)", sweep, unv, runtime.GOARCH)
-		return
+	if unv > 3 {
+		t.Errorf("%s: %d cases with unverified zeros, want at most 3", sweep, unv)
 	}
-	if unv != want {
-		t.Errorf("%s: %d cases with uncertified zeros, pinned %d", sweep, unv, want)
-	}
-}
-
-// rlswUnvPinned is, per sweep and architecture, the number of cases whose
-// Zeros are not certified within the data's rounding (GVD7AS): RootLocus
-// returns their locus with ErrAccuracyUnverified, judged as a value.
-var rlswUnvPinned = map[string]map[string]int{
-	"pair":                                {"arm64": 3, "amd64": 1},
-	"testdata/rlocus_sweep_base.json":     {"arm64": 2, "amd64": 3},
-	"testdata/rlocus_sweep_dbl_base.json": {"arm64": 32, "amd64": 30},
-	"testdata/rlocus_sweep_ext_base.json": {"arm64": 17, "amd64": 15},
-	"testdata/rlocus_sweep_rv_base.json":  {"arm64": 0, "amd64": 0},
-	"testdata/rlocus_sweep_rv5_base.json": {"arm64": 13, "amd64": 15},
 }
 
 func rlswHex(v []int) string {

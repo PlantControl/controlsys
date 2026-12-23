@@ -84,33 +84,6 @@ func probeScale(g, r []complex128) float64 {
 	return scale
 }
 
-// probeWeight is the number of interpolation conditions a point gives:
-// two off the real axis, one on it.
-func probeWeight(s complex128) int {
-	if imag(s) != 0 {
-		return 2
-	}
-	return 1
-}
-
-// modelPoles holds the eigenvalues of the model's A with their
-// componentwise rounding bounds β (eigenRoundingBounds), ‖A_bal‖_F, the
-// eigensolver's resolution ρ₀ = n·ε·‖A_bal‖_F, A_bal the power-of-two
-// balanced A of boundedResponse, and, per pole, the resolution
-// ρ_j = min(ρ₀, 2n·β_j) of a pole the model resolves from zero
-// (β_j < |λ_j|), ρ₀ of one it does not: a backward-stable eigensolver's
-// error is componentwise in the entries a pole's eigenvectors see, ε‖A_bal‖
-// on a dense matrix and the rounding of its own rows on a graded one. The
-// factor 2 calibrates a Gaussian-dense pole with κ = 1 (n·β_j ≈ ρ₀/2) to
-// ρ₀; on non-stiff census models n·β_j/ρ₀ has quartiles 0.38, 0.75, 2.3.
-type modelPoles struct {
-	evals    []complex128
-	beta     []float64
-	resolved []bool
-	rho      []float64
-	rho0     float64
-}
-
 // axisProbes returns the frequency-axis points a cut of sys is judged at,
 // without those so near an eigenvalue that sI − A is singular to working
 // precision, or so near one on the axis that red keeps that a rounding of it moves
@@ -205,21 +178,6 @@ func eigenRoundingBounds(A *mat.Dense) ([]complex128, []float64, bool) {
 		}
 	}
 	return pe.poles, beta, true
-}
-
-// poleWindows are disks of the frequency plane.
-type poleWindows struct {
-	centre []complex128
-	radius []float64
-}
-
-func (w poleWindows) contain(s complex128) bool {
-	for i, c := range w.centre {
-		if cmplx.Abs(s-c) <= w.radius[i] {
-			return true
-		}
-	}
-	return false
 }
 
 // eigenAxisProbes returns the axis points beside every eigenvalue, one set
