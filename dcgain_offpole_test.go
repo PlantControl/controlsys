@@ -104,16 +104,19 @@ func TestHasZeroLine(t *testing.T) {
 // with no certificate. The upper-triangular pencil −A has exact poles
 // −1 … −1−0.25(n−1), far from DC, and κ̂ ≈ 1e34 from the 1e17 coupling, so
 // the double LU is refused, its inverse bound unavailable, and the gain
-// solved in double-double. Order 16 certifies by the exact solve; order 17
-// keeps the value with ErrAccuracyUnverified.
-func TestDCGainOffPoleHighOrderUnverified(t *testing.T) {
-	for _, n := range []int{exactDetMaxOrder, exactDetMaxOrder + 1} {
+// solved in double-double. Both small orders fit the exact budget.
+// A wider exponent spread at order 24 leaves the warning in place.
+func TestDCGainOffPoleHighOrderBudget(t *testing.T) {
+	for _, n := range []int{16, 17, 24} {
 		a := make([]float64, n*n)
 		for i := range n {
 			a[i*n+i] = -(1 + 0.25*float64(i))
 			if i+1 < n {
 				a[i*n+i+1] = 0.5
 			}
+		}
+		if n == 24 {
+			a[2] = math.SmallestNonzeroFloat64
 		}
 		a[1] = 1e17
 		b, c := make([]float64, n), make([]float64, n)
@@ -126,7 +129,7 @@ func TestDCGainOffPoleHighOrderUnverified(t *testing.T) {
 			t.Fatalf("n=%d: model reaches the regular DC path", n)
 		}
 		g, err := sys.DCGain()
-		if n <= exactDetMaxOrder {
+		if n <= 17 {
 			if err != nil {
 				t.Fatalf("n=%d: DCGain error %v, want nil", n, err)
 			}

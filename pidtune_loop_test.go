@@ -229,15 +229,11 @@ func TestPidtunePlantPointMatchesEvalPlantAt(t *testing.T) {
 	}
 }
 
-// LOY2JA: from its second point on, pidtunePlantPoint must keep
-// FreqResponse's DC route and within-terms certifier: on the order-17
-// cycleLaplacianModel(16), 1e-18 is unverified (it returned
-// -44333.68-1.43e19i with nil) and 0 is DCGain's unverified (+Inf with nil),
-// whether reached first, repeated or after certified points, with or without
-// an input delay. An integrator's DC Inf and DCGain's certified gains stay
-// nil; a non-finite model keeps FreqResponse's validation error and an
-// overflowing delay factor its ErrOverflow. Off DC the frozen values hold
-// to 1e-13 (amd64 assembly differs by ulps); pt.at matches evalPlantAt bitwise.
+// The k-cycle's uniform mode contributes (k−1/2)(k−5/4)/k to the
+// residue at zero. DCGain certifies +Inf for k=16 and leaves k=24
+// unverified. Scaling the separate lag also exceeds the exact work budget
+// but keeps the singular cycle small enough to prove. The first evaluation
+// and the cached fast path must agree, including after input delays.
 func TestPidtunePlantPointUnverifiedAndDC(t *testing.T) {
 	type step struct {
 		w      float64
@@ -249,11 +245,19 @@ func TestPidtunePlantPointUnverifiedAndDC(t *testing.T) {
 	unv := func(w float64) step {
 		return step{w: w, err: ErrAccuracyUnverified, text: fmt.Sprintf("at ω = %g: response not certified within the rounding of the model's terms", w)}
 	}
-	dc := step{w: 0, err: ErrAccuracyUnverified, text: "at ω = 0: DCGain: pole at or near DC"}
+	unverifiedDC := step{w: 0, err: ErrAccuracyUnverified, text: "at ω = 0: DCGain: unverified pole at or near DC (order 17)"}
 	exact := func(w float64, re, im uint64) step { return step{w: w, re: re, im: im} }
 	val := func(w float64, re, im uint64) step { return step{w: w, re: re, im: im, near: true} }
+	dc := exact(0, 0x7ff0000000000000, 0)
 	cyc2 := val(2, 0x3fc66aed22909459, 0xc01e5f21bf835a20)
 	cyc05 := val(0.5, 0x3feb8f0fb3e65f19, 0xc03d284c4e64190f)
+	wide := cycleLaplacianModel(t, 16)
+	wide.B.Set(16, 0, 0x1p-720)
+	large := cycleLaplacianModel(t, 24)
+	largeDelayed := cycleLaplacianModel(t, 24)
+	if err := largeDelayed.SetInputDelay([]float64{0.3}); err != nil {
+		t.Fatal(err)
+	}
 	delayed := cycleLaplacianModel(t, 16)
 	if err := delayed.SetInputDelay([]float64{0.3}); err != nil {
 		t.Fatal(err)
@@ -280,6 +284,10 @@ func TestPidtunePlantPointUnverifiedAndDC(t *testing.T) {
 		{"cycle unverified first", cycleLaplacianModel(t, 16), []step{unv(1e-18), cyc2, unv(1e-18), dc, dc, cyc05}},
 		{"cycle DC first", cycleLaplacianModel(t, 16), []step{dc, cyc05, dc, unv(1e-18)}},
 		{"cycle delayed", delayed, []step{val(2, 0xc01092271cca6fda, 0xc019765b64cf48ec), unv(1e-18), dc, val(0.5, 0xc00c0ba55dacc473, 0xc03cf56dc42b8302)}},
+		{"wide cycle", wide, []step{unverifiedDC, unv(1e-18), unverifiedDC}},
+		{"large cycle after certified", large, []step{val(2, 0x3fc66aed3f5cf2a4, 0xc0272f90df0cecfc), unv(1e-18), unv(0), unv(0), val(0.5, 0x3feb9040f52cb4f8, 0xc046941ef4c13f28)}},
+		{"large cycle DC first", large, []step{unv(0), unv(1e-18), unv(0)}},
+		{"large cycle delayed", largeDelayed, []step{val(2, 0xc0199aeda712ccbc, 0xc02355774125983f), unv(1e-18), unv(0), val(0.5, 0xc01796094ea77cda, 0xc04663b14a64811e)}},
 		{"integrator", makePlant(t, []float64{1}, []float64{1, 1, 0}), []step{val(2, 0xbfc999999999999a, 0xbfb999999999999a), exact(0, 0x7ff0000000000000, 0), val(0.5, 0xbfe999999999999a, 0xbff999999999999a)}},
 		{"stable DC", makePlant(t, []float64{1, 2}, []float64{1, 3, 2}), []step{val(2, 0x3fc9999999999999, 0xbfd999999999999a), exact(0, 0x3ff0000000000000, 0), val(0.5, 0x3fe999999999999a, 0xbfd999999999999a)}},
 		{"discrete DC", disc, []step{val(2, 0x3fe8951f9cd819a2, 0xbf9ed21f61ff64c0), val(0, 0x3fe0000000000000, 0), val(0.5, 0x3fe11c256c7ebac8, 0x3fb0d2d6ea124ef0)}},

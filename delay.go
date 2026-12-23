@@ -2144,7 +2144,7 @@ next:
 						sum.Add(&sum, term.Mul(&term, j.scale))
 					}
 				}
-				x, exact := sum.Float64()
+				x, exact := exactRatFloat64(&sum)
 				if !isFinite(x) || !exact && (rows != nil || math.Abs(x) < 0x1p-1022) {
 					return false
 				}

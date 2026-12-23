@@ -1501,7 +1501,8 @@ func (cl *closedLFT) baseInto(pt frequencyPoint, dst []complex128) error {
 // decision, PPXVDS); any other DCGain error is returned. Elsewhere it is
 // the certified closed-pencil response, at N = 0 also where its
 // double-double retry certifies it (ddCertified); at an exactly singular
-// closed pencil (exactPoleAt) the pole limit; otherwise, with errClosedUnverified,
+// closed pencil (exactPoleAt) the pole limit (for a descriptor,
+// errOffDCSingular asks descriptorPoint for it); otherwise, with errClosedUnverified,
 // the closed pencil's value where its refinement converges
 // (refineEstimate), else base's, else the closed pencil's. A point where Δ̂ or the pencil
 // is not finite, or s is infinite, keeps base's value and error.
@@ -1535,6 +1536,9 @@ func (cl *closedLFT) pointInto(pt frequencyPoint, dst []complex128) (dc bool, er
 	}
 	if cl.exactPoleAt(pt) {
 		closedPoleCount.Add(1)
+		if !cl.sys.HasInternalDelay() {
+			return false, errOffDCSingular
+		}
 		return false, evalWithPoleLimit(func(at frequencyPoint, d []complex128) error {
 			if at == pt {
 				return errSingularPencil

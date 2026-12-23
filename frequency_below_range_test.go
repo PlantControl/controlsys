@@ -732,7 +732,30 @@ func TestFreqResponseBelowRangeDescriptorBar(t *testing.T) {
 		t.Errorf("certified 0: %v err %v, want nil", resp, err)
 	}
 	resp, err = pole.FreqResponse([]float64{3, 1})
-	if !errors.Is(err, errBelowNormalRange) || !cmplx.IsInf(resp.Data[2]) || resp.Data[3] != 0 {
-		t.Errorf("pole after a certified point: %v err %v, want 0 unverified", resp, err)
+	if err != nil || resp == nil || !cmplx.IsInf(resp.Data[2]) || resp.Data[3] != 0 {
+		t.Errorf("exact cancellation at pole: %v err %v", resp, err)
+	}
+
+	// The previous point has a normal error bound. At the pole the
+	// two opposite terms still cancel but the fifth state contributes
+	// 2⁻¹⁰⁸¹/(s+1). Its rounded zero must not inherit that bound.
+	a5 := mat.NewDense(5, 5, nil)
+	a5.Copy(a4)
+	a5.Set(4, 4, -2)
+	e5 := eyeDense(5)
+	e5.Scale(2, e5)
+	b5 := mat.NewDense(5, 1, []float64{0, 2, 1, 1, 0x1p-540})
+	c5 := mat.NewDense(2, 5, []float64{1, 0, 0, 0, 0, 0, 0, 1, -1, 0x1p-540})
+	tiny, err := NewDescriptor(a5, b5, c5, mat.NewDense(2, 1, nil), e5, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err = tiny.FreqResponse([]float64{3})
+	if err != nil || resp == nil || resp.Data[1] != 0 {
+		t.Fatalf("normal bar before pole: %v err %v", resp, err)
+	}
+	resp, err = tiny.FreqResponse([]float64{3, 1})
+	if !errors.Is(err, errBelowNormalRange) || resp == nil || !cmplx.IsInf(resp.Data[2]) || resp.Data[3] != 0 {
+		t.Errorf("underflow after a certified point: %v err %v, want 0 unverified", resp, err)
 	}
 }

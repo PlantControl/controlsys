@@ -695,6 +695,9 @@ func (dp *descriptorPoint) into(e frequencyEvaluator, pt frequencyPoint, dst []c
 		dp.cl = newClosedLFT(e.sys)
 	}
 	_, err := dp.cl.pointInto(pt, dst)
+	if err == errOffDCSingular {
+		return offDCPoleLimit(dp.cl.valueAt, e.sys, pt, dst)
+	}
 	if err == errDescriptorUnverified && dp.cl.exactTinyResponse(pt, dst) {
 		return nil
 	}

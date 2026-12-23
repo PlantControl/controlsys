@@ -668,29 +668,33 @@ func validateUniformTimeGrid(context string, t []float64) (float64, error) {
 // ε·(|D_ij| + Σ_l |C_il||X_lj|) with X = (I−A)⁻¹B, plus half an ulp; a
 // structurally zero gain may be returned as a value within its error bound
 // of 0. A rigorous forward-error bound proves the solve, after double-double
-// refinement where needed, or the exact solve replaces it; above order 16 a
-// solve the bound cannot prove keeps its refined value with
-// ErrAccuracyUnverified, except that a descriptor model's refined solution
-// that solves the pencil exactly certifies its gain. A 0 within that bound
+// refinement where needed, or the exact solve replaces it. Above order 16
+// an explicit model can still use the exact solve within the same work
+// budget. For a descriptor model an exact residual can certify the refined
+// solution. An unproven solve keeps its value with ErrAccuracyUnverified. A 0 within that bound
 // has no correct digit and asserts a zero gain, so it is certified only where the bound is itself 0;
 // otherwise the solve refines on, and the exact solve decides a 0 that
-// persists, or above order 16 it keeps ErrAccuracyUnverified unless no path
+// persists. Beyond that check it keeps ErrAccuracyUnverified unless no path
 // in the zero pattern of A, B and C joins the entry's input to its output,
 // where the gain is D_ij exactly: D cancelling C(I−A)⁻¹B to rounding
 // returns the float model's gain, not 0.
 // Where I−A (A) is singular to working precision, a nil error
 // means the exact limit of the float model at DC, entry by entry (a signed
-// Inf at its poles), for models of order up to 16, except that an entry
-// the exact zero pattern decouples from every pole at DC (an exactly
+// Inf at its poles) for models of order up to 16. For larger explicit
+// models, DCGain also tries the exact limit near a DC pole if the scaled
+// integer entries fit the same work budget. When this extra check cannot
+// certify the gain, DCGain keeps the computed value with
+// ErrAccuracyUnverified.
+// An entry the exact zero pattern decouples from every pole at DC (an exactly
 // decoupled integrator mode, or states no path joins to the entry's input
 // and output) carries the regular-path promise above, certified by the
 // same bound and with the same rule for a 0 (ONYZO7); an Inf is certified
-// only by a pole coefficient that no cancellation can zero. Beyond order
-// 16, only those certified entries and Infs, or where no computed pole
+// only by a pole coefficient that no cancellation can zero. Beyond the
+// budget, only those certified entries and Infs, or where no computed pole
 // is near DC and the regular-path bound proves the solve on the balanced
 // realization; with no computed pole near DC an unproven gain is solved in
 // double-double as FreqResponse evaluates it, with ErrAccuracyUnverified
-// above order 16. Otherwise the error wraps ErrAccuracyUnverified with a
+// outside the exact budget. Otherwise the error wraps ErrAccuracyUnverified with a
 // value: where the float model has an exact pole at DC whose residue lies
 // below ε of its own terms, so the given coefficients cannot fix whether it
 // cancels, and every float reading is finite, the finite regular part;
@@ -728,7 +732,9 @@ func validateUniformTimeGrid(context string, t []float64) (float64, error) {
 // loop can have singular I − D22 at DC without affecting the transfer.
 // With no drive to the delay channels, the gain is the delay-free
 // core's. Where the exact solve shows the closed pencil singular (a pole
-// at DC, order up to 16), a nil error means the exact limit of the stored
+// at DC, order up to 16, counting only states and delays on input-output
+// paths for explicit systems with D22 = 0 where the full solve was
+// unverified), a nil error means the exact limit of the stored
 // model at DC with its delays the identity, entry by entry (a signed Inf
 // at its poles): from the exact expansion of the closed pencil where
 // I − D22 is exact in float64, else from the explicit delay-free model
@@ -788,7 +794,7 @@ func (sys *System) dcGain(offPole bool) (*mat.Dense, error) {
 	case r.certified && (offPole || len(r.tau) != 1 || dcZeroRule(r.g.At(0, 0), r.tau[0])):
 		return r.g, nil
 	case n > exactDetMaxOrder:
-		return r.g, fmt.Errorf("DCGain: ill-conditioned DC solve beyond the exact check (order %d > %d); Reduce the model for a certified gain: %w", n, exactDetMaxOrder, ErrAccuracyUnverified)
+		return sys.dcGainLargeRegular(r.g, x0)
 	}
 	strict, overflow, ok := exactDCGainAtNonsingular(nil, sys.A, sys.B, sys.C, sys.D, x0)
 	switch {
@@ -903,6 +909,11 @@ func (sys *System) dcGainInternalDelay(offPole bool) (*mat.Dense, error) {
 	route := func() (*mat.Dense, error) { return sys.dcGainByRoute(offPole) }
 	singular := func() (*mat.Dense, error) { return sys.dcGainClosedSingular(offPole) }
 	g, err := pencil.dcGainPencil(true, route, singular)
+	if errors.Is(err, ErrAccuracyUnverified) && pencil.n() > exactDetMaxOrder && sys.E == nil && allZeroDense(sys.LFT.D22) {
+		if gain, ok := activeDelayLimit(sys, pencil); ok {
+			return gain, nil
+		}
+	}
 	if offPole || err == nil {
 		return g, err
 	}
@@ -910,6 +921,34 @@ func (sys *System) dcGainInternalDelay(offPole bool) (*mat.Dense, error) {
 		return gi, nil
 	}
 	return g, err
+}
+
+// For an explicit plant with D22 = 0, the algebraic delay equations
+// have unit diagonal and eliminating them leaves a regular state pencil.
+// Its input-output paths are those of the augmented graph. This lets a
+// small transfer use the exact expansion even with unrelated states.
+func activeDelayLimit(sys, pencil *System) (*mat.Dense, bool) {
+	keep := structuralStates(pencil, true, true)
+	if len(keep) > exactDetMaxOrder {
+		return nil, false
+	}
+	if len(keep) == 0 {
+		return denseCopy(sys.D), true
+	}
+	core := poleSubsystem(pencil, keep)
+	// lftClosedPencil encodes the one point E-A. Restore sI-A (or
+	// zI-A) for the states and constant 1 for the delay equations.
+	core.Dt = sys.Dt
+	n := sys.n()
+	for k, i := range keep {
+		if i < n {
+			core.E.Set(k, k, 1)
+		} else {
+			core.A.Set(k, k, -1)
+			core.E.Set(k, k, 0)
+		}
+	}
+	return closedPencilExactLimit(core)
 }
 
 // With zero history only paths from an input to an output matter.
@@ -1094,12 +1133,14 @@ func closedPencilExpansion(sys *System, slopes bool) (*mat.Dense, bool) {
 			}
 			order := zeros - poles
 			switch {
-			case !ok || lead == 0 || math.IsNaN(lead):
+			case !ok || math.IsNaN(lead):
 				return nil, false
 			case order < 0:
+				// A nonzero leading term may round to signed zero.
+				// Only its sign is needed for a pole.
 				g.Set(i, j, math.Inf(int(math.Copysign(1, lead))))
 			case order == 0:
-				if math.IsInf(lead, 0) {
+				if lead == 0 || math.IsInf(lead, 0) {
 					return nil, false
 				}
 				g.Set(i, j, lead)
@@ -1177,25 +1218,12 @@ func exactDelayClosed(sys *System) (*System, bool) {
 		}
 		A, B = mul(Ei, A), mul(Ei, B)
 	}
-	dense := func(x [][]*big.Rat, r, c int) (*mat.Dense, bool) {
-		out := mat.NewDense(r, c, nil)
-		for i := range r {
-			for j := range c {
-				v, exact := x[i][j].Float64()
-				if !exact || math.IsInf(v, 0) {
-					return nil, false
-				}
-				out.Set(i, j, v)
-			}
-		}
-		return out, true
-	}
 	var out System
 	var okA, okB, okC, okD bool
-	out.A, okA = dense(A, n, n)
-	out.B, okB = dense(B, n, m)
-	out.C, okC = dense(C, p, n)
-	out.D, okD = dense(D, p, m)
+	out.A, okA = exactRatDense(A, n, n)
+	out.B, okB = exactRatDense(B, n, m)
+	out.C, okC = exactRatDense(C, p, n)
+	out.D, okD = exactRatDense(D, p, m)
 	out.Dt = sys.Dt
 	return &out, okA && okB && okC && okD
 }
@@ -1304,15 +1332,27 @@ func (sys *System) dcGainByRoute(offPole bool) (*mat.Dense, error) {
 	return gain, err
 }
 
-// dcGainOverflowed resolves a delay-free explicit model whose DC solve
-// succeeded but whose gain overflowed in X = (x0·I − A)⁻¹B or C·X: the exact
-// limit decides for n ≤ exactDetMaxOrder, infinite only at an exact pole;
-// a finite gain beyond float64 range, or a larger model, is ErrOverflow.
+// dcGainLargeRegular keeps the refined value if the exact solve is too
+// expensive, the rounded solve missed a singularity, or the exact result
+// would overflow.
+func (sys *System) dcGainLargeRegular(g *mat.Dense, x0 float64) (*mat.Dense, error) {
+	if exactLimitInBudget(sys.A, sys.B, sys.C, x0) {
+		if strict, overflow, ok := exactDCGainAtNonsingular(nil, sys.A, sys.B, sys.C, sys.D, x0); ok && !overflow {
+			return strict, nil
+		}
+	}
+	return g, fmt.Errorf("DCGain: ill-conditioned DC solve (order %d); Reduce the model for a certified gain: %w", sys.n(), ErrAccuracyUnverified)
+}
+
+// dcGainOverflowed recovers a representable limit after overflow in X,
+// C·X or the transfer coefficients of an explicit model.
 func (sys *System) dcGainOverflowed(x0 float64) (*mat.Dense, error) {
-	if n, _, _ := sys.Dims(); n <= exactDetMaxOrder {
+	if sys.n() <= exactDetMaxOrder {
 		if gain, overflow := exactDCGainLimitChecked(sys.A, sys.B, sys.C, sys.D, x0); !overflow {
 			return gain, nil
 		}
+	} else if exactLimitInBudget(sys.A, sys.B, sys.C, x0) {
+		return sys.certifyDCLimit(dcRoute{deflated: true}, nil, x0)
 	}
 	return nil, fmt.Errorf("DCGain: gain overflows float64: %w", ErrOverflow)
 }
@@ -1337,9 +1377,9 @@ func allFiniteDense(m *mat.Dense) bool {
 // exact pole at DC and skips the pole search. Otherwise, or where the
 // double-double solve is singular too, the transfer limit finds the
 // integrators. With offPole set the result then passes dcGainCertified;
-// above exactDetMaxOrder, beyond the exact check, the certificate of
-// solveDCRegular on the balanced realization decides instead, and an
-// uncertified double-double value keeps ErrAccuracyUnverified.
+// above exactDetMaxOrder the certificate of
+// solveDCRegular on the balanced realization can prove a regular solve.
+// Otherwise dcGainLargeRegular checks the double-double result.
 func (sys *System) dcGainOffPole(offPole bool, solveErr error) (*mat.Dense, error) {
 	s0 := complex(0, 0)
 	if sys.IsDiscrete() {
@@ -1361,7 +1401,7 @@ func (sys *System) dcGainOffPole(offPole bool, solveErr error) (*mat.Dense, erro
 				}
 				g := mat.NewDense(p, m, data)
 				if n > exactDetMaxOrder {
-					return g, fmt.Errorf("DCGain: ill-conditioned DC solve beyond the exact check (order %d > %d); Reduce the model for a certified gain: %w", n, exactDetMaxOrder, ErrAccuracyUnverified)
+					return sys.dcGainLargeRegular(g, real(s0))
 				}
 				return sys.dcGainCertified(dcRoute{g: g})
 			}
@@ -1501,8 +1541,20 @@ func (sys *System) dcGainByTransferFunctionLimit(offPole bool) dcRoute {
 	if l := sys.dcGainByBlockLaurent(offPole); l.ok {
 		return dcRoute{g: l.g, certain: l.exact, deflated: l.deflated, singular: true, lim: l.lim}
 	}
+	var lim *dcExactLimits
+	if offPole && sys.IsDiscrete() && sys.n() <= exactDetMaxOrder && hasZeroLine(sys.A, 1) {
+		// A zero row or column of I-A proves singularity. Only a residue below
+		// rounding can make the exact decision depend on the transfer limit.
+		rounded, strict, overflow := exactDCGainLimitRounded(sys.A, sys.B, sys.C, sys.D, 1)
+		if !overflow {
+			if mat.Equal(rounded, strict) {
+				return dcRoute{g: strict, certain: true, singular: true}
+			}
+			lim = &dcExactLimits{rounded, strict}
+		}
+	}
 	g, err := sys.dcGainPastBlockLaurent(scaled, inScale, outScale)
-	return dcRoute{g: g, err: err, deflated: true}
+	return dcRoute{g: g, err: err, deflated: true, singular: lim != nil, lim: lim}
 }
 
 // dcZeroRule reports that a certified gain g with certificate term tau
@@ -1549,7 +1601,10 @@ type dcExactLimits struct{ rounded, strict *mat.Dense }
 
 // dcGainCertified makes DCGain's nil error mean the strict exact limit of
 // the float model (exactDCGainLimitChecked), for a route not certain of
-// it. With n ≤ exactDetMaxOrder:
+// it. Above exactDetMaxOrder the extra check may certify a gain, but an
+// inconclusive check keeps the route's value. Dropping a small numerator
+// coefficient can change the regular part even for a simple pole.
+// For orders up to exactDetMaxOrder:
 //   - x0·I − A exactly singular: where a pole coefficient lies below ε of
 //     its own terms (exactDCGainLimitRounded differs from the strict limit)
 //     and the route is finite there too, the given coefficients cannot fix
@@ -1570,7 +1625,6 @@ type dcExactLimits struct{ rounded, strict *mat.Dense }
 //     takes the strict limit's sign where that rounds beyond float64 range;
 //     any other entry beyond range is ErrOverflow.
 //
-// A larger model keeps the route's value with ErrAccuracyUnverified.
 // Reduce removes the cancelling modes for a certified gain.
 func (sys *System) dcGainCertified(r dcRoute) (*mat.Dense, error) {
 	if r.certain {
@@ -1581,16 +1635,25 @@ func (sys *System) dcGainCertified(r dcRoute) (*mat.Dense, error) {
 		g = nil
 	}
 	n, _, _ := sys.Dims()
-	if n > exactDetMaxOrder {
-		if g == nil {
-			return nil, r.err
-		}
-		return g, fmt.Errorf("DCGain: pole at or near DC beyond the exact check (order %d > %d); Reduce the model for a certified gain: %w", n, exactDetMaxOrder, ErrAccuracyUnverified)
-	}
 	x0 := 0.0
 	if sys.IsDiscrete() {
 		x0 = 1
 	}
+	if n <= exactDetMaxOrder {
+		return sys.certifyDCLimit(r, g, x0)
+	}
+	if exactLimitInBudget(sys.A, sys.B, sys.C, x0) {
+		if strict, err := sys.certifyDCLimit(r, g, x0); err == nil || g == nil {
+			return strict, err
+		}
+	}
+	if g == nil {
+		return nil, r.err
+	}
+	return g, fmt.Errorf("DCGain: unverified pole at or near DC (order %d); Reduce the model for a certified gain: %w", n, ErrAccuracyUnverified)
+}
+
+func (sys *System) certifyDCLimit(r dcRoute, g *mat.Dense, x0 float64) (*mat.Dense, error) {
 	if !r.singular {
 		if strict, _, ok := exactDCGainAtNonsingular(nil, sys.A, sys.B, sys.C, sys.D, x0); ok {
 			return dcGainOffDC(g, strict)
@@ -1680,21 +1743,21 @@ func samePoleClasses(a, b *mat.Dense) bool {
 }
 
 // dcGainPastBlockLaurent is the transfer limit once the block Laurent
-// expansion declines; where transfer coefficients overflow, n ≤
-// exactDetMaxOrder takes the exact limit, as dcGainOverflowed.
+// expansion declines. Overflow in its coefficients is handled as for a
+// direct solve.
 func (sys *System) dcGainPastBlockLaurent(scaled *System, inScale, outScale []float64) (*mat.Dense, error) {
 	if gain, ok := sys.dcGainByRoundedIntegrator(); ok {
 		return gain, nil
 	}
 	res, err := scaled.rationalTransferFunction(nil)
 	if err != nil {
-		if n, _, _ := sys.Dims(); errors.Is(err, ErrOverflow) && n <= exactDetMaxOrder {
+		if errors.Is(err, ErrOverflow) {
 			x0 := 0.0
 			if sys.IsDiscrete() {
 				x0 = 1
 			}
-			if gain, overflow := exactDCGainLimitChecked(sys.A, sys.B, sys.C, sys.D, x0); !overflow {
-				return gain, nil
+			if gain, limitErr := sys.dcGainOverflowed(x0); gain != nil {
+				return gain, limitErr
 			}
 		}
 		return nil, fmt.Errorf("DCGain: %w", err)
@@ -2205,6 +2268,60 @@ func exactBlockSingularAt(a blas64.General, blk []int, x0 float64) bool {
 	return exactShiftedDetIsZero(ak, x0)
 }
 
+// exactScaledBitsMax bounds the bit length of an entry exactScaledModel
+// forms from float64 data: a 53-bit significand shifted across the whole
+// exponent range, frexp exponents −1073 to 1024, plus a carry from x0.
+const exactScaledBitsMax = 53 + 1024 + 1073 + 1
+
+// The dense Faddeev–LeVerrier recurrence accumulates n⁴ products
+// into integers of up to order nβ bits for β-bit scaled data. Limit
+// the total width to the widest order-16 model's. For larger orders
+// budget both the product and the running sum, rounding each input
+// up to whole 64-bit words with one extra for carry and growth.
+// Counting only multiply work (n⁵β²) undercharges narrow inputs.
+func exactLimitInBudget(A, B, C *mat.Dense, x0 float64) bool {
+	n, _ := A.Dims()
+	r := float64(n) / exactDetMaxOrder
+	work := r * r * r * r * r
+	if n <= exactDetMaxOrder {
+		return true
+	}
+	const word = 64
+	if work*4*word > exactScaledBitsMax {
+		return false
+	}
+	seed := math.MaxInt
+	if x0 != 0 {
+		_, seed = math.Frexp(x0)
+	}
+	beta := max(54, exactScaledBits(A.RawMatrix(), seed),
+		exactScaledBits(B.RawMatrix(), math.MaxInt), exactScaledBits(C.RawMatrix(), math.MaxInt))
+	words := (beta+word-1)/word + 1
+	return work*float64(2*word*words) <= exactScaledBitsMax
+}
+
+// exactScaledBits is the largest bit length, carry included, of the
+// integers exactScaledModel forms from m with seed the exponent of x0
+// (math.MaxInt for none).
+func exactScaledBits(m blas64.General, seed int) int {
+	lo, hi := seed, seed
+	if seed == math.MaxInt {
+		hi = math.MinInt
+	}
+	for i := range m.Rows {
+		for _, v := range m.Data[i*m.Stride : i*m.Stride+m.Cols] {
+			if v != 0 {
+				_, e := math.Frexp(v)
+				lo, hi = min(lo, e), max(hi, e)
+			}
+		}
+	}
+	if hi < lo {
+		return 0
+	}
+	return 53 + hi - lo + 1
+}
+
 // exactDetMaxOrder caps the blocks whose determinant exactDetIsZero
 // computes; larger ones keep the LU condition estimate alone.
 const exactDetMaxOrder = 16
@@ -2647,8 +2764,9 @@ func faddeevLeVerrier(pHat []*big.Int, n int) (adj [][]*big.Int, det []*big.Int)
 	det = make([]*big.Int, n+1)
 	det[n] = big.NewInt(1)
 	r := make([]*big.Int, n*n)
+	id := make([]big.Int, n*n)
 	for i := range r {
-		r[i] = new(big.Int)
+		r[i] = &id[i]
 	}
 	for i := range n {
 		r[i*n+i].SetInt64(1)
@@ -2656,6 +2774,19 @@ func faddeevLeVerrier(pHat []*big.Int, n int) (adj [][]*big.Int, det []*big.Int)
 	t := new(big.Int)
 	for k := 1; ; k++ {
 		adj[n-k] = r
+		if k == n {
+			// Only the trace of the final product contributes to det.
+			tr := new(big.Int)
+			for i := range n {
+				for l, pv := range pHat[i*n : i*n+n] {
+					if pv.Sign() != 0 && r[l*n+i].Sign() != 0 {
+						tr.Add(tr, t.Mul(pv, r[l*n+i]))
+					}
+				}
+			}
+			det[0] = tr.Quo(tr, t.SetInt64(int64(n)))
+			return adj, det
+		}
 		next := make([]*big.Int, n*n)
 		slab := make([]big.Int, n*n)
 		tr := new(big.Int)
@@ -2673,9 +2804,6 @@ func faddeevLeVerrier(pHat []*big.Int, n int) (adj [][]*big.Int, det []*big.Int)
 		}
 		tr.Quo(tr, t.SetInt64(int64(k)))
 		det[n-k] = new(big.Int).Neg(tr)
-		if k == n {
-			return adj, det
-		}
 		for i := range n {
 			next[i*n+i].Sub(next[i*n+i], tr)
 		}
@@ -2717,7 +2845,7 @@ func residueSum(sum *big.Int, scratch []big.Int, adj, c, b []*big.Int, j, m int)
 func bareissSolve(a, y []*big.Int, n, m int, t *big.Int) (det *big.Int, ok bool) {
 	w := n + m
 	prev := big.NewInt(1)
-	var u big.Int
+	var u, rem big.Int
 	neg := false
 	for k := range n {
 		if a[k*w+k].Sign() == 0 {
@@ -2744,7 +2872,7 @@ func bareissSolve(a, y []*big.Int, n, m int, t *big.Int) (det *big.Int, ok bool)
 				}
 				u.Mul(x, a[k*w+k])
 				u.Sub(&u, t.Mul(a[i*w+k], a[k*w+j]))
-				x.Quo(&u, prev)
+				x.QuoRem(&u, prev, &rem)
 			}
 		}
 		prev = a[k*w+k]
@@ -2759,7 +2887,7 @@ func bareissSolve(a, y []*big.Int, n, m int, t *big.Int) (det *big.Int, ok bool)
 					v.Sub(v, t.Mul(c, y[l*m+j]))
 				}
 			}
-			v.Quo(v, a[i*w+i])
+			v.QuoRem(v, a[i*w+i], &rem)
 		}
 	}
 	det = new(big.Int).Set(dn)
@@ -2770,6 +2898,23 @@ func bareissSolve(a, y []*big.Int, n, m int, t *big.Int) (det *big.Int, ok bool)
 		}
 	}
 	return det, true
+}
+
+func stripCommonTwos(p []*big.Int) {
+	shift := ^uint(0)
+	for _, v := range p {
+		if v.Sign() != 0 {
+			shift = min(shift, v.TrailingZeroBits())
+		}
+		if shift == 0 {
+			return
+		}
+	}
+	if shift != ^uint(0) {
+		for _, v := range p {
+			v.Rsh(v, shift)
+		}
+	}
 }
 
 // newtonAscending returns the ascending coefficients of the polynomial of

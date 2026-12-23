@@ -208,10 +208,10 @@ func TestDCGainFreqResponseAtDCConsistency(t *testing.T) {
 	}
 }
 
-// N4GQHT: beyond the exact check (n > exactDetMaxOrder) a nil error comes
-// only from an exactly decoupled integrator or a structurally exact
-// expansion; an integrator rounded by a dense similarity keeps its reading
-// with ErrAccuracyUnverified.
+// N4GQHT: past exactDetMaxOrder an exactly decoupled integrator is Inf with
+// a nil error. MNNB2J: an integrator rounded by a dense similarity, within
+// exactLimitInBudget, takes the float model's exact limit with a nil error
+// (before, its reading with ErrAccuracyUnverified).
 func TestDCGainHighOrderPoleAtDC(t *testing.T) {
 	const n = exactDetMaxOrder + 2
 	rng := rand.New(rand.NewPCG(17, 4))
@@ -254,7 +254,10 @@ func TestDCGainHighOrderPoleAtDC(t *testing.T) {
 		t.Fatal(err)
 	}
 	g, err = rounded.DCGain()
-	requireDCGainUnverified(t, "dense similarity", g, err)
+	strict, _ := exactDCGainLimitChecked(rounded.A, rounded.B, rounded.C, rounded.D, 0)
+	if err != nil || g.At(0, 0) != strict.At(0, 0) {
+		t.Errorf("dense similarity: DCGain = %v, %v; want exact limit %v, nil", g, err, strict.At(0, 0))
+	}
 }
 
 // 6XEGVF: F9extremeScale rows of the PCG(61, 2026) sweep (#2106, #2124,
