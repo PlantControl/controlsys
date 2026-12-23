@@ -875,10 +875,10 @@ var errBelowNormalRange = fmt.Errorf("response entry below float64's normal rang
 // there errs by up to 2⁻¹⁰⁷⁴ absolutely, which a relative charge does not
 // cover once the bar underflows too. An entry is proved where it equals
 // the exact response, as D_ij where output i reads no state input j
-// reaches (dOnly) and, n ≤ exactDetMaxOrder off a pole, as an exact 0 of
+// reaches (dOnly) and, n ≤ exactDetMaxOrder off a pole, by equality to
 // the exact solve; or where its bar, bar[k] from the tier that passed (nil
 // for none), is normal. An entry on an I/O-delayed channel is judged here
-// before its factor and again after it (applyIODelayMatrixBelow): a factor
+// before its factor and again after it (applyIODelayMatrixChecked): a factor
 // that lifts it into the range lifts its rounding error with it (MJZHZT).
 // A 0 there needs the exact proof.
 func belowRange(sys *System, pt frequencyPoint, dst []complex128, bar []float64) bool {
@@ -886,6 +886,7 @@ func belowRange(sys *System, pt frequencyPoint, dst []complex128, bar []float64)
 }
 
 func belowRangeUnproved(sys *System, pt frequencyPoint, dst []complex128, bar []float64) bool {
+	var proof tinyResponseProof
 	n, m, p := sys.Dims()
 	var delay *mat.Dense
 	for k, v := range dst {
@@ -903,6 +904,7 @@ func belowRangeUnproved(sys *System, pt frequencyPoint, dst []complex128, bar []
 			if r := exactPointOf(sys, pt); !r.ok || !r.zero[k] {
 				return true
 			}
+		case proof.matches(sys, pt, k/m, k%m, v):
 		default:
 			return true
 		}

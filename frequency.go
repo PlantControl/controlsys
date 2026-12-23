@@ -193,15 +193,14 @@ func unwrapBodePhase(phase []float64, p, m, nw int) {
 // delay applied, keeps a nil error only where its rounding bound
 // u·(terms) is itself normal, or where it is the exact response: D_ij
 // where output i reads no state input j reaches (for a descriptor model,
-// no perfect matching joins them), or, for an explicit model of order up
-// to 16, an exact 0 of the exact solve. Otherwise it is returned with
+// no perfect matching joins them), or a value proved equal to the exact
+// response by a solve of order up to 16. Otherwise it is returned with
 // ErrAccuracyUnverified: a rounding there errs by up to 2⁻¹⁰⁷⁴
 // absolutely, beyond a relative bound that underflows too. On an
-// I/O-delayed channel an entry is judged both before its factor, the
-// delay-free value as above (an explicit model's), and after it, where a
-// nonzero value below the range is unverified; a 0 there needs the exact
-// proof. A factor that lifts a delay-free value from below the range lifts
-// its rounding error with it.
+// I/O-delayed channel this check precedes multiplication, since a factor
+// that lifts a tiny entry into the normal range also lifts its rounding
+// error. A delayed product below the normal range is unverified unless
+// it is an exact zero.
 //
 // For a model with internal delays the response is the stored model's at
 // the exact point λ (jω, or the exact on-circle z) with each internal delay
@@ -234,11 +233,12 @@ func unwrapBodePhase(phase []float64, p, m, nw int) {
 // any ωτ (z^{−k} for k < 2⁴⁵), so the phase does not drift by ε·ωτ. Where a
 // factor is not finite, as where ω·τ overflows or at ω = ±Inf, where
 // e^{−jωτ} has no limit, the call returns ErrOverflow and no value. For an
-// explicit model the nil also covers each factor's error: the delayed entry
-// is within |f|δ of the exact delayed response. A point is unverified where
+// explicit or descriptor model a nil error also covers the delay. The
+// delayed entry is within |f|δ of its exact value. A point is unverified where
 // that charge does not fit δ, as for a summed delay at ωτ beyond about
 // 1e15, a factor of 2⁵² samples or more, or (EvalFr) a factor modulus
-// e^{−Re(s)τ} below the normal range.
+// e^{−Re(s)τ} below the normal range. An overflowing product of finite
+// operands keeps its value with ErrAccuracyUnverified.
 //
 // An empty omega returns ErrInvalidArgument. The result owns a copy of omega.
 func (sys *System) FreqResponse(omega []float64) (*FreqResponseMatrix, error) {
@@ -313,6 +313,8 @@ func (sys *System) Bode(omega []float64, nPoints int) (*BodeResult, error) {
 // response and a removable singularity keeps its finite limit.
 //
 // I/O delay factors are exact as in FreqResponse, including e^{−Re(s)τ}.
+// Where an I/O delay amplifies a response below the normal range, a
+// small exact solve can postpone rounding until after multiplication.
 // At z = 0, an exact pole of z^{−k}, each delayed entry is Inf with a nil
 // error. Any other non-finite factor, including at an infinite s, returns
 // ErrOverflow.
@@ -390,12 +392,12 @@ func (e frequencyEvaluator) response(ctx context.Context, omega []float64) (*Fre
 		if err != nil {
 			return nil, err
 		}
-		below, err := applyIODelayPhase(ctx, e.sys, omega, data, e.p, e.m, true)
+		at, warning, err := applyIODelayPhase(ctx, e.sys, omega, data, e.p, e.m, true)
 		if err != nil {
 			return nil, err
 		}
-		if below >= 0 && below < first {
-			unverified = sweepPointErr(omega[below], errBelowNormalRange)
+		if warning != nil && at < first {
+			unverified = sweepPointErr(omega[at], warning)
 		}
 		return e.matrix(data, omega), unverified
 	}
@@ -488,12 +490,12 @@ func (s sweepPoint) into(w float64, dst []complex128) error {
 		return atFrequency(w, err)
 	}
 	if s.delay != nil {
-		below, derr := applyIODelayMatrixBelow(s.e.sys, pt, dst, s.e.p, s.e.m, s.delay)
+		warning, derr := applyIODelayMatrixChecked(s.e.sys, pt, dst, s.e.p, s.e.m, s.delay)
 		if derr != nil {
 			return atFrequency(w, derr)
 		}
-		if below && err == nil {
-			err = errBelowNormalRange
+		if err == nil {
+			err = warning
 		}
 	}
 	return sweepPointErr(w, err)
@@ -532,14 +534,7 @@ func (e frequencyEvaluator) evalPoint(pt frequencyPoint, poleLimit bool) ([][]co
 			}
 			return nil, err
 		}
-		below, derr := applyIODelayBelow(e.sys, pt, data, e.p, e.m)
-		if derr != nil {
-			return nil, derr
-		}
-		if below && err == nil {
-			err = errBelowNormalRange
-		}
-		return complexFlatToGrid(data, e.p, e.m), err
+		return e.delayedPoint(pt, data, err, true)
 	}
 	var unverified error
 	descriptor := poleLimit && e.sys.IsDescriptor() && !e.sys.HasInternalDelay()
@@ -566,14 +561,7 @@ func (e frequencyEvaluator) evalPoint(pt frequencyPoint, poleLimit bool) ([][]co
 			return nil, err
 		}
 	}
-	below, err := applyIODelayBelow(e.sys, pt, data, e.p, e.m)
-	if err != nil {
-		return nil, err
-	}
-	if below && descriptor && unverified == nil {
-		unverified = errBelowNormalRange
-	}
-	return complexFlatToGrid(data, e.p, e.m), unverified
+	return e.delayedPoint(pt, data, unverified, descriptor)
 }
 
 // pointEval returns a single-point evaluator of the response without I/O
@@ -707,7 +695,10 @@ func (dp *descriptorPoint) into(e frequencyEvaluator, pt frequencyPoint, dst []c
 		dp.cl = newClosedLFT(e.sys)
 	}
 	_, err := dp.cl.pointInto(pt, dst)
-	if err == nil && dp.cl.belowRange(dst) {
+	if err == errDescriptorUnverified && dp.cl.exactTinyResponse(pt, dst) {
+		return nil
+	}
+	if err == nil && dp.cl.belowRange(pt, dst) {
 		return errBelowNormalRange
 	}
 	return err
@@ -862,31 +853,29 @@ func ioDelayTotal(sys *System, i, j int) float64 {
 	return ioDelaySum(sys, i, j).hi
 }
 
-// applyIODelayPhase applies the I/O delays at each ω (applyIODelayMatrixAtS)
-// and returns the index of the first point where a delayed entry fell
-// below the normal range (applyIODelayMatrixBelow), −1 for none.
-func applyIODelayPhase(ctx context.Context, sys *System, omega []float64, data []complex128, p, m int, includeDelayMatrix bool) (below int, err error) {
-	below = -1
+// applyIODelayPhase applies the delays to the entire sweep and records
+// the first unverified product. A nonfinite factor fails the sweep.
+func applyIODelayPhase(ctx context.Context, sys *System, omega []float64, data []complex128, p, m int, includeDelayMatrix bool) (first int, unverified, err error) {
+	first = len(omega)
 	delay := effectiveIODelayMatrix(sys, p, m, includeDelayMatrix)
 	if delay == nil {
-		return below, nil
+		return first, nil, nil
 	}
-
 	pm := p * m
 	td := newTimeDomain(sys.Dt)
 	for k, w := range omega {
 		if err := ctx.Err(); err != nil {
-			return -1, err
+			return 0, nil, err
 		}
-		under, err := applyIODelayMatrixBelow(sys, td.frequencyPoint(w), data[k*pm:(k+1)*pm], p, m, delay)
+		warning, err := applyIODelayMatrixChecked(sys, td.frequencyPoint(w), data[k*pm:(k+1)*pm], p, m, delay)
 		if err != nil {
-			return -1, atFrequency(w, err)
+			return 0, nil, atFrequency(w, err)
 		}
-		if under && below < 0 {
-			below = k
+		if warning != nil && unverified == nil {
+			first, unverified = k, warning
 		}
 	}
-	return below, nil
+	return first, unverified, nil
 }
 
 // dcResponseInto sets dst to the response at the DC point of an explicit
@@ -934,14 +923,12 @@ func dcPencilSingular(sys *System, pt frequencyPoint) bool {
 	return !ok
 }
 
-// applyIODelayBelow is applyIODelayAtS with every I/O delay, reporting
-// below as applyIODelayMatrixBelow.
-func applyIODelayBelow(sys *System, pt frequencyPoint, data []complex128, p, m int) (below bool, err error) {
+func applyIODelayChecked(sys *System, pt frequencyPoint, data []complex128, p, m int) (warning, err error) {
 	delay := effectiveIODelayMatrix(sys, p, m, true)
 	if delay == nil {
-		return false, nil
+		return nil, nil
 	}
-	return applyIODelayMatrixBelow(sys, pt, data, p, m, delay)
+	return applyIODelayMatrixChecked(sys, pt, data, p, m, delay)
 }
 
 func applyIODelayAtS(sys *System, pt frequencyPoint, data []complex128, p, m int, includeDelayMatrix bool) error {
@@ -961,14 +948,18 @@ func applyIODelayAtS(sys *System, pt frequencyPoint, data []complex128, p, m int
 // infinite, returns ErrOverflow. An infinite entry, a pole of the
 // delay-free response, stays infinite where the factor underflowed to 0.
 func applyIODelayMatrixAtS(sys *System, pt frequencyPoint, data []complex128, p, m int, delay *mat.Dense) error {
-	_, err := applyIODelayMatrixBelow(sys, pt, data, p, m, delay)
+	_, err := applyIODelayMatrixChecked(sys, pt, data, p, m, delay)
 	return err
 }
 
-// applyIODelayMatrixBelow is applyIODelayMatrixAtS, below reporting whether
-// a nonzero finite entry's delayed value fell below float64's normal
-// range, 0 included (belowRange).
-func applyIODelayMatrixBelow(sys *System, pt frequencyPoint, data []complex128, p, m int, delay *mat.Dense) (below bool, err error) {
+var (
+	errDelayProductOverflow = fmt.Errorf("I/O delay product overflow: %w", ErrAccuracyUnverified)
+	errDelayFactorTiny      = fmt.Errorf("I/O delay factor below float64's normal range: %w", ErrAccuracyUnverified)
+)
+
+// A warning keeps every entry, including a product that overflows
+// despite both operands being finite. A nonfinite factor is a hard error.
+func applyIODelayMatrixChecked(sys *System, pt frequencyPoint, data []complex128, p, m int, delay *mat.Dense) (warning, err error) {
 	s := pt.value()
 	dRaw := delay.RawMatrix()
 	var lastK float64
@@ -993,18 +984,29 @@ func applyIODelayMatrixBelow(sys *System, pt frequencyPoint, data []complex128, 
 				lastK, lastF = tau, f
 			}
 			if cmplx.IsInf(f) || cmplx.IsNaN(f) {
-				return false, fmt.Errorf("I/O delay factor at s = %v for delay %g is %v: %w", s, tau, f, ErrOverflow)
+				return nil, fmt.Errorf("I/O delay factor at s = %v for delay %g is %v: %w", s, tau, f, ErrOverflow)
 			}
 			x := data[i*m+j]
 			v := delayedEntry(x, f)
-			if cmplx.IsInf(x) && !cmplx.IsInf(v) {
-				v = cmplx.Inf()
+			switch {
+			case !finiteComplex(v):
+				if finiteComplex(x) {
+					warning = errDelayProductOverflow
+				} else if cmplx.IsInf(x) && !cmplx.IsInf(v) {
+					v = cmplx.Inf()
+				}
+			case x != 0 && subnormalModulus(f):
+				v = tinyFactorProduct(sys, pt, i, j, x, v)
+				if warning == nil {
+					warning = errDelayFactorTiny
+				}
+			case x != 0 && subnormalModulus(v) && warning == nil:
+				warning = errBelowNormalRange
 			}
 			data[i*m+j] = v
-			below = below || x != 0 && subnormalModulus(v)
 		}
 	}
-	return below, nil
+	return warning, nil
 }
 
 // delayedEntry is x·f, with the products fused as the arm64 compiler fuses

@@ -293,10 +293,7 @@ func TestFreqResponseBelowRangeNormalBar(t *testing.T) {
 		t.Errorf("subnormal bar sweep: %v, want errBelowNormalRange", err)
 	}
 
-	// A subnormal ĥ lifted by e^{50}: nil under the pass tier's bar where
-	// it is normal (C at 2⁻⁹⁶⁸, bar ≈ 2⁻¹⁰²⁰), unverified where it falls
-	// just below the range (2⁻⁹⁷⁰, bar ≈ 2⁻¹⁰²²·⁰⁴), the returned value
-	// normal in both (MJZHZT).
+	// Under a subnormal bar only the exact product retry certifies the lift.
 	for _, c := range []struct {
 		kn     float64
 		normal bool
@@ -316,11 +313,16 @@ func TestFreqResponseBelowRangeNormalBar(t *testing.T) {
 		if v := g[0][0]; subnormalModulus(v) {
 			t.Errorf("kn = %g: %v, want a normal value", kn, v)
 		}
-		if c.normal && err != nil {
-			t.Errorf("normal bar, lifted by the factor: err %v, want nil", err)
+		if err != nil {
+			t.Errorf("lifted response under normal bar=%v: %v", c.normal, err)
 		}
 		if !c.normal {
-			wantBelowRange(t, "subnormal bar, lifted by the factor", err)
+			// The differenced numerator is exactly -kn·2⁻⁵².
+			f := delayFactorSum(pt.p, ioDelaySum(nb, 0, 0))
+			want := (-complex(kn, 0) * f) / complex(-49, 3) * 0x1p-52
+			if d := cmplx.Abs(g[0][0] - want); !(d <= 5*eps()*cmplx.Abs(want)) {
+				t.Errorf("tiny numerator: %v, want %v", g[0][0], want)
+			}
 		}
 	}
 }
@@ -454,9 +456,8 @@ func TestFreqResponseBelowRangeDescriptor(t *testing.T) {
 		t.Fatal(err)
 	}
 	g, err = czd.EvalFr(complex(0, 3))
-	wantBelowRange(t, "delayed cancelled zero", err)
-	if g[0][0] != 0 {
-		t.Errorf("delayed cancelled zero: %v, want 0", g[0][0])
+	if err != nil || g == nil || g[0][0] != 0 {
+		t.Errorf("delayed cancelled zero: %v, %v, want exact zero", g, err)
 	}
 	const k = 0x1p-1000
 	sb, _ := NewDescriptor(mat.NewDense(2, 2, []float64{-2, 0, 0, -2}), mat.NewDense(2, 1, []float64{1, 1}), mat.NewDense(1, 2, []float64{k, -k * (1 + 0x1p-52)}), mat.NewDense(1, 1, nil), e, 0)

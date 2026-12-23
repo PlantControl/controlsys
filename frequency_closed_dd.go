@@ -152,6 +152,9 @@ func (cl *closedLFT) ddCertified(pt frequencyPoint, dst []complex128) bool {
 			e := i*m + j
 			d := cl.d[e]
 			if cl.exactD[e] {
+				if !cl.feedthroughOK(pt, i, j) {
+					return false
+				}
 				h[e] = complex(d, 0)
 				continue
 			}
@@ -177,7 +180,7 @@ func (cl *closedLFT) ddCertified(pt frequencyPoint, dst []complex128) bool {
 			ad := math.Abs(d)
 			o := (kUp*cd+gam*(kUp*cu+ad))*rnd + termsEps*termsAbs(g)
 			if cl.ioDelayed[e] {
-				o += cl.ioCharge(i, j) * termsAbs(g)
+				o += cl.ioCharge(pt, i, j, g)
 			}
 			x := (kLo*kLo*t2/rnd + kLo*t1/rnd) * (1 - 4*termsEps)
 			bar := ut * (x + ad) * (1 - 4*termsEps)
