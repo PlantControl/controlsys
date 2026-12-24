@@ -6,7 +6,6 @@ import (
 	"strings"
 	"testing"
 
-	"plantcontrol.org/v1/gonum/blas/blas64"
 	"plantcontrol.org/v1/gonum/mat"
 )
 
@@ -297,26 +296,6 @@ func TestDCGain_LaurentSingularBlocks(t *testing.T) {
 			if got := g.At(0, 0); got != want && !(math.Abs(got-want) <= 1e-9*math.Max(math.Abs(want), 1)) {
 				t.Errorf("%s ×%g: DCGain = %v, exact limit %v", tc.name, sc, got, want)
 			}
-		}
-	}
-}
-
-func TestExactDetIsZero(t *testing.T) {
-	cases := []struct {
-		a    []float64
-		want bool
-	}{
-		{[]float64{4, -2, -2, 0, 3, -3, 4, 2, -6}, true},
-		{[]float64{0, 0, 12.696489978696855, -1, 0, 0, 0, 1.2788825566727037e-15, -4}, false},
-		{[]float64{0, 1, 1, 0}, false},
-		{[]float64{0, 0, 0, 0}, true},
-		{[]float64{1e-300, 1e300, 1e-300, 1e300}, true},
-		{[]float64{1e-300, 1e300, 1e-300, math.Nextafter(1e300, 0)}, false},
-	}
-	for _, tc := range cases {
-		r := int(math.Sqrt(float64(len(tc.a))))
-		if got := exactDetIsZero(blas64.General{Rows: r, Cols: r, Stride: r, Data: tc.a}); got != tc.want {
-			t.Errorf("%v: exactDetIsZero = %v, want %v", tc.a, got, tc.want)
 		}
 	}
 }

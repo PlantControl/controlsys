@@ -24,7 +24,7 @@ func normalizedIO(sys *System, p, q int) *ioNormal {
 	}
 	ns := sys.Copy()
 	scale := func(dst, src *mat.Dense, k int) bool {
-		return k == 0 || pidScaleExact(dst, src, func(int, int) int { return -k })
+		return k == 0 || scaleExact(dst, src, func(int, int) int { return -k })
 	}
 	if !scale(ns.B, sys.B, p) || !scale(ns.C, sys.C, q) || !scale(ns.D, sys.D, p+q) {
 		return nil
@@ -52,4 +52,25 @@ func sisoBalancedIO(sys *System) *System {
 		return io.sys
 	}
 	return sys
+}
+
+// scaleExact sets dst[i,j] = src[i,j]·2^e(i,j) and reports whether
+// every entry is exact: finite and recovered by the inverse scaling.
+func scaleExact(dst, src *mat.Dense, e func(i, j int) int) bool {
+	if src == nil {
+		return true
+	}
+	r, c := src.Dims()
+	s, d := src.RawMatrix(), dst.RawMatrix()
+	for i := range r {
+		for j := range c {
+			x := s.Data[i*s.Stride+j]
+			y := math.Ldexp(x, e(i, j))
+			if math.IsInf(y, 0) || math.Ldexp(y, -e(i, j)) != x {
+				return false
+			}
+			d.Data[i*d.Stride+j] = y
+		}
+	}
+	return true
 }

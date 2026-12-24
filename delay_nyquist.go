@@ -6,6 +6,7 @@ import (
 	"math"
 	"math/cmplx"
 	"slices"
+	"sort"
 
 	"plantcontrol.org/v1/gonum/mat"
 )
@@ -23,24 +24,24 @@ type delayLoop struct {
 	at  func(w float64) complex128
 	// atS is L(s) off the axis for clusterWinding, dd allowing the
 	// double-double fallback; nil disables it.
-	atS        func(s complex128, dd bool) (complex128, bool)
-	one        func(w float64) complex128 // 1+L formed directly; nil: 1 + at
-	eval       *sisoEval                  // records the first failure of at
-	fails      *error                     // where at records its first failure when eval is nil
-	rhp        int
-	axis       []axisPole
-	poles      []complex128
-	tail       func(w float64) float64 // bound on |L(s)| for Re s >= 0, |s| >= w
-	tailLimit  float64                 // bound on limsup |L(jω)|, ω → ∞
-	tau        float64                 // total loop delay, sets the grid density
-	scales     []float64
-	maxPoints  int           // grid point budget; 0 selects delayNyquistMaxPoints
-	cert       loopCertifier // certified local models of 1+L for refine
-	certErr    error         // why cert is nil
-	stack      []refineSpan  // refine work buffers
-	models     []nodeModels
-	freeModels []int
-	clusters   []axisPole // verified cluster indentations, once adopted
+	atS       func(s complex128, dd bool) (complex128, bool)
+	one       func(w float64) complex128 // 1+L formed directly; nil: 1 + at
+	eval      *sisoEval                  // records the first failure of at
+	fails     *error                     // where at records its first failure when eval is nil
+	rhp       int
+	axis      []axisPole
+	poles     []complex128
+	tail      func(w float64) float64 // bound on |L(s)| for Re s >= 0, |s| >= w
+	tailLimit float64                 // bound on limsup |L(jω)|, ω → ∞
+	tau       float64                 // total loop delay, sets the grid density
+	// turn is the delay of a loop whose only delay is e^{−turn·s} on a
+	// rational factor: |L| is then smooth, and refine resolves the delay's
+	// phase only where |L| can reach 1 instead of on the whole grid.
+	turn      float64
+	scales    []float64
+	maxPoints int          // grid point budget; 0 selects delayNyquistMaxPoints
+	stack     []refineNode // refine work buffer
+	clusters  []axisPole   // verified cluster indentations, once adopted
 }
 
 type axisPole struct {
@@ -86,6 +87,8 @@ type delayNyquist struct {
 	f         []complex128 // 1+L(jω) on the refined grid
 }
 
+var sinPi8 = math.Sin(math.Pi / 8)
+
 const delayNyquistMaxPoints = 1 << 21
 
 // delayLoopFromSystem describes the loop sys for the Nyquist test. Internal
@@ -108,11 +111,7 @@ func delayLoopFromSystem(sys *System, context string) (*delayLoop, error) {
 	if err != nil {
 		return nil, err
 	}
-	cert, err := newDescriptorCertifier(sys)
-	if err != nil {
-		return nil, err
-	}
-	l := &delayLoop{sys: sys, at: eval.at, eval: eval, cert: cert, tail: bound.at, tailLimit: bound.at(math.Inf(1)), tau: sisoLoopDelay(sys)}
+	l := &delayLoop{sys: sys, at: eval.at, eval: eval, tail: bound.at, tailLimit: bound.at(math.Inf(1)), tau: sisoLoopDelay(sys)}
 	eval.allow = l.trusted
 	if sys.IsContinuous() {
 		l.atS = eval.atComplex
@@ -570,15 +569,17 @@ func (l *delayLoop) evalErr() error {
 	return l.eval.err
 }
 
+// countOnly drops the uniform delay grid of a loop with one transport delay,
+// for callers that need the root count and not the samples.
+func (l *delayLoop) countOnly() {
+	if l.sys != nil && !l.sys.HasInternalDelay() {
+		l.turn, l.tau = l.tau, 0
+	}
+}
+
 func (l *delayLoop) nyquistGrid(frac, lin float64) (delayNyquist, error) {
 	if !(l.tailLimit < 1) {
 		return delayNyquist{}, fmt.Errorf("neutral delay loop, |L(j∞)| may reach 1: %w", errDelayLoopUnsupported)
-	}
-	if l.cert == nil {
-		if l.certErr != nil {
-			return delayNyquist{}, l.certErr
-		}
-		return delayNyquist{}, fmt.Errorf("delay loop without a certified model: %w", errDelayLoopUnsupported)
 	}
 	target := l.tailLimit + frac*(1-l.tailLimit)
 	hi := 1.0
@@ -663,8 +664,6 @@ func (l *delayLoop) winding(R, w1 float64) (delayNyquist, error) {
 			return delayNyquist{axisRoot: true, axisW: wRoot, w: out.w[:base], f: out.f[:base]}, nil
 		case refineBudget:
 			return delayNyquist{}, fmt.Errorf("refined grid exceeds %d points: %w", l.pointBudget(), errDelayLoopUnsupported)
-		case refineUncertified:
-			return delayNyquist{}, fmt.Errorf("phase of 1+L not certified near ω=%g: %w", wRoot, errDelayLoopUnsupported)
 		case refineNonFinite:
 			return delayNyquist{axisRoot: true, axisW: wRoot, nonFinite: true, w: out.w[:base], f: out.f[:base]}, nil
 		}
@@ -760,8 +759,7 @@ func (l *delayLoop) grid(R, w1 float64) []float64 {
 		}
 	}
 	lo *= 1e-3
-	decades := math.Log10(R / lo)
-	nlog := int(64*decades) + 2
+	nlog := int(64*math.Log10(R/lo)) + 1
 	step, nlin := 0.0, 0
 	if l.tau > 0 {
 		step = math.Pi / (8 * l.tau)
@@ -776,12 +774,21 @@ func (l *delayLoop) grid(R, w1 float64) []float64 {
 	var buf [1024]float64
 	extra := slices.Grow(buf[:0], nlog+9*len(l.scales)+1)
 	for i := range nlog {
-		extra = append(extra, lo*math.Pow(R/lo, float64(i)/float64(nlog-1)))
+		extra = append(extra, lo*math.Pow(10, float64(i)/64))
 	}
 	for _, s := range l.scales {
 		for _, d := range []float64{-0.3, -0.1, -1e-2, -1e-3, 0, 1e-3, 1e-2, 0.1, 0.3} {
 			if w := s * (1 + d); w > 0 && w < R {
 				extra = append(extra, w)
+			}
+		}
+	}
+	for _, p := range l.poles {
+		if re, im := math.Abs(real(p)), imag(p); im > 0 && re < 0.1*im {
+			for _, k := range []float64{-4, -2, -1, -0.5, 0.5, 1, 2, 4} {
+				if w := im + k*re; w < R {
+					extra = append(extra, w)
+				}
 			}
 		}
 	}
@@ -1037,7 +1044,6 @@ const (
 	refineResolved refineResult = iota
 	refineAxisRoot
 	refineBudget
-	refineUncertified
 	refineNonFinite
 )
 
@@ -1048,215 +1054,71 @@ func (l *delayLoop) pointBudget() int {
 	return delayNyquistMaxPoints
 }
 
-// refine evaluates 1+L on the segment, bisecting until each span between
-// consecutive points is certified: either the tail bound puts 1+L in the
-// disk of radius sin(π/8) around 1 beyond the span's start, or the Taylor
-// models of l.cert, at one end covering the span or at both ends each
-// covering half (see certifiedSpan), prove that 1+L has no zero on it and that its phase varies by at most spanCertPhase
-// (see stadiumPhase). The phase step between consecutive points is then
-// exactly the wrapped difference of their phases. It reports refineAxisRoot
-// and the root frequency when 1+L vanishes, or when a span of the bisection
-// tolerance is not certified and its phase turns by more than π/4, i.e. a
-// closed-loop root sits on the axis; refineUncertified when such a span
-// turns less; refineBudget when the segment would exceed budget points; and
-// refineNonFinite when the unresolved sample of 1+L is NaN or ±Inf with no
-// evaluation failure recorded, an overflow rather than a root. The points
-// are appended to ws and fs.
+// refine evaluates 1+L on the segment, bisecting until each step between
+// points turns 1+L by at most π/4 and the middle of the step lies near its
+// chord: a multiple root beside the axis can turn 1+L by 2π within a step,
+// but not without a dip at the middle. Where the tail bound keeps 1+L in the
+// disk of radius sin(π/8) around 1 every step is taken. It reports
+// refineAxisRoot and the frequency where 1+L vanishes or its phase does not
+// settle, refineBudget when the segment would exceed budget points, and
+// refineNonFinite when a sample is NaN or ±Inf with no evaluation failure
+// recorded. The points are appended to ws and fs.
 func (l *delayLoop) refine(seg nyquistSegment, budget int, ws []float64, fs []complex128) ([]float64, []complex128, refineResult, float64) {
 	f := l.one
 	if f == nil {
 		f = func(w float64) complex128 { return 1 + l.at(w) }
 	}
 	base := len(ws)
-	l.models, l.freeModels = l.models[:0], l.freeModels[:0]
-	node := func(w float64) refineNode { return refineNode{w: w, f: f(w), mi: l.modelSlot()} }
+	node := func(w float64) refineNode { return refineNode{w: w, f: f(w)} }
 	prev := node(seg.pts[0])
-	ws = append(ws, prev.w)
-	fs = append(fs, prev.f)
-	if !l.resolved(&prev) {
+	ws, fs = append(ws, prev.w), append(fs, prev.f)
+	if !l.resolved(prev.f) {
 		return ws, fs, l.unresolved(prev.f), prev.w
 	}
+	quiet := sort.Search(len(seg.pts), func(k int) bool { return l.tail(seg.pts[k]) <= sinPi8 })
 	stack := l.stack[:0]
 	defer func() { l.stack = stack[:0] }()
 	for k := 1; k < len(seg.pts); k++ {
-		stack = append(stack[:0], refineSpan{prev, node(seg.pts[k])})
+		stack = append(stack[:0], node(seg.pts[k]))
 		for len(stack) > 0 {
-			s := stack[len(stack)-1]
-			stack = stack[:len(stack)-1]
-			if !l.resolved(&s.b) {
-				return ws, fs, l.unresolved(s.b.f), s.b.w
+			b := stack[len(stack)-1]
+			if !l.resolved(b.f) {
+				return ws, fs, l.unresolved(b.f), b.w
 			}
-			if l.certifiedSpan(&s) {
-				l.freeModels = append(l.freeModels, s.a.mi)
-				ws = append(ws, s.b.w)
-				fs = append(fs, s.b.f)
-				prev = s.b
-				continue
-			}
-			mid := (s.a.w + s.b.w) / 2
-			if s.b.w-s.a.w <= 1e-13*max(1, s.b.w) {
-				if math.Abs(wrapPi(cmplx.Phase(s.b.f)-cmplx.Phase(s.a.f))) > math.Pi/4 {
-					return ws, fs, refineAxisRoot, mid
+			if k <= quiet {
+				low := l.turn > 0 && cmplx.Abs(prev.f-1) <= 0.9 && cmplx.Abs(b.f-1) <= 0.9
+				m := node((prev.w + b.w) / 2)
+				low = low && cmplx.Abs(m.f-1) <= 0.9
+				near := (b.w-prev.w)*l.turn <= math.Pi/4 && cmplx.Abs(m.f-(prev.f+b.f)/2) <= min(cmplx.Abs(prev.f), cmplx.Abs(b.f))/4
+				if !low && (!near || math.Abs(cmplx.Phase(b.f/prev.f)) > math.Pi/4) {
+					if b.w-prev.w <= 1e-13*max(1, b.w) {
+						return ws, fs, refineAxisRoot, m.w
+					}
+					if len(ws)-base+len(stack) > budget {
+						return ws, fs, refineBudget, 0
+					}
+					stack = append(stack, m)
+					continue
 				}
-				return ws, fs, refineUncertified, mid
 			}
-			if len(ws)-base+len(stack) > budget {
-				return ws, fs, refineBudget, 0
-			}
-			m := node(mid)
-			stack = append(stack, refineSpan{m, s.b}, refineSpan{s.a, m})
+			ws, fs = append(ws, b.w), append(fs, b.f)
+			prev, stack = b, stack[:len(stack)-1]
 		}
 	}
 	return ws, fs, refineResolved, 0
 }
 
-// refineNode is a sample of 1+L; mi indexes its models in l.models, shared
-// by the copies of the node in adjacent spans.
 type refineNode struct {
-	w  float64
-	f  complex128
-	mi int
+	w float64
+	f complex128
 }
 
-type refineSpan struct{ a, b refineNode }
-
-// nodeModels holds the models of each certifier kind at one node,
-// evaluated on demand.
-type nodeModels struct {
-	m         [2]loopModel
-	has, good [2]bool
-}
-
-// modelSlot returns a cleared slot of l.models, reusing those of nodes left
-// of every pending span.
-func (l *delayLoop) modelSlot() int {
-	if k := len(l.freeModels); k > 0 {
-		i := l.freeModels[k-1]
-		l.freeModels = l.freeModels[:k-1]
-		l.models[i] = nodeModels{}
-		return i
+// resolved reports whether the phase of the sample f of 1+L is meaningful.
+func (l *delayLoop) resolved(f complex128) bool {
+	if l.one != nil {
+		return finite(f) && cmplx.Abs(f) > 0x1p-52
 	}
-	l.models = append(l.models, nodeModels{})
-	return len(l.models) - 1
-}
-
-// certifiedSpan bounds the phase variation of 1+L over the span with as
-// few model evaluations as it can: first by one model covering the whole
-// span, from an end where one is evaluated already or else from the right
-// end, which the next span reuses; then by the models of the preferred kind
-// at both ends, each covering half; then by every kind at both ends. Each
-// stage accepts a superset of the spans the previous one does, and the last
-// accepts every span that the best model at each end certifies.
-func (l *delayLoop) certifiedSpan(s *refineSpan) bool {
-	if l.tail(s.a.w) <= sinPi8 {
-		return true
-	}
-	if math.Abs(wrapPi(cmplx.Phase(s.b.f)-cmplx.Phase(s.a.f))) > spanCertPhase {
-		return false
-	}
-	d := s.b.w - s.a.w
-	if l.knownPhase(&s.a, d) <= spanCertPhase || l.knownPhase(&s.b, -d) <= spanCertPhase {
-		return true
-	}
-	if !l.hasModel(&s.b) && l.kindPhase(&s.b, l.firstKind(&s.b), -d) <= spanCertPhase {
-		return true
-	}
-	h := d / 2
-	if !l.hasModel(&s.a) {
-		l.kindPhase(&s.a, l.firstKind(&s.a), h)
-	}
-	pa, pb := l.knownPhase(&s.a, h), l.knownPhase(&s.b, -h)
-	if pa+pb <= spanCertPhase {
-		return true
-	}
-	if l.cert.kinds() == 1 {
-		return false
-	}
-	ends := [2]*refineNode{&s.a, &s.b}
-	if pb > pa {
-		ends[0], ends[1] = ends[1], ends[0]
-	}
-	for _, n := range ends {
-		hn := h
-		if n == &s.b {
-			hn = -h
-		}
-		p := l.knownPhase(n, hn)
-		for k := range 2 {
-			if !l.models[n.mi].has[k] {
-				p = min(p, l.kindPhase(n, k, hn))
-			}
-		}
-		if n == &s.a {
-			pa = p
-		} else {
-			pb = p
-		}
-		if pa+pb <= spanCertPhase {
-			return true
-		}
-	}
-	return false
-}
-
-func (l *delayLoop) hasModel(n *refineNode) bool {
-	nm := &l.models[n.mi]
-	return nm.has[0] || nm.has[1]
-}
-
-// firstKind is the kind to evaluate first at n: the model of S where
-// |1+L| > 1, near the open-loop poles, and of 1+L elsewhere.
-func (l *delayLoop) firstKind(n *refineNode) int {
-	if l.cert.kinds() == 2 && cmplx.Abs(n.f) > 1 {
-		return 1
-	}
-	return 0
-}
-
-// knownPhase bounds the phase variation of 1+L over [n.w, n.w+h] by the
-// models evaluated at n, +Inf without one.
-func (l *delayLoop) knownPhase(n *refineNode, h float64) float64 {
-	p := math.Inf(1)
-	for k, has := range l.models[n.mi].has {
-		if has {
-			p = min(p, l.kindPhase(n, k, h))
-		}
-	}
-	return p
-}
-
-func (l *delayLoop) kindPhase(n *refineNode, k int, h float64) float64 {
-	nm := &l.models[n.mi]
-	if !nm.has[k] {
-		nm.m[k], nm.good[k] = l.cert.model(k, n.w)
-		nm.has[k] = true
-	}
-	if !nm.good[k] {
-		return math.Inf(1)
-	}
-	return l.cert.phase(k, &nm.m[k], h)
-}
-
-// resolved reports whether the phase of the sample n of 1+L is meaningful:
-// it clears resolvedNonzero, or 1+L is formed directly and the model at n
-// bounds its relative rounding by maxSampleRho. A k-fold closed-loop root at
-// distance δ from the axis leaves |1+L| ~ δ^k but a relative rounding that
-// grows like 1/δ only.
-func (l *delayLoop) resolved(n *refineNode) bool {
-	if resolvedNonzero(n.f) {
-		return true
-	}
-	if l.one == nil || !finite(n.f) || n.f == 0 {
-		return false
-	}
-	nm := &l.models[n.mi]
-	if !nm.has[0] {
-		nm.m[0], nm.good[0] = l.cert.model(0, n.w)
-		nm.has[0] = true
-	}
-	m := &nm.m[0]
-	a := cmplx.Abs(n.f)
-	return nm.good[0] && m.rho*(m.unit+a) <= maxSampleRho*a
+	return resolvedNonzero(f)
 }
 
 // unresolved classifies an unresolved sample f of 1+L: an axis root, or an
@@ -1268,14 +1130,8 @@ func (l *delayLoop) unresolved(f complex128) refineResult {
 	return refineAxisRoot
 }
 
-// maxSampleRho bounds the relative rounding of a sample of 1+L that falls
-// below resolvedNonzero's floor; it moves the sampled phase by less than 0.01.
-const maxSampleRho = 0.01
-
 // resolvedNonzero reports whether the sample v of 1+L is above the rounding
 // uncertainty eps·(1+|L|) of 1 + L, so that its phase is meaningful.
-// Whether a span holds a zero is decided by the certified models in refine,
-// not by this test.
 func resolvedNonzero(v complex128) bool {
 	a := cmplx.Abs(v)
 	return a > 64*0x1p-52*(1+cmplx.Abs(v-1)) && !math.IsNaN(a)
@@ -2004,4 +1860,8 @@ func (e *delayLFT) minusOneAt(s complex128, dd bool) (complex128, bool) {
 		copy(e.hbuf, e.d22Complex())
 	}
 	return e.loopDet(s, e.hbuf) - 1, true
+}
+
+func finite(z complex128) bool {
+	return !cmplx.IsNaN(z) && !cmplx.IsInf(z)
 }

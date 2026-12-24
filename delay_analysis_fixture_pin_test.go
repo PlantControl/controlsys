@@ -1,7 +1,6 @@
 package controlsys
 
 import (
-	"context"
 	"fmt"
 	"math"
 	"regexp"
@@ -176,14 +175,6 @@ func delayPinDigest(t *testing.T, sys *System, ops string) string {
 				continue
 			}
 			fmt.Fprintf(&b, "n:%d,%d,%d;", r.Encirclements, r.RHPPoles, r.RHPZerosCL)
-		case 'p':
-			r, err := TunePID(context.Background(), sys, PidtunePID, PIDTuningOptions{})
-			if err != nil {
-				fmt.Fprintf(&b, "p:%v;", err)
-				continue
-			}
-			c := r.Controller
-			fmt.Fprintf(&b, "p:%x,%x,%x,%x;", c.Kp, c.Ki, c.Kd, c.Tf)
 		}
 	}
 	return b.String()
@@ -293,7 +284,7 @@ var delayPinGolden = map[string]string{
 	"indent/double-integrator":             "h:0x1.c6f8cb7e66abbp+00,0x1.1abb69930ce87p+02,<nil>;s:true,<nil>;",
 	"indent/triple-integrator":             "s:true,<nil>;",
 	"static-internal-loop":                 "n:0,0,0;s:true,<nil>;h:0x1p-01,0x0p+00,<nil>;",
-	"delayed-first-order":                  "p:0x1.3efe7372b9b15p+02,0x1.1ab6688283131p+02,0x1.66e284330ad11p-02,0x0p+00;d:0x1.a3c2334d3e17dp+00,[0x1.957dfd5ec5f8dp-04 0x1.433de4bac5e1bp+03],0x1.3ac53ba19a3ep+06,0x1.1c20b664d8dbp+00,0x1.6cf3ee79ec633p+00,0x1.6d02fda93871dp+00,true;",
+	"delayed-first-order":                  "d:0x1.a3c2334d3e17dp+00,[0x1.957dfd5ec5f8dp-04 0x1.433de4bac5e1bp+03],0x1.3ac53ba19a3ep+06,0x1.1c20b664d8dbp+00,0x1.6cf3ee79ec633p+00,0x1.6d02fda93871dp+00,true;",
 	"pid-delay-loop/io":                    "d:0x1.e894cf17cd784p-01,[0x1.6a78e659c313fp-02 0x1.699b0873f2fdbp+01],0x1.981d8fabe9912p+05,0x1.80c103082c868p+00,0x1.6ac505f268784p-01,0x1.89904ba65dee4p-01,true;",
 	"pid-delay-loop/internal":              "d:0x1.e894cf17cd782p-01,[0x1.6a78e659c3142p-02 0x1.699b0873f2fd8p+01],0x1.981d8fabe991p+05,0x1.80c103082c868p+00,0x1.6ac505eba690bp-01,0x1.89904ba65dee4p-01,true;",
 }

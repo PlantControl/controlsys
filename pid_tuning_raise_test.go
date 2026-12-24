@@ -56,7 +56,7 @@ func TestTunePIDRaisesCrossoverOnUnstablePlant(t *testing.T) {
 			if pm := 180 - math.Abs(cmplx.Phase(l))*180/math.Pi; pm < 57-1e-3 {
 				t.Errorf("%s %s: margin %.4g° at %.4g rad/s, want >= 57°", tc.name, f, pm, wc)
 			}
-			if !pidRaiseWarned(res.Evidence.Warnings, "raised to") {
+			if !pidRaiseWarned(res.Evidence.Warnings, "moved to") {
 				t.Errorf("%s %s: warnings %q lack the raise", tc.name, f, res.Evidence.Warnings)
 			}
 		}

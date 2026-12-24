@@ -616,14 +616,6 @@ func (e *delayLFT) loop(axisOnly bool) *delayLoop {
 	if !normalized {
 		l.atS = e.minusOneAt
 	}
-	if !normalized && e.nd == 1 && e.h22sys != nil {
-		l.cert, l.certErr = singleChannelCertifier(e)
-	} else {
-		l.cert, l.certErr = newDetCertifier(e, normalized)
-	}
-	if l.certErr != nil {
-		l.cert = nil
-	}
 	for _, t := range e.tau {
 		l.tau += t
 	}

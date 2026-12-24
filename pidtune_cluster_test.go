@@ -5,6 +5,20 @@ import (
 	"testing"
 )
 
+// A rounded integrator ring still counts as one cluster: the roots of s³
+// from a balanced realization split by about ε^(1/3), their mean does not.
+func TestPidtuneClusterSizeRing(t *testing.T) {
+	d := 1e-5
+	ring := []complex128{complex(d, 0), complex(-d/2, d*math.Sqrt(3)/2), complex(-d/2, -d*math.Sqrt(3)/2), -2}
+	if m := pidtuneClusterSize(ring, 0, 2); m != 3 {
+		t.Errorf("ring cluster size %d, want 3", m)
+	}
+	spread := []complex128{0, -1, -1.2, -1.4, -1.6, -1.8, -2, -2.2}
+	if m := pidtuneClusterSize(spread, 0, 2.2); m != 1 {
+		t.Errorf("spread cluster size %d, want 1", m)
+	}
+}
+
 // FPMBHI: the integrator cluster radius 100·ε^(1/m)·scale reaches scale at
 // m = 8, so with eight or more roots every root counted as an integrator
 // and the pole fallback found no slowest pole: G = k·∏(s+0.5+0.1i)·(s+3) /
@@ -62,19 +76,5 @@ func TestPidtunePoleFallbackClusterManyRoots(t *testing.T) {
 	wc, err := plantCrossoverFreq(p)
 	if err != nil || math.Abs(wc-0.5) > 1e-6 {
 		t.Fatalf("crossover %g, %v; want 0.5", wc, err)
-	}
-}
-
-// A rounded integrator ring still counts as one cluster: the roots of s³
-// from a balanced realization split by about ε^(1/3), their mean does not.
-func TestPidtuneClusterSizeRing(t *testing.T) {
-	d := 1e-5
-	ring := []complex128{complex(d, 0), complex(-d/2, d*math.Sqrt(3)/2), complex(-d/2, -d*math.Sqrt(3)/2), -2}
-	if m := pidtuneClusterSize(ring, 0, 2); m != 3 {
-		t.Errorf("ring cluster size %d, want 3", m)
-	}
-	spread := []complex128{0, -1, -1.2, -1.4, -1.6, -1.8, -2, -2.2}
-	if m := pidtuneClusterSize(spread, 0, 2.2); m != 1 {
-		t.Errorf("spread cluster size %d, want 1", m)
 	}
 }

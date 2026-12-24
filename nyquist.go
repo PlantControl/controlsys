@@ -344,6 +344,7 @@ func countContinuousDelay(sys *System) (c nyquistCount, unverified, err error) {
 	case err != nil:
 		return c, nil, err
 	case loop.tailLimit < 1:
+		loop.countOnly()
 		res, err := loop.nyquist(0.5)
 		switch {
 		case err == nil && res.axisRoot:

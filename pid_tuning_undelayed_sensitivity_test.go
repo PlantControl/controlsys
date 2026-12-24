@@ -112,7 +112,11 @@ func pidtuneUndelayedLoop(k *PID2, num, den Poly, dt float64) func(float64) comp
 			zm1 := complex(-2*h*h, math.Sin(w*dt))
 			c := complex(k.Kp, 0) + complex(k.Ki*dt, 0)/zm1
 			if k.Kd != 0 {
-				c += complex(k.Kd, 0) / (complex(k.Tf, 0) + complex(dt, 0)/zm1)
+				d := complex(dt, 0) / zm1
+				if k.DFormula == BackwardEuler {
+					d *= 1 + zm1
+				}
+				c += complex(k.Kd, 0) / (complex(k.Tf, 0) + d)
 			}
 			return c * pidtuneBigEval(num, 1+zm1) / pidtuneBigEval(den, 1+zm1)
 		}

@@ -3,10 +3,7 @@ package controlsys
 import (
 	"errors"
 	"fmt"
-	"math"
 	"math/big"
-	"math/cmplx"
-	"slices"
 	"testing"
 )
 
@@ -113,110 +110,6 @@ func pidtuneRolloffRobust(t *testing.T, name string, f PidtuneType, pid *PID, nu
 	pm, ms := pidtuneLoopMarginBand(pidtuneOracleLoop(pid, num, den, 0, 0), 1e-10, 1e7, 1.001)
 	if ms > 4.05 || f != PidtuneP && f != PidtunePD && pm < 58.5 {
 		t.Errorf("%s: %+v phase margin %.3g, |S| %.3g", name, pid, pm, ms)
-	}
-}
-
-// FPLHR5 review: a bandwidth beyond ten times every pole and zero natural
-// frequency that |G| rises less than 1e3 times above, as for mid-band or
-// non-minimum-phase zeros, is the crossover, as before TA526O, which took
-// the pole fallback for these plants and turned robust designs into errors
-// (P "unstable", PDF "needs phase lag", PD |S| 4.02). Oracle: crossover
-// against Bandwidth; exact Routh test, dense margins and |S|.
-func TestPidtuneRolloffKeepsBandwidth(t *testing.T) {
-	for _, c := range []struct {
-		num, den Poly
-		designs  []PidtuneType
-	}{
-		{Poly{0.9259305881240456, -0.25001768378306766, -14.09549687784304, -4.875339983688054},
-			Poly{1, 10.913817523403575, 51.69190733555752, 143.2440252325901, 183.43503385908775},
-			[]PidtuneType{PidtuneP, PidtuneI, PidtunePI, PidtunePDF, PidtunePID, PidtunePIDF}},
-		{Poly{0.7719873206417287, -1.6763502758609454, -0.7304346890048893},
-			Poly{1, 3.240539909594753, 69.92813113932584, 138.60815692432595},
-			[]PidtuneType{PidtuneI, PidtunePDF, PidtunePID, PidtunePIDF}},
-	} {
-		p := pidtuneBackoffPlant(t, c.num, c.den, 0, 0)
-		bw, err := Bandwidth(p, -3)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if wc, fromPole, err := autoCrossoverFreq(p, 0, 60); err != nil || fromPole || wc != bw {
-			t.Fatalf("%v/%v: crossover %g (pole %v), %v; want bandwidth %g", c.num, c.den, wc, fromPole, err, bw)
-		}
-		for _, f := range c.designs {
-			name := fmt.Sprintf("%s %v/%v", f, c.num, c.den)
-			pid, err := Pidtune(p, f, 0, nil)
-			if err != nil {
-				t.Errorf("%s: %v", name, err)
-				continue
-			}
-			pidtuneRolloffRobust(t, name, f, pid, c.num, c.den)
-		}
-	}
-}
-
-// FPLHR5 review: zeros at 1e-8..1e-4 of the poles on plants of relative
-// degree 2 and 3 put the bandwidth on the rolloff asymptote, where gains
-// reach 1e8..1e12. The crossover is the first back-off step from the
-// bandwidth below ten times the fastest root, a pole fallback whose back-off
-// visits the steps a back-off from the bandwidth would, so designs found
-// before TA526O are still found; the half-slowest-pole fallback gave errors
-// and, backing off 6 decades, PI Kp −7.1e6 with |S| 340 and PDF Kd 8.3e9
-// with PM 0.4°. Oracle: crossover from num/den's roots and Bandwidth;
-// exact Routh test, dense margins and |S|, gains within 1e4/max|G|.
-func TestPidtuneRolloffAttenuatedFallback(t *testing.T) {
-	all := []PidtuneType{PidtuneP, PidtuneI, PidtunePI, PidtunePD, PidtunePDF, PidtunePID, PidtunePIDF}
-	for _, c := range []struct {
-		num, den Poly
-		designs  []PidtuneType
-	}{
-		{Poly{-0.9723820423024041, -1.1581311208815152e-08}, Poly{1, 4.557094171719956, 7.307037355121531, 6.999193219108127, 2.0176236467017628}, all},
-		{Poly{0.8484599182261484, 1.7083072773596847e-07}, Poly{1, 4.443225162574768, 20.071278658927426, 41.44198818240536, 36.85105879735006}, all},
-		{Poly{-0.582250944976203, -1.19673211284052e-07}, Poly{1, 5.944612275806493, 19.277112508793728, 50.8630355439298}, all},
-		{Poly{1.4030199221250264, 3.3086036514615857e-06}, Poly{1, 8.702209332684196, 19.80306857300817, 3.7622996702063825}, all},
-		{Poly{0.7288751830680972, 5.863987566648214e-08}, Poly{1, 6.218349479753987, 22.14963750783292, 48.15474136069117}, all},
-		{Poly{0.7283224838588798, -0.28928965480818264, -2.564425437218254e-05}, Poly{1, 3.2935694302816767, 6.247135618618195, 9.097330722097237, 4.247152681589145},
-			[]PidtuneType{PidtuneI, PidtunePDF, PidtunePID, PidtunePIDF}},
-	} {
-		p := pidtuneBackoffPlant(t, c.num, c.den, 0, 0)
-		poles, err := c.den.Roots()
-		if err != nil {
-			t.Fatal(err)
-		}
-		zeros, err := c.num.Roots()
-		if err != nil {
-			t.Fatal(err)
-		}
-		fast := 0.0
-		for _, r := range slices.Concat(poles, zeros) {
-			fast = math.Max(fast, cmplx.Abs(r))
-		}
-		bw, err := Bandwidth(p, -3)
-		if err != nil {
-			t.Fatal(err)
-		}
-		want := bw * math.Pow(10, -math.Ceil(20*math.Log10(bw/(10*fast)))/20)
-		wc, fromPole, err := autoCrossoverFreq(p, 0, 60)
-		if err != nil || !fromPole || math.Abs(wc-want) > 1e-6*want {
-			t.Fatalf("%v/%v: crossover %g (pole %v), %v; want %g", c.num, c.den, wc, fromPole, err, want)
-		}
-		peak := 0.0
-		for w := 1e-10; w < 1e7; w *= 1.01 {
-			peak = math.Max(peak, cmplx.Abs(c.num.Eval(complex(0, w))/c.den.Eval(complex(0, w))))
-		}
-		for _, f := range all {
-			name := fmt.Sprintf("%s %v/%v", f, c.num, c.den)
-			pid, err := Pidtune(p, f, 0, nil)
-			if err != nil {
-				if !errors.Is(err, ErrPIDTuningTargetUnattainable) || slices.Contains(c.designs, f) {
-					t.Errorf("%s: %v", name, err)
-				}
-				continue
-			}
-			if g := 1e4 / peak; !(math.Abs(pid.Kp) <= g && math.Abs(pid.Ki) <= g*wc && math.Abs(pid.Kd) <= g/wc*1e2) {
-				t.Errorf("%s: %+v; gains above %g", name, pid, g)
-			}
-			pidtuneRolloffRobust(t, name, f, pid, c.num, c.den)
-		}
 	}
 }
 

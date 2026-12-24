@@ -287,37 +287,6 @@ func pidDerivTail(plant *System) func(float64) float64 {
 	return func(w float64) float64 { return t.at(w, 1) }
 }
 
-// pidTuningFRDSmoothCrossing re-reads c's gain crossing w, read off the
-// chord inside a step of the strict plant p's samples that no fit follows,
-// along the cubic in ln ω through ln G at the step's samples and their
-// outer neighbours, and returns the crossing of that interpolant nearest
-// w, its margin wrapped as pidTuningMargins, and true; false when w sits
-// on a sample, a step of the four samples is marked or turns G past 30°,
-// the quadratics through the first and last three disagree at w by more
-// than a quarter of the cubic's departure from the chord, as near a mode
-// the samples barely resolve, or the cubic has no crossing there. Across
-// a step where G turns smoothly but c's loop does not, as about a lightly
-// damped zero pair of c that dips |L| through 1 between two samples far
-// above it, the chord's error in G alone can put the margin 5° off; the
-// cubic's is of fourth order in the step.
-func pidTuningFRDSmoothCrossing(p pidTuningPlant, c PID2, w float64) (float64, float64, bool) {
-	v, m, smooth, _, _ := pidTuningFRDStepReading(p, c, w)
-	return v, m, smooth
-}
-
-func plantCrossoverFreq(plant *System) (float64, error) {
-	wc, _, err := plantCrossoverFreqFrom(plant)
-	return wc, err
-}
-
-// computePIDGains designs for sign·G and returns the gains scaled by sign,
-// so a negative-DC plant gets the mirror of its positive twin's design.
-// With stableFilter, a discrete forward-Euler derivative whose filter pole
-// 1−Dt/Tf leaves the unit circle is redesigned with backward Euler.
-func computePIDGains(plant *System, pidType PidtuneType, wc, pmDeg, sign float64, stableFilter bool) (*PID, error) {
-	return pidtuneGains(plant, nil, pidType, wc, pmDeg, sign, stableFilter, false, pidtunePDLegacy, pidtunePIDFKeep)
-}
-
 func (td timeDomain) frequencyVariable(w float64) complex128 {
 	if td.isContinuous() {
 		return complex(0, w)
@@ -362,34 +331,9 @@ func staircaseZeros(sys *System) ([]complex128, int, float64, error) {
 	return z, st.rank, st.margin, nil
 }
 
-// plantCrossoverFreqFrom is plantCrossoverFreq, also reporting whether the
-// crossover came from a pole fallback: G has no usable gain crossover,
-// none above pidtuneMinCrossover, and a
-// finite DC gain that is 0 (a zero at the integrator, whose rounded DC gain
-// would give a -3 dB bandwidth at rounding level) or has no -3 dB
-// bandwidth, as for a high-pass plant with |G| < 1, both taking half the
-// slowest pole, or one pidtuneRolloffCrossover finds set by zeros near the
-// integrator of a stable plant without a continuous delay; an unstable one
-// needs the gain the bandwidth gives, which a crossover capped by its roots
-// cannot reach, and a delay's lag at the capped crossover leaves a PDF
-// needing phase lag where the delay-capped bandwidth has a robust design.
-// A DC gain rounded to 0 on a pidtuneRoundedIntegrator plant is infinite.
-// A finite DC gain whose every pole lies in pidtuneIntegratorCluster, as
-// for poles and zeros 1e-9 off z = 1, leaves the pole fallback nothing, so
-// it takes pidtuneIntegratingCrossover as the integrator it clusters into.
-func plantCrossoverFreqFrom(plant *System) (float64, bool, error) {
-	wc, src, err := plantCrossoverSource(plant)
-	return wc, src != pidtuneCrossGain, err
-}
-
 // zeros returns the finite eigenvalues of the reduced pencil.
 func (st staircase) zeros() ([]complex128, error) {
 	return st.zerosWork(new(zerosWork))
-}
-
-func plantCrossoverSource(plant *System) (float64, pidtuneCrossover, error) {
-	wc, src, _, err := plantCrossoverChoice(plant)
-	return wc, src, err
 }
 
 // allowPeakAtInfinity drops the warning that a delayed feedthrough may give a
@@ -1094,3 +1038,5 @@ func exactOutputEntry(sys *System, ur, ui [][]*big.Rat, i, j int) (re, im big.Ra
 	}
 	return re, im
 }
+
+func plantCrossoverFreq(plant *System) (float64, error) { return autoCrossover(plant, 60) }

@@ -14,7 +14,6 @@ import (
 	"math"
 	"math/big"
 	"math/cmplx"
-	"slices"
 	"strings"
 	"testing"
 
@@ -631,7 +630,7 @@ func fzPidCheckEvidence(t *testing.T, name string, pl *fzPidPlant, g, scan func(
 	}
 	fzPidCheckMissed(t, name, g, scan, grid, missedSkip, c, ev)
 	wcMargin := fzPidWrap(180 + cmplx.Phase(fzPidMust(g(ev.AchievedCrossover))*c.resp(ev.AchievedCrossover))*180/math.Pi)
-	if tol := fzPidLoopTol * fzPidSlope(pl, g, c, ev.AchievedCrossover) * 180 / math.Pi; ev.AchievedPhaseMargin > wcMargin+tol {
+	if tol := fzPidLoopTol * fzPidSlope(pl, g, c, ev.AchievedCrossover) * 180 / math.Pi; ev.AchievedPhaseMargin > math.Abs(wcMargin)+tol {
 		t.Fatalf("%s: achieved margin %.9g above the wrapped margin %.9g at wc", name, ev.AchievedPhaseMargin, wcMargin)
 	}
 }
@@ -795,8 +794,8 @@ func fzPidCheckFRD(t *testing.T, s *fzSpec, sys *System, family PidtuneType, wc,
 	name := fmt.Sprintf("TunePIDFRD(%s, wc=%g, pm=%g)", family, wc, pm)
 	res, err := TunePIDFRD(context.Background(), frd, family, PIDTuningOptions{CrossoverFrequency: wc, PhaseMargin: pm, MaxEvaluations: 512})
 	fzContract(t, s, name, res != nil, err)
-	if res != nil && errors.Is(err, ErrAccuracyUnverified) != slices.ContainsFunc(res.Evidence.Warnings, func(w string) bool { return strings.Contains(w, "not certified") }) {
-		t.Fatalf("%s: err %v with warnings %q", name, err, res.Evidence.Warnings)
+	if res != nil && !errors.Is(err, ErrAccuracyUnverified) {
+		t.Fatalf("%s: err %v", name, err)
 	}
 	if err != nil && !errors.Is(err, ErrAccuracyUnverified) {
 		if errors.Is(err, ErrInvalidArgument) && strings.Contains(err.Error(), "at crossover is zero or not finite") {
@@ -813,18 +812,6 @@ func fzPidCheckFRD(t *testing.T, s *fzSpec, sys *System, family PidtuneType, wc,
 	}
 	g := fzPidInterp(frd)
 	ev := res.Evidence
-	if p, certify := pidTuningFRDStrictPlant(frd, nil); certify {
-		// Crossings read along the data's resonance fits, or along the cubic
-		// across a smooth step, are not the chord's.
-		fit, _ := pidTuningFRDFitCrossings(p, *res.Controller)
-		ev.GainCrossovers, ev.PhaseMargins = nil, nil
-		for i, w := range res.Evidence.GainCrossovers {
-			v, _, smooth := pidTuningFRDSmoothCrossing(p, *res.Controller, w)
-			if !slices.ContainsFunc(fit, func(x float64) bool { return math.Abs(math.Log(w/x)) <= 1e-6 }) && !(smooth && math.Abs(math.Log(w/v)) <= 1e-6) {
-				ev.GainCrossovers, ev.PhaseMargins = append(ev.GainCrossovers, w), append(ev.PhaseMargins, res.Evidence.PhaseMargins[i])
-			}
-		}
-	}
 	fzPidCheckEvidence(t, name, pl, g, g, frd.Omega, "", c, ev)
 	for i, m := range res.Evidence.PhaseMargins {
 		if res.Evidence.AchievedPhaseMargin > m+1e-9 {

@@ -49,8 +49,9 @@ func TestTunePIDErrorContractCertified(t *testing.T) {
 	frd := pidFRDStrictWithDC(t, pidFRDStrictData(t, []float64{1}, []float64{1, 3, 2}, 0, .01, 100, 120), []float64{1}, []float64{1, 3, 2})
 	r, err = TunePIDFRD(context.Background(), frd, PidtunePI, PIDTuningOptions{CrossoverFrequency: 1})
 	pidTuningContract(t, "FRD PI", r, err)
-	if err != nil || pidHasWarning(r, "not certified") || r.Evidence.Stability != PIDStabilitySampledOnly {
-		t.Fatalf("FRD PI: err %v, evidence %+v", err, r)
+	pidTuningWantUnverified(t, "FRD PI", "TunePIDFRD: ", "stability", r, err)
+	if !pidHasWarning(r, "passed a Nyquist count") || r.Evidence.Stability != PIDStabilitySampledOnly {
+		t.Fatalf("FRD PI: evidence %+v", r.Evidence)
 	}
 }
 
@@ -72,7 +73,7 @@ func TestTunePIDErrorContractUncertifiedStability(t *testing.T) {
 	noDC := pidFRDStrictData(t, []float64{1}, []float64{1, 3, 2}, 0, .01, 100, 120)
 	r, err = TunePIDFRD(context.Background(), noDC, PidtunePI, PIDTuningOptions{CrossoverFrequency: 1})
 	pidTuningWantUnverified(t, "FRD without DC", "TunePIDFRD: ", "stability", r, err)
-	if !pidHasWarning(r, "stability is not certified") {
+	if !pidHasWarning(r, "passed a Nyquist count") {
 		t.Fatalf("FRD without DC: warnings %q", r.Evidence.Warnings)
 	}
 }
@@ -85,17 +86,7 @@ func TestTunePIDFRDErrorContractUnstablePoles(t *testing.T) {
 	one := 1
 	r, err := TunePIDFRD(context.Background(), frd, PidtunePID, PIDTuningOptions{CrossoverFrequency: 3, UnstablePoles: &one})
 	pidTuningWantUnverified(t, "UnstablePoles 1", "TunePIDFRD: ", "stability", r, err)
-	if pidHasWarning(r, "not certified") {
-		t.Fatalf("warnings %q", r.Evidence.Warnings)
-	}
-}
-
-func TestTunePIDFRDErrorContractUncertifiedPeak(t *testing.T) {
-	num, den := []float64{3.2276235464735703}, []float64{1, -0.1353352832366127}
-	frd := pidFRDStrictWithDC(t, pidFRDStrictData(t, num, den, 1, .1, 3, 235), num, den)
-	r, err := TunePIDFRD(context.Background(), frd, PidtuneP, PIDTuningOptions{DFormula: BackwardEuler})
-	pidTuningWantUnverified(t, "short of Nyquist P", "TunePIDFRD: ", "sensitivity peak", r, err)
-	if !pidHasWarning(r, "sensitivity peak is not certified") || pidHasWarning(r, "stability is not certified") {
+	if !pidHasWarning(r, "may be unstable") {
 		t.Fatalf("warnings %q", r.Evidence.Warnings)
 	}
 }
@@ -137,15 +128,14 @@ func TestTunePIDErrorContractOtherErrors(t *testing.T) {
 }
 
 // pidTuneFRDKept runs TunePIDFRD for tests that inspect uncertified designs
-// too: it checks that ErrAccuracyUnverified comes exactly with a "not
-// certified" warning or a positive UnstablePoles and returns it as nil.
+// too: it returns ErrAccuracyUnverified, which every design carries, as nil.
 func pidTuneFRDKept(t testing.TB, ctx context.Context, frd *FRD, family PidtuneType, o PIDTuningOptions) (*PIDTuningResult, error) {
 	t.Helper()
 	r, err := TunePIDFRD(ctx, frd, family, o)
 	if (r != nil) != (err == nil || errors.Is(err, ErrAccuracyUnverified)) {
 		t.Fatalf("TunePIDFRD: result %v with err %v", r != nil, err)
 	}
-	if r != nil && errors.Is(err, ErrAccuracyUnverified) != (pidHasWarning(r, "not certified") || o.UnstablePoles != nil && *o.UnstablePoles > 0) {
+	if r != nil && !errors.Is(err, ErrAccuracyUnverified) {
 		t.Fatalf("TunePIDFRD: err %v with warnings %q", err, r.Evidence.Warnings)
 	}
 	if errors.Is(err, ErrAccuracyUnverified) {

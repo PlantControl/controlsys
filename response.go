@@ -708,18 +708,6 @@ func (sys *System) dcGainBalancedCertified(x0 float64) (*mat.Dense, bool) {
 	return r.g, r.certified && r.solveErr == nil && !r.overflow
 }
 
-// dcZeroRule reports that a certified gain g with certificate term tau
-// (dcRegularSolve.tau) is no 0 within its bound: g = 0 with tau = 0, or
-// |g| beyond tau and its own half ulp. A value whose bound reaches 0 has
-// no correct digit and asserts a zero gain, which only the exact solve
-// decides.
-func dcZeroRule(g, tau float64) bool {
-	if g == 0 {
-		return tau == 0
-	}
-	return math.Abs(g)*(1-0x1p-52) > tau
-}
-
 func absDense(m *mat.Dense) *mat.Dense {
 	r := mat.DenseCopyOf(m)
 	raw := r.RawMatrix()
@@ -748,13 +736,6 @@ func exactBlockSingularAt(a blas64.General, blk []int, x0 float64) bool {
 // exactDetMaxOrder caps the blocks whose determinant exactDetIsZero
 // computes; larger ones keep the LU condition estimate alone.
 const exactDetMaxOrder = 16
-
-// exactDetIsZero reports whether the square matrix a is exactly singular,
-// by fraction-free (Bareiss) elimination over the integers its entries
-// become once scaled by a common power of two.
-func exactDetIsZero(a blas64.General) bool {
-	return exactShiftedDetIsZero(a, 0)
-}
 
 // exactShiftedDetIsZero reports whether a − x0·I is exactly singular, with
 // the shift applied in exact arithmetic.

@@ -73,7 +73,7 @@ func TestTunePIDFreePUnstablePlantBestMargin(t *testing.T) {
 		if peak, at := pidDenseSensitivity(ctl, g, 1e-3, 1e2); peak > 4 {
 			t.Fatalf("%v: |S| %g at ω=%g", c, peak, at)
 		}
-		if !pidHasWarning(r, "nearest 60°") {
+		if !pidHasWarning(r, "moved to") {
 			t.Fatalf("%v: no scan warning: %v", c, r.Evidence.Warnings)
 		}
 	}
@@ -123,7 +123,7 @@ func TestTunePIDFreePResonantSixtyPointScansDown(t *testing.T) {
 	if peak, at := pidDenseSensitivity(ctl, g, 1e-3, 1e2); peak > 4 {
 		t.Fatalf("|S| %g at ω=%g", peak, at)
 	}
-	if !pidHasWarning(r, "nearest 60°") {
+	if !pidHasWarning(r, "moved to") {
 		t.Fatalf("no scan warning: %v", r.Evidence.Warnings)
 	}
 }
@@ -160,7 +160,7 @@ func TestTunePIDFreePUnstableSecondOrderSweep(t *testing.T) {
 			t.Errorf("trial %d k=%g a=%g b=%g best PM %g: %v", trial, k, a, b, best, err)
 			continue
 		}
-		if pidHasWarning(r, "nearest 60°") {
+		if pidHasWarning(r, "moved to") {
 			scanned++
 		}
 		ctl := *r.Controller

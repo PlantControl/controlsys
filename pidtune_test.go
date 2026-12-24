@@ -356,17 +356,6 @@ func TestPidtuneRejectsDiscreteCrossoverAboveNyquist(t *testing.T) {
 	}
 }
 
-func TestFindCrossoverFreq_NarrowResonance(t *testing.T) {
-	plant, want := narrowResonance(t)
-	wc, err := findCrossoverFreq(plant, 0, 60)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if math.Abs(wc-want[0]) > 1e-12 {
-		t.Errorf("crossover %.15g, want %.15g", wc, want[0])
-	}
-}
-
 func TestPidtuneValidatesAndRejectsUnreachableMargin(t *testing.T) {
 	plant := makePlant(t, []float64{1}, []float64{1, 1})
 	for _, wc := range []float64{-3, math.NaN(), math.Inf(1)} {

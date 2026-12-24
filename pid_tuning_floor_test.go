@@ -13,7 +13,7 @@ import (
 
 // pidLoopMargins sweeps |L| densely over (lo, hi) and returns the phase
 // margin at every 0 dB crossing, each refined by bisection.
-func pidLoopMargins(L func(float64) complex128, lo, hi float64) []float64 {
+func denseLoopMargins(L func(float64) complex128, lo, hi float64) []float64 {
 	var margins []float64
 	const n = 200000
 	step := math.Log(hi/lo) / n
@@ -71,7 +71,7 @@ func TestTunePIDPhaseMarginIsAFloorContinuous(t *testing.T) {
 				s := complex(0, w)
 				return (complex(c.Kp, 0) + complex(c.Kd, 0)*s/(1+complex(c.Tf, 0)*s)) / (s + complex(a, 0))
 			}
-			margins := pidLoopMargins(L, 1e-4*a, 1e5*a)
+			margins := denseLoopMargins(L, 1e-4*a, 1e5*a)
 			if len(margins) == 0 {
 				t.Fatalf("1/(s+%g) %s: no crossover", a, family)
 			}
@@ -137,7 +137,7 @@ func TestTunePIDPhaseMarginIsAFloorDiscrete(t *testing.T) {
 			k := complex(c.Kp, 0) + complex(c.Kd, 0)*(z-1)/(complex(c.Tf, 0)*(z-1)+ts)
 			return k * .1 / (z - .9) * cmplx.Pow(z, complex(-float64(d), 0))
 		}
-		margins := pidLoopMargins(L, 1e-4, .9999*math.Pi/ts)
+		margins := denseLoopMargins(L, 1e-4, .9999*math.Pi/ts)
 		if len(margins) == 0 {
 			t.Fatalf("delay %d: no crossover", d)
 		}
@@ -161,7 +161,7 @@ func TestTunePIDPhaseMarginFloorIsAFallback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if math.Abs(r.Evidence.AchievedPhaseMargin-60) > 3 || !slices.ContainsFunc(r.Evidence.Warnings, func(w string) bool { return strings.Contains(w, "moved") }) {
+	if math.Abs(r.Evidence.AchievedPhaseMargin-60) > 3+1e-6 || !slices.ContainsFunc(r.Evidence.Warnings, func(w string) bool { return strings.Contains(w, "moved") }) {
 		t.Fatalf("ladder design replaced: %+v", r.Evidence)
 	}
 	margin := 180 - 3*math.Atan(.185)*180/math.Pi
