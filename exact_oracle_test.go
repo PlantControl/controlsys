@@ -3,8 +3,101 @@ package controlsys
 import (
 	"math"
 	"math/big"
+	"math/bits"
 	"math/cmplx"
+	"slices"
 )
+
+// intShift returns the coefficients of p(x+h), leading first.
+func intShift(p []*big.Int, h *big.Int) []*big.Int {
+	q := make([]*big.Int, len(p))
+	for i, v := range p {
+		q[i] = new(big.Int).Set(v)
+	}
+	t := new(big.Int)
+	for i := 1; i < len(q); i++ {
+		for j := 1; j <= len(q)-i; j++ {
+			q[j].Add(q[j], t.Mul(q[j-1], h))
+		}
+	}
+	return q
+}
+
+// marginCountMaxOrder caps the order whose gain crossings exactCrossings
+// counts on the stored model's exact crossing polynomial (a cost cap).
+const marginCountMaxOrder = 24
+
+// ipoly is an integer polynomial, ascending coefficients.
+type ipoly []*big.Int
+
+func newIpoly(n int) ipoly {
+	p := make(ipoly, n)
+	slab := make([]big.Int, n)
+	for i := range p {
+		p[i] = &slab[i]
+	}
+	return p
+}
+
+func (p ipoly) clone() ipoly {
+	q := newIpoly(len(p))
+	for i, v := range p {
+		q[i].Set(v)
+	}
+	return q
+}
+
+// floatScale is the least k ≥ 0 with v·2^k an integer for every v.
+func floatScale(vs ...[]float64) int {
+	k := 0
+	for _, s := range vs {
+		for _, v := range s {
+			if v == 0 {
+				continue
+			}
+			m, e := math.Frexp(math.Abs(v))
+			mi := uint64(m * (1 << 53))
+			tz := 0
+			for mi&1 == 0 {
+				mi >>= 1
+				tz++
+			}
+			k = max(k, 53-e-tz)
+		}
+	}
+	return k
+}
+
+// scaledInt is v·2^k, an integer by floatScale's choice of k.
+func scaledInt(v float64, k int) *big.Int {
+	if v == 0 {
+		return new(big.Int)
+	}
+	m, e := math.Frexp(math.Abs(v))
+	z := new(big.Int).SetUint64(uint64(m * (1 << 53)))
+	if sh := e - 53 + k; sh >= 0 {
+		z.Lsh(z, uint(sh))
+	} else {
+		z.Rsh(z, uint(-sh))
+	}
+	if v < 0 {
+		z.Neg(z)
+	}
+	return z
+}
+
+// taylorShiftBy is p(y + a).
+func taylorShiftBy(p ipoly, a *big.Int) ipoly {
+	q := p.clone()
+	n := len(q)
+	t := new(big.Int)
+	for i := range n {
+		for j := n - 2; j >= i; j-- {
+			q[j].Add(q[j], t.Mul(a, q[j+1]))
+		}
+	}
+	return q
+}
 
 // bigC is a complex number of big.Float parts with an inclusion radius.
 type bigC struct {
@@ -269,116 +362,183 @@ func roundedPolyRoots(roots []bigC) ([]complex128, bool) {
 	return out, true
 }
 
-// zpkRootPrec is the precision of the Newton refinement of zpkExactRoots.
-const zpkRootPrec = 256
-
-// zpkExactRoots locates the exact eigenvalues of a row check's stored A
-// for its shared-pole windows. The polynomial is formed in the balanced
-// frame, exactly: N = 2^−e·D⁻¹AD, D the power-of-two scale of balance,
-// every entry of A shifted by its exponents, so cp, the integer
-// coefficients of det(wI − N), highest first (Faddeev–LeVerrier), are those
-// of A's polynomial up to the scaling w = 2^−e·λ. It is formed once, and
-// refused (denied) before any exact work when its entries can exceed
-// zpkExactCapBits bits or its cost exceeds zerosWorkCap. Per computed
-// eigenvalue k, disk[k] is a point z_k = 2^e·w_k, w_k refined from it by
-// Newton's method on cp, and a radius r_k with an exact eigenvalue of A
-// within r_k of z_k: for p of degree n, p′/p = Σ 1/(z − λ_i), so some root
-// lies within n·|p(z)/p′(z)| of z, which is evaluated exactly at the
-// dyadic z_k; it is shared through the computed eigenvalues nearest z_k.
-type zpkExactRoots struct {
-	cp []*big.Int
-	e  int
+func xpTrim(p []*big.Int) []*big.Int {
+	for len(p) > 0 && p[0].Sign() == 0 {
+		p = p[1:]
+	}
+	return p
 }
 
-// zpkBigInt is v = m·2^e exactly.
-func zpkBigInt(v *big.Float) (*big.Int, int) {
-	if v.Sign() == 0 {
-		return new(big.Int), math.MaxInt
+func xpDeriv(p []*big.Int) []*big.Int {
+	d := len(p) - 1
+	if d < 1 {
+		return nil
 	}
-	exp := v.MantExp(nil)
-	prec := int(v.MinPrec())
-	m, _ := new(big.Float).SetMantExp(v, prec-exp).Int(nil)
-	return m, exp - prec
+	out := make([]*big.Int, d)
+	for i := range out {
+		out[i] = new(big.Int).Mul(p[i], big.NewInt(int64(d-i)))
+	}
+	return out
 }
 
-// bound is n·|p(s)/p′(s)| for p = det(sI − A) at s = w·2^e, w dyadic,
-// evaluated exactly and rounded up; +Inf where p′(s) = 0 ≠ p(s).
-func (x *zpkExactRoots) bound(w zpkBigC) float64 {
-	n := len(x.cp) - 1
-	if n == 0 {
-		return math.Inf(1)
+// xpPrimitive returns p divided by its content, leading coefficient
+// positive.
+func xpPrimitive(p []*big.Int) []*big.Int {
+	p = xpTrim(p)
+	if len(p) == 0 {
+		return nil
 	}
-	ur, er := zpkBigInt(w.re)
-	ui, ei := zpkBigInt(w.im)
-	sh := min(er, ei)
-	if sh == math.MaxInt {
-		sh = 0
+	g := new(big.Int)
+	for _, c := range p {
+		if c.Sign() != 0 {
+			g.GCD(nil, nil, g, new(big.Int).Abs(c))
+		}
 	}
-	if er != math.MaxInt {
-		ur.Lsh(ur, uint(er-sh))
+	if p[0].Sign() < 0 {
+		g.Neg(g)
 	}
-	if ei != math.MaxInt {
-		ui.Lsh(ui, uint(ei-sh))
+	out := make([]*big.Int, len(p))
+	for i, c := range p {
+		out[i] = new(big.Int).Quo(c, g)
 	}
-	// w = u·2^sh; with t = 2^−sh, w = u/t.
-	tk := big.NewInt(1)
-	if sh >= 0 {
-		ur.Lsh(ur, uint(sh))
-		ui.Lsh(ui, uint(sh))
-	} else {
-		tk.Lsh(tk, uint(-sh))
-	}
-	pr, pi := new(big.Int).Set(x.cp[0]), new(big.Int)
-	dr, di := new(big.Int), new(big.Int)
-	tp := big.NewInt(1)
-	var a, b, c big.Int
-	for k := 1; k <= n; k++ {
-		a.Mul(dr, ur)
-		b.Mul(di, ui)
-		c.Mul(dr, ui)
-		di.Mul(di, ur).Add(di, &c).Add(di, pi)
-		dr.Sub(&a, &b).Add(dr, pr)
-		a.Mul(pr, ur)
-		b.Mul(pi, ui)
-		c.Mul(pr, ui)
-		pi.Mul(pi, ur).Add(pi, &c)
-		pr.Sub(&a, &b)
-		tp.Mul(tp, tk)
-		pr.Add(pr, c.Mul(x.cp[k], tp))
-	}
-	if pr.Sign() == 0 && pi.Sign() == 0 {
-		return 0
-	}
-	if dr.Sign() == 0 && di.Sign() == 0 {
-		return math.Inf(1)
-	}
-	// p/p′ = 2^e·P/(t·dP), the homogeneous P = t^n·p_N(u/t), dP = ∂P/∂u.
-	num := new(big.Int).Add(a.Mul(pr, pr), b.Mul(pi, pi))
-	den := new(big.Int).Add(a.Mul(dr, dr), b.Mul(di, di))
-	den.Mul(den, c.Mul(tk, tk))
-	f := new(big.Float).SetPrec(128).SetInt(num)
-	f.Quo(f, new(big.Float).SetPrec(128).SetInt(den))
-	f.Sqrt(f)
-	mant := new(big.Float)
-	exp := f.MantExp(mant)
-	m, _ := mant.Float64()
-	return float64(n) * math.Ldexp(m, exp+x.e) * (1 + 4*eps())
+	return out
 }
 
-type zpkBigC struct{ re, im *big.Float }
-
-func zpkBigF() *big.Float { return new(big.Float).SetPrec(zpkRootPrec) }
-
-func zpkBigCOf(z complex128) zpkBigC {
-	return zpkBigC{zpkBigF().SetFloat64(real(z)), zpkBigF().SetFloat64(imag(z))}
+// xpGcd returns the primitive gcd of a and b ([1] when coprime): a
+// coprimality proof modulo 2^61−1 when both leading coefficients survive
+// the reduction, else the primitive remainder sequence.
+func xpGcd(a, b []*big.Int) []*big.Int {
+	a, b = xpPrimitive(a), xpPrimitive(b)
+	one := []*big.Int{big.NewInt(1)}
+	switch {
+	case len(a) == 0 && len(b) == 0:
+		return one
+	case len(a) == 0:
+		return b
+	case len(b) == 0:
+		return a
+	case len(a) == 1 || len(b) == 1:
+		return one
+	}
+	if ma, mb := xpModP(a), xpModP(b); ma[0] != 0 && mb[0] != 0 && xpGcdDegModP(ma, mb) == 0 {
+		return one
+	}
+	if len(a) < len(b) {
+		a, b = b, a
+	}
+	for {
+		r := xpPrimitive(xpPrem(a, b))
+		if len(r) == 0 {
+			return b
+		}
+		if len(r) == 1 {
+			return one
+		}
+		a, b = b, r
+	}
 }
 
-func (a zpkBigC) sub(b zpkBigC) zpkBigC {
-	return zpkBigC{zpkBigF().Sub(a.re, b.re), zpkBigF().Sub(a.im, b.im)}
+// xpPrem returns a pseudo-remainder of a by b (len(a) ≥ len(b) ≥ 2).
+func xpPrem(a, b []*big.Int) []*big.Int {
+	r := make([]*big.Int, len(a))
+	for i, c := range a {
+		r[i] = new(big.Int).Set(c)
+	}
+	t := new(big.Int)
+	for len(r) >= len(b) {
+		lr := new(big.Int).Set(r[0])
+		for i := range r {
+			r[i].Mul(r[i], b[0])
+		}
+		for j, c := range b {
+			r[j].Sub(r[j], t.Mul(lr, c))
+		}
+		r = xpTrim(r[1:])
+	}
+	return r
 }
 
-func (a zpkBigC) abs() float64 {
-	r, _ := a.re.Float64()
-	i, _ := a.im.Float64()
-	return math.Hypot(r, i)
+// xpDivExact returns a/b when b divides a over the integers.
+func xpDivExact(a, b []*big.Int) ([]*big.Int, bool) {
+	a, b = xpTrim(a), xpTrim(b)
+	if len(b) == 0 || len(a) < len(b) {
+		return nil, len(a) == 0
+	}
+	r := make([]*big.Int, len(a))
+	for i, c := range a {
+		r[i] = new(big.Int).Set(c)
+	}
+	q := make([]*big.Int, len(a)-len(b)+1)
+	t, rem := new(big.Int), new(big.Int)
+	for i := range q {
+		q[i], rem = new(big.Int).QuoRem(r[i], b[0], rem)
+		if rem.Sign() != 0 {
+			return nil, false
+		}
+		for j, c := range b {
+			r[i+j].Sub(r[i+j], t.Mul(q[i], c))
+		}
+	}
+	for _, c := range r[len(q):] {
+		if c.Sign() != 0 {
+			return nil, false
+		}
+	}
+	return q, true
+}
+
+const xpPrime = 1<<61 - 1
+
+func xpModP(p []*big.Int) []uint64 {
+	m := new(big.Int).SetUint64(xpPrime)
+	out := make([]uint64, len(p))
+	t := new(big.Int)
+	for i, c := range p {
+		out[i] = t.Mod(c, m).Uint64()
+	}
+	return out
+}
+
+func xpMulMod(a, b uint64) uint64 {
+	hi, lo := bits.Mul64(a, b)
+	_, r := bits.Div64(hi, lo, xpPrime)
+	return r
+}
+
+func xpInvMod(a uint64) uint64 {
+	r, x := uint64(1), a
+	for e := uint64(xpPrime - 2); e > 0; e >>= 1 {
+		if e&1 == 1 {
+			r = xpMulMod(r, x)
+		}
+		x = xpMulMod(x, x)
+	}
+	return r
+}
+
+// xpGcdDegModP returns the degree of gcd(a, b) over GF(2^61−1), leading
+// coefficients nonzero.
+func xpGcdDegModP(a, b []uint64) int {
+	a, b = slices.Clone(a), slices.Clone(b)
+	trim := func(p []uint64) []uint64 {
+		for len(p) > 0 && p[0] == 0 {
+			p = p[1:]
+		}
+		return p
+	}
+	if len(a) < len(b) {
+		a, b = b, a
+	}
+	for len(b) > 0 {
+		inv := xpInvMod(b[0])
+		for len(a) >= len(b) {
+			f := xpMulMod(a[0], inv)
+			for j, c := range b {
+				a[j] = (a[j] + xpPrime - xpMulMod(f, c)) % xpPrime
+			}
+			a = trim(a[1:])
+		}
+		a, b = b, a
+	}
+	return len(a) - 1
 }
