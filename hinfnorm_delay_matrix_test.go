@@ -11,12 +11,12 @@ import (
 //
 //	ẋ = A·x + B1·u + B2·w,  z = C2·x + D21·u + D22·w,  y = C1·x + D11·u + D12·w,  w = Δz.
 type lftCase struct {
-	name                   string
-	n                      int
-	k, h                   float64
-	a, b1, b2, c1, c2      []float64
-	d11, d12, d21, d22     []float64
-	wantW, wantMax, wantLo float64 // peak frequency, oracle scan end and step
+	name               string
+	n                  int
+	k, h               float64
+	a, b1, b2, c1, c2  []float64
+	d11, d12, d21, d22 []float64
+	wantMax, wantLo    float64 // peak frequency, oracle scan end and step
 }
 
 func (c lftCase) system(t *testing.T) *System {

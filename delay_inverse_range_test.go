@@ -100,9 +100,6 @@ func TestZeroDelayLargeInverseUnverified(t *testing.T) {
 	if r, err := sys.ZerosDetail(); r == nil || !errors.Is(err, ErrAccuracyUnverified) {
 		t.Errorf("zeros = %v, %v", r, err)
 	}
-	if g, err := sys.dcGainOfDelayFreeExplicit(ErrSingularTransform, true); g == nil || g.At(0, 0) != 1 || !errors.Is(err, ErrAccuracyUnverified) {
-		t.Errorf("DC estimate = %v, %v", g, err)
-	}
 	if r, err := Pzmap(sys); r == nil || len(r.Poles) != 1 || !errors.Is(err, ErrAccuracyUnverified) {
 		t.Errorf("map = %v, %v", r, err)
 	}

@@ -67,18 +67,17 @@ func fzIOSimulate(n int, a, b, c []float64, d float64, x0, u []float64, delay in
 }
 
 type fzIOCase struct {
-	b, c, x0   []float64
-	d          float64
-	delay      int
-	u, y       []float64
-	train      int
-	estimate   bool
-	feed       bool
-	markov     []float64
-	hankel     float64
-	rho        float64
-	wellPosed  bool
-	identified bool
+	b, c, x0  []float64
+	d         float64
+	delay     int
+	u, y      []float64
+	train     int
+	estimate  bool
+	feed      bool
+	markov    []float64
+	hankel    float64
+	rho       float64
+	wellPosed bool
 }
 
 func fzIOBuild(t *testing.T, s *fzSpec) *fzIOCase {

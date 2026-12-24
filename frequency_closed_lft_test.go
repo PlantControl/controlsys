@@ -317,10 +317,8 @@ func TestFreqResponseInternalDelayExactBlockPole(t *testing.T) {
 	}
 }
 
-// A point left unverified keeps its value: the sweep fills every point and
-// returns ErrAccuracyUnverified naming the first such ω, here DC of a loop
-// with I − D22 singular there (user decision, PPXVDS), and the certified
-// points equal their one-point calls. Off DC, where η = u·ρ(|M||P_d|) > 1
+// A sweep over a pole at DC, of a loop with I − D22 singular there, equals
+// its one-point calls. Off DC, where η = u·ρ(|M||P_d|) > 1
 // makes the bar unprovable, EvalFr keeps its value with the error too.
 func TestFreqResponseInternalDelayUnverifiedSweep(t *testing.T) {
 	sys := poleSys(t, 1, 1, 1, []float64{-1}, []float64{0}, []float64{0}, []float64{0}, 0)
@@ -330,15 +328,15 @@ func TestFreqResponseInternalDelayUnverifiedSweep(t *testing.T) {
 	}
 	omega := []float64{math.Pi, 0, 3, 0}
 	resp, err := sys.FreqResponse(omega)
-	if !errors.Is(err, ErrAccuracyUnverified) || resp == nil || !strings.Contains(err.Error(), "at ω = 0:") {
-		t.Fatalf("FreqResponse = %v, %v; want values with ErrAccuracyUnverified at ω = 0", resp, err)
+	if err != nil || !cmplx.IsInf(resp.At(1, 0, 0)) {
+		t.Fatalf("FreqResponse = %v, %v; want Inf at ω = 0", resp, err)
 	}
 	for k, w := range omega {
 		one, oerr := sys.FreqResponse([]float64{w})
 		if v := one.At(0, 0, 0); resp.At(k, 0, 0) != v && !(cmplx.IsInf(v) && cmplx.IsInf(resp.At(k, 0, 0))) {
 			t.Errorf("ω=%g: sweep %v, one-point %v", w, resp.At(k, 0, 0), v)
 		}
-		if (oerr != nil) != (w == 0) {
+		if oerr != nil {
 			t.Errorf("ω=%g one-point error %v", w, oerr)
 		}
 	}

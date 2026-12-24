@@ -640,12 +640,9 @@ var errPoleLimitDisk = fmt.Errorf("pole limit inside the DC rounding disk: %w", 
 // itself), in double or else on double-double samples. Where the core
 // (eigenvalues samples cannot tell from DC) is nonempty and dc·I − A is
 // exactly nonsingular, the response at DC is instead the stored model's
-// exact one (exactDC), where DCGain certifies that value too (CORE-CONFLICT
-// ruling). Off DC inside the disk, exactResponseAt evaluates a regular
+// exact one (exactDC). Off DC inside the disk, exactResponseAt evaluates a regular
 // point. At an exactly singular point, exactDiskPole computes the limit
-// entry by entry and the call retains ErrAccuracyUnverified. Where
-// DCGain instead keeps the rounded integrator's signed Inf (N4GQHT), the
-// structured test stands, so the two agree. done is false, leaving dst unchanged, outside
+// entry by entry and the call retains ErrAccuracyUnverified. done is false, leaving dst unchanged, outside
 // that scope (n > exactDetMaxOrder included) or where any entry stays
 // undecided. A
 // finite entry beside a pole inside its own rounding disk, n ≤
@@ -799,11 +796,11 @@ func (ps *poleSchurData) storeDCLimit(key string, done bool, dst []complex128) {
 }
 
 // exactDCScope reports whether certifiedPoleLimit takes the stored
-// model's exact response at DC: the core of cl is nonempty, dc·I − A
-// exactly nonsingular and DCGain certifies the exact value.
+// model's exact response at DC: the core of cl is nonempty and dc·I − A
+// exactly nonsingular.
 func exactDCScope(ps *poleSchurData, cl *poleCluster, sys *System) bool {
 	_, _, singular := ps.exactDC(dcPoint(sys))
-	return cl.q0 > 0 && !singular && ps.dcGainCertified(sys)
+	return cl.q0 > 0 && !singular
 }
 
 // diskResponseResolved reports whether certifiedPoleLimit's value at s,

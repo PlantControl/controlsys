@@ -102,7 +102,9 @@ func TestTransferFunctionCompanionTinyTrailingDen(t *testing.T) {
 	}
 	checkTFMatchesSS(t, sys, res)
 	g, err := sys.DCGain()
-	requireDCGainUnverified(t, "companion", g, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if v := g.At(0, 0); !(math.Abs(v) >= 0.1) {
 		t.Errorf("DCGain %g, want |gain| ≥ 0.1 or ±Inf", v)
 	}

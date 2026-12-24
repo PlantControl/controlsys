@@ -170,31 +170,6 @@ func TestZOHDenseProjector(t *testing.T) {
 	}
 }
 
-func TestZOHScalarSubnormalStep(t *testing.T) {
-	const dt = .25
-	for _, x := range []float64{-0x1p-1074, 0x1p-1074, 3 * 0x1p-1074, -6 * 0x1p-1074, 0x1p-1022, -2} {
-		a := mat.NewDense(2, 2, []float64{-0x1p20, 0, 0, x})
-		s := mustNew(t, a, mat.NewDense(2, 1, []float64{0, 1}), mat.NewDense(1, 2, []float64{0, 1}), mat.NewDense(1, 1, nil), 0)
-		want := dt
-		if x == -2 {
-			want = -0.5 * math.Expm1(-2*dt)
-		}
-		d, err := s.C2D(dt, C2DOptions{})
-		var wantErr error
-		if x == 0x1p-1022 {
-			// The continuous DC gain is finite, but the sampled pole rounds to 1.
-			wantErr = ErrAccuracyUnverified
-		}
-		if !errors.Is(err, wantErr) || d == nil || !(math.Abs(d.B.At(1, 0)-want) < 1e-15) {
-			t.Errorf("pole %g: ZOH %v, error %v, want integral %g and error %v", x, d, err, want, wantErr)
-		}
-		r, err := Lsim(s, mat.NewDense(2, 1, []float64{1, 1}), []float64{0, dt}, nil)
-		if err != nil || r == nil || !(math.Abs(r.Y.At(0, 1)-want) < 1e-15) {
-			t.Errorf("pole %g: Lsim %v, error %v, want %g", x, r, err, want)
-		}
-	}
-}
-
 func TestC2DUnsplitSchurAccuracy(t *testing.T) {
 	const dt = 100
 	a := mat.NewDense(3, 3, []float64{

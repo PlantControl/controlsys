@@ -953,14 +953,6 @@ func (r *rationalLoop) staticCore() bool {
 	return n == 0 || !newDescriptorPolicy(sys).isDescriptor() && r.exactCore() == nil
 }
 
-// exactCoreOr is exactCore, or sys where it has none (MIMO, no kept state).
-func (r *rationalLoop) exactCoreOr(sys *System) *System {
-	if c := r.exactCore(); c != nil {
-		return c
-	}
-	return sys
-}
-
 func (sys *System) n() int {
 	n, _, _ := sys.Dims()
 	return n

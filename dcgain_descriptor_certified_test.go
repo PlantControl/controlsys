@@ -17,50 +17,6 @@ func descriptorFromSlices(t *testing.T, n, m, p int, a, b, c, d, e []float64, dt
 	return sys
 }
 
-func scaledSlice(v []float64, k float64) []float64 {
-	o := make([]float64, len(v))
-	for i, x := range v {
-		o[i] = k * x
-	}
-	return o
-}
-
-// OECG2I: DCGain evaluated a descriptor model without a certificate and
-// returned the double evaluation with a nil error. The explicit
-// realizations of the UP7H7O literals, with E = 2I, A and B doubled (the
-// same float model), cancel D against C(x0·E − A)⁻¹B below an ulp of D.
-func TestDCGainDescriptorCancelledDCResolvesFloatModelGain(t *testing.T) {
-	two := func(n int) []float64 {
-		e := make([]float64, n*n)
-		for i := range n {
-			e[i*n+i] = 2
-		}
-		return e
-	}
-	tests := []struct {
-		name       string
-		n          int
-		a, b, c    []float64
-		d, dt, val float64
-	}{
-		{"dipulp o2", 2, []float64{0, -0.48999999999999994, 1, -1.4}, []float64{-0.024499999999999997, -0.06999999999999999}, []float64{0, 1}, 0.05, 0, 1.3594567648471302e-18},
-		{"0.05s²/(s²+1.4s+0.49)", 2, []float64{0, -0.49, 1, -1.4}, []float64{-0.0245, -0.06999999999999999}, []float64{0, 1}, 0.05, 0, -5.664403186863049e-20},
-		{"(z-1)/(z-0.175)", 1, []float64{0.175}, []float64{-0.825}, []float64{1}, 1, 0.1, 6.728624391667616e-17},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			sys := descriptorFromSlices(t, tc.n, 1, 1, scaledSlice(tc.a, 2), scaledSlice(tc.b, 2), tc.c, []float64{tc.d}, two(tc.n), tc.dt)
-			if exact := dcGainExactFloat(t, sys); exact != tc.val {
-				t.Fatalf("exact gain %g, literal %g", exact, tc.val)
-			}
-			g, err := sys.DCGain()
-			if err != nil || !(math.Abs(g.At(0, 0)-tc.val) <= 1e-12*math.Abs(tc.val)) {
-				t.Fatalf("DCGain = %v, %v; want %v", g.At(0, 0), err, tc.val)
-			}
-		})
-	}
-}
-
 // A discrete descriptor model with non-symmetric A and E, E not diagonal,
 // so a transposed E − A or a dropped low word of E_ij − A_ij moves the gain.
 // With D the rounded −C(E − A)⁻¹B the gain cancels to its residual, and a

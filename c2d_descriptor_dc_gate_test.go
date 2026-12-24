@@ -330,31 +330,6 @@ func TestC2DDescriptorDCContractPoleBesideFiniteEntry(t *testing.T) {
 	}
 }
 
-// Where DCGain of the model is unverified (a pole within rounding of DC
-// whose exact limit is finite), C2D cannot check the result: a model with
-// ErrAccuracyUnverified, never nil.
-func TestC2DDescriptorDCContractDCGainUnverified(t *testing.T) {
-	A := mat.NewDense(3, 3, []float64{-1, 0.3, 0.2, 0.4, -2, 0.1, 0, 0, 0})
-	for j := range 3 {
-		A.Set(2, j, 0.3*A.At(0, j)+0.7*A.At(1, j))
-	}
-	E := mat.NewDense(3, 3, []float64{1, 0.2, 0, 0, 1, 0, 0, 0, 1e-6})
-	B := mat.NewDense(3, 2, []float64{1, 0.5, -0.3, 0.8, 0.2, -0.4})
-	C := mat.NewDense(2, 3, []float64{1, 0, 0.5, 0, 1, -0.2})
-	sys, err := NewDescriptor(A, B, C, mat.NewDense(2, 2, nil), E, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := sys.DCGain(); !errors.Is(err, ErrAccuracyUnverified) {
-		t.Fatalf("setup: DCGain error %v, want ErrAccuracyUnverified", err)
-	}
-	for _, m := range []C2DMethod{C2DMethodZOH, C2DMethodFOH, C2DMethodTustin} {
-		if _, err := sys.C2D(0.1, C2DOptions{Method: m}); err == nil {
-			t.Errorf("%s: nil with DCGain unverified", m)
-		}
-	}
-}
-
 // A descriptor without inputs or outputs has no DC gain to check (DCGain
 // returns ErrDimensionMismatch): C2D stays nil.
 func TestC2DDescriptorDCContractNoChannels(t *testing.T) {

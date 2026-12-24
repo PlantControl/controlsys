@@ -35,6 +35,12 @@ type matchedDCRoot struct {
 func matchedReferenceOf(ref *System) (matchedReference, matchedDCGain) {
 	free := ioDelayFree(ref)
 	g, err := free.DCGain()
+	if err == nil && g.At(0, 0) == 0 {
+		// A gain that cancels to 0 in rounding is not a zero at DC.
+		if order, lead, ok := matchedExactLaurent(free.E, free.A, free.B, free.C, free.D, real(dcPoint(free))); ok && order == 0 {
+			g.Set(0, 0, lead)
+		}
+	}
 	dcg := matchedDCGain{g: g, err: err}
 	r := matchedReferenceAt(free, g, err)
 	if r.zero || err != nil {

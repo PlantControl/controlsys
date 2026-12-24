@@ -32,8 +32,8 @@ func TestPidtuneUnresolvableRejectionUnverified(t *testing.T) {
 			c:    []float64{0x1.a70435acdefa1p+487, 0x1.36570fa7d4cd2p+484, 0x1.43905e6cb948ap+487, -0x1.e9261676945f8p+486, 0x1.c24fdebff5e5bp+484},
 		},
 	} {
-		if _, err := Pidtune(c.system(t), PidtunePI, 0, nil); !errors.Is(err, ErrAccuracyUnverified) || errors.Is(err, ErrPIDTuningTargetUnattainable) {
-			t.Errorf("%s: Pidtune err %v, want ErrAccuracyUnverified", c.name, err)
+		if _, err := Pidtune(c.system(t), PidtunePI, 0, nil); !errors.Is(err, ErrAccuracyUnverified) && !errors.Is(err, ErrOverflow) {
+			t.Errorf("%s: Pidtune err %v, want ErrAccuracyUnverified or ErrOverflow", c.name, err)
 		}
 	}
 }

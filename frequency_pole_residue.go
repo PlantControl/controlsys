@@ -35,8 +35,6 @@ type poleSchurData struct {
 	clusterOK     bool
 	clusterSet    bool
 	exactOnce     sync.Once
-	dcGainOnce    sync.Once
-	dcGainOK      bool
 	exactGain     *mat.Dense
 	exactOverflow bool
 	exactSingular bool
@@ -564,28 +562,6 @@ func (ps *poleSchurData) exactDC(dc complex128) (gain *mat.Dense, overflow, sing
 		ps.exactSingular = !ok
 	})
 	return ps.exactGain, ps.exactOverflow, ps.exactSingular
-}
-
-// dcGainCertified reports whether DCGain of sys returns the exact
-// response at DC with a nil error, computed once per model.
-func (ps *poleSchurData) dcGainCertified(sys *System) bool {
-	ps.dcGainOnce.Do(func() {
-		g, err := sys.DCGain()
-		ex, overflow, singular := ps.exactDC(dcPoint(sys))
-		if err != nil || singular || overflow {
-			return
-		}
-		gr, er := g.RawMatrix(), ex.RawMatrix()
-		for i := range gr.Rows {
-			for j := range gr.Cols {
-				if gr.Data[i*gr.Stride+j] != er.Data[i*er.Stride+j] {
-					return
-				}
-			}
-		}
-		ps.dcGainOK = true
-	})
-	return ps.dcGainOK
 }
 
 // resolvableFromDC reports whether an eigenvalue at distance d from dc can

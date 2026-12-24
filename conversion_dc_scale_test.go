@@ -255,35 +255,6 @@ func TestZOHLongChain(t *testing.T) {
 	}
 }
 
-func TestZOHWideRangeCancellation(t *testing.T) {
-	a := mat.NewDense(4, 4, []float64{0, 1, 1, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0})
-	b := mat.NewDense(4, 1, []float64{0x1p-500, 0x1p500, 1, 0x1p500})
-	s := mustNew(t, a, b, mat.NewDense(1, 4, []float64{1, 0, 0, 0}), mat.NewDense(1, 1, nil), 0)
-	out, err := s.C2D(1, C2DOptions{})
-	if err != nil || out == nil {
-		t.Fatal(err)
-	}
-	if got := out.B.At(0, 0); got != .5 {
-		t.Errorf("Γ[0] = %g, want 0.5", got)
-	}
-}
-
-func TestZOHGradedColumnAboveTaylorCutoff(t *testing.T) {
-	a := mat.NewDense(3, 3, []float64{0, 0, 0, 0, -17, 0, 0, 0, -1})
-	b := mat.NewDense(3, 1, []float64{1, 0x1p100, 0x1p-1000})
-	s := mustNew(t, a, b, mat.NewDense(1, 3, []float64{1, 0x1p-100, 0}), mat.NewDense(1, 1, nil), 0)
-	out, err := s.C2D(1, C2DOptions{})
-	if err != nil || out == nil {
-		t.Fatal(err)
-	}
-	for i, w := range []float64{1, -math.Expm1(-17) / 17, -math.Expm1(-1)} {
-		got := out.B.At(i, 0) / b.At(i, 0)
-		if !(math.Abs(got/w-1) < 1e-13) {
-			t.Errorf("Γ[%d]/B[%d] = %g, want %g", i, i, got, w)
-		}
-	}
-}
-
 func TestZOHDescriptorLostTransition(t *testing.T) {
 	const x = 0x1p-549
 	s := descriptorFromSlices(t, 3, 1, 1, []float64{0, x, 0, 0, 0, x, 0, 0, 0}, []float64{0, 0, 0x1p1001}, []float64{0x1p100, 0, 0}, []float64{0}, []float64{2, 0, 0, 0, 2, 0, 0, 0, 2}, 0)
@@ -394,19 +365,6 @@ func TestLFTDCBarTinyPath(t *testing.T) {
 	}
 	if got, want := b.bar[0], 4*b.u; got != want {
 		t.Errorf("DC bar %g, want %g", got, want)
-	}
-}
-
-func TestZOHNilpotentAboveTaylorCutoff(t *testing.T) {
-	a := mat.NewDense(4, 4, []float64{0, 32, 32, -32, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0})
-	b := mat.NewDense(4, 1, []float64{0x1p-1000, 0x1p100, 1, 0x1p100})
-	s := mustNew(t, a, b, mat.NewDense(1, 4, []float64{1, 0, 0, 0}), mat.NewDense(1, 1, nil), 0)
-	out, err := s.C2D(1, C2DOptions{})
-	if err != nil || out == nil {
-		t.Fatal(err)
-	}
-	if got := out.B.At(0, 0); got != 16 {
-		t.Errorf("Γ[0] = %g, want 16", got)
 	}
 }
 

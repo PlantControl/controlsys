@@ -17,14 +17,17 @@ import (
 type sampledResponse struct {
 	g           []complex128
 	data, terms []float64
-	ok          []bool
+	// eta bounds the relative change of (sE − A)⁻¹ from rounding: at or above
+	// 1 the pencil is singular to working precision.
+	eta []float64
+	ok  []bool
 }
 
 func newSampledResponse(sys *System, pts []complex128) sampledResponse {
 	n, m, p := sys.Dims()
 	pm := p * m
 	out := sampledResponse{g: make([]complex128, len(pts)*pm), data: make([]float64, len(pts)*pm),
-		terms: make([]float64, len(pts)*pm), ok: make([]bool, len(pts))}
+		terms: make([]float64, len(pts)*pm), eta: make([]float64, len(pts)), ok: make([]bool, len(pts))}
 	a, e, b, c := denseData(sys.A), denseData(sys.E), denseData(sys.B), denseData(sys.C)
 	shift := pow2Normalize(c) + pow2Normalize(b) - pow2Normalize(a, e)
 	x, piv := make([]complex128, n*n), make([]int, n)
@@ -37,6 +40,7 @@ func newSampledResponse(sys *System, pts []complex128) sampledResponse {
 		for i := range x {
 			x[i] = s*complex(e[i], 0) - complex(a[i], 0)
 		}
+		out.eta[k] = math.Inf(1)
 		if !cgeppFactor(x, n, piv) {
 			continue
 		}
@@ -52,6 +56,7 @@ func newSampledResponse(sys *System, pts []complex128) sampledResponse {
 		if !(eta < 1) {
 			continue
 		}
+		out.eta[k] = eta
 		for i := range n {
 			for j := range m {
 				var re, im float64
@@ -62,10 +67,17 @@ func newSampledResponse(sys *System, pts []complex128) sampledResponse {
 				u[i*m+j] = complex(re, im)
 			}
 		}
-		pencilResidualDD(a, e, b, s, u, zero, n, m, res)
-		cgeppSolve(x, n, piv, res, m)
+		for err := eta; ; err *= eta {
+			pencilResidualDD(a, e, b, s, u, zero, n, m, res)
+			cgeppSolve(x, n, piv, res, m)
+			for i := range u {
+				u[i] += res[i]
+			}
+			if !(err*eta > eps()) || err < 1e-60 {
+				break
+			}
+		}
 		for i := range u {
-			u[i] += res[i]
 			absU[i] = cabs(u[i])
 		}
 		clear(v)

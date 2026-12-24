@@ -29,11 +29,6 @@ type referenceFixture struct {
 	tol    float64
 }
 
-func matlabReference(t *testing.T, caseID string, tol referenceTolerance) referenceFixture {
-	t.Helper()
-	return newReferenceFixture(t, ReferenceMATLAB, caseID, tol)
-}
-
 func pythonControlReference(t *testing.T, caseID string, tol referenceTolerance) referenceFixture {
 	t.Helper()
 	return newReferenceFixture(t, ReferencePythonControl, caseID, tol)

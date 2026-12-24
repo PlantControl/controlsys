@@ -2,7 +2,6 @@ package controlsys
 
 import (
 	"math"
-	"math/big"
 
 	"plantcontrol.org/v1/gonum/blas"
 	"plantcontrol.org/v1/gonum/blas/blas64"
@@ -530,89 +529,6 @@ func dcInverseBound(P, LU blas64.General, ipiv []int, rinv, f, work []float64, p
 		return 0, 0, false
 	}
 	return nu, pnorm, true
-}
-
-// dcExactResidualPrec is the precision of dcGainExactResidual's sums: one
-// that would round fails the check.
-const dcExactResidualPrec = 512
-
-// dcGainExactResidual certifies solveDCRegular's refined X where it is the
-// exact solution: B − (x0·E − A)·X, E nil for the identity, x0·E exact, is
-// 0 in exact arithmetic. G = D + C·X is then summed exactly and rounded
-// once, the exact gain, a 0 included. ok is false where a residual is
-// nonzero, a sum needs more than dcExactResidualPrec bits, or G overflows.
-// It costs a product per nonzero pair and stops at the first nonzero
-// residual, so a dyadic model past exactDetMaxOrder, whose exact X fits
-// double-double, certifies without the exact solve.
-func dcGainExactResidual(E, A, B, C, D *mat.Dense, x0 float64, x []dd) (*mat.Dense, bool) {
-	n, m := B.Dims()
-	p, _ := C.Dims()
-	ar, br, cr := A.RawMatrix(), B.RawMatrix(), C.RawMatrix()
-	full := E != nil && x0 != 0
-	var er blas64.General
-	if full {
-		er = E.RawMatrix()
-	}
-	s := new(big.Float).SetPrec(dcExactResidualPrec)
-	t := new(big.Float).SetPrec(dcExactResidualPrec)
-	f := new(big.Float).SetPrec(53)
-	exact := true
-	add := func(a float64, v dd) {
-		for _, w := range [2]float64{v.hi, v.lo} {
-			if !exact || a == 0 || w == 0 {
-				continue
-			}
-			if math.IsNaN(w) || math.IsInf(w, 0) {
-				exact = false
-				continue
-			}
-			t.SetFloat64(a)
-			t.Mul(t, f.SetFloat64(w))
-			s.Add(s, t)
-			exact = s.Acc() == big.Exact
-		}
-	}
-	for i := range n {
-		for j := range m {
-			s.SetFloat64(br.Data[i*br.Stride+j])
-			for k := range n {
-				xk := x[k*m+j]
-				add(ar.Data[i*ar.Stride+k], xk)
-				switch {
-				case full:
-					add(-x0*er.Data[i*er.Stride+k], xk)
-				case x0 != 0 && k == i:
-					add(-x0, xk)
-				}
-			}
-			if !exact || s.Sign() != 0 {
-				return nil, false
-			}
-		}
-	}
-	g := mat.NewDense(p, m, nil)
-	gr := g.RawMatrix()
-	var dr blas64.General
-	if D != nil {
-		dr = D.RawMatrix()
-	}
-	for i := range p {
-		for j := range m {
-			s.SetFloat64(0)
-			if D != nil {
-				s.SetFloat64(dr.Data[i*dr.Stride+j])
-			}
-			for l, c := range cr.Data[i*cr.Stride : i*cr.Stride+n] {
-				add(c, x[l*m+j])
-			}
-			v, _ := s.Float64()
-			if !exact || math.IsInf(v, 0) {
-				return nil, false
-			}
-			gr.Data[i*gr.Stride+j] = v
-		}
-	}
-	return g, true
 }
 
 // dcStructuralZeros reports whether every entry of G = D + C·P⁻¹·B marked
