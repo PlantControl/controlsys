@@ -559,17 +559,15 @@ func FuzzKalman(f *testing.F) {
 			}
 			res, err := call()
 			fzContract(t, s, op, res != nil, err)
-			if errors.Is(err, ErrAccuracyUnverified) {
+			unverified := errors.Is(err, ErrAccuracyUnverified)
+			if unverified {
 				err = nil
 			}
 			if err != nil {
 				switch {
-				case errors.Is(err, errAxisEigenvalue) || errors.Is(err, errUnitCircleEigenvalue):
-					if errors.Is(err, ErrNotDetectable) {
-						t.Fatalf("%s: boundary-eigenvalue proof with ErrNotDetectable: %v\n%s", op, err, s)
-					}
+				case errors.Is(err, ErrNoStabilizing) && !errors.Is(err, ErrNotDetectable):
 					if mqRiccatiExists(ds, qb, rb, sb) {
-						t.Fatalf("%s: dual boundary eigenvalue proved, but a stabilizing solution provably exists: %v\n%s", op, err, s)
+						t.Fatalf("%s: dual boundary eigenvalue reported, but a stabilizing solution provably exists: %v\n%s", op, err, s)
 					}
 					fzSkip(t, op+": no stabilizing solution (dual eigenvalue on the boundary)")
 				case errors.Is(err, ErrNoStabilizing):
@@ -603,17 +601,17 @@ func FuzzKalman(f *testing.F) {
 			if r1, c1 := res.X.Dims(); r1 != n || c1 != n {
 				t.Fatalf("%s: P is %d×%d\n%s", op, r1, c1, s)
 			}
-			if res.accuracy != 0 {
+			if unverified {
 				for _, v := range res.Eig {
 					if ds.Discrete && !(cmplx.Abs(v) < 1) || !ds.Discrete && !(real(v) < 0) {
-						t.Fatalf("%s: Accuracy %d with closed-loop eigenvalue %v\n%s", op, res.accuracy, v, s)
+						t.Fatalf("%s: unverified result with closed-loop eigenvalue %v\n%s", op, v, s)
 					}
 				}
 				if !mqStabilizable(ds) {
 					fzSkip(t, op+": Accuracy 1, pair not robustly stabilizable")
 				}
 				kd := mqTranspose(mqRaw(res.K), n, p)
-				syRequireStableRat(t, ds, op, syClosedLoopA(ds.A, ds.B, kd, n, p), n, ds.Discrete, fmt.Sprintf("Accuracy %d X=%v K=%v", res.accuracy, mqRaw(res.X), kd))
+				syRequireStableRat(t, ds, op, syClosedLoopA(ds.A, ds.B, kd, n, p), n, ds.Discrete, fmt.Sprintf("unverified X=%v K=%v", mqRaw(res.X), kd))
 				fzSkip(t, op+": X not certified (Accuracy 1)")
 			}
 			syRiccatiChecks(t, ds, op, qb, rb, sb, mqRaw(res.X), mqTranspose(mqRaw(res.K), n, p), res.Rcnd, true)

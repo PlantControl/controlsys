@@ -287,7 +287,7 @@ func (d hinfDesign) verified(gp *generalizedPlantPartition, P *System, nmeas, nc
 		margin = math.Max(2*margin, hinfGammaAbsTol)
 	}
 	if len(cands) == 0 {
-		return nil, fmt.Errorf("%s: no controller above the bisection edge γ = %g met its γ: %w: %w", op, d.gammaEdge, riccatiError(err, nil), ErrNotConverged)
+		return nil, fmt.Errorf("%s: no controller above the bisection edge γ = %g met its γ: %w: %w", op, d.gammaEdge, err, ErrNotConverged)
 	}
 	slices.SortStableFunc(cands, func(a, b candidate) int { return cmp.Compare(a.res.GammaOpt, b.res.GammaOpt) })
 	for _, c := range cands {

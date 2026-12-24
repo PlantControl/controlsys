@@ -44,16 +44,15 @@ type H2SynResult struct {
 // CL and Gamma cost one LFT and the Lyapunov solve of H2Norm on the
 // closed loop, of twice P's order.
 //
-// When no Newton step certifies X or Y (where Care or Dare return
-// ErrAccuracyUnverified; MATLAB h2syn consumes such a solution with a
-// warning), H2Syn returns the full result with ErrAccuracyUnverified: K
+// When X or Y is one that Care or Dare return with ErrAccuracyUnverified
+// (MATLAB h2syn uses such a solution with a warning), H2Syn returns the full result with ErrAccuracyUnverified: K
 // may be inaccurate and CL near the stability boundary only rounded to
 // stable. Its gains can also be so large (cheap control) that the
 // assembled CL is unstable in float64 though A + B2F and A − LC2 are
 // stable; H2Syn then returns a nil result with ErrNotConverged together
 // with H2Norm's ErrUnstable. The Riccati errors are otherwise those of
-// Care or Dare, with ErrNotStabilizable on the proved ErrNoStabilizing of
-// the state-feedback equation and ErrNotDetectable on that of the filter
+// Care or Dare, with ErrNotStabilizable for an uncontrollable mode of
+// the state-feedback equation and ErrNotDetectable for one of the filter
 // equation; every error but ErrAccuracyUnverified comes with a nil result.
 // Gamma is H2Norm's: when that is uncertified, or its gramian equation is
 // within the singular band (then Gamma is from the uncertified gramian),
@@ -85,7 +84,7 @@ func H2Syn(P *System, nmeas, ncont int) (*H2SynResult, error) {
 		return nil, fmt.Errorf("H2Syn: %w", err)
 	}
 	if res.accuracy != 0 {
-		return res, fmt.Errorf("H2Syn: Riccati solution not certified: %w", ErrAccuracyUnverified)
+		return res, fmt.Errorf("H2Syn: Riccati solution not converged: %w", ErrAccuracyUnverified)
 	}
 	return res, nil
 }
@@ -125,9 +124,9 @@ func h2Syn(P *System, nmeas, ncont int) (*H2SynResult, error) {
 	R1 := mulDense(mat.DenseCopyOf(D12.T()), D12)
 	S1 := mulDense(mat.DenseCopyOf(C1.T()), D12)
 
-	resX, err := careCore(A, B2, Q1, R1, &RiccatiOpts{S: S1})
-	if err != nil {
-		return nil, fmt.Errorf("%s: state-feedback %w", gp.op, riccatiError(err, ErrNotStabilizable))
+	resX, resXErr := solveRiccati(gp.op+": state feedback", true, ErrNotStabilizable, A, B2, Q1, R1, &RiccatiOpts{S: S1})
+	if resX == nil {
+		return nil, resXErr
 	}
 	X := resX.X
 
@@ -140,9 +139,9 @@ func h2Syn(P *System, nmeas, ncont int) (*H2SynResult, error) {
 	R2 := mulDense(D21, mat.DenseCopyOf(D21.T()))
 	S2 := mulDense(B1, mat.DenseCopyOf(D21.T()))
 
-	resY, err := careCore(mat.DenseCopyOf(A.T()), mat.DenseCopyOf(C2.T()), Q2, R2, &RiccatiOpts{S: S2})
-	if err != nil {
-		return nil, fmt.Errorf("%s: filter %w", gp.op, riccatiError(err, ErrNotDetectable))
+	resY, resYErr := solveRiccati(gp.op+": filter", true, ErrNotDetectable, mat.DenseCopyOf(A.T()), mat.DenseCopyOf(C2.T()), Q2, R2, &RiccatiOpts{S: S2})
+	if resY == nil {
+		return nil, resYErr
 	}
 	Y := resY.X
 
@@ -171,7 +170,7 @@ func h2Syn(P *System, nmeas, ncont int) (*H2SynResult, error) {
 		return nil, err
 	}
 
-	return &H2SynResult{K: K, X: X, Y: Y, CLPoles: clPoles, accuracy: max(resX.accuracy, resY.accuracy)}, nil
+	return &H2SynResult{K: K, X: X, Y: Y, CLPoles: clPoles, accuracy: riccatiAccuracy(resXErr, resYErr)}, nil
 }
 
 // h2SynDiscrete returns the discrete H2-optimal controller u = F·x̂(k|k) +
@@ -188,9 +187,9 @@ func h2SynDiscrete(gp *generalizedPlantPartition) (*H2SynResult, error) {
 	D12t, C2t := mat.DenseCopyOf(D12.T()), mat.DenseCopyOf(C2.T())
 
 	R1 := mulDense(D12t, D12)
-	resX, err := dareFor(A, B2, mulDense(mat.DenseCopyOf(C1.T()), C1), R1, &RiccatiOpts{S: mulDense(mat.DenseCopyOf(C1.T()), D12)}, false)
-	if err != nil {
-		return nil, fmt.Errorf("%s: state-feedback %w", gp.op, riccatiError(err, ErrNotStabilizable))
+	resX, resXErr := solveRiccati(gp.op+": state feedback", false, ErrNotStabilizable, A, B2, mulDense(mat.DenseCopyOf(C1.T()), C1), R1, &RiccatiOpts{S: mulDense(mat.DenseCopyOf(C1.T()), D12)})
+	if resX == nil {
+		return nil, resXErr
 	}
 	X := resX.X
 	F := mat.DenseCopyOf(resX.K)
@@ -209,9 +208,9 @@ func h2SynDiscrete(gp *generalizedPlantPartition) (*H2SynResult, error) {
 	F0.Scale(-1, F0)
 
 	B1D21t := mulDense(B1, mat.DenseCopyOf(D21.T()))
-	resY, err := dareFor(mat.DenseCopyOf(A.T()), C2t, mulDense(B1, mat.DenseCopyOf(B1.T())), mulDense(D21, mat.DenseCopyOf(D21.T())), &RiccatiOpts{S: B1D21t}, false)
-	if err != nil {
-		return nil, fmt.Errorf("%s: filter %w", gp.op, riccatiError(err, ErrNotDetectable))
+	resY, resYErr := solveRiccati(gp.op+": filter", false, ErrNotDetectable, mat.DenseCopyOf(A.T()), C2t, mulDense(B1, mat.DenseCopyOf(B1.T())), mulDense(D21, mat.DenseCopyOf(D21.T())), &RiccatiOpts{S: B1D21t})
+	if resY == nil {
+		return nil, resYErr
 	}
 	Y := resY.X
 	M := mat.DenseCopyOf(resY.K.T())
@@ -244,5 +243,16 @@ func h2SynDiscrete(gp *generalizedPlantPartition) (*H2SynResult, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &H2SynResult{K: K, X: X, Y: Y, CLPoles: clPoles, accuracy: max(resX.accuracy, resY.accuracy)}, nil
+	return &H2SynResult{K: K, X: X, Y: Y, CLPoles: clPoles, accuracy: riccatiAccuracy(resXErr, resYErr)}, nil
+}
+
+// riccatiAccuracy is 1 when a Riccati solution came with
+// ErrAccuracyUnverified.
+func riccatiAccuracy(errs ...error) int {
+	for _, err := range errs {
+		if err != nil {
+			return 1
+		}
+	}
+	return 0
 }

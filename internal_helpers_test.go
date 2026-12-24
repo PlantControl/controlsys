@@ -1040,3 +1040,47 @@ func exactOutputEntry(sys *System, ur, ui [][]*big.Rat, i, j int) (re, im big.Ra
 }
 
 func plantCrossoverFreq(plant *System) (float64, error) { return autoCrossover(plant, 60) }
+
+// absDense returns |a| entrywise.
+func absDense(a *mat.Dense) *mat.Dense {
+	var r mat.Dense
+	r.Apply(func(_, _ int, v float64) float64 { return math.Abs(v) }, a)
+	return &r
+}
+
+// integerDescending returns the ascending rational q as a descending
+// integer polynomial with the same roots and signs, trimmed of exactly
+// zero leading coefficients.
+func integerDescending(q []*big.Rat) []*big.Int {
+	lcm := big.NewInt(1)
+	var g big.Int
+	for _, c := range q {
+		d := c.Denom()
+		g.GCD(nil, nil, lcm, d)
+		lcm.Mul(lcm, new(big.Int).Quo(d, &g))
+	}
+	out := make([]*big.Int, 0, len(q))
+	for _, c := range slices.Backward(q) {
+		v := new(big.Int).Mul(c.Num(), new(big.Int).Quo(lcm, c.Denom()))
+		if len(out) == 0 && v.Sign() == 0 {
+			continue
+		}
+		out = append(out, v)
+	}
+	return primitive(out)
+}
+
+// primitive divides the integer polynomial p by the positive gcd of its
+// coefficients, in place.
+func primitive(p []*big.Int) []*big.Int {
+	g := new(big.Int)
+	for _, c := range p {
+		g.GCD(nil, nil, g, new(big.Int).Abs(c))
+	}
+	if g.Sign() > 0 && g.Cmp(big.NewInt(1)) != 0 {
+		for _, c := range p {
+			c.Quo(c, g)
+		}
+	}
+	return p
+}

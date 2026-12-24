@@ -14,14 +14,9 @@ import (
 //
 // A is n×n, G is n×g (noise input), C is p×n, Qn is g×g, Rn is p×p and Nn,
 // the g×p noise cross-covariance E{w v'}, may be nil for 0. opts carries the
-// Workspace (sized NewRiccatiWorkspace(n, p)) and NoScaling (NoCertificate
-// is ignored, as by Care); opts.S and opts.E return
-// ErrOptionUnsupported. Errors are those of the dual Care (RiccatiResult):
-// an uncertified solution comes with ErrAccuracyUnverified, a boundary
-// mode the PBH test finds undetectable is ErrNoStabilizing with
-// ErrNotDetectable, and an eigenvalue of the dual Hamiltonian pencil (of
-// Aᵀ, Cᵀ, G*Qn*G', Rn and G*Nn as stored) proved exactly on the imaginary
-// axis is ErrNoStabilizing alone in place of ErrNotConverged.
+// Workspace (sized NewRiccatiWorkspace(n, p)) and NoScaling; opts.S and
+// opts.E return ErrOptionUnsupported. Errors are those of Care on the dual,
+// with ErrNotDetectable for an unobservable mode.
 func Lqe(A, G, C, Qn, Rn, Nn *mat.Dense, opts *RiccatiOpts) (*RiccatiResult, error) {
 	for _, m := range []struct {
 		name string
@@ -61,8 +56,7 @@ func Lqe(A, G, C, Qn, Rn, Nn *mat.Dense, opts *RiccatiOpts) (*RiccatiResult, err
 		return nil, fmt.Errorf("Lqe: no states: %w", ErrDimensionMismatch)
 	}
 	dual := newEstimatorDual(A, nil, G, C, nil, Qn, Rn, Nn, opts)
-	res, err := dual.solve("Lqe", true, A, nil, C)
-	return dual.certify("Lqe", true, res, err)
+	return dual.solve("Lqe", true)
 }
 
 // rejectKalmanOpts keeps opts to the Workspace: the noise cross-covariance is
@@ -95,8 +89,7 @@ func rejectKalmanOpts(op string, opts *RiccatiOpts) error {
 // (https://www.mathworks.com/help/control/ref/ss.kalman.html): Qn is m×m
 // (process noise covariance), Rn is p×p (measurement noise covariance) and
 // Nn, the m×p cross-covariance E{w v'}, may be nil for 0. opts carries the
-// Workspace (sized NewRiccatiWorkspace(n, p)), NoScaling and, for a discrete
-// plant, NoCertificate, as for Dare; opts.S and opts.E return
+// Workspace (sized NewRiccatiWorkspace(n, p)) and NoScaling; opts.S and opts.E return
 // ErrOptionUnsupported. Plants with delays are rejected with
 // ErrDelayUnsupported, as MATLAB requires a delay-free (Padé/absorbDelay)
 // model.
@@ -111,8 +104,7 @@ func rejectKalmanOpts(op string, opts *RiccatiOpts) error {
 // that Estim and Reg build from sys, i.e. E times the explicit-model gain.
 // MATLAB's kalman documentation does not specify descriptor models; this is
 // the form consistent with Estim. Singular E returns ErrDescriptorSingular.
-// The Riccati errors are as for Lqe, of the dual Care or Dare (its pencil
-// of Aᵀ, Cᵀ, G*Qn*G', Rbar, Nbar and E' as stored).
+// The Riccati errors are as for Lqe.
 func Kalman(sys *System, Qn, Rn, Nn *mat.Dense, opts *RiccatiOpts) (*RiccatiResult, error) {
 	if err := requireFiniteSystem("Kalman", sys); err != nil {
 		return nil, err
@@ -134,8 +126,7 @@ func Kalman(sys *System, Qn, Rn, Nn *mat.Dense, opts *RiccatiOpts) (*RiccatiResu
 		return nil, err
 	}
 	dual := newEstimatorDual(sys.A, sys.E, sys.B, sys.C, sys.D, Qn, Rn, Nn, opts)
-	res, err := dual.solve("Kalman", sys.IsContinuous(), sys.A, sys.E, sys.C)
-	return dual.certify("Kalman", sys.IsContinuous(), res, err)
+	return dual.solve("Kalman", sys.IsContinuous())
 }
 
 func validateNoiseCrossCovariance(op string, Nn *mat.Dense, g, p int) error {
@@ -151,13 +142,7 @@ func validateNoiseCrossCovariance(op string, Nn *mat.Dense, g, p int) error {
 	return nil
 }
 
-// kalmanGain solves the dual Riccati equation of Lqe, Kalman and Lqg with
-// the cores of Care and Dare, uncertified: its exported callers certify.
-func kalmanGain(context string, continuous bool, A, E, G, C, H, Qn, Rn, Nn *mat.Dense, opts *RiccatiOpts) (*RiccatiResult, error) {
-	return newEstimatorDual(A, E, G, C, H, Qn, Rn, Nn, opts).solve(context, continuous, A, E, C)
-}
-
-// estimatorDual is the dual problem kalmanGain solves: Care or Dare of
+// estimatorDual is the dual problem of Lqe and Kalman: Care or Dare of
 // (Aᵀ, Cᵀ, G·Qn·Gᵀ, Rbar) with cross term Nbar and descriptor Eᵀ in opts.
 type estimatorDual struct {
 	At, Ct, Qbar, Rbar *mat.Dense
@@ -199,39 +184,24 @@ func newEstimatorDual(A, E, G, C, H, Qn, Rn, Nn *mat.Dense, opts *RiccatiOpts) e
 
 	ropts := &RiccatiOpts{S: Nbar}
 	if !isIdentityDescriptor(E) {
-		ropts.E, ropts.plantE = mat.DenseCopyOf(E.T()), E
+		ropts.E = mat.DenseCopyOf(E.T())
 	}
 	if opts != nil {
-		ropts.Workspace, ropts.NoScaling, ropts.NoCertificate = opts.Workspace, opts.NoScaling, opts.NoCertificate
+		ropts.Workspace, ropts.NoScaling = opts.Workspace, opts.NoScaling
 	}
 	return estimatorDual{At: At, Ct: Ct, Qbar: Qbar, Rbar: Rbar, opts: ropts}
 }
 
-func (d estimatorDual) solve(context string, continuous bool, A, E, C *mat.Dense) (*RiccatiResult, error) {
-	var res *RiccatiResult
-	var err error
-	if continuous {
-		res, err = careCore(d.At, d.Ct, d.Qbar, d.Rbar, d.opts)
-	} else {
-		res, err = dareFor(d.At, d.Ct, d.Qbar, d.Rbar, d.opts, false)
-	}
-	if err != nil {
-		return nil, fmt.Errorf("%s: %w", context, err)
-	}
-	L := transposeGain(res.K)
-	if res.kw == nil && d.opts.E != nil {
-		// Primal (A − LC, E), not the dual (Aᵀ − CᵀLᵀ, Eᵀ): QZ of the dual,
-		// balanced by the transposed scalings, put zw46 modes 2e-3 off
-		// where the primal's were 1.5e-6.
-		setClosedLoopPencilEig(continuous, A, L, C, E, res)
-	}
-	return &RiccatiResult{X: res.X, K: L, Eig: res.Eig, Rcnd: res.Rcnd, accuracy: res.accuracy}, nil
+func (d estimatorDual) solve(op string, continuous bool) (*RiccatiResult, error) {
+	return estimatorResult(solveRiccati(op, continuous, ErrNotDetectable, d.At, d.Ct, d.Qbar, d.Rbar, d.opts))
 }
 
-// certify is the exit of Lqe and Kalman: certifyBoundary on the dual
-// problem.
-func (d estimatorDual) certify(op string, continuous bool, res *RiccatiResult, err error) (*RiccatiResult, error) {
-	return certifyBoundary(op, ErrNotDetectable, continuous, d.At, d.Ct, d.Qbar, d.Rbar, d.opts, res, err)
+// estimatorResult turns the dual gain into the estimator gain L = Kᵀ.
+func estimatorResult(res *RiccatiResult, err error) (*RiccatiResult, error) {
+	if res != nil {
+		res.K = transposeGain(res.K)
+	}
+	return res, err
 }
 
 // Kalmd computes the discrete Kalman filter gain from a continuous plant
@@ -244,12 +214,11 @@ func (d estimatorDual) certify(op string, continuous bool, res *RiccatiResult, e
 // Van Loan's method and Rd = Rn/dt.
 // opts.S and opts.E are rejected with ErrOptionUnsupported; opts.Workspace is
 // used for the discrete Riccati solve and must be sized NewRiccatiWorkspace(n, p);
-// opts.NoScaling and opts.NoCertificate apply to it as for Dare.
+// opts.NoScaling applies to it as for Dare.
 // A descriptor plant with nonsingular E is discretized as its explicit model
 // x' = E⁻¹Ax + E⁻¹Bw, so the result is that of the explicit discrete model;
 // singular E returns ErrDescriptorSingular. The Riccati errors are as for
-// Lqe, of the discrete dual, but for the boundary-eigenvalue proof, which
-// Kalmd does not run: its ErrNotConverged stays.
+// Lqe.
 func Kalmd(sys *System, Qn, Rn *mat.Dense, dt float64, opts *RiccatiOpts) (*RiccatiResult, error) {
 	if err := requireFiniteSystem("Kalmd", sys); err != nil {
 		return nil, err
@@ -365,14 +334,7 @@ func Kalmd(sys *System, Qn, Rn *mat.Dense, dt float64, opts *RiccatiOpts) (*Ricc
 	}
 	Ct := mat.NewDense(n, p, ctData)
 
-	res, err := dareFor(Adt, Ct, Qd, Rd, opts, false)
-	if err != nil {
-		return certify("Kalmd", ErrNotDetectable, nil, fmt.Errorf("Kalmd: %w", err))
-	}
-
-	L := transposeGain(res.K)
-
-	return certify("Kalmd", ErrNotDetectable, &RiccatiResult{X: res.X, K: L, Eig: res.Eig, Rcnd: res.Rcnd, accuracy: res.accuracy}, nil)
+	return estimatorResult(solveRiccati("Kalmd", false, ErrNotDetectable, Adt, Ct, Qd, Rd, opts))
 }
 
 // Estim constructs the state estimator of a plant with observer gain L, as

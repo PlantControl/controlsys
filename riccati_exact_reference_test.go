@@ -111,33 +111,6 @@ func TestRiccatiExactSensitivity_IncludesWeights(t *testing.T) {
 	}
 }
 
-// TestDare_DescriptorCheapControlNotCertifiedWrong: on the review draws a
-// certified Dare result (Accuracy 0) is inside the eps band of the
-// exact-E reference (Y6BJEX rule 1, K floor gainFloor).
-func TestDare_DescriptorCheapControlNotCertifiedWrong(t *testing.T) {
-	skipSlowUnderRace(t)
-	for _, c := range riccatiExactReviewCases() {
-		A, B, Q, R, S, E := c.dense()
-		ref := riccatiExactReference(false, A, B, Q, R, S, E, riccatiExactPrec)
-		sens, ok := riccatiExactSensitivity(false, A, B, Q, R, S, E, ref, "ABQRSE")
-		if !ref.OK || !ok {
-			t.Fatalf("%s: reference not certified", c.name)
-		}
-		for _, ns := range []bool{false, true} {
-			res, err := acceptUnverified(Dare(A, B, Q, R, &RiccatiOpts{E: E, S: S, NoScaling: ns}))
-			if err != nil {
-				t.Logf("%s NoScaling %v: %v", c.name, ns, err)
-				continue
-			}
-			eX, eK := relErr(res.X, ref.X), relErr(res.K, ref.K)
-			t.Logf("%s NoScaling %v: Accuracy %d, X err %.3g (sens %.3g), K err %.3g (sens %.3g)", c.name, ns, res.accuracy, eX, sens.X, eK, sens.KBand())
-			if riccatiCertifiedWrong(res.accuracy, eX, sens.X, eK, sens.KBand(), gainFloor) {
-				t.Errorf("%s NoScaling %v: certified-wrong: X err %g, K err %g", c.name, ns, eX, eK)
-			}
-		}
-	}
-}
-
 // riccatiExactIllConditionedE: n 3, m 2, E upper triangular with last pivot
 // 1e-7 (cond(E) ≈ 1e7), cross term S.
 func riccatiExactIllConditionedE() (A, B, Q, R, S, E *mat.Dense) {

@@ -632,14 +632,3 @@ func riccatiExactSensitivity(continuous bool, A, B, Q, R, S, E *mat.Dense, ref r
 	s.KofY, s.KofX = mat.Norm(bKY, 1)/mat.Norm(ref.K, 1), mat.Norm(bKX, 1)/mat.Norm(ref.K, 1)
 	return s, true
 }
-
-// riccatiCertifiedWrong applies Y6BJEX rule 1: Accuracy 0 with an X error
-// above max(newtonTol, 4·xBand) or a K error above max(kFloor, 4·kBand),
-// the bands from riccatiExactSensitivity. The bands cover data and X
-// rounding but not the float64 evaluation of the gain from X; on the rv39
-// sweep, explicit cheap-control rows with X exact to eps sit at 1–4× the
-// K band, hence rule 1's "a few ×". kFloor is newtonTol for the strict
-// letter, gainFloor for the detector band of amendment 2.
-func riccatiCertifiedWrong(acc int, xErr, xBand, kErr, kBand, kFloor float64) bool {
-	return acc == 0 && (xErr > max(newtonTol, 4*xBand) || kErr > max(kFloor, 4*kBand))
-}

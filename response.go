@@ -708,18 +708,6 @@ func (sys *System) dcGainBalancedCertified(x0 float64) (*mat.Dense, bool) {
 	return r.g, r.certified && r.solveErr == nil && !r.overflow
 }
 
-func absDense(m *mat.Dense) *mat.Dense {
-	r := mat.DenseCopyOf(m)
-	raw := r.RawMatrix()
-	for i := range raw.Rows {
-		row := raw.Data[i*raw.Stride : i*raw.Stride+raw.Cols]
-		for j, v := range row {
-			row[j] = math.Abs(v)
-		}
-	}
-	return r
-}
-
 // exactBlockSingularAt reports whether A_KK − x0·I, K = blk, is exactly
 // singular.
 func exactBlockSingularAt(a blas64.General, blk []int, x0 float64) bool {

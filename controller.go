@@ -25,16 +25,10 @@ import (
 // (https://www.mathworks.com/help/control/ref/lti.lqr.html), X then solves the
 // Riccati equation of the explicit model dx/dt = E⁻¹Ax + E⁻¹Bu (E'X_gE for
 // the Care solution X_g with E); K is unchanged and Eig holds the
-// generalized eigenvalues of (A-BK, E). Errors are those of Care
-// (RiccatiResult): an uncertified solution comes with ErrAccuracyUnverified,
-// an unstabilizable boundary mode is ErrNoStabilizing with
-// ErrNotStabilizable, and a Hamiltonian pencil eigenvalue proved exactly on
-// the imaginary axis is ErrNoStabilizing alone in place of ErrNotConverged.
+// generalized eigenvalues of (A-BK, E). Errors are those of Care, with
+// ErrNotStabilizable for an uncontrollable mode.
 func Lqr(A, B, Q, R *mat.Dense, opts *RiccatiOpts) (*RiccatiResult, error) {
-	res, err := careCore(A, B, Q, R, opts)
-	res, err = explicitRiccatiSolution(res, opts, err)
-	descriptorClosedLoopEig(true, A, B, opts, res, err)
-	return certifyBoundary("Lqr", ErrNotStabilizable, true, A, B, Q, R, opts, res, err)
+	return explicitRiccati(solveRiccati("Lqr", true, ErrNotStabilizable, A, B, Q, R, opts))
 }
 
 // Dlqr solves the discrete-time linear-quadratic regulator problem.
@@ -44,53 +38,17 @@ func Lqr(A, B, Q, R *mat.Dense, opts *RiccatiOpts) (*RiccatiResult, error) {
 // A is n×n, B is n×m, Q is n×n symmetric PSD, R is m×m symmetric PD.
 // Returns gain K (m×n), Riccati solution X, and closed-loop eigenvalues.
 // opts.E is handled as in Lqr: X solves the Riccati equation of the explicit
-// model x[k+1] = E⁻¹Ax[k] + E⁻¹Bu[k]: EᵀXE of X refined in double-double
-// where Dare refines it, else formed from the certified X of Dare, then
-// uncertified (ErrAccuracyUnverified) when it cancels so far that its
-// rounding alone can move it beyond 1e-8, or the Newton step of X moves it
-// beyond 1e-8. Where Dare solved the explicit model in extended precision
-// (near-singular E), X and K are those of that solve, certified when eps
-// perturbations of the data move neither beyond 1e-8, whether or not
-// Dare's X is. Errors are otherwise those of Dare, as for Lqr (a symplectic
-// pencil eigenvalue proved exactly on the unit circle included), and
-// opts.NoCertificate applies as for Dare.
+// model x[k+1] = E⁻¹Ax[k] + E⁻¹Bu[k]. Errors are those of Dare, as for Lqr.
 func Dlqr(A, B, Q, R *mat.Dense, opts *RiccatiOpts) (*RiccatiResult, error) {
-	res, err := dareFor(A, B, Q, R, opts, true)
-	res, err = explicitRiccatiSolution(res, opts, err)
-	descriptorClosedLoopEig(false, A, B, opts, res, err)
-	return certifyBoundary("Dlqr", ErrNotStabilizable, false, A, B, Q, R, opts, res, err)
+	return explicitRiccati(solveRiccati("Dlqr", false, ErrNotStabilizable, A, B, Q, R, opts))
 }
 
-// explicitRiccatiSolution maps the generalized solution X of a Care or Dare
-// solved with opts.E to E'XE, the solution for the explicit model: the
-// refined one the solver certified with X (Accuracy 1 when its next
-// Newton step exceeds newtonRefineTol, xeLoose: a refinement stalled at
-// its noise floor met the tolerance once with EᵀXE 1.3e-8 off the 320-bit
-// oracle), else E'XE of X, which is Accuracy 1 when its cancellation
-// (explicitUncertified) or the Newton step of X (xeStep) leaves it
-// uncertified.
-func explicitRiccatiSolution(res *RiccatiResult, opts *RiccatiOpts, err error) (*RiccatiResult, error) {
-	if err != nil || opts == nil || isIdentityDescriptor(opts.E) {
-		return res, err
+// explicitRiccati replaces the solution X of a descriptor problem by EᵀXE.
+func explicitRiccati(res *RiccatiResult, err error) (*RiccatiResult, error) {
+	if res != nil {
+		res.X = res.explicit
 	}
-	if res.xe != nil {
-		res.X = res.xe
-		if res.xeCertified {
-			res.accuracy = 0
-		}
-		if res.accuracy == 0 && res.xeLoose {
-			res.accuracy = 1
-		}
-		return res, nil
-	}
-	if res.accuracy == 0 && (res.xeStep > newtonTol || explicitUncertified(res.X, opts.E)) {
-		res.accuracy = 1
-	}
-	n, _ := res.X.Dims()
-	xe := mulDims(n, n, res.X, opts.E)
-	res.X = mulDims(n, n, opts.E.T(), xe)
-	symmetrize(res.X.RawMatrix().Data, n, n)
-	return res, nil
+	return res, err
 }
 
 // Lqi computes the linear-quadratic regulator with integral action, matching
@@ -107,19 +65,15 @@ func explicitRiccatiSolution(res *RiccatiResult, opts *RiccatiOpts, err error) (
 // are the augmented Riccati solution and closed-loop eigenvalues.
 //
 // Descriptor plants E x' = Ax + Bu with nonsingular E are supported as in
-// MATLAB: the augmented descriptor is blkdiag(E, I) with the plant rows of
-// the augmented equations scaled by a power of two that brings the RMS
-// singular value ‖E‖_F/√n of E into [1/2, 2) (unchanged within that band).
-// K is the gain of the explicit model (E⁻¹A, E⁻¹B, C, D) and X solves its
-// Riccati equation.
-// Nonsingularity is judged on the plant E, as for Lqr.
+// MATLAB: K is the gain of the explicit model (E⁻¹A, E⁻¹B, C, D) and X
+// solves its Riccati equation.
 //
 // Nil Q or R returns ErrInvalidArgument; plants without states, inputs or
 // outputs return ErrDimensionMismatch,
 // asymmetric Q or R ErrNotSymmetric, singular E ErrDescriptorSingular,
 // opts.E ErrOptionUnsupported and plants with delays ErrDelayUnsupported.
 // The Riccati errors, ErrAccuracyUnverified with its result included, are
-// those of Lqr or Dlqr; opts.NoCertificate applies to a discrete plant only.
+// those of Lqr or Dlqr.
 func Lqi(sys *System, Q, R *mat.Dense, opts *RiccatiOpts) (*RiccatiResult, error) {
 	if err := requireFiniteSystem("Lqi", sys); err != nil {
 		return nil, err
@@ -154,56 +108,12 @@ func Lqi(sys *System, Q, R *mat.Dense, opts *RiccatiOpts) (*RiccatiResult, error
 		return nil, fmt.Errorf("Lqi: %w", ErrNotSymmetric)
 	}
 	Aa, Ba := lqiAugmentation(sys)
-	if Ea := augmentedDescriptor(sys.E, p); Ea != nil {
-		scaleLqiPlantRows(sys.E, n, Ea, Aa, Ba)
-		o := RiccatiOpts{E: Ea, plantE: sys.E, augmentedE: true}
-		if opts != nil {
-			o.S, o.Workspace, o.NoScaling, o.NoCertificate = opts.S, opts.Workspace, opts.NoScaling, opts.NoCertificate
-		}
-		opts = &o
+	var o RiccatiOpts
+	if opts != nil {
+		o = *opts
 	}
-	if sys.IsContinuous() {
-		return Lqr(Aa, Ba, Q, R, opts)
-	}
-	return Dlqr(Aa, Ba, Q, R, opts)
-}
-
-// scaleLqiPlantRows applies the left (equation) scaling diag(2^−k I_n, I_p)
-// to Ea, Aa and Ba, k = trunc(log2 ‖E‖_F/√n), so that the plant rows and
-// the unit integrator rows of blkdiag(E, I) share one scale within 2x: the
-// plant's RMS singular value becomes a power of two in [1/2, 2), and RMS in
-// (1/2, 2) is left bit-identical. Exact: K, the explicit EᵀXE and
-// Eig(A−BK, E) are invariant (the discrete pencil is the same equivalence);
-// plantE for the gate is unchanged. Unlike scaling the integrator rows to
-// the plant, it keeps the generalized X = E⁻ᵀXₑE⁻¹ at the scale of the
-// explicit one, which the pencil must represent: a plant E with ‖E‖ ~ 1e-3
-// and σ_min(E) ~ 3e-16 put the fast pair at Dhgeqz's infinite threshold,
-// and E ~ 1e-8 made X ~ 1e17 unrepresentable (ZIUHCL ruling 3).
-func scaleLqiPlantRows(E *mat.Dense, n int, Ea, Aa, Ba *mat.Dense) {
-	nrm := denseNorm(E)
-	if nrm == 0 {
-		return
-	}
-	rms := nrm / math.Sqrt(float64(n))
-	// trunc(log2 rms) exactly: math.Log2 is FMA-fusable, ~1 ulp off at the
-	// band edges 2^j(1±ε).
-	frac, e := math.Frexp(rms)
-	k := e - 1
-	if rms < 1 && frac != 0.5 {
-		k = e
-	}
-	if k == 0 {
-		return
-	}
-	for _, M := range []*mat.Dense{Ea, Aa, Ba} {
-		raw := M.RawMatrix()
-		for i := range n {
-			row := raw.Data[i*raw.Stride : i*raw.Stride+raw.Cols]
-			for j, v := range row {
-				row[j] = math.Ldexp(v, -k)
-			}
-		}
-	}
+	o.E = augmentedDescriptor(sys.E, p)
+	return explicitRiccati(solveRiccati("Lqi", sys.IsContinuous(), ErrNotStabilizable, Aa, Ba, Q, R, &o))
 }
 
 // Lqrd computes the discrete-time LQR gain from a continuous-time plant,
@@ -219,8 +129,8 @@ func scaleLqiPlantRows(E *mat.Dense, n int, Ea, Aa, Ba *mat.Dense) {
 // (Van Loan's method), then solves the discrete LQR problem with cross term Nd.
 //
 // A is n×n, B is n×m, Q is n×n, R is m×m, dt > 0. opts.S, when set, is the
-// continuous cross weight N (n×m); opts.Workspace, opts.NoScaling and
-// opts.NoCertificate apply to the discrete Riccati solve. opts.E is rejected with ErrOptionUnsupported. The Riccati
+// continuous cross weight N (n×m); opts.Workspace and opts.NoScaling apply to
+// the discrete Riccati solve. opts.E is rejected with ErrOptionUnsupported. The Riccati
 // errors, ErrAccuracyUnverified with its result included, are those of Dlqr.
 func Lqrd(A, B, Q, R *mat.Dense, dt float64, opts *RiccatiOpts) (*RiccatiResult, error) {
 	if opts != nil && opts.E != nil {
@@ -333,7 +243,7 @@ func Lqrd(A, B, Q, R *mat.Dense, dt float64, opts *RiccatiOpts) (*RiccatiResult,
 
 	dopts := &RiccatiOpts{S: mat.NewDense(n, m, ndData)}
 	if opts != nil {
-		dopts.Workspace, dopts.NoScaling, dopts.NoCertificate = opts.Workspace, opts.NoScaling, opts.NoCertificate
+		dopts.Workspace, dopts.NoScaling = opts.Workspace, opts.NoScaling
 	}
 	return Dlqr(mat.NewDense(n, n, adData), mat.NewDense(n, m, bdData), mat.NewDense(n, n, qdData), mat.NewDense(m, m, rdData), dopts)
 }
