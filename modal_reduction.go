@@ -644,23 +644,6 @@ func splitsSchurBlock(t []float64, n, order int) bool {
 	return order > 0 && order < n && t[order*n+order-1] != 0
 }
 
-func unstableModalCount(poles []complex128, dt float64) int {
-	count := 0
-	for _, pole := range poles {
-		if modalPoleUnstable(pole, dt) {
-			count++
-		}
-	}
-	return count
-}
-
-func modalPoleUnstable(pole complex128, dt float64) bool {
-	if dt > 0 {
-		return cmplx.Abs(pole) >= 1
-	}
-	return real(pole) >= 0
-}
-
 func rangeInts(n int) []int {
 	out := make([]int, n)
 	for i := range out {

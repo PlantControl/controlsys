@@ -1,9 +1,7 @@
 package controlsys
 
 import (
-	"errors"
 	"fmt"
-	"math"
 	"math/cmplx"
 	"slices"
 	"sort"
@@ -259,50 +257,44 @@ func (tf *TransferFunc) ZPK() (*ZPK, error) {
 }
 
 // ZPKModel returns the zero-pole-gain form of sys, as MATLAB zpk(ss), with
-// the orders of TransferFunction. For an explicit, delay-free model each
-// output row takes the poles eig(A) and the invariant zeros of its
-// structurally minimal part, or the roots of the transfer-function
-// polynomials where those do not match the model's response
-// (zpkModelRows). Other models take the polynomial roots.
+// the orders of TransferFunction: per output row the eigenvalues of its
+// minimal part, per channel the invariant zeros and the gain. Delays return
+// ErrDelayNotRepresentable.
 //
-// The form of a delay-free model is compared with its response at sampled
-// frequencies (zpkMatchesResponse), and one that does not match to about √ε,
-// or that comes from an unverified transfer function, is returned with an
-// error wrapping ErrAccuracyUnverified. The location of individual roots is
-// not certified: a k-fold root is determined only to ε^{1/k}.
+// The form is compared with the model's response at sampled frequencies, and
+// one that does not match to about √ε is returned with an error wrapping
+// ErrAccuracyUnverified. The location of individual roots is not certified:
+// a k-fold root is determined only to ε^{1/k}.
 func (sys *System) ZPKModel(opts *TransferFuncOpts) (*ZPKResult, error) {
-	tfResult, tfErr := sys.transferFunction(opts, false)
-	if tfErr != nil && (tfResult == nil || !errors.Is(tfErr, ErrAccuracyUnverified)) {
-		return nil, fmt.Errorf("ZPKModel: %w", tfErr)
+	if err := requireFiniteSystem("ZPKModel", sys); err != nil {
+		return nil, err
 	}
-	zpk, err := tfResult.TF.ZPK()
+	if sys.HasDelay() {
+		return nil, fmt.Errorf("ZPKModel: %w", ErrDelayNotRepresentable)
+	}
+	rows, poly, err := sys.channelRows(opts)
 	if err != nil {
 		return nil, fmt.Errorf("ZPKModel: %w", err)
 	}
-	bad := sys.zpkModelRows(zpk, tfResult.RowDegrees)
-	descBad := tfErr == nil && sys.IsDescriptor() && !sys.HasDelay() && sys.LFT == nil && !zpkMatchesResponse(sys, zpk)
-	zpk.InputName = copyStringSlice(sys.InputName)
-	zpk.OutputName = copyStringSlice(sys.OutputName)
-	res := &ZPKResult{
-		ZPK:          zpk,
-		MinimalOrder: tfResult.MinimalOrder,
-		RowDegrees:   tfResult.RowDegrees,
-	}
-	if bad >= 0 {
-		return res, fmt.Errorf("ZPKModel: output %d: zero-pole-gain form not verified against the model's response: %w", bad, ErrAccuracyUnverified)
-	}
-	if descBad {
-		return res, fmt.Errorf("ZPKModel: zero-pole-gain form not verified against the descriptor pencil's response: %w", ErrAccuracyUnverified)
-	}
-	for i, row := range zpk.Gain {
-		for j, k := range row {
-			if k != 0 && math.Abs(k) < 0x1p-1022 {
-				return res, fmt.Errorf("ZPKModel: output %d, input %d: gain %g is subnormal: %w", i, j, k, ErrAccuracyUnverified)
-			}
+	z := rowsZPK(rows, sys.Dt)
+	if poly != nil {
+		tf, err := sys.expandRows(rows)
+		if err != nil {
+			return nil, fmt.Errorf("ZPKModel: %w", err)
+		}
+		addPolynomialPart(tf.TF, poly)
+		if z, err = tf.TF.ZPK(); err != nil {
+			return nil, fmt.Errorf("ZPKModel: %w", err)
 		}
 	}
-	if tfErr != nil {
-		return res, fmt.Errorf("ZPKModel: %w", tfErr)
+	z.InputName, z.OutputName = copyStringSlice(sys.InputName), copyStringSlice(sys.OutputName)
+	res := &ZPKResult{ZPK: z, RowDegrees: make([]int, len(rows))}
+	for i, r := range rows {
+		res.RowDegrees[i] = len(r.poles)
+		res.MinimalOrder += len(r.poles)
+	}
+	if !zpkMatchesResponse(sys, z) {
+		return res, fmt.Errorf("ZPKModel: response differs from the model's: %w", ErrAccuracyUnverified)
 	}
 	return res, nil
 }

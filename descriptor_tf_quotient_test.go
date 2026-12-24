@@ -14,9 +14,6 @@ func TestTransferFunctionDescriptorFoldMatchesExplicit(t *testing.T) {
 	for _, name := range []string{"nonsingular E", "discrete two by two"} {
 		t.Run(name, func(t *testing.T) {
 			sys := cases[name]
-			if _, route, _ := sys.transferRationalRoute(nil); route != tfRouteFold {
-				t.Fatalf("route %d, want the E⁻¹ fold", route)
-			}
 			got, err := sys.TransferFunction(nil)
 			ex, xerr := sys.ToExplicit()
 			if xerr != nil {

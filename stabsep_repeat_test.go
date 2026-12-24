@@ -104,15 +104,21 @@ func TestStabsepRepeatedPoleSchurBlock(t *testing.T) {
 		if ns != s.N-nu || nun != nu {
 			t.Fatalf("orders stable=%d unstable=%d, want %d/%d\n%s", ns, nun, s.N-nu, nu, s)
 		}
+		unstable := func(p complex128) bool {
+			if s.Discrete {
+				return cmplx.Abs(p) >= 1
+			}
+			return real(p) >= 0
+		}
 		sp, _ := res.Stable.Poles()
 		for _, p := range sp {
-			if modalPoleUnstable(p, s.Dt) {
+			if unstable(p) {
 				t.Fatalf("Stable pole %v\n%s", p, s)
 			}
 		}
 		up, _ := res.Unstable.Poles()
 		for _, p := range up {
-			if !modalPoleUnstable(p, s.Dt) {
+			if !unstable(p) {
 				t.Fatalf("Unstable pole %v\n%s", p, s)
 			}
 		}

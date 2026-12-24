@@ -466,20 +466,6 @@ const (
 	markovSignificantTol = 100
 )
 
-// sisoRelativeDegree returns the first k with |h_k| > markovSignificantTol·ε·β_k
-// for the Markov parameters h_k = C·A^(k−1)·B of a SISO model with D = 0,
-// provided every earlier h_j is within markovNoiseTol·ε·β_j, where
-// β_k = |C||A^(k−1)B| + |CA^(k−1)||B| + Σ_j |CA^j||A||A^(k−2−j)B| bounds the
-// first-order change of h_k under relative perturbations of size ε of the
-// entries of A, B and C. It returns false when D ≠ 0 or no such k ≤ n
-// exists. β_k and h_k scale alike under diagonal similarity and I/O
-// scaling, so the test is that of the balanced model; A^k·B and C·A^k are
-// kept at unit size with power-of-two exponents against overflow and
-// underflow.
-func sisoRelativeDegree(sys *System) (int, bool) {
-	return sisoRelativeDegreeWork(sys, new(zerosWork))
-}
-
 func sisoRelativeDegreeWork(sys *System, w *zerosWork) (int, bool) {
 	n, _, _ := sys.Dims()
 	if n == 0 || sys.D.At(0, 0) != 0 {

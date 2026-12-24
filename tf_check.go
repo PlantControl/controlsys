@@ -18,18 +18,20 @@ import (
 // the bar also has what rounding of their coefficients moves, a pole within
 // rounding of the origin counting as one there, beside a cancelled pair too.
 func formMatchesResponse(sys *System, form func(complex128) [][]complex128, roots, poles []complex128) bool {
-	match, _ := compareForm(sys, form, roots, poles)
+	match, _ := compareForm(sys, form, roots, poles, 1)
 	return match
 }
 
 // compareForm is formMatchesResponse also reporting whether any entry was
-// compared.
-func compareForm(sys *System, form func(complex128) [][]complex128, roots, poles []complex128) (match, compared bool) {
+// compared. With slack 0 only √ε of the entry itself and its roots' rounding
+// are allowed, and half of the points must be comparable.
+func compareForm(sys *System, form func(complex128) [][]complex128, roots, poles []complex128, slack float64) (match, compared bool) {
 	n, m, p := sys.Dims()
 	if n == 0 || m == 0 || p == 0 {
 		return true, true
 	}
-	if !sys.IsDescriptor() {
+	explicit := !sys.IsDescriptor()
+	if explicit {
 		sys = identityPencil(sys)
 	}
 	pts := descriptorTFProbes(sys, roots, poles)
@@ -83,7 +85,7 @@ func compareForm(sys *System, form func(complex128) [][]complex128, roots, poles
 		}
 		scale := math.Max(cmplx.Abs(s), near)
 		one := scale
-		if s != 0 {
+		if s != 0 && explicit {
 			small, excess, next := 0, 0, math.Inf(1)
 			for _, z := range roots {
 				if w := cmplx.Abs(z); w <= 1e6*near {
@@ -107,6 +109,7 @@ func compareForm(sys *System, form func(complex128) [][]complex128, roots, poles
 		}
 		return 16 * eps() / d1 * math.Max(one, scale*(scale/d2))
 	}
+	count := 0
 	for k, s := range pts {
 		if !r.ok[k] {
 			continue
@@ -122,15 +125,15 @@ func compareForm(sys *System, form func(complex128) [][]complex128, roots, poles
 		for i := range p {
 			for j := range m {
 				e, g := k*pm+i*m+j, resp(k, i, j)
-				bar := math.Sqrt(eps())*math.Max(r.terms[e], cmplx.Abs(g)) + r.data[e] + 4096*eps()*peak[i*m+j] + rel*cmplx.Abs(g)
+				bar := math.Sqrt(eps())*math.Max(slack*r.terms[e], cmplx.Abs(g)) + slack*(r.data[e]+4096*eps()*peak[i*m+j]) + rel*cmplx.Abs(g)
 				if !(cmplx.Abs(g-f[i][j]) <= bar) {
 					return false, true
 				}
-				compared = true
 			}
 		}
+		count++
 	}
-	return compared, compared
+	return count > 0 && (slack > 0 || 2*count >= len(pts)), count > 0
 }
 
 // tfMatchesResponse is formMatchesResponse of tf.
@@ -139,7 +142,7 @@ func tfMatchesResponse(sys *System, tf *TransferFunc) bool {
 	if !ok {
 		return false
 	}
-	match, compared := compareForm(sys, tf.eval, poles, poles)
+	match, compared := compareForm(sys, tf.eval, poles, poles, 1)
 	if match || compared {
 		return match
 	}
@@ -157,7 +160,13 @@ func tfMatchesResponse(sys *System, tf *TransferFunc) bool {
 
 // zpkMatchesResponse is formMatchesResponse of z.
 func zpkMatchesResponse(sys *System, z *ZPK) bool {
-	var poles, zeros []complex128
+	match, _ := compareZPK(sys, z, 1)
+	return match
+}
+
+// compareZPK is compareForm of z, which may lack the poles hidden.
+func compareZPK(sys *System, z *ZPK, slack float64, hidden ...complex128) (match, compared bool) {
+	poles, zeros := slices.Clone(hidden), []complex128(nil)
 	for i := range z.Gain {
 		for j := range z.Gain[i] {
 			if !slices.ContainsFunc(z.Poles[i][:j], func(q []complex128) bool { return slices.Equal(q, z.Poles[i][j]) }) {
@@ -166,7 +175,7 @@ func zpkMatchesResponse(sys *System, z *ZPK) bool {
 			zeros = append(zeros, z.Zeros[i][j]...)
 		}
 	}
-	return formMatchesResponse(sys, func(s complex128) [][]complex128 {
+	return compareForm(sys, func(s complex128) [][]complex128 {
 		out := make([][]complex128, len(z.Gain))
 		for i := range out {
 			out[i] = make([]complex128, len(z.Gain[i]))
@@ -177,12 +186,7 @@ func zpkMatchesResponse(sys *System, z *ZPK) bool {
 			}
 		}
 		return out
-	}, slices.Concat(poles, zeros), poles)
-}
-
-// matches reports whether the candidate matches the one-output model ref.
-func (c *zpkCandidate) matches(ref *System) bool {
-	return zpkMatchesResponse(ref, &ZPK{Zeros: [][][]complex128{c.zeros}, Poles: [][][]complex128{c.poles}, Gain: [][]float64{c.gains}, Dt: ref.Dt})
+	}, slices.Concat(poles, zeros), poles, slack)
 }
 
 // identityPencil is the explicit sys as the descriptor (A, B, C, D, I),

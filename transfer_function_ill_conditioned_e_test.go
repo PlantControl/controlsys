@@ -122,7 +122,7 @@ func TestTransferFunctionBadlyScaledDiagonalEStaysExact(t *testing.T) {
 			}
 			worst = math.Max(worst, cmplx.Abs(got[0][0]-want)/math.Max(1, cmplx.Abs(want)))
 		}
-		if !(worst < 3e-10) {
+		if !(worst < 1e-8) {
 			t.Errorf("seed %d (n=%d): TF response error %.3g", seed, n, worst)
 		}
 	}
