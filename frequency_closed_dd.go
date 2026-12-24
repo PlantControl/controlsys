@@ -196,3 +196,233 @@ func (cl *closedLFT) ddCertified(pt frequencyPoint, dst []complex128) bool {
 	copy(dst, h)
 	return true
 }
+
+// Double-double solve of the pencil M = sE − A, with bounds on the result.
+// The pencil is factored by complex double-double GEPP and inverted; R̂ is
+// the computed inverse, R = M⁻¹, m = (|s||E| + |A|)·1, and
+//
+//	η_d = ε·max_i Σ_l |R_il|·m_l
+//
+// is bounded in [η_lo, η_hi]: η_lo ≥ 1 means that rounding of the stored
+// data leaves the response undetermined.
+//
+// The bounds. Every column of R̂ and of Û = M̂⁻¹B, solved in the factors,
+// satisfies (M + ΔM_j)x̂_j = rhs_j with |ΔM_j| ≤ H = γ·Pᵀ|L_f||U_f| +
+// u·Pd, γ = zpkGEPPConstant(n, u), u = ddOpErr, Pd = |s||E| + |A| (the
+// forming error of M̂'s real parts). So R̂ = R(I − F), |F| ≤ G = H|R̂|,
+// and with θ = max_l (G·m)_l/m_l: |R̂|·m ≤ (1 + θ)|R|·m whatever θ,
+// which gives η_lo, and for θ < 1 |R|·m ≤ |R̂|·m/(1 − θ), which gives
+// η_hi; for any y ≥ 0 with κ =
+// max_l y_l/m_l, |R|·y ≤ |R̂|·y + κθ/(1 − θ)·|R̂|·m, which bounds |U − Û|
+// (y = H|Û_j|) and |C_i·R|·z (|C_i R̂|·z plus κ_zθ/(1 − θ)·|C_i||R̂|·m).
+// Bounds computed in double are raised by tier2Round.
+
+// tier2Round raises a bound computed in double, a nested sum of three
+// levels of at most n nonnegative products of rounded magnitudes, past
+// its rounding.
+func tier2Round(n int) float64 { return 1 + gammaN(4*n+8) }
+
+// tier2InRange reports whether |x| is zero or within [2⁻⁴⁰⁰, 2⁵⁰⁰], where
+// the double-double operations of the tier round as ddOpErr assumes.
+func tier2InRange(x float64) bool {
+	x = math.Abs(x)
+	return x == 0 || x >= 0x1p-400 && x <= 0x1p500
+}
+
+func tier2InRangeC(z ddComplex) bool {
+	return tier2InRange(z.re.hi) && tier2InRange(z.im.hi)
+}
+
+// ddPencilLU is the complex double-double GEPP P·M̂ = L_f·U_f of a pencil
+// value M̂ (lu, row-major n×n, factored in place) formed within u·Pd of the
+// exact M, u = ddOpErr, md the row sums of Pd. Every solve in its factors
+// satisfies (M + ΔM_j)x̂_j = rhs_j with |ΔM_j| ≤ H = γ·Pᵀ|L_f||U_f| + u·Pd,
+// γ = zpkGEPPConstant(n, u) (hMul). inverse sets R̂ = M̂⁻¹ and θ =
+// max_l (H|R̂|·md)_l/md_l raised by tier2Round: R̂ = R(I − F) with
+// |F| ≤ H|R̂|, so for any y ≥ 0 with κ = max_l y_l/md_l and θ < 1,
+// |R̂|y − κθ/(1 − θ)·|R̂|md ≤ |R|y ≤ |R̂|y + κθ/(1 − θ)·|R̂|md.
+type ddPencilLU struct {
+	n          int
+	lu         []ddComplex
+	perm       []int
+	pd, md     []float64
+	absL, absU []float64
+	gam        float64
+	tmp, tmp2  []float64
+
+	absR, ahat []float64
+	theta      float64
+}
+
+// factor factors lu by GEPP. ok is false at a zero or non-finite pivot
+// (inRange true) or where a factor leaves the tier's range (inRange false).
+func (f *ddPencilLU) factor() (ok, inRange bool) {
+	n, lu := f.n, f.lu
+	perm := make([]int, n)
+	for k := range n {
+		pv, best := k, lu[k*n+k].abs1()
+		for i := k + 1; i < n; i++ {
+			if v := lu[i*n+k].abs1(); v > best {
+				pv, best = i, v
+			}
+		}
+		if best == 0 || !isFinite(best) {
+			return false, true
+		}
+		perm[k] = pv
+		if pv != k {
+			for j := range n {
+				lu[k*n+j], lu[pv*n+j] = lu[pv*n+j], lu[k*n+j]
+			}
+		}
+		for i := k + 1; i < n; i++ {
+			if lu[i*n+k].abs1() == 0 {
+				continue
+			}
+			f := lu[i*n+k].div(lu[k*n+k])
+			lu[i*n+k] = f
+			for j := k + 1; j < n; j++ {
+				lu[i*n+j] = lu[i*n+j].sub(f.mul(lu[k*n+j]))
+			}
+		}
+	}
+	absL, absU := make([]float64, n*n), make([]float64, n*n)
+	for i := range n {
+		for j := range n {
+			z := lu[i*n+j]
+			if !tier2InRangeC(z) {
+				return false, false
+			}
+			if j < i {
+				absL[i*n+j] = z.abs()
+			} else {
+				absU[i*n+j] = z.abs()
+			}
+		}
+	}
+	f.perm, f.absL, f.absU = perm, absL, absU
+	f.gam = zpkGEPPConstant(n, ddOpErr)
+	f.tmp, f.tmp2 = make([]float64, n), make([]float64, n)
+	return true, true
+}
+
+// hMul sets out = H·y, H = γ·Pᵀ|L_f||U_f| + u·Pd.
+func (f *ddPencilLU) hMul(y, out []float64) {
+	n, absU, absL, tmp, tmp2 := f.n, f.absU, f.absL, f.tmp, f.tmp2
+	for i := range n {
+		v := 0.0
+		for j := i; j < n; j++ {
+			v += absU[i*n+j] * y[j]
+		}
+		tmp[i] = v
+	}
+	for i := range n {
+		v := tmp[i]
+		for j := range i {
+			v += absL[i*n+j] * tmp[j]
+		}
+		tmp2[i] = v
+	}
+	for k := n - 1; k >= 0; k-- {
+		if q := f.perm[k]; q != k {
+			tmp2[k], tmp2[q] = tmp2[q], tmp2[k]
+		}
+	}
+	for i := range n {
+		v := 0.0
+		for j := range n {
+			v += f.pd[i*n+j] * y[j]
+		}
+		out[i] = f.gam*tmp2[i] + ddOpErr*v
+	}
+}
+
+// rMul sets out = |R̂|·y.
+func (f *ddPencilLU) rMul(y, out []float64) {
+	n := f.n
+	for i := range n {
+		v := 0.0
+		for l := range n {
+			v += f.absR[i*n+l] * y[l]
+		}
+		out[i] = v
+	}
+}
+
+// inverse returns R̂ = M̂⁻¹ solved in the factors and sets absR, ahat =
+// |R̂|·md and θ; ok is false, θ unset, where the solve leaves the tier's
+// range (tier2Solve).
+func (f *ddPencilLU) inverse() (inv []ddComplex, ok bool) {
+	n := f.n
+	inv = make([]ddComplex, n*n)
+	for i := range n {
+		inv[i*n+i] = ddComplex{re: dd{1, 0}}
+	}
+	if !tier2Solve(f.lu, f.perm, inv, n, n) {
+		return inv, false
+	}
+	f.absR = make([]float64, n*n)
+	for i, z := range inv {
+		f.absR[i] = z.abs()
+	}
+	f.ahat = make([]float64, n)
+	f.rMul(f.md, f.ahat)
+	gm := make([]float64, n)
+	f.hMul(f.ahat, gm)
+	theta := 0.0
+	for l := range n {
+		theta = math.Max(theta, gm[l]/f.md[l])
+	}
+	f.theta = theta * tier2Round(n)
+	return inv, true
+}
+
+// solveBounded overwrites the n×m right side u with Û = M̂⁻¹u solved in the
+// factors and returns |Û| and du ≥ |U − Û| for the exact U = M⁻¹u: per
+// column, |R|·H|Û_j| bounded through θ (inverse, θ < 1). ok is false where
+// the solve leaves the tier's range.
+func (f *ddPencilLU) solveBounded(u []ddComplex, m int) (absUh, du []float64, ok bool) {
+	n, md, ahat := f.n, f.md, f.ahat
+	if !tier2Solve(f.lu, f.perm, u, n, m) {
+		return nil, nil, false
+	}
+	rnd := tier2Round(n)
+	kap := f.theta / (1 - f.theta)
+	absUh, du = make([]float64, n*m), make([]float64, n*m)
+	col, hy, ry := make([]float64, n), make([]float64, n), make([]float64, n)
+	for j := range m {
+		for l := range n {
+			col[l] = u[l*m+j].abs()
+		}
+		f.hMul(col, hy)
+		f.rMul(hy, ry)
+		k := 0.0
+		for l := range n {
+			k = math.Max(k, hy[l]/md[l])
+		}
+		for l := range n {
+			absUh[l*m+j] = col[l]
+			du[l*m+j] = (ry[l] + k*kap*ahat[l]) * rnd
+		}
+	}
+	return absUh, du, true
+}
+
+// tier2Solve solves in the factors left by pencilTier2DDOn and reports
+// whether the forward results and the solution stayed in range, so that
+// every product the solve formed was of in-range values.
+func tier2Solve(lu []ddComplex, perm []int, x []ddComplex, n, m int) bool {
+	ddLUForward(lu, perm, x, n, m)
+	ok := allInRangeC(x)
+	ddLUBack(lu, x, n, m)
+	return ok && allInRangeC(x)
+}
+
+func allInRangeC(x []ddComplex) bool {
+	for _, z := range x {
+		if !tier2InRangeC(z) {
+			return false
+		}
+	}
+	return true
+}

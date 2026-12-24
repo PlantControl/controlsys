@@ -53,25 +53,22 @@ type boundedResponse struct {
 // formed at the first sharpen, the Veltkamp splits of Â's nonzeros and of
 // Ĉ and the row constants of the compensated residual bound.
 type responseEvaluator struct {
-	br       balancedRealization
-	n        int
-	pts      []complex128
-	rows     []int
-	cols     []int
-	aval     []float64
-	gamP     []float64
-	ahi, alo []float64
-	gam2     []float64
-	u        []complex128
-	absV     []float64
-	x        []complex128
-	piv      []int
-	lu       []complex128
-	lupiv    []int
-	chi, clo []float64
-	scratch  []float64
-	cscratch []complex128
-	buf      *responseBuffers
+	br   balancedRealization
+	n    int
+	pts  []complex128
+	rows []int
+	cols []int
+	aval []float64
+	gamP []float64
+
+	u     []complex128
+	absV  []float64
+	x     []complex128
+	piv   []int
+	lu    []complex128
+	lupiv []int
+
+	buf *responseBuffers
 }
 
 // responseBuffers holds the storage of a boundedResponse for reuse across
@@ -79,8 +76,8 @@ type responseEvaluator struct {
 // models by allocation.
 type responseBuffers struct {
 	ints  []int
-	f, fs []float64
-	c, cs []complex128
+	f     []float64
+	c     []complex128
 	flags []bool
 	lu    []complex128
 	lupiv []int
@@ -113,11 +110,6 @@ func (b *boundedResponse) release() {
 func gammaN(k int) float64 {
 	ku := float64(k) * eps()
 	return ku / (1 - ku)
-}
-
-func newBoundedResponse(sys *System, pts []complex128) boundedResponse {
-	n, m, p := sys.Dims()
-	return boundedResponseOf(newBalancedRealization(sys, n, m, p), pts)
 }
 
 // boundedResponseOf is newBoundedResponse for the explicit realization br,
@@ -260,43 +252,6 @@ func (ev *responseEvaluator) factor(s complex128) bool {
 	return cgeppFactor(x, ev.n, ev.piv)
 }
 
-// factorsAt returns the GEPP factors and pivots of point k, which factored
-// without a zero pivot, as factor forms them: the kept ones, else factor's
-// own in ev.x and ev.piv.
-func (ev *responseEvaluator) factorsAt(k int) ([]complex128, []int) {
-	n := ev.n
-	if ev.lu != nil {
-		return ev.lu[k*n*n : (k+1)*n*n], ev.lupiv[k*n : (k+1)*n]
-	}
-	ev.factor(ev.pts[k])
-	return ev.x, ev.piv
-}
-
-// prepareSharpen forms the splits, row constants and scratch of sharpen.
-func (ev *responseEvaluator) prepareSharpen() {
-	br := &ev.br
-	n, m, p, nnz := ev.n, br.m, br.p, len(ev.aval)
-	nm, pm := n*m, p*m
-	ev.buf.fs = zeroed(ev.buf.fs, 2*nnz+n+9*nm+3*pm+2*p*n+n*n)
-	f := ev.buf.fs
-	ev.ahi, ev.alo, ev.gam2, f = f[:nnz], f[nnz:2*nnz], f[2*nnz:2*nnz+n], f[2*nnz+n:]
-	for q, a := range ev.aval {
-		ev.ahi[q], ev.alo[q] = veltkampSplit(a)
-	}
-	for i := range n {
-		g := gammaN(ev.rows[i+1] - ev.rows[i] + 3)
-		ev.gam2[i] = 2 * g * g
-	}
-	ev.scratch = f
-	ev.buf.cs = zeroed(ev.buf.cs, 2*nm+pm)
-	ev.cscratch = ev.buf.cs
-	cs := f[9*nm+3*pm:]
-	ev.chi, ev.clo = cs[:p*n], cs[p*n:2*p*n]
-	for i, c := range br.c {
-		ev.chi[i], ev.clo[i] = veltkampSplit(c)
-	}
-}
-
 // absProducts sets absU = |u| and au = |Â||u| for the n×m u.
 func (ev *responseEvaluator) absProducts(u []complex128, absU, au []float64, m int) {
 	for i, z := range u {
@@ -314,184 +269,6 @@ func (ev *responseEvaluator) absProducts(u []complex128, absU, au []float64, m i
 	}
 }
 
-// sharpenAt is sharpen with the refinement step allowed or not.
-func (b *boundedResponse) sharpenAt(k int, refinement bool) {
-	if b.sharp[k] || !b.ok[k] {
-		return
-	}
-	b.sharp[k] = true
-	ev, m, p := b.ev, b.m, b.p
-	n, br, s := ev.n, &ev.br, ev.pts[k]
-	nm, pm := n*m, p*m
-	if ev.scratch == nil {
-		ev.prepareSharpen()
-	}
-	sc := ev.scratch
-	absU, au, rb, w, vv := sc[:nm], sc[nm:2*nm], sc[2*nm:3*nm], sc[3*nm:4*nm], sc[4*nm:5*nm]
-	uh, ul := sc[5*nm:7*nm], sc[7*nm:9*nm]
-	comp, ver, data := sc[9*nm:9*nm+pm], sc[9*nm+pm:9*nm+2*pm], sc[9*nm+2*pm:9*nm+3*pm]
-	absX := sc[9*nm+3*pm+2*p*n:]
-	r, del, g := ev.cscratch[:nm], ev.cscratch[nm:2*nm], ev.cscratch[2*nm:]
-	x, piv := ev.factorsAt(k)
-	haveAbsX := false
-	u, absV := ev.u[k*nm:(k+1)*nm], ev.absV[k*n*p:(k+1)*n*p]
-	e := eps()
-	safety := 1 + 2*float64(n+4)*e
-	gt, gn2 := gammaN(18*n), 2*gammaN(n)*gammaN(n)
-	thr := 0x1p20 * e
-	for pass := 0; ; pass++ {
-		ev.residual(s, u, uh, ul, absU, au, r, rb, m)
-		copy(del, r)
-		cgeppSolve(x, n, piv, del, m)
-		need := false
-		for i := range p {
-			ci := br.c[i*n : (i+1)*n]
-			for j := range m {
-				var gr, gi dot2Acc
-				var t, tc, cu float64
-				for l, c := range ci {
-					al := absV[l*p+i]
-					y := l*m + j
-					if c != 0 {
-						ch, cl := ev.chi[i*n+l], ev.clo[i*n+l]
-						gr.add(twoProdSplit(c, ch, cl, real(u[y]), uh[2*y], ul[2*y]))
-						gi.add(twoProdSplit(c, ch, cl, imag(u[y]), uh[2*y+1], ul[2*y+1]))
-					}
-					cul := math.Abs(c) * absU[y]
-					t += al*(au[y]+math.Abs(br.b[y])) + cul
-					tc += al * rb[y]
-					cu += cul
-				}
-				y := i*m + j
-				g[y] = complex(gr.val(), gi.val())
-				comp[y] = safety * (tc + e*(1+2*e)*cabs(g[y]) + gn2*cu)
-				data[y] = e * t
-				b.terms[k*pm+y] = cu
-				need = need || comp[y] > thr*cabs(g[y])
-			}
-		}
-		refine := refinement && pass == 0 && finiteVec(del)
-		if !(need && refine) {
-			if !haveAbsX {
-				for i, z := range x {
-					absX[i] = cabs(z)
-				}
-				haveAbsX = true
-			}
-			aprioriTerm(absX, piv, del, w, vv, n, m)
-			for i := range p {
-				for j := range m {
-					ta := 0.0
-					for l := range n {
-						ta += absV[l*p+i] * vv[l*m+j]
-					}
-					y := i*m + j
-					ver[y] = comp[y] + safety*gt*ta
-					need = need || ver[y] > thr*cabs(g[y])
-				}
-			}
-		}
-		if !(need && refine) {
-			break
-		}
-		for i := range u {
-			u[i] += del[i]
-		}
-	}
-	o := k * pm
-	for y := range pm {
-		if math.IsInf(ver[y], 0) || math.IsNaN(ver[y]) || cmplx.IsNaN(g[y]) || cmplx.IsInf(g[y]) {
-			for q := range pm {
-				b.comp[o+q], b.ver[o+q] = math.Inf(1), math.Inf(1)
-			}
-			return
-		}
-	}
-	copy(b.g[o:o+pm], g)
-	copy(b.comp[o:o+pm], comp)
-	copy(b.ver[o:o+pm], ver)
-	copy(b.data[o:o+pm], data)
-}
-
-// residual sets r = B̂ + ÂU − sU by Dot2 and rb to the bound R of sharpen
-// on the exact residual, |r − r̂| ≤ u|r| + 2γ²_{k+3}·ρ, for the n×m U,
-// with absU = |U|, au = |Â||U| and the Veltkamp splits uh, ul of U's
-// real and imaginary parts, interleaved.
-func (ev *responseEvaluator) residual(s complex128, u []complex128, uh, ul, absU, au []float64, r []complex128, rb []float64, m int) {
-	br, e := &ev.br, eps()
-	ev.absProducts(u, absU, au, m)
-	for i, z := range u {
-		uh[2*i], ul[2*i] = veltkampSplit(real(z))
-		uh[2*i+1], ul[2*i+1] = veltkampSplit(imag(z))
-	}
-	sr, si, as := real(s), imag(s), cmplx.Abs(s)
-	srh, srl := veltkampSplit(sr)
-	sih, sil := veltkampSplit(si)
-	for i := range ev.n {
-		for j := range m {
-			bij := br.b[i*m+j]
-			dr, di := dot2Acc{hi: bij}, dot2Acc{}
-			for q := ev.rows[i]; q < ev.rows[i+1]; q++ {
-				a, ah, al := ev.aval[q], ev.ahi[q], ev.alo[q]
-				y := ev.cols[q]*m + j
-				z := u[y]
-				dr.add(twoProdSplit(a, ah, al, real(z), uh[2*y], ul[2*y]))
-				di.add(twoProdSplit(a, ah, al, imag(z), uh[2*y+1], ul[2*y+1]))
-			}
-			y := i*m + j
-			z := u[y]
-			if sr != 0 {
-				dr.add(twoProdSplit(-sr, -srh, -srl, real(z), uh[2*y], ul[2*y]))
-				di.add(twoProdSplit(-sr, -srh, -srl, imag(z), uh[2*y+1], ul[2*y+1]))
-			}
-			if si != 0 {
-				dr.add(twoProdSplit(si, sih, sil, imag(z), uh[2*y+1], ul[2*y+1]))
-				di.add(twoProdSplit(-si, -sih, -sil, real(z), uh[2*y], ul[2*y]))
-			}
-			r[y] = complex(dr.val(), di.val())
-			rb[y] = (1+2*e)*cabs(r[y]) + ev.gam2[i]*(math.Abs(bij)+au[y]+as*absU[y])
-		}
-	}
-}
-
-// aprioriTerm sets vv = Pᵀ(|L̂_f|(|Û_f||δ|)) for the moduli absX of the
-// factors of cgeppFactor, the permutation applied as in cgeppSolveT; w is
-// scratch.
-func aprioriTerm(absX []float64, piv []int, del []complex128, w, vv []float64, n, m int) {
-	for i, z := range del {
-		vv[i] = cabs(z)
-	}
-	clear(w)
-	for l := range n {
-		wl := w[l*m : (l+1)*m]
-		for q := l; q < n; q++ {
-			if a := absX[l*n+q]; a != 0 {
-				for j, d := range vv[q*m : (q+1)*m] {
-					wl[j] += a * d
-				}
-			}
-		}
-	}
-	for i := range n {
-		vi := vv[i*m : (i+1)*m]
-		copy(vi, w[i*m:(i+1)*m])
-		for l := range i {
-			if a := absX[i*n+l]; a != 0 {
-				for j, d := range w[l*m : (l+1)*m] {
-					vi[j] += a * d
-				}
-			}
-		}
-	}
-	for q := n - 1; q >= 0; q-- {
-		if pv := piv[q]; pv != q {
-			for j := range m {
-				vv[q*m+j], vv[pv*m+j] = vv[pv*m+j], vv[q*m+j]
-			}
-		}
-	}
-}
-
 // cabs is |z|, by math.Hypot only where the squares leave the normal range.
 func cabs(z complex128) float64 {
 	re, im := real(z), imag(z)
@@ -500,38 +277,3 @@ func cabs(z complex128) float64 {
 	}
 	return math.Hypot(re, im)
 }
-
-func finiteVec(v []complex128) bool {
-	for _, z := range v {
-		if cmplx.IsNaN(z) || cmplx.IsInf(z) {
-			return false
-		}
-	}
-	return true
-}
-
-// veltkampSplit splits a into hi + lo with 26 significant bits each; the
-// explicit conversions stop the compiler fusing the products.
-func veltkampSplit(a float64) (hi, lo float64) {
-	c := float64(134217729 * a)
-	hi = float64(c - float64(c-a))
-	return hi, float64(a - hi)
-}
-
-// twoProdSplit is Dekker's TwoProduct a·b = p + e, exact without overflow
-// or underflow, for the splits of a and b.
-func twoProdSplit(a, ah, al, b, bh, bl float64) (p, e float64) {
-	p = float64(a * b)
-	e = float64(float64(float64(float64(ah*bh)-p)+float64(ah*bl)) + float64(al*bh))
-	return p, float64(e + float64(al*bl))
-}
-
-// dot2Acc accumulates TwoProduct terms by Ogita, Rump and Oishi's Dot2.
-type dot2Acc struct{ hi, lo float64 }
-
-func (d *dot2Acc) add(p, e float64) {
-	s, f := twoSum(d.hi, p)
-	d.hi, d.lo = s, d.lo+(f+e)
-}
-
-func (d dot2Acc) val() float64 { return d.hi + d.lo }

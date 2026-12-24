@@ -2475,7 +2475,7 @@ func exactZeroDelayGain(core *System) (g *mat.Dense, singular bool) {
 	if n == 0 || n+m > zeroDelayExactEntries/n || p > zeroDelayExactEntries/n {
 		return nil, false
 	}
-	budget := newZerosBudget()
+	budget := newExactBudget()
 	x, _, singular, ok := exactSolveAtSpend(core.A, core.B, 1, budget.spend)
 	if !ok {
 		return nil, singular

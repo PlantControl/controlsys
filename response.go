@@ -3740,15 +3740,8 @@ func stepRun(ctx context.Context, sys *System, tFinal float64) (*TimeResponse, e
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	rg := sys.chainRegime()
-	if rg.kind == regimeExact && rg.v.polyDeg > 0 {
-		return nil, fmt.Errorf("Step: descriptor has a polynomial part of degree %d: %w", rg.v.polyDeg, ErrImproperModel)
-	}
 	resp, err := step(ctx, sys, autoHorizon(sys, tFinal))
 	resp, err = boundedTimeResponse("Step", resp, err)
-	if rg.kind == regimeExact && errors.Is(err, ErrImproperModel) {
-		return nil, fmt.Errorf("Step: float reduction disagrees with the certified proper model: %w", ErrDescriptorSingular)
-	}
 	if err == nil && sys.reductionUnverified() {
 		err = fmt.Errorf("Step: descriptor reduction: %w", ErrAccuracyUnverified)
 	}

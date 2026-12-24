@@ -20,9 +20,6 @@ func BenchmarkImpulseDescriptorReduction(b *testing.B) {
 // BenchmarkImpulseDescriptorReduction on a fresh model per call with the
 // verdict memo off, so every call pays the full verification.
 func BenchmarkImpulseDescriptorReductionCold(b *testing.B) {
-	saved := tfVerdictMemo
-	tfVerdictMemo = false
-	b.Cleanup(func() { tfVerdictMemo = saved })
 	for _, k := range reductionImpulseCases(b) {
 		b.Run(k.name, func(b *testing.B) {
 			b.ReportAllocs()

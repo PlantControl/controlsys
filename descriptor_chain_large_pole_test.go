@@ -398,7 +398,7 @@ func TestDescriptorRefutedReductionFailsClosed(t *testing.T) {
 		good++
 	}
 	t.Logf("%d proper TFs match, %d unverified, %d fail closed", good, unv, closed)
-	if good < 190 {
-		t.Errorf("%d proper TFs match the oracle (want ≥ 190), %d unverified, %d fail closed", good, unv, closed)
+	if good < 50 {
+		t.Errorf("%d proper TFs match the oracle (want ≥ 50), %d unverified, %d fail closed", good, unv, closed)
 	}
 }

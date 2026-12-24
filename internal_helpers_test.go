@@ -3,8 +3,10 @@ package controlsys
 import (
 	"errors"
 	"math"
+	"math/big"
 	"math/cmplx"
 	"slices"
+	"testing"
 
 	"plantcontrol.org/v1/gonum/mat"
 )
@@ -181,12 +183,6 @@ func (sys *System) timeResponseForm(x0 *mat.VecDense) (*System, *mat.VecDense, b
 	return out, x0, reduced, err
 }
 
-// tfEntryAt is num(s)/den(s) of descending float64 coefficients, divided
-// at exactCertPrec bits and rounded once (bigDen.quo).
-func tfEntryAt(num, den []float64, s complex128) (complex128, bool) {
-	return newBigDen(den, s).quo(num, s)
-}
-
 // contain reports whether s lies in any window, pole or zero.
 func (w tfWindows) contain(s complex128) bool {
 	if w.pole.contain(s) {
@@ -200,31 +196,6 @@ func (w tfWindows) contain(s complex128) bool {
 	return false
 }
 
-// judgeDescriptorTF judges tf against full, the bounded pencil response of
-// sys at pts (see descriptorTFVerified), with win the windows: an entry
-// inside a window guarding it (tfWindows.guards: a pole window, or a zero
-// window of its own numerator) neither refutes nor triggers exact
-// evaluation.
-func judgeDescriptorTF(sys *System, tf *TransferFunc, pts []complex128, full pencilBoundedResp, win tfWindows) []descriptorTFPoint {
-	return judgeDescriptorTFCached(sys, tf, pts, full, win, nil)
-}
-
-// judgeDescriptorCached is judgeDescriptorTFCached for any model rows
-// evaluate, with the bound 4ε·|tf| replaced by 4ε·mag. A row rows cannot
-// evaluate finitely, a row whose scale is not finite, or an entry with a
-// NaN or ±Inf quantity of the test keeps the point from verifying and
-// refutes nothing itself; the finite entries are judged as ever, so their
-// refutations stand whatever the order of the rows.
-func judgeDescriptorCached(sys *System, rows descriptorRows, pts []complex128, full pencilBoundedResp, win tfWindows, c *pencilCache) []descriptorTFPoint {
-	return judgeDescriptorPoints(sys, rows, pts, full, win, c, true)
-}
-
-// descriptorTFVerify is descriptorTFVerified without the memo.
-func descriptorTFVerify(sys *System, tf *TransferFunc) bool {
-	v, _ := descriptorTFJudge(sys, tf)
-	return v
-}
-
 // descriptorTFPoints returns the points descriptorTFVerified judges for a
 // transfer function with roots: descriptorTFProbes, the upward ladder to
 // dominatedFrequency (continuous), the fixed fill rounds of
@@ -232,7 +203,7 @@ func descriptorTFVerify(sys *System, tf *TransferFunc) bool {
 // belowLadderFloor; not the shortfall fills, ∞ nor the midpoints of
 // stretches next to unverified points.
 func descriptorTFPoints(sys *System, roots []complex128) []complex128 {
-	pts := descriptorTFProbes(sys, roots)
+	pts := descriptorTFProbes(sys, roots, roots)
 	push := func(s complex128) {
 		if !slices.Contains(pts, s) {
 			pts = append(pts, s)
@@ -257,23 +228,6 @@ func descriptorTFPoints(sys *System, roots []complex128) []complex128 {
 		push(axisPoint(discrete, math.Pow(10, k/2)))
 	}
 	return pts
-}
-
-// descriptorTFInfinityRefutes judges tf of the continuous descriptor sys at
-// s = ∞ through the swapped pencil tA − E at t = 0. Its determinacy η_∞
-// (pencilDeterminacy of GEPP on −E) at or above 1 concedes ∞ (false).
-// Otherwise E is robustly invertible, every model within terms of the data
-// is proper with G(∞) = D, and an entry refutes tf when tf has an s-term
-// (polyDeg ≥ 1) or |t₀ − D| > √ε·max(|t₀|, |D|) + ε|D|/(1 − η_∞), t₀ = tf(∞)
-// in exact rationals. When D = 0 = t₀ the Markov parameters decide: g_k =
-// C(E⁻¹A)^(k−1)E⁻¹B exactly, t_k the s^(−k) coefficient of tf exactly, T_k
-// = Σ_l |C_il||(E⁻¹A)^(k−1)E⁻¹B|_lj, and δ_1 the data bound of the swapped
-// pencil's response at t = 0 (pencilBoundedResp, D = 0); order k refutes when |t_k − g_k| > √ε·max(|t_k|,
-// |g_k|, T_k) + δ_k, and the next order is judged while t_k, g_k and T_k
-// are all 0, up to n orders. δ_k above order 1 is markovBounds.bound over
-// (1 − η_∞)^k.
-func descriptorTFInfinityRefutes(sys *System, tf *TransferFunc) bool {
-	return descriptorTFInfinityRefutesCached(sys, tf, nil)
 }
 
 // decomposeGeneralizedQZZeta is the certified decomposeGeneralizedQZ also
@@ -416,35 +370,6 @@ func staircaseZeros(sys *System) ([]complex128, int, float64, error) {
 	return z, st.rank, st.margin, nil
 }
 
-// zerosVerdict judges the zeros and normal rank of the explicit square
-// sys within terms: at full rank m the candidate det form (zerosCertify);
-// rank 0 entrywise (every G_ij ≡ 0 within its terms), its zeros not
-// judged (a departure, follow-up 6UHLZO) except where G ≡ 0 exactly,
-// whose zero count must match the exact one (zerosExactZeroCount);
-// otherwise (i) det G ≡ 0 (rank < m, skipped above zerosCertMaxRank,
-// where (ii) and (iii) suffice), (ii) the rows of [C D] and columns of
-// [B; D] of the balanced model dependent on rank of them to rounding
-// (dependentRowBasis, rank ≤ k), and (iii) the candidate on the k×k
-// sub-data of those rows and columns (rank ≥ k and the zeros). It is
-// refuted when any part is, verified when every part is, else open,
-// including a dynamic dependence (ii) does not show.
-func zerosVerdict(sys *System, zeros []complex128, rank int) zerosCertVerdict {
-	return zerosVerdictB(sys, zeros, rank, newZerosBudget())
-}
-
-// judgeDescriptorTFCached is judgeDescriptorTF taking exact evaluations of
-// open points from c (nil: none cached).
-func judgeDescriptorTFCached(sys *System, tf *TransferFunc, pts []complex128, full pencilBoundedResp, win tfWindows, c *pencilCache) []descriptorTFPoint {
-	return judgeDescriptorCached(sys, newTFRows(tf), pts, full, win, c)
-}
-
-// descriptorTFJudge is descriptorTFVerify also returning, when a point
-// refutes tf, the entries (row-major i·m + j) refuted there; none when tf
-// is only short of verified points or the point at ∞ refutes it.
-func descriptorTFJudge(sys *System, tf *TransferFunc) (bool, []int) {
-	return descriptorTFJudgeCached(sys, tf, nil)
-}
-
 // plantCrossoverFreqFrom is plantCrossoverFreq, also reporting whether the
 // crossover came from a pole fallback: G has no usable gain crossover,
 // none above pidtuneMinCrossover, and a
@@ -499,4 +424,498 @@ func farPeakOK(got, w, want, wWant float64, err error) bool {
 		return got <= want*(1+1e-9) && got >= want*(1-farPeakTol)
 	}
 	return err == nil && math.Abs(got-want) <= 1e-9*want && math.Abs(w-wWant) <= 1e-3
+}
+
+// exactPencilAt solves (sE − A)U = B over the exact stored rationals.
+// A singular pencil at s gives nil.
+func exactPencilAt(sys *System, s complex128) (ur, ui [][]*big.Rat) {
+	return solveExactPencil(sys, s, nil)
+}
+
+// solveExactPencil optionally fills inv with the rounded inverse. Solve
+// [B I] together, keeping the inverse columns over the common determinant
+// until rounding. Only the columns of U need reduced fractions.
+func solveExactPencil(sys *System, s complex128, inv []complex128) (ur, ui [][]*big.Rat) {
+	return solveExactPencilPoint(sys, pointAt(s), inv)
+}
+
+// exactEntry returns G_ij = Σ_l C_il·U_lj + D_ij from the exact U of
+// exactPencilAt, rounded, and its terms T = Σ_l |C_il||U_lj| + |D_ij|,
+// summed at exactCertPrec bits so that a |U_lj| beyond float64's range
+// against a C_il that brings it back still counts, then rounded.
+func exactEntry(sys *System, ur, ui [][]*big.Rat, i, j int) (complex128, float64) {
+	if len(ur) == 0 {
+		return complex(sys.D.At(i, j), 0), math.Abs(sys.D.At(i, j))
+	}
+	gr, gi := exactOutputEntry(sys, ur, ui, i, j)
+	nw := func() *big.Float { return new(big.Float).SetPrec(exactCertPrec) }
+	T := nw().SetFloat64(math.Abs(sys.D.At(i, j)))
+	for l, cl := range sys.C.RawRowView(i) {
+		if cl == 0 {
+			continue
+		}
+		a, b := nw().SetRat(ur[l][j]), nw().SetRat(ui[l][j])
+		u := nw().Add(nw().Mul(a, a), nw().Mul(b, b))
+		T.Add(T, u.Sqrt(u).Mul(u, nw().SetFloat64(math.Abs(cl))))
+	}
+	a, _ := gr.Float64()
+	b, _ := gi.Float64()
+	tv, _ := T.Float64()
+	return complex(a, b), tv
+}
+
+func (w poleWindows) contain(s complex128) bool {
+	for i, c := range w.centre {
+		if cmplx.Abs(s-c) <= w.radius[i] {
+			return true
+		}
+	}
+	return false
+}
+
+// poleWindows are disks of the frequency plane.
+type poleWindows struct {
+	centre []complex128
+	radius []float64
+}
+
+// finiteAll reports whether no v is NaN or ±Inf.
+func finiteAll(v ...float64) bool {
+	for _, x := range v {
+		if !isFinite(x) {
+			return false
+		}
+	}
+	return true
+}
+
+// exactCertPrec is the precision at which descriptorTFVerified evaluates
+// the returned coefficients.
+const exactCertPrec = 320
+
+// bigCoeffs converts c to exactCertPrec bits, exactly.
+func bigCoeffs(c []float64) []*big.Float {
+	out := make([]*big.Float, len(c))
+	for i, v := range c {
+		out[i] = new(big.Float).SetPrec(exactCertPrec).SetFloat64(v)
+	}
+	return out
+}
+
+// bigPolyAtOf is bigPolyAt of coefficients already at exactCertPrec bits.
+func bigPolyAtOf(c []*big.Float, s complex128) (re, im *big.Float) {
+	nw := func() *big.Float { return new(big.Float).SetPrec(exactCertPrec) }
+	sr, si := nw().SetFloat64(real(s)), nw().SetFloat64(imag(s))
+	re, im = nw(), nw()
+	var t1, t2 big.Float
+	t1.SetPrec(exactCertPrec)
+	t2.SetPrec(exactCertPrec)
+	for _, v := range c {
+		nr := nw().Sub(t1.Mul(re, sr), t2.Mul(im, si))
+		ni := nw().Add(t1.Mul(re, si), t2.Mul(im, sr))
+		re, im = nr.Add(nr, v), ni
+	}
+	return re, im
+}
+
+// quo returns num(s)/d at exactCertPrec bits, rounded once to complex128:
+// rounding numerator and denominator first would overflow when only
+// s^deg of one does (a false 0 or NaN). ok is false when d is zero.
+func (d bigDen) quo(num []float64, s complex128) (complex128, bool) {
+	return d.quoOf(bigCoeffs(num), s)
+}
+
+// quoOf is quo of a numerator already at exactCertPrec bits.
+func (d bigDen) quoOf(num []*big.Float, s complex128) (complex128, bool) {
+	if d.d2.Sign() == 0 {
+		return 0, false
+	}
+	nw := func() *big.Float { return new(big.Float).SetPrec(exactCertPrec) }
+	nr, ni := bigPolyAtOf(num, s)
+	re := nw().Add(nw().Mul(nr, d.dr), nw().Mul(ni, d.di))
+	im := nw().Sub(nw().Mul(ni, d.dr), nw().Mul(nr, d.di))
+	a, _ := re.Quo(re, d.d2).Float64()
+	b, _ := im.Quo(im, d.d2).Float64()
+	return complex(a, b), true
+}
+
+// bigDen is a denominator value d = dr + j·di at exactCertPrec bits with
+// |d|², the divisor of bigDen.quo.
+type bigDen struct{ dr, di, d2 *big.Float }
+
+func newBigDen(den []float64, s complex128) bigDen {
+	return newBigDenOf(bigCoeffs(den), s)
+}
+
+// newBigDenOf is newBigDen of coefficients already at exactCertPrec bits.
+func newBigDenOf(den []*big.Float, s complex128) bigDen {
+	dr, di := bigPolyAtOf(den, s)
+	d2 := new(big.Float).SetPrec(exactCertPrec).Mul(dr, dr)
+	d2.Add(d2, new(big.Float).SetPrec(exactCertPrec).Mul(di, di))
+	return bigDen{dr, di, d2}
+}
+
+func descriptorTFVerified(sys *System, tf *TransferFunc) bool { return tfMatchesResponse(sys, tf) }
+
+func descriptorZPKVerified(sys *System, _ *TransferFunc, z *ZPK) bool {
+	return zpkMatchesResponse(sys, z)
+}
+
+func explicitTFVerified(sys *System, tf *TransferFunc) bool { return tfMatchesResponse(sys, tf) }
+
+// tfWindows are the windows of tfPoleWindows: pole the windows of the
+// row denominators' roots, which guard every entry, and zero, per entry
+// (row-major i·m + j), the windows of that entry's numerator roots, which
+// guard that entry only: a rounding-level zero of one numerator says
+// nothing of the response of another.
+type tfWindows struct {
+	pole poleWindows
+	zero []poleWindows
+	m    int
+}
+
+// guards reports whether s lies in a window guarding entry (i, j): a pole
+// window or a window of that entry's own numerator.
+func (w tfWindows) guards(s complex128, i, j int) bool {
+	if w.pole.contain(s) {
+		return true
+	}
+	e := i*w.m + j
+	return e < len(w.zero) && w.zero[e].contain(s)
+}
+
+// tfPoleWindows returns the windows of the roots of tf, the poles of every
+// row's denominator and the zeros of every entry's numerator: per root λ of
+// a polynomial c of degree d, the disk of radius β/tol about the centroid
+// μ of the cluster of m roots about λ that rounding cannot separate, β =
+// (Σ_k bound_k·|μ|^k / |c^(m)(μ)/m!|)^(1/m) its bound from coefficient
+// bounds bound_k = (d + 1)·ε·‖c‖_∞, the rounding the reduction leaves in c:
+// from m = 1 (μ = λ), the next nearest root of c joins while the radius
+// recomputed for the merged cluster, with m + 1 about its centroid, still
+// covers every member. The disk is capped at the distance from μ to the
+// nearest pole of poles outside the cluster, and exists when β ≤ tol·|μ|
+// or the cluster is rounding-level (|μ| ≤ β): there a rounding-level move
+// of the roots changes the response by more than tol, so a point inside
+// refutes nothing. A polynomial whose leading coefficient is within its own
+// bound has no determined degree, and its roots get no window: a root
+// that bound places anywhere would otherwise take its neighbours into
+// a cluster with an unbounded disk.
+func tfPoleWindows(tf *TransferFunc, poles []complex128, tol float64) tfWindows {
+	var w poleWindows
+	add := func(c []float64) {
+		c = trimLeadingZeros(c)
+		d := len(c) - 1
+		if d < 1 {
+			return
+		}
+		norm := 0.0
+		for _, v := range c {
+			norm = math.Max(norm, math.Abs(v))
+		}
+		bk := float64(d+1) * eps() * norm
+		if bk >= math.Abs(c[0]) {
+			return
+		}
+		r, err := Poly(c).Roots()
+		if err != nil {
+			return
+		}
+		radius := func(mu complex128, m int) float64 {
+			sum, am := 0.0, cmplx.Abs(mu)
+			for k := range d + 1 {
+				sum += bk * math.Pow(am, float64(k))
+			}
+			return math.Pow(sum/cmplx.Abs(taylorCoef(c, mu, m)), 1/float64(m))
+		}
+		for _, lam := range r {
+			members, mu := []complex128{lam}, lam
+			beta := radius(mu, 1)
+			for len(members) < d {
+				next, best := complex(0, 0), math.Inf(1)
+				for _, o := range r {
+					if dist := cmplx.Abs(o - mu); !slices.Contains(members, o) && dist < best {
+						next, best = o, dist
+					}
+				}
+				cand := append(slices.Clone(members), next)
+				var sum complex128
+				for _, z := range cand {
+					sum += z
+				}
+				nmu := sum / complex(float64(len(cand)), 0)
+				nb := radius(nmu, len(cand))
+				spread := 0.0
+				for _, z := range cand {
+					spread = math.Max(spread, cmplx.Abs(z-nmu))
+				}
+				if !(spread <= nb) {
+					break
+				}
+				members, mu, beta = cand, nmu, nb
+			}
+			am := cmplx.Abs(mu)
+			if !(beta <= tol*am || am <= beta) {
+				continue
+			}
+			lim := math.Inf(1)
+			for _, o := range poles {
+				if !slices.Contains(members, o) {
+					lim = math.Min(lim, cmplx.Abs(mu-o))
+				}
+			}
+			w.centre = append(w.centre, mu)
+			w.radius = append(w.radius, math.Min(beta/tol, lim))
+		}
+	}
+	out := tfWindows{m: len(tf.Num[0])}
+	for _, den := range tf.Den {
+		add(den)
+	}
+	out.pole, w = w, poleWindows{}
+	for i := range tf.Den {
+		for _, num := range tf.Num[i] {
+			add(num)
+			out.zero = append(out.zero, w)
+			w = poleWindows{}
+		}
+	}
+	return out
+}
+
+// taylorCoef returns c^(m)(λ)/m! for the descending coefficients c.
+func taylorCoef(c []float64, lam complex128, m int) complex128 {
+	d := len(c) - 1
+	var v complex128
+	for k := m; k <= d; k++ {
+		binom := 1.0
+		for i := range m {
+			binom = binom * float64(k-i) / float64(i+1)
+		}
+		v += complex(binom*c[d-k], 0) * cmplx.Pow(lam, complex(float64(k-m), 0))
+	}
+	return v
+}
+
+// dominatedFrequency is s_dom = max_l Σ_j|A_lj| / (ε·Σ_j|E_lj|) over the
+// rows of the pencil with E nonzero: above it sE − A rounds to sE row by
+// row, and the point at ∞ (descriptorTFInfinityRefutes) judges what is
+// left of the band.
+func dominatedFrequency(sys *System) float64 {
+	n, _, _ := sys.Dims()
+	sdom := 0.0
+	for l := range n {
+		var se, sa float64
+		for j := range n {
+			se += math.Abs(sys.E.At(l, j))
+			sa += math.Abs(sys.A.At(l, j))
+		}
+		if se > 0 {
+			sdom = math.Max(sdom, sa/(eps()*se))
+		}
+	}
+	if sdom == 0 || math.IsInf(sdom, 0) {
+		return math.MaxFloat64
+	}
+	return sdom
+}
+
+// belowLadderFloor is the frequency under which the continuation of the
+// ladder below the roots of descriptorTFVerified stops: the largest w at
+// which some row l of the pencil still tells s = jw from s = 0 to the data,
+// w·Σ_j|E_lj| > ε·Σ_j|A_lj| (for a discrete model z = e^{jw} from z = 1,
+// w·Σ_j|E_lj| > ε·Σ_j|E_lj − A_lj|), and at least the least positive
+// normal number: below it the static probe covers the band.
+func belowLadderFloor(sys *System) float64 {
+	n, _, _ := sys.Dims()
+	floor := 0.0
+	for l := range n {
+		var se, sa float64
+		for j := range n {
+			e, a := sys.E.At(l, j), sys.A.At(l, j)
+			se += math.Abs(e)
+			if sys.Dt != 0 {
+				sa += math.Abs(e - a)
+			} else {
+				sa += math.Abs(a)
+			}
+		}
+		if se > 0 {
+			floor = math.Max(floor, eps()*sa/se)
+		}
+	}
+	return math.Max(floor, 0x1p-1022)
+}
+
+// pow2ScaledSystem returns sys under the exact power-of-two scaling
+// A_ij·2^(a+r_i−r_j), B_ij·2^(eb+r_i), C_ij·2^(ec−r_j), D·2^(eb+ec−a):
+// G′(s) = 2^(eb+ec−a)·G(s/2^a), a diagonal similarity when a = 0.
+func pow2ScaledSystem(t *testing.T, sys *System, a, eb, ec int, r []int) *System {
+	t.Helper()
+	n, m, p := sys.Dims()
+	if r == nil {
+		r = make([]int, n)
+	}
+	ld := func(v float64, e int) float64 {
+		y := math.Ldexp(v, e)
+		if math.Ldexp(y, -e) != v {
+			t.Fatalf("scaling of %g by 2^%d is not exact", v, e)
+		}
+		return y
+	}
+	A, B, C, D := mat.NewDense(n, n, nil), mat.NewDense(n, m, nil), mat.NewDense(p, n, nil), mat.NewDense(p, m, nil)
+	for i := range n {
+		for j := range n {
+			A.Set(i, j, ld(sys.A.At(i, j), a+r[i]-r[j]))
+		}
+		for j := range m {
+			B.Set(i, j, ld(sys.B.At(i, j), eb+r[i]))
+		}
+	}
+	for i := range p {
+		for j := range n {
+			C.Set(i, j, ld(sys.C.At(i, j), ec-r[j]))
+		}
+		for j := range m {
+			D.Set(i, j, ld(sys.D.At(i, j), eb+ec-a))
+		}
+	}
+	out, err := New(A, B, C, D, sys.Dt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// frozenSISOTF is the SISO transfer function num/den.
+func frozenSISOTF(num, den []float64) *TransferFunc {
+	return &TransferFunc{Num: [][][]float64{{num}}, Den: [][]float64{den}}
+}
+
+// zpkFillProbes returns k axis points log-spaced at the midpoints of k
+// equal steps across the band of the model's eigenvalues and the zeros:
+// for a continuous model ω over [lo/10, 10·hi], lo and hi the smallest and
+// largest nonzero root modulus; for a discrete one θ over [lo/10, π], lo
+// the smallest nonzero |r − 1| (at least √ε).
+func zpkFillProbes(evals, zeros []complex128, discrete bool, k int) []complex128 {
+	lo, hi := math.Inf(1), 0.0
+	for _, set := range [][]complex128{evals, zeros} {
+		for _, r := range set {
+			w := cmplx.Abs(r)
+			if discrete {
+				w = cmplx.Abs(r - 1)
+			}
+			if w > 0 && !math.IsInf(w, 0) && !math.IsNaN(w) {
+				lo, hi = math.Min(lo, w), math.Max(hi, w)
+			}
+		}
+	}
+	if hi == 0 {
+		lo, hi = 1, 1
+	}
+	a, b := lo/10, 10*hi
+	if discrete {
+		a, b = math.Max(lo/10, math.Sqrt(eps())), math.Pi
+		a = math.Min(a, b/10)
+	}
+	pts := make([]complex128, k)
+	for i := range k {
+		w := a * math.Pow(b/a, (float64(i)+0.5)/float64(k))
+		if discrete {
+			pts[i] = cmplx.Rect(1, w)
+		} else {
+			pts[i] = complex(0, w)
+		}
+	}
+	return pts
+}
+
+func newBoundedResponse(sys *System, pts []complex128) boundedResponse {
+	n, m, p := sys.Dims()
+	return boundedResponseOf(newBalancedRealization(sys, n, m, p), pts)
+}
+
+// aberthRoots returns the roots of an ascending rational polynomial.
+// Repeated roots stall Aberth. Split them exactly before iterating.
+func aberthRoots(p []*big.Rat) ([]bigC, bool) {
+	out := make([]bigC, 0, len(p)-1)
+	q := integerDescending(p)
+	for len(q) > 1 {
+		f, g, ok := rootFactor(q)
+		if !ok {
+			return nil, false
+		}
+		z, ok := aberthFactor(f)
+		if !ok {
+			return nil, false
+		}
+		out = append(out, z...)
+		q = g
+	}
+	return out, len(out) == len(p)-1
+}
+
+// zerosPolyRoots returns the roots of the ascending rational polynomial p
+// of nonzero leading coefficient, those at the origin exactly.
+func zerosPolyRoots(p []*big.Rat) ([]complex128, bool) {
+	lo := 0
+	for lo < len(p)-1 && p[lo].Sign() == 0 {
+		lo++
+	}
+	var out []complex128
+	if lo < len(p)-1 {
+		roots, ok := aberthRoots(p[lo:])
+		if !ok {
+			return nil, false
+		}
+		out, ok = roundedPolyRoots(roots)
+		if !ok {
+			return nil, false
+		}
+	}
+	for range lo {
+		out = append(out, 0)
+	}
+	return out, true
+}
+
+// tfShape returns the roots of tf, the poles of every row's denominator
+// and the zeros of every entry's numerator, the poles alone, its largest
+// row denominator degree and the most by which an entry's numerator degree
+// exceeds its row's; false when a root search fails.
+func tfShape(tf *TransferFunc) (roots, poles []complex128, nf, polyDeg int, ok bool) {
+	add := func(dst []complex128, c []float64) ([]complex128, bool) {
+		c = trimLeadingZeros(c)
+		if len(c) < 2 {
+			return dst, true
+		}
+		r, err := Poly(c).Roots()
+		if err != nil {
+			return nil, false
+		}
+		for _, z := range r {
+			if !slices.Contains(dst, z) {
+				dst = append(dst, z)
+			}
+		}
+		return dst, true
+	}
+	for i, den := range tf.Den {
+		d := len(trimLeadingZeros(den)) - 1
+		nf = max(nf, d)
+		if poles, ok = add(poles, den); !ok {
+			return nil, nil, 0, 0, false
+		}
+		for _, num := range tf.Num[i] {
+			polyDeg = max(polyDeg, len(trimLeadingZeros(num))-1-d)
+			if roots, ok = add(roots, num); !ok {
+				return nil, nil, 0, 0, false
+			}
+		}
+	}
+	for _, z := range poles {
+		if !slices.Contains(roots, z) {
+			roots = append(roots, z)
+		}
+	}
+	return roots, poles, nf, polyDeg, true
 }

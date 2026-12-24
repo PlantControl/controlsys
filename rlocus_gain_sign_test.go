@@ -459,14 +459,6 @@ func TestRootLocus_SplitDoubleZeroNoFeedthrough(t *testing.T) {
 	}
 }
 
-func rlpRats(x ...float64) []*big.Rat {
-	out := make([]*big.Rat, len(x))
-	for i, v := range x {
-		out[i] = fzRat(v)
-	}
-	return out
-}
-
 // TestRootLocus_ResolvedNonNormalPairKSign (wave 22 B1 class, reviewer
 // cases 30987, 31290 and a minimal dyadic repro): a complex pole pair of
 // relative split ~1e-4 realized by a non-normal A (σ_b/|λ| ~ 2e4) is

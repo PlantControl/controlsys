@@ -151,7 +151,7 @@ func TestTransferFunctionGradedCompanionKeepsOriginPoleBesideSlowZero(t *testing
 				t.Fatal(err)
 			}
 			res, err := sys.TransferFunction(nil)
-			if err != nil {
+			if valueErr(err) != nil {
 				t.Fatal(err)
 			}
 			for i := range tc.p {

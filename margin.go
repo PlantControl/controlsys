@@ -3072,3 +3072,9 @@ func (r *rationalLoop) flat(ws []float64, within func(float64) bool, wTop float6
 	}
 	return true
 }
+
+// scaledExact is v·2ᵏ, false where that is not exact.
+func scaledExact(v float64, k int) (float64, bool) {
+	r := math.Ldexp(v, k)
+	return r, isFinite(r) && exactLdexp(v, k)
+}

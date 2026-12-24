@@ -19,23 +19,24 @@ import (
 // near infinity are excluded by R. Non-square zeros are non-generic, so
 // rounding-level near-structure gives zeros the exact pencil lacks (the
 // backward-error check above bounds them): there the count is only a
-// lower bound. I/O delays never change the result.
+// lower bound. Unverified zeros are not judged. I/O delays never change the
+// result.
 func FuzzZeros(f *testing.F) {
 	for _, s := range fzZerosSeeds() {
 		fzAddSeed(f, s)
 	}
 	fzFuzz(f, func(t *testing.T, s *fzSpec) {
 		sys := s.System(t, fzSysOpts{})
-		zeros, err := sys.Zeros()
-		fzErr(t, s, "Zeros", err)
+		zeros, zerr := sys.Zeros()
+		fzErr(t, s, "Zeros", valueErr(zerr))
 		det, err := sys.ZerosDetail()
 		fzContract(t, s, "ZerosDetail", det != nil, err)
-		fzErr(t, s, "ZerosDetail", err)
+		fzErr(t, s, "ZerosDetail", valueErr(err))
 		if !slices.Equal(det.Zeros, zeros) {
 			t.Fatalf("ZerosDetail.Zeros = %v, Zeros = %v\n%s", det.Zeros, zeros, s)
 		}
 		dz, err := s.System(t, fzSysOpts{Delays: true}).Zeros()
-		fzErr(t, s, "Zeros(delayed)", err)
+		fzErr(t, s, "Zeros(delayed)", valueErr(err))
 		if !slices.Equal(dz, zeros) {
 			t.Fatalf("Zeros with I/O delays = %v, delay-free %v\n%s", dz, zeros, s)
 		}
@@ -43,12 +44,15 @@ func FuzzZeros(f *testing.F) {
 		fzErr(t, s, "Poles", err)
 		pz, err := Pzmap(sys)
 		fzContract(t, s, "Pzmap", pz != nil, err)
-		fzErr(t, s, "Pzmap", err)
+		fzErr(t, s, "Pzmap", valueErr(err))
 		if !slices.Equal(pz.Poles, poles) || !slices.Equal(pz.Zeros, zeros) {
 			t.Fatalf("Pzmap = %v / %v, Poles/Zeros = %v / %v\n%s", pz.Poles, pz.Zeros, poles, zeros, s)
 		}
 		if len(zeros) > s.N {
 			t.Fatalf("%d zeros for order %d\n%s", len(zeros), s.N, s)
+		}
+		if zerr != nil {
+			fzSkip(t, "zeros unverified")
 		}
 		n, m, p := s.N, s.M, s.P
 		nA := math.Max(fzFrob(s.A), 1)

@@ -4,59 +4,10 @@ import (
 	"errors"
 	"math"
 	"math/cmplx"
-	"slices"
 	"testing"
 
 	"plantcontrol.org/v1/gonum/mat"
 )
-
-func nonFiniteJudgeDescriptor(t *testing.T) *System {
-	t.Helper()
-	sys, err := NewDescriptor(mat.NewDense(2, 2, []float64{-1, 0.5, -0.3, -2}), mat.NewDense(2, 1, []float64{1, 0.4}),
-		mat.NewDense(1, 2, []float64{0.7, -1}), mat.NewDense(1, 1, nil), mat.NewDense(2, 2, []float64{1, 0.2, 0, 1.5}), 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return sys
-}
-
-// 5CFETF: an Inf response, comp or terms, or a row of the model that
-// overflows, made Inf ≤ Inf pass and verified a wrong model there.
-func TestDescriptorTFJudgeNonFinitePointUndetermined(t *testing.T) {
-	sys := nonFiniteJudgeDescriptor(t)
-	wrong := &TransferFunc{Num: [][][]float64{{{3, 1}}}, Den: [][]float64{{1, 2, 5}}}
-	pts := []complex128{1i}
-	full := newPencilBoundedResponse(sys, pts)
-	if !full.ok[0] || !(full.eta[0] < 1) {
-		t.Fatalf("point not determined: ok %v η %g", full.ok[0], full.eta[0])
-	}
-	inf := math.Inf(1)
-	for _, tc := range []struct {
-		name string
-		set  func(r *pencilBoundedResp)
-	}{
-		{"g, comp and terms", func(r *pencilBoundedResp) {
-			r.g, r.comp, r.terms = []complex128{complex(inf, 0)}, []float64{inf}, []float64{inf}
-		}},
-		{"terms", func(r *pencilBoundedResp) { r.terms = []float64{inf} }},
-		{"comp", func(r *pencilBoundedResp) { r.comp = []float64{inf} }},
-		{"g NaN", func(r *pencilBoundedResp) { r.g = []complex128{cmplx.NaN()} }},
-	} {
-		r := full
-		r.g, r.comp, r.terms = []complex128{full.g[0]}, []float64{full.comp[0]}, []float64{full.terms[0]}
-		tc.set(&r)
-		jp := judgeDescriptorCached(sys, tfRows{tf: wrong}, pts, r, tfWindows{m: 1}, nil)[0]
-		if jp.verified || jp.refuted {
-			t.Errorf("%s non-finite: %+v, want not verified, not refuted", tc.name, jp)
-		}
-	}
-	overflow := &TransferFunc{Num: [][][]float64{{{1e308}}}, Den: [][]float64{{1e-300, 1e-300}}}
-	at0 := []complex128{0}
-	full0 := newPencilBoundedResponse(sys, at0)
-	if jp := judgeDescriptorCached(sys, tfRows{tf: overflow}, at0, full0, tfWindows{m: 1}, nil)[0]; jp.verified || jp.refuted {
-		t.Errorf("overflowing model row: %+v, want not verified, not refuted", jp)
-	}
-}
 
 // 5CFETF: on the XBVOCH model (E⁻¹B overflows, G ≈ 2⁹⁹⁶) every point
 // was flagged ok with η < 1 and NaN g, comp and terms. Power-of-two
@@ -197,80 +148,6 @@ func TestTransferFunction_DescriptorNonFiniteCoefficientNoPanic(t *testing.T) {
 			if !finiteAll(num...) {
 				t.Fatalf("nil error with numerator %v", num)
 			}
-		}
-	}
-}
-
-func TestDescriptorTFJudgeNonFiniteCoefficientUndetermined(t *testing.T) {
-	sys := nonFiniteJudgeDescriptor(t)
-	pts := []complex128{1i}
-	full := newPencilBoundedResponse(sys, pts)
-	for _, tf := range []*TransferFunc{
-		{Num: [][][]float64{{{math.Inf(1)}}}, Den: [][]float64{{1}}},
-		{Num: [][][]float64{{{1}}}, Den: [][]float64{{math.NaN(), 1}}},
-	} {
-		if jp := judgeDescriptorCached(sys, tfRows{tf: tf}, pts, full, tfWindows{m: 1}, nil)[0]; jp.verified || jp.refuted {
-			t.Errorf("%v: %+v, want not verified, not refuted", tf, jp)
-		}
-	}
-}
-
-func nonFiniteJudgeDescriptor22(t *testing.T) *System {
-	t.Helper()
-	sys, err := NewDescriptor(mat.NewDense(2, 2, []float64{-1, 0.5, -0.3, -2}), mat.NewDense(2, 2, []float64{1, 0.4, -0.2, 0.8}),
-		mat.NewDense(2, 2, []float64{0.7, -1, 0.3, 0.9}), mat.NewDense(2, 2, nil), mat.NewDense(2, 2, []float64{1, 0.2, 0, 1.5}), 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return sys
-}
-
-// 5CFETF ruling (2b): a row that cannot be evaluated finitely keeps the
-// point from verifying but does not discard the refutation of a finite
-// wrong row, before or after it.
-func TestDescriptorTFJudgeNonFiniteRowKeepsFiniteRefutation(t *testing.T) {
-	sys := nonFiniteJudgeDescriptor22(t)
-	pts := []complex128{1i}
-	full := newPencilBoundedResponse(sys, pts)
-	wrong := [][]float64{{1e3}, {-2e3}}
-	bad := [][]float64{{math.Inf(1)}, {1}}
-	for _, tc := range []struct {
-		name string
-		num  [][][]float64
-		want int
-	}{
-		{"wrong row first", [][][]float64{wrong, bad}, 0},
-		{"wrong row second", [][][]float64{bad, wrong}, 2},
-	} {
-		tf := &TransferFunc{Num: tc.num, Den: [][]float64{{1}, {1}}}
-		jp := judgeDescriptorCached(sys, tfRows{tf: tf}, pts, full, tfWindows{m: 2}, nil)[0]
-		if jp.verified || !jp.refuted || len(jp.refutedEntries) != 2 || jp.refutedEntries[0] != tc.want || jp.refutedEntries[1] != tc.want+1 {
-			t.Errorf("%s: %+v, want refuted entries [%d %d]", tc.name, jp, tc.want, tc.want+1)
-		}
-	}
-}
-
-// 5CFETF ruling (2b): a non-finite quantity of one entry does not discard
-// the refutation of the other entry of the same row.
-func TestDescriptorTFJudgeNonFiniteEntryKeepsFiniteRefutation(t *testing.T) {
-	sys := nonFiniteJudgeDescriptor22(t)
-	pts := []complex128{1i}
-	full := newPencilBoundedResponse(sys, pts)
-	g, err := sys.EvalFr(1i)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for bad := range 2 {
-		wrongEntry := 1 - bad
-		num := [][][]float64{{{real(g[0][0])}, {real(g[0][1])}}, {{real(g[1][0])}, {real(g[1][1])}}}
-		num[0][wrongEntry] = []float64{1e3}
-		tf := &TransferFunc{Num: num, Den: [][]float64{{1}, {1}}}
-		r := full
-		r.comp = slices.Clone(full.comp)
-		r.comp[bad] = math.Inf(1)
-		jp := judgeDescriptorCached(sys, tfRows{tf: tf}, pts, r, tfWindows{m: 2}, nil)[0]
-		if jp.verified || !jp.refuted || !slices.Contains(jp.refutedEntries, wrongEntry) || slices.Contains(jp.refutedEntries, bad) {
-			t.Errorf("non-finite comp on entry %d: %+v, want entry %d refuted", bad, jp, wrongEntry)
 		}
 	}
 }

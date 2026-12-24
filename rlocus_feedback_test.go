@@ -136,7 +136,7 @@ func TestRootLocusScaledFeedback(t *testing.T) {
 		}
 		k := math.Ldexp(1, shift)
 		got, err := RootLocus(sys, []float64{0, k})
-		if err != nil {
+		if valueErr(err) != nil {
 			t.Fatal(err)
 		}
 		checkFeedbackPoles(t, got, 0, []complex128{complex(-scale, 0), complex(-3*scale, 0)})

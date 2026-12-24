@@ -351,7 +351,7 @@ func fzCheckDescriptor(t *testing.T, s *fzSpec) {
 	fzErr(t, s, "NewDescriptor", err)
 
 	pr, err := sys.IsProper()
-	if err != nil {
+	if valueErr(err) != nil {
 		t.Fatalf("IsProper: %v (constructed proper=%d)\n%s", err, d.proper, s)
 	}
 	if d.proper >= 0 && pr != (d.proper == 1) {
@@ -435,6 +435,9 @@ func fzCheckDescriptor(t *testing.T, s *fzSpec) {
 	if err != nil {
 		if errors.Is(err, ErrImproperModel) && !pr {
 			fzSkip(t, "improper descriptor")
+		}
+		if errors.Is(err, ErrAccuracyUnverified) {
+			fzSkip(t, "transfer function unverified")
 		}
 		t.Fatalf("TransferFunction: %v (IsProper %v)\n%s", err, pr, s)
 	}

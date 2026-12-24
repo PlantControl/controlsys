@@ -3,38 +3,18 @@ package controlsys
 import (
 	"math"
 	"math/big"
+	"math/cmplx"
 )
 
 // bigC is a complex number of big.Float parts with an inclusion radius.
 type bigC struct {
 	re, im *big.Float
-	rad    float64
 }
 
 func (z bigC) complex() complex128 {
 	re, _ := z.re.Float64()
 	im, _ := z.im.Float64()
 	return complex(re, im)
-}
-
-// aberthRoots returns the roots of an ascending rational polynomial.
-// Repeated roots stall Aberth. Split them exactly before iterating.
-func aberthRoots(p []*big.Rat) ([]bigC, bool) {
-	out := make([]bigC, 0, len(p)-1)
-	q := integerDescending(p)
-	for len(q) > 1 {
-		f, g, ok := rootFactor(q)
-		if !ok {
-			return nil, false
-		}
-		z, ok := aberthFactor(f)
-		if !ok {
-			return nil, false
-		}
-		out = append(out, z...)
-		q = g
-	}
-	return out, len(out) == len(p)-1
 }
 
 // In descending powers, q/gcd(q,q') contains each root once.
@@ -272,4 +252,133 @@ func bigCDiv(ar, ai, br, bi *big.Float, prec uint) (*big.Float, *big.Float) {
 	x := nf().Add(nf().Mul(ar, br), nf().Mul(ai, bi))
 	y := nf().Sub(nf().Mul(ai, br), nf().Mul(ar, bi))
 	return x.Quo(x, d), y.Quo(y, d)
+}
+
+func roundedPolyRoots(roots []bigC) ([]complex128, bool) {
+	out := make([]complex128, 0, len(roots))
+	for _, r := range roots {
+		z := r.complex()
+		if cmplx.IsNaN(z) || cmplx.IsInf(z) {
+			return nil, false
+		}
+		if math.Abs(imag(z)) < math.Abs(real(z))*eps()*100 {
+			z = complex(real(z), 0)
+		}
+		out = append(out, z)
+	}
+	return out, true
+}
+
+// zpkRootPrec is the precision of the Newton refinement of zpkExactRoots.
+const zpkRootPrec = 256
+
+// zpkExactRoots locates the exact eigenvalues of a row check's stored A
+// for its shared-pole windows. The polynomial is formed in the balanced
+// frame, exactly: N = 2^−e·D⁻¹AD, D the power-of-two scale of balance,
+// every entry of A shifted by its exponents, so cp, the integer
+// coefficients of det(wI − N), highest first (Faddeev–LeVerrier), are those
+// of A's polynomial up to the scaling w = 2^−e·λ. It is formed once, and
+// refused (denied) before any exact work when its entries can exceed
+// zpkExactCapBits bits or its cost exceeds zerosWorkCap. Per computed
+// eigenvalue k, disk[k] is a point z_k = 2^e·w_k, w_k refined from it by
+// Newton's method on cp, and a radius r_k with an exact eigenvalue of A
+// within r_k of z_k: for p of degree n, p′/p = Σ 1/(z − λ_i), so some root
+// lies within n·|p(z)/p′(z)| of z, which is evaluated exactly at the
+// dyadic z_k; it is shared through the computed eigenvalues nearest z_k.
+type zpkExactRoots struct {
+	cp []*big.Int
+	e  int
+}
+
+// zpkBigInt is v = m·2^e exactly.
+func zpkBigInt(v *big.Float) (*big.Int, int) {
+	if v.Sign() == 0 {
+		return new(big.Int), math.MaxInt
+	}
+	exp := v.MantExp(nil)
+	prec := int(v.MinPrec())
+	m, _ := new(big.Float).SetMantExp(v, prec-exp).Int(nil)
+	return m, exp - prec
+}
+
+// bound is n·|p(s)/p′(s)| for p = det(sI − A) at s = w·2^e, w dyadic,
+// evaluated exactly and rounded up; +Inf where p′(s) = 0 ≠ p(s).
+func (x *zpkExactRoots) bound(w zpkBigC) float64 {
+	n := len(x.cp) - 1
+	if n == 0 {
+		return math.Inf(1)
+	}
+	ur, er := zpkBigInt(w.re)
+	ui, ei := zpkBigInt(w.im)
+	sh := min(er, ei)
+	if sh == math.MaxInt {
+		sh = 0
+	}
+	if er != math.MaxInt {
+		ur.Lsh(ur, uint(er-sh))
+	}
+	if ei != math.MaxInt {
+		ui.Lsh(ui, uint(ei-sh))
+	}
+	// w = u·2^sh; with t = 2^−sh, w = u/t.
+	tk := big.NewInt(1)
+	if sh >= 0 {
+		ur.Lsh(ur, uint(sh))
+		ui.Lsh(ui, uint(sh))
+	} else {
+		tk.Lsh(tk, uint(-sh))
+	}
+	pr, pi := new(big.Int).Set(x.cp[0]), new(big.Int)
+	dr, di := new(big.Int), new(big.Int)
+	tp := big.NewInt(1)
+	var a, b, c big.Int
+	for k := 1; k <= n; k++ {
+		a.Mul(dr, ur)
+		b.Mul(di, ui)
+		c.Mul(dr, ui)
+		di.Mul(di, ur).Add(di, &c).Add(di, pi)
+		dr.Sub(&a, &b).Add(dr, pr)
+		a.Mul(pr, ur)
+		b.Mul(pi, ui)
+		c.Mul(pr, ui)
+		pi.Mul(pi, ur).Add(pi, &c)
+		pr.Sub(&a, &b)
+		tp.Mul(tp, tk)
+		pr.Add(pr, c.Mul(x.cp[k], tp))
+	}
+	if pr.Sign() == 0 && pi.Sign() == 0 {
+		return 0
+	}
+	if dr.Sign() == 0 && di.Sign() == 0 {
+		return math.Inf(1)
+	}
+	// p/p′ = 2^e·P/(t·dP), the homogeneous P = t^n·p_N(u/t), dP = ∂P/∂u.
+	num := new(big.Int).Add(a.Mul(pr, pr), b.Mul(pi, pi))
+	den := new(big.Int).Add(a.Mul(dr, dr), b.Mul(di, di))
+	den.Mul(den, c.Mul(tk, tk))
+	f := new(big.Float).SetPrec(128).SetInt(num)
+	f.Quo(f, new(big.Float).SetPrec(128).SetInt(den))
+	f.Sqrt(f)
+	mant := new(big.Float)
+	exp := f.MantExp(mant)
+	m, _ := mant.Float64()
+	return float64(n) * math.Ldexp(m, exp+x.e) * (1 + 4*eps())
+}
+
+type zpkBigC struct{ re, im *big.Float }
+
+func zpkBigF() *big.Float { return new(big.Float).SetPrec(zpkRootPrec) }
+
+func zpkBigCOf(z complex128) zpkBigC {
+	return zpkBigC{zpkBigF().SetFloat64(real(z)), zpkBigF().SetFloat64(imag(z))}
+}
+
+func (a zpkBigC) sub(b zpkBigC) zpkBigC {
+	return zpkBigC{zpkBigF().Sub(a.re, b.re), zpkBigF().Sub(a.im, b.im)}
+}
+
+func (a zpkBigC) abs() float64 {
+	r, _ := a.re.Float64()
+	i, _ := a.im.Float64()
+	return math.Hypot(r, i)
 }

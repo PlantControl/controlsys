@@ -121,9 +121,6 @@ func TestTransferFunctionChainBesideStiffPoleSweep(t *testing.T) {
 		if pr && !proper {
 			t.Errorf("%s: improper model reads proper", label)
 		}
-		if unv && sys.chainRegime().kind == regimeNone {
-			t.Logf("%s: unverified reading: %s", label, regimeDiag(sys))
-		}
 		stepClosed := unv && !pr && errors.Is(serr, ErrDescriptorSingular)
 		if !stepClosed && pr == errors.Is(serr, ErrImproperModel) || fzTFImproper(res.TF) == pr {
 			t.Errorf("%s: IsProper %v, Step %v, TF improper %v disagree", label, pr, serr, fzTFImproper(res.TF))

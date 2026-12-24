@@ -325,11 +325,6 @@ func rootLocus(ctx context.Context, sys *System, gains []float64) (*RootLocusRes
 	if d == 0 {
 		if lp.relDeg <= n {
 			zeros = lp.finiteZeros(zeros, poles, lp.relDeg)
-		} else if ok {
-			if z, neg, found := locus.unresolvedAngles(zsys, zeros, zerr != nil); found {
-				zeros = z
-				lp.relDeg, lp.negGain = n-len(z), neg
-			}
 		}
 		if r := n - len(zeros); r >= 1 && r != lp.relDeg {
 			lp.relDeg, lp.negGain = r, lp.markovSign(r)
@@ -834,8 +829,7 @@ func (lp *rlocusLoop) markovSign(r int) bool {
 // beside 9e10). Where no ρ reaches that (exact h₂…h₆ at 0.1…1.5 of a
 // realization with sens 1e17…1e25), none is resolved and RootLocus takes
 // the relative degree of the asymptotes and of the eig path from the zero
-// count on the approximate path. The exact path uses unresolvedAngles
-// for angles and keeps the whole numerator for break points.
+// count, and the exact path keeps the whole numerator for break points.
 func (lp *rlocusLoop) markovResolved() (h []float64, ok []bool) {
 	var rho []float64
 	lp.markov(func(k int, hk, sens float64) bool {

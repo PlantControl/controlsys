@@ -32,9 +32,6 @@ func BenchmarkLsimDescriptorReduction(b *testing.B) {
 // the full verification; Check is reductionUnverified alone.
 func BenchmarkLsimDescriptorReductionCold(b *testing.B) {
 	tt, u := benchBandLsimInput()
-	saved := tfVerdictMemo
-	tfVerdictMemo = false
-	b.Cleanup(func() { tfVerdictMemo = saved })
 	for _, k := range reductionDescriptorCases {
 		fresh := func(b *testing.B) *System {
 			sys, err := NewDescriptor(k.a, k.b, k.c, k.d, k.e, 0)

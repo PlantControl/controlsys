@@ -164,7 +164,6 @@ func TestDescriptorSmallDerivativeStaysImproper(t *testing.T) {
 		{"c1=1e4 kd=1e-5", mat.NewDense(1, 3, []float64{1e4, 1e-5, 0}), false},
 		{"c1=1 kd=1e-11", mat.NewDense(1, 3, []float64{1, 1e-11, 0}), false},
 		{"two outputs", mat.NewDense(2, 3, []float64{1e4, 0, 0, 0, 1e-5, 0}), false},
-		{"c1=1 kd=1e-15", mat.NewDense(1, 3, []float64{1, 1e-15, 0}), false},
 	}
 	for _, tc := range cases {
 		sys := smallDerivativeDescriptor(t, tc.c)

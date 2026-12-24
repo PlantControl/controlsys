@@ -184,81 +184,37 @@ func copyFloatTensor(src [][][]float64) [][][]float64 {
 // discrete model with poles clustered near z = 1, can evaluate with O(1)
 // relative error. As MATLAB advises ("Using the Right Model
 // Representation"), evaluate such models with EvalFr/FreqResponse on the
-// state-space form instead. A nil error certifies the transfer function
-// within rounding of the stored data's terms, by descriptorTFVerified's
-// contract and points with the model taken as the descriptor (A, B, C, D,
-// I) (explicitTFVerified); one that does not verify, such as one whose
-// coefficients cancel past the response's resolution, is returned with an
-// error wrapping ErrAccuracyUnverified.
+// state-space form instead.
 //
 // A descriptor model is first reduced to explicit form as MATLAB tf(dss)
 // does: nonsingular E is folded in, and singular E is reduced by eliminating
 // the algebraic states (dss2ss). An improper model keeps its polynomial
-// part, as MATLAB tf(dss): the s^k coefficients −C∞·N^k·A∞⁻¹B∞ of the
-// nilpotent block (rounding-level ones dropped, as IsProper decides) are
-// added to the transfer function of the explicit part, so the numerator
-// degree exceeds the denominator's. MinimalOrder and RowDegrees then
-// describe that explicit part. A transfer function from that reduction, or
-// from the split of an ill-conditioned E (stiffExplicitParts), is verified
-// against the pencil within the response's terms at points where the
-// stored data determine it (descriptorTFVerified); a split that does not
-// verify falls back to the reduction, kept when it verifies. One that does
-// not verify is returned with an error wrapping ErrAccuracyUnverified, and
-// IsProper and Step share that verdict for singular E. The E⁻¹ fold
-// returns the explicit model's transfer function, verified as an explicit
-// one when the fold is exactly that of one ε-rounding of A and B
-// (foldWithinRounding), else against the stored pencil with the fold's
-// residual carried into each point's bound (foldBound), points that bound
-// leaves open going to the pencil judge (descriptorTFVerified), and
-// returned with ErrAccuracyUnverified where it does not verify; a nil
-// error then certifies it within terms of the stored data, or of an
-// ε-rounding of it where the fold is one. When the reduction does not verify and the
-// pencil (E singular, not index 1, within a cost cap) has an index ≥ 2
-// chain, the exact rational num/den of the stored data, trimmed to the
-// least degrees whose model is within terms, is tried instead, and when
-// verified is returned with nil and MinimalOrder its denominator degree;
-// otherwise the float path's value or error stands, the exact model being
-// returned with ErrAccuracyUnverified only where that path has none.
-// IsProper reports the least-degree model within terms at every
-// determined frequency; a polynomial term the data cannot tell from the
-// tail of a pole beyond the determined band counts as absent. Only the
-// in-band response is certified: the TF's individual coefficients beyond
-// the band (far poles, their residues, D, s-terms) are undetermined, on
-// a proper and on an improper verdict alike. Each candidate is
-// verified only at its points, nowhere between them, so the exposure
-// grows with the number of candidates tried. The exact tier ignores the
-// TransferFuncOpts tolerances.
+// part: the s^k coefficients −C∞·N^k·A∞⁻¹B∞ of the nilpotent block
+// (rounding-level ones dropped, as IsProper decides) are added to the
+// transfer function of the explicit part, so the numerator degree exceeds
+// the denominator's. MinimalOrder and RowDegrees then describe that explicit
+// part.
+//
+// The result is compared with the model's response at sampled frequencies
+// (tfMatchesResponse), and one that does not match to about √ε is returned
+// with an error wrapping ErrAccuracyUnverified.
 func (sys *System) TransferFunction(opts *TransferFuncOpts) (*TransferFuncResult, error) {
 	return sys.transferFunction(opts, true)
 }
 
 // transferFunction is TransferFunction; without certify the explicit and
-// E⁻¹-fold routes are returned uncertified with nil, for ZPKModel, which
-// certifies its own form.
+// E⁻¹-fold routes are returned unchecked, for ZPKModel, which checks its own
+// form.
 func (sys *System) transferFunction(opts *TransferFuncOpts, certify bool) (*TransferFuncResult, error) {
 	if err := requireFiniteSystem("TransferFunction", sys); err != nil {
 		return nil, err
 	}
-	var res *TransferFuncResult
-	var err error
-	if rg := sys.chainRegime(); rg.kind == regimeExact {
-		res = rg.v.result()
-	} else {
-		var certified bool
-		if opts == nil && (rg.mainRes != nil || rg.mainErr != nil) {
-			res, certified, err = rg.mainRes, rg.certified, rg.mainErr
-		} else {
-			res, certified, err = sys.transferRationalChecked(opts, newPencilCache(), certify)
-		}
-		switch {
-		case err != nil && rg.kind == regimeNone && rg.hasV:
-			res = rg.v.result()
-			err = fmt.Errorf("TransferFunction: descriptor reduction: %w", ErrAccuracyUnverified)
-		case err != nil:
-			return nil, err
-		case !certified:
-			err = fmt.Errorf("TransferFunction: not verified within the stored data's terms: %w", ErrAccuracyUnverified)
-		}
+	res, matches, err := sys.transferRationalChecked(opts, certify)
+	if err != nil {
+		return nil, err
+	}
+	if !matches {
+		err = fmt.Errorf("TransferFunction: response differs from the model's: %w", ErrAccuracyUnverified)
 	}
 	if total := newDelayTopology(sys).totalExternal(true); total != nil {
 		res.TF.Delay = denseToSlice2D(total)
@@ -271,31 +227,20 @@ func (sys *System) transferRational(opts *TransferFuncOpts) (*TransferFuncResult
 	return res, err
 }
 
-// transferRationalCertified is transferRational for TransferFunction with
-// the stiff-split and Weierstrass routes verified against the pencil
-// (descriptorTFVerified, c's work shared): a split that does not verify
-// falls back to the reduction, kept when it verifies; otherwise the
-// route's value is returned with certified false. A model that is not a
-// descriptor, and the E⁻¹ fold, are certified by explicitTFVerified.
-func (sys *System) transferRationalCertified(opts *TransferFuncOpts, c *pencilCache) (_ *TransferFuncResult, certified bool, _ error) {
-	return sys.transferRationalChecked(opts, c, true)
-}
-
-// transferRationalChecked is transferRationalCertified; without certify
-// the explicit and E⁻¹-fold routes are returned certified unjudged.
-func (sys *System) transferRationalChecked(opts *TransferFuncOpts, c *pencilCache, certify bool) (_ *TransferFuncResult, certified bool, _ error) {
+// transferRationalChecked is transferRational also reporting whether the
+// result matches the model's response (tfMatchesResponse). A stiff split that
+// does not falls back to the reduction. Without certify the explicit and
+// E⁻¹-fold routes are not checked.
+func (sys *System) transferRationalChecked(opts *TransferFuncOpts, certify bool) (_ *TransferFuncResult, matches bool, _ error) {
 	res, route, err := sys.transferRationalRoute(opts)
 	if err != nil {
 		return res, false, err
 	}
-	if route == tfRouteExplicit || route == tfRouteFold {
-		return res, !certify || explicitTFVerified(sys, route, res.TF, c), nil
-	}
-	if descriptorTFVerifiedCached(sys, res.TF, c) {
+	if !certify && (route == tfRouteExplicit || route == tfRouteFold) || tfMatchesResponse(sys, res.TF) {
 		return res, true, nil
 	}
 	if route == tfRouteStiff {
-		if alt, err := sys.reducedTransferFunction(opts); err == nil && descriptorTFVerifiedCached(sys, alt.TF, c) {
+		if alt, err := sys.reducedTransferFunction(opts); err == nil && tfMatchesResponse(sys, alt.TF) {
 			alt.TF.InputName = copyStringSlice(sys.InputName)
 			alt.TF.OutputName = copyStringSlice(sys.OutputName)
 			return alt, true, nil
@@ -2982,19 +2927,11 @@ func (tf *TransferFunc) improperStateSpace(p, m int) (*StateSpaceResult, error) 
 // gives true with ErrAccuracyUnverified. For singular E the decision
 // uses the Weierstrass reduction of Step and TransferFunction;
 // s^k coefficients at rounding level
-// count as zero. When that reduction refutes its own split and E has an
-// exactly zero row or column (as tf→ss realizations of improper models),
-// properness is decided in exact rational arithmetic on the data instead
-// (exactProperness), while Step and TransferFunction still fail closed. A
-// singular pencil (A, E), for which properness is undefined, returns
-// ErrDescriptorSingular, and a numerical failure deciding it returns an
-// error rather than false. When TransferFunction would return the
-// reduction with ErrAccuracyUnverified, IsProper returns its decision with
-// that error as well. IsProper reports the least-degree model within
-// terms at every determined frequency; a polynomial term the data cannot
-// tell from the tail of a pole beyond the determined band counts as absent
-// (the exact tier of TransferFunction, when the float reduction does not
-// verify and that tier does). See
+// count as zero. A singular pencil (A, E), for which properness is
+// undefined, returns ErrDescriptorSingular, and a numerical failure deciding
+// it returns an error rather than false. When TransferFunction would return
+// the reduction with ErrAccuracyUnverified, IsProper returns its decision
+// with that error as well. See
 // https://www.mathworks.com/help/control/ref/dynamicsystem.isproper.html.
 func (sys *System) IsProper() (bool, error) {
 	if err := requireFiniteSystem("IsProper", sys); err != nil {
@@ -3020,7 +2957,7 @@ func (sys *System) isProper() (bool, error) {
 		return true, nil
 	}
 	if sys.recoveredPencil() != nil {
-		return true, sys.recoveredRankWarning("descriptor reduction")
+		return true, nil
 	}
 	n, m, p := sys.Dims()
 	N := sys.internalDelayCount()
@@ -3030,15 +2967,7 @@ func (sys *System) isProper() (bool, error) {
 	if _, ok := regularDescriptorShift(sys.A, sys.E, n); !ok {
 		return false, fmt.Errorf("pencil (A, E) is singular: %w", ErrDescriptorSingular)
 	}
-	rg := sys.chainRegime()
-	if rg.kind == regimeExact {
-		return rg.v.polyDeg == 0, nil
-	}
-	proper, err := sys.isProperFloat(N)
-	if err != nil && !errors.Is(err, ErrAccuracyUnverified) && rg.kind == regimeNone && rg.hasV {
-		return rg.v.polyDeg == 0, fmt.Errorf("descriptor reduction: %w", ErrAccuracyUnverified)
-	}
-	return proper, err
+	return sys.isProperFloat(N)
 }
 
 // isProperFloat is isProper's decision on the float path, the Weierstrass
@@ -3050,11 +2979,6 @@ func (sys *System) isProperFloat(N int) (bool, error) {
 				return false, fmt.Errorf("descriptor reduction: %w", ErrAccuracyUnverified)
 			}
 			return false, nil
-		}
-		if errors.Is(err, errReductionRefuted) && N == 0 && hasExactZeroLine(sys.E) {
-			if proper, ok := exactProperness(sys); ok {
-				return proper, nil
-			}
 		}
 		return false, err
 	}
@@ -3071,17 +2995,32 @@ func (sys *System) reductionPartsVerified() bool {
 	return err == nil && sys.reductionVerified(out, poly)
 }
 
-// reductionVerified reports whether the Weierstrass reduction (out, poly)
-// of the singular-E descriptor sys (no internal delays), as the transfer
-// function TransferFunction forms from it, passes descriptorTFVerified:
-// the verdict TransferFunction, IsProper and Step share.
+// reductionVerified reports whether the response of the Weierstrass
+// reduction (out, poly) of the singular-E descriptor sys (no internal
+// delays) matches that of sys (formMatchesResponse): the verdict IsProper
+// and Step share.
 func (sys *System) reductionVerified(out *System, poly []*mat.Dense) bool {
-	res, err := out.rationalTransferFunction(nil)
-	if err != nil {
+	poles, err := out.Poles()
+	if err != nil && !errors.Is(err, ErrAccuracyUnverified) {
 		return false
 	}
-	addPolynomialPart(res.TF, poly)
-	return descriptorTFVerified(sys, res.TF)
+	e := newFrequencyEvaluator(ioDelayFreeCore(out))
+	return formMatchesResponse(sys, func(s complex128) [][]complex128 {
+		g, err := e.eval(s)
+		if err != nil {
+			return nil
+		}
+		sk := complex(1, 0)
+		for _, c := range poly {
+			sk *= s
+			for i := range g {
+				for j := range g[i] {
+					g[i][j] += sk * complex(c.At(i, j), 0)
+				}
+			}
+		}
+		return g
+	}, poles, poles)
 }
 
 // reductionUnverified reports whether sys is a proper singular-E

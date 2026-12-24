@@ -148,3 +148,38 @@ func exactCharPolySign(A *mat.Dense, s float64) int {
 	}
 	return ratDet(M).Sign()
 }
+
+// ratDet returns det(M) by Gaussian elimination with the first nonzero
+// pivot; M is overwritten.
+func ratDet(M [][]*big.Rat) *big.Rat {
+	n := len(M)
+	det := big.NewRat(1, 1)
+	t := new(big.Rat)
+	for k := range n {
+		piv := -1
+		for r := k; r < n; r++ {
+			if M[r][k].Sign() != 0 {
+				piv = r
+				break
+			}
+		}
+		if piv < 0 {
+			return new(big.Rat)
+		}
+		if piv != k {
+			M[k], M[piv] = M[piv], M[k]
+			det.Neg(det)
+		}
+		det.Mul(det, M[k][k])
+		for r := k + 1; r < n; r++ {
+			if M[r][k].Sign() == 0 {
+				continue
+			}
+			f := new(big.Rat).Quo(M[r][k], M[k][k])
+			for c := k + 1; c < n; c++ {
+				M[r][c].Sub(M[r][c], t.Mul(f, M[k][c]))
+			}
+		}
+	}
+	return det
+}
