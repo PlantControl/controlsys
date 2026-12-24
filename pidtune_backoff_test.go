@@ -291,7 +291,7 @@ func TestPidtuneSlowPoleBackoff(t *testing.T) {
 					if pm > 180 {
 						pm -= 360
 					}
-					if pm < 59 {
+					if pm < 60-pidtuneAcceptSlack {
 						t.Errorf("%s: %+v phase margin %.3g° at %g", f, c.pid, pm, w)
 					}
 				}
