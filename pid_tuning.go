@@ -54,12 +54,6 @@ const (
 type PIDTuningError struct {
 	Op       string
 	Evidence PIDTuningEvidence
-	// excess: least |S| excess among candidates meeting the margins; 0 if
-	// none did or the bound was off.
-	excess float64
-	// unstable: candidates met the margins, and the stability check
-	// rejected every one.
-	unstable bool
 }
 
 func (e *PIDTuningError) Error() string {
@@ -134,34 +128,6 @@ type PIDTuningEvidence struct {
 type PIDTuningResult struct {
 	Controller *PID2
 	Evidence   PIDTuningEvidence
-	// unverified names the checks left uncertified.
-	unverified pidTuningUnverified
-}
-
-// pidTuningUnverified flags the uncertified parts of a design.
-type pidTuningUnverified struct{ stability, margins, peak bool }
-
-// pidTuningVerdict returns res with nil when it is certified and with an
-// error wrapping ErrAccuracyUnverified naming what is not; every other err
-// comes with a nil result.
-func pidTuningVerdict(op string, res *PIDTuningResult, err error, u pidTuningUnverified) (*PIDTuningResult, error) {
-	if err != nil {
-		return nil, err
-	}
-	var why []string
-	if u.stability {
-		why = append(why, "stability")
-	}
-	if u.margins {
-		why = append(why, "phase margin")
-	}
-	if u.peak {
-		why = append(why, "sensitivity peak")
-	}
-	if len(why) == 0 {
-		return res, nil
-	}
-	return res, fmt.Errorf("%s: %s not certified: %w", op, strings.Join(why, ", "), ErrAccuracyUnverified)
 }
 
 // pidTuningDCSign returns the sign of the DC gain of a stable plant, or 0
@@ -201,40 +167,6 @@ func pidTuningDCSign(plant *System, try func(float64) (complex128, bool), wc flo
 		return 0
 	}
 	return math.Copysign(1, dc)
-}
-
-// pidTuningDCAdmissible reports whether c leaves the characteristic
-// polynomial of the loop with a stable plant of DC gain dc the same sign at
-// s = 0 (z = 1) as at +∞, where it has the signs of 1 + L(0⁺) and of
-// 1 + L(∞). A sign change puts a real closed-loop root in the right half
-// plane (outside the unit circle). 1 + L(0⁺) has the sign of Ki·dc with
-// integral action, else of 1 + Kp·dc. 1 + L(∞) is read off the top sample
-// wHi of response gHi: positive where the loop has rolled off, |L| < 1;
-// else, continuous only, that of 1 + Re L where L lies within 30° of the
-// real axis, as an ideal derivative on a relative-degree-one plant leaves
-// it. There |1 + L| < 0.1 rejects c: its sign is unresolved and |S| > 10.
-// The discrete top sample is z = −1, not +∞. Otherwise 1 + L(∞) is
-// unknown, which accepts c, as does dc = 0.
-func pidTuningDCAdmissible(c PID2, dc, wHi float64, gHi complex128) bool {
-	if dc == 0 {
-		return true
-	}
-	l := gHi * pidTuningFeedback(c, wHi)
-	inf := 1.
-	if !(cmplx.Abs(l) < 1) {
-		if c.Dt > 0 || !(math.Abs(imag(l)) <= .5*cmplx.Abs(l)) {
-			return true
-		}
-		if cmplx.Abs(1+l) < .1 {
-			return false
-		}
-		inf = 1 + real(l)
-	}
-	zero := 1 + c.Kp*dc
-	if c.Ki != 0 {
-		zero = c.Ki * dc
-	}
-	return zero*inf > 0
 }
 
 // TunePID designs a SISO negative-feedback PID controller by a bounded search
@@ -379,11 +311,6 @@ func pidTuningFeedback(c PID2, w float64) complex128 {
 	return complex(c.Kp, 0) + complex(c.Ki, 0)*i + complex(c.Kd, 0)*d
 }
 
-// pidTuningDiscreteFeedback is pidTuningFeedback of a discrete c from its
-// integral term and the inverse d of its derivative formula's integrator.
-func pidTuningDiscreteFeedback(c PID2, integral, d complex128) complex128 {
-	return complex(c.Kp, 0) + complex(c.Ki, 0)*integral + complex(c.Kd, 0)*pidTuningDiscreteDerivative(c, d)
-}
 func pidTuningReference(c PID2, w float64) complex128 {
 	i, d := pidTuningBasis(c, w)
 	return complex(c.B*c.Kp, 0) + complex(c.Ki, 0)*i + complex(c.C*c.Kd, 0)*d
@@ -501,8 +428,7 @@ const pidExtensionLimit = 1 << 16
 func pidTuningModes(plant *System) []complex128 {
 	// Scaling a graded A into the eigensolver's range can erase the
 	// smaller coupling of a resonant pair before balancing.
-	plant = pidTuningBalancedPlant(plant)
-	var modes []complex128
+		var modes []complex128
 	poles, err := plant.timeResponsePoles()
 	if err != nil {
 		return nil
@@ -521,21 +447,6 @@ func pidTuningModes(plant *System) []complex128 {
 	}
 	return modes
 }
-
-// The full float64 range takes fewer than 150000 one-percent
-// steps. Bound the additional work for delays and sharp modes.
-const pidSensitivityLimit = 1 << 18
-
-// pidTuningTailReach and pidTuningTailPoints cap the |S| scan's extension
-// past its band.
-const (
-	pidTuningTailReach  = 1e4
-	pidTuningTailPoints = 4096
-)
-
-// pidTuningSensNyquist is the discrete |S| scan's top as a fraction of π/Dt,
-// short of a pole at z = −1 that p.nyquistEdge resolves.
-const pidTuningSensNyquist = .9999
 
 // pidTuningGoldenMax returns the largest f found by golden-section search
 // over log ω in [lo, hi], where f is unimodal, and its ω.

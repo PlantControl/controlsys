@@ -2,7 +2,6 @@ package controlsys
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"math"
 	"math/cmplx"
@@ -76,31 +75,30 @@ func TunePIDFRD(ctx context.Context, frd *FRD, family PidtuneType, o PIDTuningOp
 			break
 		}
 	}
-	strict, certify := pidTuningFRDStrictPlant(data, o.UnstablePoles)
-	run := func(p pidFRDPlant, note string) (*PIDTuningResult, error) {
-		t := &pidTuner{op: "TunePIDFRD", lo: p.low, hi: p.high, warnings: warnings, grid: newPIDDataGrid(p)}
-		if err := t.setOptions(family, o); err != nil {
-			return nil, err
-		}
-		t.screen = func(float64) (func(*PID2) (bool, error), PIDStabilityEvidence, error) {
-			return func(c *PID2) (bool, error) {
-				return pidTuningDCAdmissible(*c, p.dcGain, p.high, p.highGain) && pidTuningFRDNyquist(*c, p), nil
-			}, PIDStabilitySampledOnly, nil
-		}
-		res, err := t.tune(ctx, wc)
-		if err != nil {
-			return nil, err
-		}
-		res.Evidence.Warnings = append(res.Evidence.Warnings, note)
-		return res, fmt.Errorf("TunePIDFRD: stability not certified: %w", ErrAccuracyUnverified)
+	p, certify := newPIDFRDPlant(data, o.UnstablePoles)
+	t := &pidTuner{op: "TunePIDFRD", lo: p.low, hi: p.high, warnings: warnings, grid: newPIDDataGrid(p)}
+	if err := t.setOptions(family, o); err != nil {
+		return nil, err
 	}
-	if certify {
-		res, err := run(strict, "The design passed a Nyquist count on the samples, which cannot rule out a resonance between them or above the band.")
-		if !errors.Is(err, ErrPIDTuningTargetUnattainable) {
-			return res, err
+	t.screen = func(float64) (func(*PID2) (bool, error), PIDStabilityEvidence, error) {
+		if !certify {
+			return nil, PIDStabilitySampledOnly, nil
 		}
+		return func(c *PID2) (bool, error) {
+			stable, known := pidTuningFRDNyquistCount(*c, p)
+			return stable && known, nil
+		}, PIDStabilitySampledOnly, nil
 	}
-	return run(pidTuningFRDPlant(data, o.UnstablePoles), "The samples do not fix the Nyquist count, so the closed loop may be unstable.")
+	res, err := t.tune(ctx, wc)
+	if err != nil {
+		return nil, err
+	}
+	note := "The design passed a Nyquist count on the samples, which cannot rule out a resonance between them or above the band."
+	if !certify {
+		note = "The samples show no DC gain or low-frequency asymptote of a stable plant to anchor a Nyquist count, so the closed loop may be unstable."
+	}
+	res.Evidence.Warnings = append(res.Evidence.Warnings, note)
+	return res, fmt.Errorf("TunePIDFRD: stability not certified: %w", ErrAccuracyUnverified)
 }
 
 func newPIDDataGrid(p pidFRDPlant) *pidLoopGrid {
@@ -121,12 +119,9 @@ type pidFRDPlant struct {
 	// highGain its response at high.
 	dcGain   float64
 	highGain complex128
-	// nyquistCount marks the strict count (pidTuningFRDStrictPlant). When
-	// dcGain is 0, lowAnchor marks a low end G ≈ K·(jω)^lowOrder that anchors
-	// it instead.
-	nyquistCount bool
-	lowAnchor    bool
-	lowOrder     int
+	// When dcGain is 0, lowAnchor marks a low end G ≈ K·(jω)^lowOrder.
+	lowAnchor bool
+	lowOrder  int
 	// markov, if nonzero, is lim sG(s) that continuous data show at their
 	// top, and markovSpread its change over the top half decade.
 	markov, markovSpread float64
@@ -158,21 +153,21 @@ func pidTuningFRDSampledDC(data *FRD) (float64, bool) {
 	return real(dc), true
 }
 
-// pidTuningFRDPlant is the tuning plant of sampled data it owns, under the
-// looser count: its DC gain, when unstable poles are not given, is that of
-// a sample at ω = 0, or else pidTuningFRDDCGain's. Its band starts at the
-// lowest sample above DC.
-func pidTuningFRDPlant(data *FRD, unstablePoles *int) pidFRDPlant {
-	full := data
-	data, _, _ = pidTuningFRDSplitDC(data)
-	low, high := data.Omega[0], data.Omega[len(data.Omega)-1]
-	p := pidFRDPlant{dt: data.Dt, low: low, high: high, samples: data.Omega, at: func(w float64) complex128 {
-		// Core-generated endpoints may differ by a few ulps after exp(log(endpoint)).
-		if w <= low {
+// newPIDFRDPlant interpolates data it owns and, unless the plant has unstable
+// poles, reads off the ends a Nyquist count needs: the DC gain, sampled or
+// extrapolated, else the order of the low-end asymptote, and the Markov end of
+// continuous data. certify reports that the low end anchors the count.
+func newPIDFRDPlant(full *FRD, unstablePoles *int) (p pidFRDPlant, certify bool) {
+	data, _, _ := pidTuningFRDSplitDC(full)
+	n := len(data.Omega) - 1
+	p = pidFRDPlant{dt: data.Dt, low: data.Omega[0], high: data.Omega[n], samples: data.Omega}
+	p.highGain = data.Response[n][0][0]
+	p.at = func(w float64) complex128 {
+		if w <= p.low {
 			return data.Response[0][0][0]
 		}
-		if w >= high {
-			return data.Response[len(data.Omega)-1][0][0]
+		if w >= p.high {
+			return p.highGain
 		}
 		k := sort.SearchFloat64s(data.Omega, w)
 		if data.Omega[k] == w {
@@ -180,36 +175,10 @@ func pidTuningFRDPlant(data *FRD, unstablePoles *int) pidFRDPlant {
 		}
 		alpha := math.Log(w/data.Omega[k-1]) / math.Log(data.Omega[k]/data.Omega[k-1])
 		return complex(1-alpha, 0)*data.Response[k-1][0][0] + complex(alpha, 0)*data.Response[k][0][0]
-	}}
-	if unstablePoles == nil || *unstablePoles == 0 {
-		dc, sampled := pidTuningFRDSampledDC(full)
-		if !sampled {
-			dc = pidTuningFRDDCGain(data, p.at)
-		}
-		p.dcGain, p.highGain = dc, p.at(high)
 	}
-	return p
-}
-
-// pidTuningFRDStrictPlant is pidTuningFRDPlant under the strict count, with
-// the DC gain of a sample at ω = 0, which anchors the count's low end
-// (lowAnchored) when the band's low end shows it, as the DC gain
-// pidTuningFRDStrictDCGain takes from there within a factor 1.4 of it, so
-// no mode between DC and the band turns the loop unseen; or else with the
-// DC gain pidTuningFRDStrictDCGain extrapolates,
-// the low-end order pidTuningFRDLowOrder extrapolates when that is 0, the
-// Markov end of continuous data and the high-frequency asymptote
-// pidTuningFRDTopOrder takes. certify reports that the count can run: no
-// unstable poles are given and a DC gain or low-end order anchors it,
-// sampled or extrapolated.
-func pidTuningFRDStrictPlant(data *FRD, unstablePoles *int) (p pidFRDPlant, certify bool) {
-	p = pidTuningFRDPlant(data, unstablePoles)
 	if unstablePoles != nil && *unstablePoles != 0 {
 		return p, false
 	}
-	full := data
-	data, _, _ = pidTuningFRDSplitDC(data)
-	p.nyquistCount = true
 	dc, sampled := pidTuningFRDSampledDC(full)
 	if sampled && dc != 0 {
 		p.dcGain = dc
@@ -321,32 +290,6 @@ func pidTuningFRDHiddenTurn(data *FRD, at func(float64) complex128, n int) float
 	return math.Abs(a[2][3] / a[2][2])
 }
 
-// pidTuningFRDDCGain returns the DC gain that sampled data shows, its lowest
-// sample's real part, or 0 when its low end is not a flat, nonzero real
-// gain: from the lowest sample up half a decade sign·G must stay within 45°
-// of the positive real axis and |G| within a factor 1.4 of the lowest
-// sample's, so a rotated, integrating or resonant low end is not taken for
-// DC. A gain at rounding of the sampled peak, as for TunePID, is zero.
-func pidTuningFRDDCGain(data *FRD, at func(float64) complex128) float64 {
-	low, high := data.Omega[0], data.Omega[len(data.Omega)-1]
-	g0 := data.Response[0][0][0]
-	peak := 0.
-	for _, r := range data.Response {
-		peak = math.Max(peak, cmplx.Abs(r[0][0]))
-	}
-	if cmplx.Abs(g0) <= 1e3*0x1p-52*peak {
-		return 0
-	}
-	sign := complex(math.Copysign(1, real(g0)), 0)
-	for _, w := range []float64{low, low * math.Pow(10, .25), low * math.Sqrt(10)} {
-		g := sign * at(math.Min(w, high))
-		if r := cmplx.Abs(g) / cmplx.Abs(g0); !(r >= .7 && r <= 1.4) || math.Abs(cmplx.Phase(g)) > math.Pi/4 {
-			return 0
-		}
-	}
-	return real(g0)
-}
-
 // pidTuningFRDStrictDCGain is pidTuningFRDDCGain for the strict count: the
 // lowest quarter decade must be flat as there, and its phase must head to
 // the real axis as ω falls (pidTuningFRDHeadsToAxis), so a DC look an
@@ -382,81 +325,6 @@ func pidTuningFRDStrictDCGain(data *FRD, at func(float64) complex128) float64 {
 		return 0
 	}
 	return real(g0)
-}
-
-// pidTuningFRDNyquist reports whether c closes a stable loop on sampled data
-// by the Nyquist count MATLAB pidtune makes with NumUnstablePoles 0. On the
-// strict plant (p.nyquistCount) a c the count cannot certify is rejected;
-// on the looser one every c is accepted on data without a DC gain, as on
-// data with other pole counts. With no unstable open-loop poles the number
-// of unstable closed-loop roots is −Δ/π, plus ½ with integral action for
-// its indentation at s = 0 (z = 1), where Δ is the phase change of 1 + L
-// along ω from 0⁺ to +∞ (z = −1). The continuous derivative filter pole is
-// stable, so it adds none; a discrete one, 1 − Dt/(Tf + w·Dt) for the
-// derivative formula's weight w, outside the unit circle rejects c. On it,
-// at z = −1 (an unfiltered trapezoidal derivative), L is infinite: c is
-// rejected unless the data reach within 10% of Nyquist with G within 30° of
-// the real axis, |L| >= 2, and the derivative term at least twice the rest
-// of c, all at the top sample; then 1 + L heads to j·s·∞, s the sign of
-// Kd·Re G, and the indentation turns it by −π/2 to s·∞ on the real axis.
-// Without integral action on a DC end c is rejected unless |1 + Kp·dcGain|
-// exceeds |Kp| times the change in Re G over the lowest quarter decade,
-// which bounds the gap between the lowest sample's real part and the DC
-// gain; nearer, the loop's real root at s ≈ 0 takes the sign that gap
-// leaves unknown. Below the band G runs linearly from the DC gain to the
-// lowest sample, or on a low end of order n (strict plant) as
-// G(low)·(ω/low)^n; there L ≈ k·K·(jω)^m, k the lowest-order gain of c and
-// m the order of the loop, which starts on the real axis at sign(k·K) and
-// turns by m·π/2 in the indentation when m < 0, needing |L(low)| >= 2 so
-// its gap below the band is the indentation's alone, and c to have
-// proportional or integral action, as a lone derivative's zero cancels an
-// integrator, or starts at 1 when m > 0 and c has no integral action,
-// needing |L(low)| <= 1/2; any other c is unknown. Between samples G runs
-// along their interpolant, each step bisected until 1 + L turns by under
-// 90°; one that cannot be rejects c, as its |S| is unbounded. Between two
-// consecutive samples the count is unknown when 0 lies between their chord
-// of 1 + L and its arc on the circle through them and the sample before,
-// or that arc, the circle's major one, passes within ¼ of 0, and likewise
-// on the one through them and the sample after (where each exists), as a
-// resonance the samples do not resolve winds 1 + L round 0 along that
-// arc, opposite to the chord. On the strict plant, across a step that
-// pidTuningFRDResonances marks, 1 + L follows each fitted resonance
-// instead of the chord, the count unknown unless they agree on its turn,
-// as two that differ by a whole turn leave the loop's encirclements to
-// samples that do not fix them; a marked step with no fit leaves it
-// unknown unless |L| < ¼ at both its samples, a loop small enough there
-// for the chord. On a step pidTuningFRDUnresolved marks, a pole pair the
-// samples miss can carry 1 + L clockwise round any point left of its chord,
-// however small |L| is at the samples, adding a whole clockwise turn, so a
-// count finding c stable is unknown when 0 lies there; one finding it
-// unstable stays so, as such turns only add unstable roots. It is unknown
-// too when a fit across such a step (pidTuningFRDStepFits) meets |L| = 1
-// or carries |S| past pidTuningMaxSensitivity between the samples: the
-// samples do not fix the pole's σ, a smaller one lifts that peak further,
-// and the margins and |S| there are the data's to leave open.
-//
-// A discrete top sample within 10% of Nyquist with L within 30° of the real
-// axis ends 1 + L at 1 + L(z = −1), which is real; Re L is extrapolated
-// there as even in the distance to Nyquist from the top two samples, and an
-// estimate whose sign that step leaves unresolved rejects c. Otherwise the
-// two plants part. On the looser one, 1 + L ends at 1 once |L| < 1 at the
-// top sample; any other discrete L within 10% of Nyquist rejects c; a
-// continuous L with |L| >= 1 within 30° of the real axis ends at 1 + Re L,
-// rejecting c when |1 + L| < 0.1 there; any other L below 2 and falling
-// from the sample before ends at 1; any other end is unknown. On the strict
-// one an end is unknown unless the data fix it: a forward-Euler ideal
-// derivative (Dt > 0, Tf = 0) is improper, and its pole at z = ∞ the data
-// cannot show; an ideal derivative (Tf = 0) on continuous data showing
-// lim sG = m at their top (pidTuningFRDMarkov) ends at 1 + Kd·m when
-// Re(1 + L) at the top sample, less twice the change of Re(Kd·jω·G) over
-// the top half decade, keeps its sign, an end the data never certify;
-// and any other end is 1 when
-// pidTuningFRDTopBounded keeps |L| below 1 past the band (below ½ when
-// |L| < 1 rises at the top sample), needing |L| < 2 there, and short of
-// 10% of Nyquist or with |L| < 1 at the top sample.
-func pidTuningFRDNyquist(c PID2, p pidFRDPlant) bool {
-	stable, known := pidTuningFRDNyquistCount(c, p)
-	return stable && known || !p.nyquistCount && p.dcGain == 0
 }
 
 // pidTuningFRDTopBounded reports whether |L| above the top sample high
@@ -505,7 +373,7 @@ func pidTuningFRDNyquistCount(c PID2, p pidFRDPlant) (stable, known bool) {
 	if p.dcGain == 0 && !p.lowAnchor {
 		return true, false
 	}
-	if p.nyquistCount && c.Dt > 0 && c.Tf == 0 && c.Kd != 0 && c.DFormula == ForwardEuler {
+	if c.Dt > 0 && c.Tf == 0 && c.Kd != 0 && c.DFormula == ForwardEuler {
 		return true, false
 	}
 	k := c.Tf + c.Dt*pidFormulaWeight(c.DFormula)
@@ -549,20 +417,6 @@ func pidTuningFRDNyquistCount(c PID2, p pidFRDPlant) (stable, known bool) {
 			return false, true
 		}
 		end = complex(1+r0, 0)
-	case !p.nyquistCount:
-		switch {
-		case cmplx.Abs(l) < 1:
-		case nyquist:
-			return true, false
-		case !nearReal || c.Dt > 0:
-			if !falling || !(cmplx.Abs(l) < 2) {
-				return true, false
-			}
-		case cmplx.Abs(1+l) < .1:
-			return false, true
-		default:
-			end = complex(1+real(l), 0)
-		}
 	case c.Dt == 0 && c.Tf == 0 && c.Kd != 0 && p.markov != 0:
 		// The end never anchors: L does not roll off, so a pair of damping ζ
 		// anywhere above the band lifts |L| past |L(∞)| by about 1/(2ζ), a
