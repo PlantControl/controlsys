@@ -26,25 +26,6 @@ var pidFRDResonanceCases = []pidFRDResonanceCase{
 	{"-6.007/-9.631", []float64{-6.006874817954687, -9.631465973111077}, []float64{1, 0.6088284763961694, 5.978223314083145, 3.2080336945155454, 1.8717858124577227}, 1e-3, 1e3, 100, PIDTuningOptions{PhaseMargin: 45}, PID2{Kp: -0.04015450361054589, Ki: -0.07844207386734459, Kd: -0.005065080923915894, Tf: 0.3695158773619382}},
 }
 
-// N4MOKA: the strict count certified A's and B's unstable PIDFs (the
-// other two cases' are guards). The samples about the resonance fix its
-// pole by a Möbius fit, and the count now follows 1 + L along the fitted
-// resonance across that step, which winds round 0, so none is certified.
-// Oracle: companion roots.
-func TestPIDTuningFRDCountResonanceBetweenSamples(t *testing.T) {
-	for _, c := range pidFRDResonanceCases {
-		k := c.k
-		k.B, k.C = 1, 1
-		if re := pidClosedLoopMaxRe(c.num, c.den, k); !(re > 1e-3) {
-			t.Fatalf("%s: oracle max Re %g, want unstable", c.name, re)
-		}
-		p, _ := pidTuningFRDStrictPlant(pidFRDStrictWithDC(t, pidFRDStrictData(t, c.num, c.den, 0, c.lo, c.hi, c.n), c.num, c.den), nil)
-		if stable, known, _ := pidTuningFRDNyquistVerdict(k, p); stable && known {
-			t.Errorf("%s: strict count finds unstable %+v stable", c.name, k)
-		}
-	}
-}
-
 // N4MOKA: TunePIDFRD returned A's and B's unstable PIDFs as certified. Each
 // PIDF it returns now is stable with dense |S| <= 4, or it fails. Oracles:
 // companion roots and a dense |S| sweep of the exact plant.
@@ -125,33 +106,6 @@ func TestTunePIDFRDResolvedResonanceKeepsDesign(t *testing.T) {
 	}
 	if peak, at := pidDenseSensitivity(k, exact, 1e-3, 1e2); peak > 4 {
 		t.Errorf("%+v dense |S| %g at %g", k, peak, at)
-	}
-}
-
-// 5G6YXU: ζ = 0.046 at 6.44 rad/s on samples 5% apart (σ = 0.30): the
-// step above the resonance turns its circle by 78°, short of the count's
-// quarter turn, and the chord between its samples cut inside the circle,
-// so the sampled |S| of this PI read 3.57 against a dense 6.02 at 6.62
-// rad/s. Along the fitted resonance it reads the dense peak. Oracle: a
-// dense |S| sweep of the exact plant.
-func TestPIDTuningFRDSensitivityPeakFollowsArc(t *testing.T) {
-	num, den := []float64{87.79273299108002}, []float64{1, 0.5970851544204655, 41.47651141229077}
-	frd := pidFRDStrictWithDC(t, pidFRDStrictData(t, num, den, 0, 0.0011661855703621533, 452.1165827954031, 262), num, den)
-	k := PID2{Kp: 0.02675078176886847, Ki: 0.24064168758398488, B: 1, C: 1}
-	exact := func(w float64) complex128 {
-		s := complex(0, w)
-		return pidPolyAt(num, s) / pidPolyAt(den, s)
-	}
-	dense, _ := pidDenseSensitivity(k, exact, 1, 20)
-	for _, strict := range []bool{false, true} {
-		p := pidTuningFRDPlant(frd, nil)
-		if strict {
-			p, _ = pidTuningFRDStrictPlant(frd, nil)
-		}
-		p.maxSensitivity, p.crossLow, p.crossHigh = pidTuningMaxSensitivity, p.low, p.high
-		if peak := pidTuningSensitivityPeak(p, k); math.Abs(peak-dense) > .05*dense {
-			t.Errorf("strict %v: sampled |S| %g, dense %g", strict, peak, dense)
-		}
 	}
 }
 

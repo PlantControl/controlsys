@@ -40,7 +40,7 @@ func TestTunePIDFreePMovesCrossoverOffLightlyDampedMode(t *testing.T) {
 		t.Fatalf("no move warning: %v", r.Evidence.Warnings)
 	}
 	L := func(w float64) complex128 { return complex(c.Kp, 0) * g(w) }
-	margins := pidLoopMargins(L, 1e-3, 1e3)
+	margins := denseLoopMargins(L, 1e-3, 1e3)
 	if len(margins) != 2 {
 		t.Fatalf("dense margins %v", margins)
 	}
@@ -171,7 +171,7 @@ func TestTunePIDFreeILowersCrossoverBelowLightlyDampedMode(t *testing.T) {
 		t.Fatalf("no back-off warning: %v", r.Evidence.Warnings)
 	}
 	L := func(w float64) complex128 { return complex(c.Ki, 0) / complex(0, w) * g(w) }
-	if margins := pidLoopMargins(L, 1e-5, 1e3); len(margins) != 1 || margins[0] < 89 {
+	if margins := denseLoopMargins(L, 1e-5, 1e3); len(margins) != 1 || margins[0] < 89 {
 		t.Fatalf("dense margins %v", margins)
 	}
 	if peak, at := pidDenseSensitivity(c, g, wc/1e3, 1e2); peak > 4 {

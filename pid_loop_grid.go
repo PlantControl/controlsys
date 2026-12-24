@@ -99,6 +99,21 @@ func (m *pidLoopMargins) least(stable bool) float64 {
 	return least
 }
 
+// mayTouchUnity reports whether |L|, with |L|² − 1 = a, b, c at three
+// successive samples on one side of 0 dB, can cross it and return between
+// them, as at a sharp resonance or notch: |L| or its inverse bends towards 1
+// at b, and the steeper of its slopes would carry it there.
+func mayTouchUnity(a, b, c float64) bool {
+	if math.Abs(b) > math.Abs(a) || math.Abs(b) > math.Abs(c) {
+		return false
+	}
+	u, v := math.Sqrt(1+b), math.Sqrt(1+math.Max(a, c))
+	if b < 0 {
+		u, v = 1/u, 1/math.Sqrt(1+math.Min(a, c))
+	}
+	return 2*u-v < 1
+}
+
 func (q *pidLoopGrid) margins(c *PID2) pidLoopMargins {
 	var m pidLoopMargins
 	loop := func(w float64) complex128 { return q.at(w) * pidTuningFeedback(*c, w) }
@@ -126,8 +141,7 @@ func (q *pidLoopGrid) margins(c *PID2) pidLoopMargins {
 		}
 		if k > 0 && e1*e < 0 {
 			cross(q.w[k-1], q.w[k], e1)
-		} else if k > 1 && e0*e1 > 0 && math.Abs(e1) < .75 && math.Abs(e1) <= min(math.Abs(e0), math.Abs(e)) {
-			// A resonance can cross 0 dB and return between two samples.
+		} else if k > 1 && e0*e1 > 0 && mayTouchUnity(e0, e1, e) {
 			sign := math.Copysign(1, e1)
 			if x, v := pidTuningGoldenMax(func(w float64) float64 { return -sign * excess(w) }, q.w[k-2], q.w[k]); v > 0 {
 				cross(q.w[k-2], x, e1)

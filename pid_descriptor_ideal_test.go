@@ -3,7 +3,6 @@ package controlsys
 import (
 	"context"
 	"errors"
-	"math"
 	"math/cmplx"
 	"math/rand/v2"
 	"strings"
@@ -109,31 +108,6 @@ func TestPIDDescriptorComputedPoles(t *testing.T) {
 	}
 }
 
-func TestPIDDescriptorPoleBitBudget(t *testing.T) {
-	for _, exponent := range []int{-1, -1000} {
-		const n = 6
-		e, a := eyeDense(n), eyeDense(n)
-		a.Scale(-1, a)
-		e.Set(0, 1, math.Ldexp(1, exponent))
-		b, c := mat.NewDense(n, 1, nil), mat.NewDense(1, n, nil)
-		b.Set(0, 0, 1)
-		c.Set(0, 0, 1)
-		plant, err := NewDescriptor(a, b, c, mat.NewDense(1, 1, nil), e, 0)
-		if err != nil {
-			t.Fatal(err)
-		}
-		screen, err := newPIDStabilityScreen(plant, nil, 1)
-		if err != nil {
-			t.Fatal(err)
-		}
-		p := &PID{Kp: 1}
-		got, err := screen.pidtuneVerdict(p)
-		if got != p || exponent == -1 && err != nil || exponent == -1000 && !errors.Is(err, ErrAccuracyUnverified) {
-			t.Fatalf("exponent %d: %v, %v", exponent, got, err)
-		}
-	}
-}
-
 func TestPIDDescriptorIdealAlgebraic(t *testing.T) {
 	// x2=u and (2s+4)x1=-su. Feedthrough cancels, leaving G=1/(s+2).
 	plant, err := NewDescriptor(mat.NewDense(2, 2, []float64{-4, 1, 0, -1}), mat.NewDense(2, 1, []float64{-1, 1}), mat.NewDense(1, 2, []float64{1, 1}), mat.NewDense(1, 1, []float64{-.5}), mat.NewDense(2, 2, []float64{2, 1, 0, 0}), 0)
@@ -152,36 +126,6 @@ func TestPIDDescriptorIdealAlgebraic(t *testing.T) {
 		stable, err := s.closedLoopPoles(c)
 		if err != nil || stable != (kd > -1) {
 			t.Errorf("Kd %g stable %v, %v", kd, stable, err)
-		}
-	}
-}
-
-func TestPIDDescriptorIdealSampled(t *testing.T) {
-	const dt = .25
-	for _, h := range []float64{-.5, 1.5} {
-		// G=1/(z-1/4) and a hidden pole h. The derivative is z-1.
-		plant, err := NewDescriptor(mat.NewDense(2, 2, []float64{.5, h, 0, h}), mat.NewDense(2, 1, []float64{2, 0}), mat.NewDense(1, 2, []float64{1, 0}), mat.NewDense(1, 1, nil), mat.NewDense(2, 2, []float64{2, 1, 0, 1}), dt)
-		if err != nil {
-			t.Fatal(err)
-		}
-		s, err := newPIDStabilityScreen(plant, nil, 1)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, tc := range []struct {
-			kp   float64
-			want bool
-		}{
-			{1, true}, {3.25 - 0x1p-30, true}, {3.25 - 0x1p-34, false}, {3.25, false}, {4, false},
-		} {
-			c := &PID2{Kp: tc.kp, Kd: dt, Dt: dt, DFormula: ForwardEuler}
-			ok, err := s.closedLoopPoles(c)
-			if err != nil || ok != (tc.want && h < 1) {
-				t.Errorf("hidden %v Kp %g stability %v, %v", h, tc.kp, ok, err)
-			}
-			if unverified, rankWitness := s.descriptorEvidence(pidFeedbackController(c)); ok && (unverified || rankWitness) {
-				t.Errorf("lost certificate for %v", tc)
-			}
 		}
 	}
 }

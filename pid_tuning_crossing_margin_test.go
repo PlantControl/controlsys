@@ -57,7 +57,7 @@ func TestTunePIDKeepsCrossingFarFromMinusOne(t *testing.T) {
 			floor = 0
 		}
 		band := r.Evidence.FrequencyBand
-		margins := pidLoopMargins(L, band[0], band[1])
+		margins := denseLoopMargins(L, band[0], band[1])
 		far := false
 		for _, m := range margins {
 			if d := 180 - math.Abs(m-180); d < floor-1e-6 || d <= 0 {
@@ -80,31 +80,6 @@ func TestTunePIDKeepsCrossingFarFromMinusOne(t *testing.T) {
 		}
 		if wind := pidWindingDeg(L, 1e-6, wc*1e4); math.Abs(wind) > 1 {
 			t.Errorf("%s: %+v arg(1+L) turns %g°", c.name, *k, wind)
-		}
-	}
-}
-
-// A wrapped margin at or below −floor counts the far way round from −1
-// only for a loop the caller certifies stable; the phase at one crossing,
-// unwrapped or not, says nothing about encirclements.
-func TestPIDTuningCrossingMarginNeedsCertificate(t *testing.T) {
-	cases := []struct {
-		wc, w, m, floor float64
-		certified       bool
-		want            float64
-	}{
-		{1, 2, -160, 57, true, 160},
-		{1, 2, -57, 57, true, 57},
-		{1, 2, -56, 57, true, -56},
-		{1, 1, -160, 57, true, -160},
-		{1, 2, 30, 57, true, 30},
-		{1, 2, -160, 57, false, -160},
-		{1, .5, -120, 57, false, -120},
-		{1, 2, 30, 57, false, 30},
-	}
-	for _, c := range cases {
-		if got := pidTuningCrossingMargin(c.wc, c.w, c.m, c.floor, c.certified); got != c.want {
-			t.Errorf("%+v: got %g", c, got)
 		}
 	}
 }

@@ -71,6 +71,25 @@ func pidtuneExactSchurTwoState(pid *PID, a, b, c []float64, d, dt float64) bool 
 	return true
 }
 
+// YRNRQP (w13 #10): AllMargin's first gain crossing of this discrete plant
+// is at rounding level (3.2e-11 rad/s); Pidtune once errored there and
+// must keep designing. Oracle: exact Schur–Cohn.
+func TestPidtuneRoundingLevelCrossoverDesigns(t *testing.T) {
+	num := Poly{4.905554616319012e-13}
+	den := Poly{1, -2.310228431318273, 1.8436939371933398, -0.6052316064965124, 0.07495077124036684, -0.0032273933261639186, 4.2722707242222904e-05}
+	p := pidtuneBackoffPlant(t, num, den, 0.1, 0)
+	for _, f := range []PidtuneType{PidtuneP, PidtunePI, PidtunePID} {
+		pid, err := Pidtune(p, f, 0, nil)
+		if err != nil {
+			t.Errorf("%s: %v", f, err)
+			continue
+		}
+		if !pidtuneExactSchur(pid, num, den, 0.1) {
+			t.Errorf("%s: %+v unstable", f, pid)
+		}
+	}
+}
+
 // YRNRQP (w13 #64): a biproper plant with |G| > 1 everywhere whose two
 // poles (1 ± 2.15e-9i) and two zeros (1 − 1.47e-9, 1 − 9.8e-10) lie
 // inside pidtuneIntegratorCluster's z = 1 radius has a finite DC gain
@@ -112,25 +131,6 @@ func TestPidtuneClusteredPolesFiniteDCCrossover(t *testing.T) {
 		pid := &PID{IFormula: k.IFormula, DFormula: k.DFormula, Kp: k.Kp, Ki: k.Ki, Kd: k.Kd, Tf: k.Tf, Dt: k.Dt}
 		if !pidtuneExactSchurTwoState(pid, a, b, c, d, dt) {
 			t.Errorf("TunePID %s: %+v unstable", f, k)
-		}
-	}
-}
-
-// YRNRQP (w13 #10): AllMargin's first gain crossing of this discrete plant
-// is at rounding level (3.2e-11 rad/s); Pidtune once errored there and
-// must keep designing. Oracle: exact Schur–Cohn.
-func TestPidtuneRoundingLevelCrossoverDesigns(t *testing.T) {
-	num := Poly{4.905554616319012e-13}
-	den := Poly{1, -2.310228431318273, 1.8436939371933398, -0.6052316064965124, 0.07495077124036684, -0.0032273933261639186, 4.2722707242222904e-05}
-	p := pidtuneBackoffPlant(t, num, den, 0.1, 0)
-	for _, f := range []PidtuneType{PidtuneP, PidtunePI, PidtunePID} {
-		pid, err := Pidtune(p, f, 0, nil)
-		if err != nil {
-			t.Errorf("%s: %v", f, err)
-			continue
-		}
-		if !pidtuneExactSchur(pid, num, den, 0.1) {
-			t.Errorf("%s: %+v unstable", f, pid)
 		}
 	}
 }

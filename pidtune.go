@@ -119,8 +119,12 @@ func (r *pidtuneRun) tune(wc float64) (*PID, error) {
 		return nil, err
 	}
 	_, hasI, _, _, _ := pidTuningTerms(r.family)
+	if hasI && pidtuneZeroAtIntegrator(r.plant) {
+		return nil, fmt.Errorf("%s: %s: %w", r.family, pidZeroAtIntegrator, ErrPIDTuningTargetUnattainable)
+	}
+	screened, _, err := r.screen.at(wc, r.family)
 	sign, rule := pidtuneGainSign(r.plant, r.eval.resolve, wc, hasI)
-	if r.signs = []float64{sign}; rule != pidtuneSignFixed {
+	if r.signs = []float64{sign}; rule != pidtuneSignFixed && (screened != nil || err != nil) {
 		r.signs = append(r.signs, -sign)
 	}
 	if !auto {
@@ -429,6 +433,8 @@ func pidtuneNearIntegrator(plant *System, wc float64) bool {
 	}
 	return near > 0
 }
+
+const pidZeroAtIntegrator = "a plant zero at the integrator cancels the integral term, leaving a closed-loop pole on the stability boundary"
 
 // pidtuneZeroAtIntegrator returns whether plant has more zeros than poles at
 // s = 0 (z = 1) up to rounding, counted as pidtuneIntegratorCluster does

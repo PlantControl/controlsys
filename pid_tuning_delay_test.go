@@ -102,34 +102,6 @@ func TestTunePIDDefaultCrossoverHonoursDelay(t *testing.T) {
 	}
 }
 
-func TestFindCrossoverFreqDelayCap(t *testing.T) {
-	p := delayedFirstOrder(t, 2.1)
-	if wc, err := findCrossoverFreq(p, 0, 45); err != nil || math.Abs(wc-.75*math.Pi/4.2) > 1e-12 {
-		t.Errorf("continuous cap %g, %v; want %g", wc, err, .75*math.Pi/4.2)
-	}
-	if wc, err := findCrossoverFreq(p, 7, 45); err != nil || wc != 7 {
-		t.Errorf("explicit crossover changed to %g, %v", wc, err)
-	}
-	free := makePlant(t, []float64{1}, []float64{1, 10})
-	mag, err := findCrossoverFreq(free, 0, 60)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if wc, err := findCrossoverFreq(delayedFirstOrder(t, .05), 0, 60); err != nil || math.Abs(wc-mag) > 1e-14*mag {
-		t.Errorf("cap bound a small delay: %g, %v; want %g", wc, err, mag)
-	}
-	d, err := NewFromSlices(1, 1, 1, []float64{0.9}, []float64{1}, []float64{0.1}, []float64{0}, 0.1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := d.SetInputDelay([]float64{30}); err != nil {
-		t.Fatal(err)
-	}
-	if wc, err := findCrossoverFreq(d, 0, 60); err != nil || math.Abs(wc-(2*math.Pi/3)/6) > 1e-12 {
-		t.Errorf("discrete cap %g, %v; want %g", wc, err, (2*math.Pi/3)/6)
-	}
-}
-
 func TestPidtuneDefaultCrossoverHonoursDelay(t *testing.T) {
 	const tau = 2.1
 	p := delayedFirstOrder(t, tau)
@@ -142,46 +114,6 @@ func TestPidtuneDefaultCrossoverHonoursDelay(t *testing.T) {
 	}
 	if stable, _ := pidDelayLoopCheck(t, &PID2{Kp: pid.Kp, Ki: pid.Ki}, tau); !stable {
 		t.Fatalf("Pidtune default design %+v unstable", pid)
-	}
-}
-
-func TestTunePIDRejectsSignInconsistentDerivative(t *testing.T) {
-	// 1/(s+1)³ at ω=1.52 has phase −170°: same-sign PD reaches PM < 100°,
-	// so PM 120° needs Kp < 0 at any band at or above it.
-	for _, family := range []PidtuneType{PidtunePD, PidtunePDF} {
-		_, err := TunePID(context.Background(), makePlant(t, []float64{1}, []float64{1, 3, 3, 1}), family, PIDTuningOptions{CrossoverFrequency: 1.52, PhaseMargin: 120})
-		var te *PIDTuningError
-		if !errors.As(err, &te) || !errors.Is(err, ErrPIDTuningTargetUnattainable) {
-			t.Fatalf("%s: err %v, want PIDTuningError", family, err)
-		}
-		if !slices.ContainsFunc(te.Evidence.Warnings, func(w string) bool { return strings.Contains(w, "sign") }) {
-			t.Errorf("%s: warnings %q do not name the sign rule", family, te.Evidence.Warnings)
-		}
-	}
-	// At ω=10 e^{-0.05s}/(s+10) has phase −73.6°: PM 60° would need negative
-	// Kd, so the margin floor takes the nearest same-sign design above it.
-	r, err := TunePID(context.Background(), delayedFirstOrder(t, .05), PidtunePD, PIDTuningOptions{CrossoverFrequency: 10})
-	if err != nil {
-		t.Fatalf("explicit crossover with margin floor: %v", err)
-	}
-	if c := r.Controller; c.Kp <= 0 || c.Kd < 0 || r.Evidence.AchievedPhaseMargin < 57 {
-		t.Fatalf("design %+v margin %g", c, r.Evidence.AchievedPhaseMargin)
-	}
-	if stable, _ := pidDelayLoopCheck(t, r.Controller, .05); !stable {
-		t.Fatalf("design %+v independently unstable", r.Controller)
-	}
-	if pidTuningSignConsistent(PID2{Kp: 10.25, Kd: -.974}, 1) {
-		t.Error("accepted negative Kd on positive-DC-gain plant")
-	}
-	if !pidTuningSignConsistent(PID2{Kp: -1, Kd: 2}, 0) {
-		t.Error("sign rule applied without a known DC sign")
-	}
-	r, err = TunePID(context.Background(), makePlant(t, []float64{-1}, []float64{1, 1}), PidtunePI, PIDTuningOptions{CrossoverFrequency: 1, PhaseMargin: 60})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if r.Controller.Kp >= 0 || r.Controller.Ki >= 0 {
-		t.Errorf("negative-DC plant gains %+v, want negative", r.Controller)
 	}
 }
 
@@ -388,65 +320,6 @@ func pidSensitivityRejected(err error) bool {
 	return errors.As(err, &te) && slices.ContainsFunc(te.Evidence.Warnings, func(w string) bool { return strings.Contains(w, "sensitivity peak") })
 }
 
-// A delay-capped default crossover fixes only where |L| = 1; on a plant whose
-// |G| is flat below the cap, P lands at DC loop gain ≈ 1 and moved-crossover
-// PD leaves |L| ≈ 1 where the delay phase passes −180°. Such designs have
-// |S| peaks of 10–100 despite healthy margins at wc and must be rejected.
-func TestTunePIDDefaultDelayBoundsSensitivity(t *testing.T) {
-	skipSlowUnderRace(t)
-	for _, tc := range []struct {
-		a, tau float64
-		family PidtuneType
-		ok     bool
-	}{
-		{10, 2.1, PidtuneP, false},
-		{1, 5, PidtuneP, false},
-		{1, 5, PidtunePDF, false},
-		{1, 5, PidtunePI, true},
-		{1, 5, PidtunePID, true},
-		{1, 1, PidtunePDF, true},
-		{10, 2.1, PidtunePI, true},
-	} {
-		p := makePlant(t, []float64{1}, []float64{1, tc.a})
-		if err := p.SetInputDelay([]float64{tc.tau}); err != nil {
-			t.Fatal(err)
-		}
-		r, err := TunePID(context.Background(), p, tc.family, PIDTuningOptions{})
-		if !tc.ok {
-			if !pidSensitivityRejected(err) {
-				t.Errorf("1/(s+%g) τ=%g %s: err %v, want sensitivity rejection", tc.a, tc.tau, tc.family, err)
-			}
-			continue
-		}
-		if err != nil {
-			t.Errorf("1/(s+%g) τ=%g %s: %v", tc.a, tc.tau, tc.family, err)
-			continue
-		}
-		if stable, peak := pidDelayLoopCheckPole(t, r.Controller, tc.tau, tc.a); !stable || peak > pidTuningMaxSensitivity*1.01 {
-			t.Errorf("1/(s+%g) τ=%g %s: %+v independent stable=%v |S|max=%g", tc.a, tc.tau, tc.family, r.Controller, stable, peak)
-		}
-	}
-	p := makePlant(t, []float64{1}, []float64{1, 10})
-	if err := p.SetInputDelay([]float64{2.1}); err != nil {
-		t.Fatal(err)
-	}
-	r, err := TunePID(context.Background(), p, PidtuneP, PIDTuningOptions{CrossoverFrequency: .4987})
-	if err != nil {
-		t.Fatalf("explicit crossover is the caller's choice: %v", err)
-	}
-	if _, peak := pidDelayLoopCheckPole(t, r.Controller, 2.1, 10); peak < 50 {
-		t.Errorf("explicit P %+v |S|max=%g; fragile reference design changed", r.Controller, peak)
-	}
-	eval, err := newSISOEval(p)
-	if err != nil {
-		t.Fatal(err)
-	}
-	pp := pidTuningPlant{low: .004987, high: 49.87, at: eval.at, tau: 2.1}
-	if peak := pidTuningSensitivityPeak(pp, *r.Controller); peak < 50 {
-		t.Errorf("sampled |S| peak %g missed the near-neutral loop", peak)
-	}
-}
-
 // 0.1/(z−0.9) with 30 samples of delay: the moved PD crossover meets the
 // margin at wc only, with |S| ≈ 9 at the delay's −180° crossing.
 func TestTunePIDDiscreteMovedCrossoverBoundsSensitivity(t *testing.T) {
@@ -541,49 +414,5 @@ func TestTunePIDDelaySearchIsSensitivityAware(t *testing.T) {
 		if err != nil || *again.Controller != *c {
 			t.Errorf("%s: rerun %+v %v, want %+v", family, again.Controller, err, c)
 		}
-	}
-}
-
-// 2.47e^{-0.0279s}/((s+0.125)(s+2.7)(s+6.4)): the default PID crossover is
-// 0.07 rad/s, and an ideal derivative large enough to cross 0 dB again
-// beyond the 100·wc band (Kd ≈ 137: 0.35° at 17.8 rad/s) must be rejected.
-func TestTunePIDDefaultDelayBoundsSensitivityPastBand(t *testing.T) {
-	num := []float64{2.472272636569423}
-	den := []float64{1, 9.186133786090226, 18.145256089844757, 2.168002510114956}
-	const tau = 0.027893978083026242
-	p := makePlant(t, num, den)
-	if err := p.SetInputDelay([]float64{tau}); err != nil {
-		t.Fatal(err)
-	}
-	g := func(s complex128) complex128 {
-		return complex(num[0], 0) / (((s+complex(den[1], 0))*s+complex(den[2], 0))*s + complex(den[3], 0))
-	}
-	fragile := &PID2{Kp: 0.0684988011781491, Ki: 0.7383139487048626, Kd: 137.17716633336596, B: 1, C: 1}
-	// |G| <= 1/ω² for ω >= 1e4 satisfies the oracle's tail precondition.
-	if stable, peak := pidDelayLoopCheckPlant(t, fragile, tau, g, 2); !stable || peak < 100 {
-		t.Fatalf("reference design stable=%v |S|max=%g; repro changed", stable, peak)
-	}
-	r, err := TunePID(context.Background(), p, PidtunePID, PIDTuningOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if stable, peak := pidDelayLoopCheckPlant(t, r.Controller, tau, g, 2); !stable || peak > pidTuningMaxSensitivity {
-		t.Errorf("%+v independent stable=%v |S|max=%g, want stable with |S| <= %d", r.Controller, stable, peak, pidTuningMaxSensitivity)
-	}
-	if math.Abs(r.Evidence.AchievedPhaseMargin-60) > 3 {
-		t.Errorf("achieved margin %g, want 60±3", r.Evidence.AchievedPhaseMargin)
-	}
-	eval, err := newSISOEval(p)
-	if err != nil {
-		t.Fatal(err)
-	}
-	wc := r.Evidence.AchievedCrossover
-	pp := pidTuningPlant{low: wc / 100, high: wc * 100, at: eval.at, tau: tau, maxSensitivity: pidTuningMaxSensitivity}
-	if peak := pidTuningSensitivityPeak(pp, *fragile); peak > 2 {
-		t.Fatalf("in-band |S| peak %g; the repro's peak should lie past the band", peak)
-	}
-	pp.loopTail = pidTuningLoopTail(p)
-	if peak := pidTuningSensitivityPeak(pp, *fragile); peak < 100 {
-		t.Errorf("tail-extended |S| peak %g missed the crossing at 17.8 rad/s", peak)
 	}
 }

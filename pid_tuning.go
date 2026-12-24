@@ -238,6 +238,9 @@ func TunePID(ctx context.Context, plant *System, family PidtuneType, opts PIDTun
 		return screen.at(wc, t.family)
 	}
 	_, hasI, _, _, _ := pidTuningTerms(t.family)
+	if hasI && pidtuneZeroAtIntegrator(plant) {
+		return nil, &PIDTuningError{Op: "TunePID", Evidence: PIDTuningEvidence{RequestedCrossover: wc, SeedObjective: math.Inf(1), Warnings: []string{pidZeroAtIntegrator}}}
+	}
 	if sign, rule := pidtuneGainSign(plant, eval.resolve, wc, hasI); rule == pidtuneSignFixed || rule == pidtuneSignForced {
 		t.sign = sign
 	}
@@ -576,17 +579,6 @@ func (t *pidMarkovRealization) at(w float64, p int) float64 {
 // only limsup |L| < 1.
 const pidTuningMaxTail = 1 - 1.0/pidTuningMaxSensitivity
 
-// pidTuningDelayStability returns a Nyquist stability test for loops
-// C(s)·P(s) with a continuous delayed plant, or false when the plant is
-// outside the test's scope. Ideal derivative controllers need no internal
-// delays; with D ≠ 0, |Kd·s·P(s)| is unbounded, so every Kd ≠ 0 is rejected.
-// A candidate loop outside the Nyquist test's scope, or an ideal derivative
-// whose high-frequency gain exceeds maxTail (≤ 1), is rejected; other
-// failures are errors.
-func pidTuningDelayStability(plant *System, eval *sisoEval, wc float64, idealDerivative bool, maxTail float64) (func(*PID2) (bool, error), bool, error) {
-	return pidTuningDelayStabilityBudget(plant, eval, wc, idealDerivative, maxTail, 0)
-}
-
 // pidTuningLeastZero returns the least invariant zero magnitude of a
 // continuous plant, delays set to zero; +Inf when there is none or on
 // failure. An integrator cancels a zero at s = 0: the characteristic
@@ -606,9 +598,14 @@ func pidTuningLeastZero(plant *System) float64 {
 	return least
 }
 
-// pidTuningDelayStabilityBudget is pidTuningDelayStability with the Nyquist
-// grid capped at maxPoints; 0 selects delayNyquistMaxPoints.
-func pidTuningDelayStabilityBudget(plant *System, eval *sisoEval, wc float64, idealDerivative bool, maxTail float64, maxPoints int) (func(*PID2) (bool, error), bool, error) {
+// pidTuningDelayStability returns a Nyquist stability test for loops
+// C(s)·P(s) with a continuous delayed plant, or false when the plant is
+// outside the test's scope. Ideal derivative controllers need no internal
+// delays; with D ≠ 0, |Kd·s·P(s)| is unbounded, so every Kd ≠ 0 is rejected.
+// A candidate loop outside the Nyquist test's scope, or an ideal derivative
+// whose high-frequency gain exceeds maxTail (≤ 1), is rejected; other
+// failures are errors.
+func pidTuningDelayStability(plant *System, eval *sisoEval, wc float64, idealDerivative bool, maxTail float64) (func(*PID2) (bool, error), bool, error) {
 	if !plant.IsContinuous() {
 		return nil, false, nil
 	}
@@ -619,7 +616,6 @@ func pidTuningDelayStabilityBudget(plant *System, eval *sisoEval, wc float64, id
 	if err != nil {
 		return nil, false, err
 	}
-	base.maxPoints = maxPoints
 	base.countOnly()
 	plantTail, plantLimit := base.tail, base.tailLimit
 	var derivTail func(float64) float64

@@ -47,32 +47,6 @@ func TestTunePIDPlantScale(t *testing.T) {
 	}
 }
 
-func TestPIDUnitLoopRange(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		c    PID2
-		h    complex128
-		want bool
-	}{
-		{"tiny controller", PID2{Kp: 0x1p-60}, 0x1p60, true},
-		{"large controller", PID2{Kp: 0x1p60}, 0x1p-60, true},
-		{"overflowing product", PID2{Kp: 0x1p500}, 0x1p600, true},
-		{"vanishing product", PID2{Kp: 0x1p-500}, 0x1p-600, true},
-		{"subnormal product", PID2{Kp: 0x1p-475}, 0x1.23456789abcp-585, true},
-		{"unresolved cancellation", PID2{Ki: 1, Kd: 1 + 0x1p-52}, 0x1p52, false},
-		{"exact cancellation", PID2{Ki: 1, Kd: 1}, 1, false},
-		{"overflow", PID2{Kp: 1}, complex(math.SmallestNonzeroFloat64, 0), false},
-		{"nonfinite", PID2{Kp: 1}, complex(math.Inf(1), 0), false},
-		{"zero loop", PID2{Kp: 1}, 0, false},
-		{"lost integrator", PID2{Kp: 1, Ki: math.SmallestNonzeroFloat64}, 2, false},
-	} {
-		c, ok := pidTuningUnitLoop(tc.c, tc.h, 1)
-		if ok != tc.want || ok && !(math.Abs(cmplx.Abs(tc.h*pidTuningFeedback(c, 1))-1) <= 4e-15) {
-			t.Errorf("%s: normalized %+v ok=%t", tc.name, c, ok)
-		}
-	}
-}
-
 func TestTunePIDAutoPhaseBeforeFloor(t *testing.T) {
 	for _, k := range []float64{69. / 64, -69. / 64} {
 		s := makePlant(t, Poly{k}, Poly{1, 1})

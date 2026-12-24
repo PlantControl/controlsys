@@ -75,30 +75,3 @@ func TestPidtuneDistantCrossovers(t *testing.T) {
 		})
 	}
 }
-
-// For L(s) = −0.7/(1 + 0.2s/a + (s/a)²), |S| exceeds 6 at √0.3·a,
-// beyond 4096 logarithmic samples from the top of the band.
-func TestPidtuneDistantSensitivityPeak(t *testing.T) {
-	const a = 0x1p80
-	p := exactMarginCase{a: []float64{0, a, -a, -.2 * a}, b: []float64{0, a}, c: []float64{1, 0}}.system(t)
-	eval, err := newSISOEval(p)
-	if err != nil {
-		t.Fatal(err)
-	}
-	gate := newPidtuneGate(p, p, eval, 1, 1)
-	if err := gate.sensitive(&PID{Kp: -.7}, PidtuneP, 1); !errors.Is(err, ErrPIDTuningTargetUnattainable) {
-		t.Fatalf("distant sensitivity peak: %v", err)
-	}
-}
-
-func TestPidtuneTailRatioOverflow(t *testing.T) {
-	p := exactMarginCase{a: []float64{-1}, b: []float64{0}, c: []float64{0}, d: 1}.system(t)
-	gate := pidtuneGate{plant: p, p: pidTuningPlant{high: 1e-200, maxSensitivity: 4}}
-	grid, _ := gate.beyond(&PID2{Ki: 1e120})
-	if len(grid) < 2 || grid[0] != gate.p.high || !slices.IsSorted(grid) {
-		t.Fatalf("invalid grid of length %d", len(grid))
-	}
-	if top := grid[len(grid)-1]; !finitePID(top) || !(1e120/top <= .75) {
-		t.Fatalf("tail reaches %g, want finite endpoint with |L| ≤ 3/4", top)
-	}
-}

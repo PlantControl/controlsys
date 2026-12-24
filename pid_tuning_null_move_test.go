@@ -138,7 +138,7 @@ func pidNullMoveOracle(t *testing.T, name string, num, den []float64, tau, dt fl
 			t.Errorf("%s: %+v arg(1+L) changes by %g°, want 90° for a stable loop", name, k, wind)
 		}
 	}
-	for _, m := range pidLoopMargins(L, lo, hi) {
+	for _, m := range denseLoopMargins(L, lo, hi) {
 		if math.Min(m, 360-m) < floor-1e-6 {
 			t.Errorf("%s: %+v crossing %g° from −1, floor %g", name, k, math.Min(m, 360-m), floor)
 		}

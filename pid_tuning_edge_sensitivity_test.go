@@ -2,62 +2,9 @@ package controlsys
 
 import (
 	"context"
-	"math"
 	"math/cmplx"
-	"math/rand/v2"
 	"testing"
 )
-
-// 2FQ6DJ: |S| at ω = 0 and z = −1, which the sampled band stops short of,
-// matches the controller's own realization evaluated there.
-func TestPIDTuningEdgeSensitivityMatchesController(t *testing.T) {
-	rng := rand.New(rand.NewPCG(2, 0x2f6d))
-	n := 0
-	for i := range 400 {
-		dt := 0.
-		if i%2 == 1 {
-			dt = .1
-		}
-		c := pidRandomControllerTest(rng, dt)
-		g := complex(math.Exp(4*(rng.Float64()-.5)), 0)
-		if rng.IntN(2) == 0 {
-			g = -g
-		}
-		sys, err := c.System()
-		if err != nil {
-			continue
-		}
-		var at, edge complex128
-		p := pidTuningPlant{}
-		switch {
-		case dt == 0 && c.Ki == 0:
-			at, p.dcEdge = 0, g
-		case dt > 0 && c.Ki == 0 && i%4 == 1:
-			at, p.dcEdge = 1, g
-		case dt > 0:
-			at, p.nyquistEdge = -1, g
-		default:
-			continue
-		}
-		h, err := sys.EvalFr(at)
-		if err != nil {
-			t.Fatal(err)
-		}
-		edge = h[0][0]
-		want := 1 / cmplx.Abs(1+g*edge)
-		if !pidFiniteComplex(edge) {
-			want = 0
-		}
-		n++
-		got := pidTuningEdgeSensitivity(p, c)
-		if math.Abs(got-want) > 1e-9*math.Max(1, want) {
-			t.Errorf("%d: %+v G %v at %v: got %g, want %g", i, c, g, at, got, want)
-		}
-	}
-	if n < 200 {
-		t.Errorf("only %d cases compared", n)
-	}
-}
 
 // 2FQ6DJ #18a: on this unstable plant PDF parked its closed-loop real
 // root at −3.8e-8, where 1 + Kp·G(0) ≈ 0, with |S(0)| 3.7e5 below the

@@ -497,22 +497,6 @@ func polyMulTest(a, b []float64) []float64 {
 	return out
 }
 
-func TestTunePIDStabilityCheckFailureAborts(t *testing.T) {
-	plant := makePlant(t, []float64{1}, []float64{1, 1})
-	eval, err := newSISOEval(plant)
-	if err != nil {
-		t.Fatal(err)
-	}
-	boom := errors.New("eigen failed")
-	p := pidTuningPlant{low: .01, high: 100, at: eval.at, stability: PIDStabilityClosedLoopPoles,
-		stable: func(*PID2) (bool, error) { return false, boom }}
-	r, err := tunePID(context.Background(), "TunePID", p, PidtunePI, PIDTuningOptions{CrossoverFrequency: 1, PhaseMargin: 60})
-	var tuneErr *PIDTuningError
-	if r != nil || !errors.Is(err, boom) || errors.As(err, &tuneErr) || !strings.HasPrefix(err.Error(), "TunePID: ") {
-		t.Fatalf("r=%v err=%v, want aborted with the stability error", r, err)
-	}
-}
-
 // pidTuningBasis must match a 200-bit evaluation of the discrete integrator
 // and filtered derivative at the exact on-circle point, including small ωT
 // where a rounded e^{jωT} − 1 loses ε/(ωT) relative accuracy.

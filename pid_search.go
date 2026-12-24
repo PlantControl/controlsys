@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"math"
 	"math/cmplx"
+	"slices"
+	"sort"
 	"strings"
 )
 
@@ -105,7 +107,11 @@ func (t *pidTuner) tune(ctx context.Context, wc0 float64) (*PIDTuningResult, err
 	if !explicit {
 		bound = pidTuningMaxSensitivity
 	}
-	res, first := t.at(ctx, wc0, bound, 30)
+	bands := 5
+	if explicit {
+		bands = 30
+	}
+	res, first := t.at(ctx, wc0, bound, bands)
 	if explicit || first == nil || !errors.Is(first, ErrPIDTuningTargetUnattainable) {
 		return res, first
 	}
@@ -132,16 +138,28 @@ func (t *pidTuner) tune(ctx context.Context, wc0 float64) (*PIDTuningResult, err
 	for j := 1.; j <= 20; j++ {
 		lower, raise = append(lower, wc0*math.Pow(2, -j/2)), append(raise, wc0*math.Pow(2, j/2))
 	}
-	for {
-		for _, list := range [][]float64{t.phaseCrossovers(wc0), lower, raise} {
-			if res, err := move(list); err == nil || !errors.Is(err, ErrPIDTuningTargetUnattainable) {
-				return res, err
+	lists := [][]float64{t.phaseCrossovers(wc0), lower, raise}
+	for _, list := range lists {
+		if res, err := move(list); err == nil || !errors.Is(err, ErrPIDTuningTargetUnattainable) {
+			return res, err
+		}
+	}
+	if (t.family == PidtuneP || t.family == PidtuneI) && t.opts.PhaseMargin == 0 {
+		t.anyMargin = true
+		var best *PIDTuningResult
+		for _, wc := range slices.Concat(lists...) {
+			res, err := move([]float64{wc})
+			if err != nil && !errors.Is(err, ErrPIDTuningTargetUnattainable) {
+				return nil, err
+			}
+			if err == nil && (best == nil || res.Evidence.AchievedPhaseMargin > best.Evidence.AchievedPhaseMargin) {
+				best = res
 			}
 		}
-		if t.family != PidtuneP && t.family != PidtuneI || t.opts.PhaseMargin != 0 || t.anyMargin {
-			break
+		if best != nil {
+			best.Evidence.Evaluations = t.used
+			return best, nil
 		}
-		t.anyMargin = true
 	}
 	if te, ok := errors.AsType[*PIDTuningError](first); ok {
 		te.Evidence.Evaluations = t.used
@@ -501,6 +519,12 @@ func (s *pidSearch) result(v *pidCandidate) *PIDTuningResult {
 	}
 	ev.Objective, ev.Components, ev.Normalizers, ev.Evaluations = v.score, v.parts, s.norms, s.used
 	ev.AchievedCrossover = s.wc
+	if !slices.ContainsFunc(v.loop.crossovers, func(w float64) bool { return math.Abs(w/s.wc-1) < 1e-6 }) {
+		// |L| can touch 1 at wc without crossing it.
+		pm := math.Remainder(180+cmplx.Phase(s.h*pidTuningFeedback(v.c, s.wc))*180/math.Pi, 360)
+		k := sort.SearchFloat64s(v.loop.crossovers, s.wc)
+		v.loop.crossovers, v.loop.margins = slices.Insert(v.loop.crossovers, k, s.wc), slices.Insert(v.loop.margins, k, pm)
+	}
 	ev.GainCrossovers, ev.PhaseMargins = v.loop.crossovers, v.loop.margins
 	ev.AchievedPhaseMargin = v.loop.least(s.certified && s.stable != nil)
 	if v.loop.peak > pidTuningMaxSensitivity {

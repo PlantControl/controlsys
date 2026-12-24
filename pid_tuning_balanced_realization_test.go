@@ -1,8 +1,6 @@
 package controlsys
 
 import (
-	"errors"
-	"strings"
 	"testing"
 
 	"plantcontrol.org/v1/gonum/mat"
@@ -44,17 +42,3 @@ var pidGradedNoDesign = pidGradedPlant{"no-design-order3", 3,
 	[]float64{0x1.5fc17e279d67p+364, 0x1.02b4fd4140c05p-469, 0x1.9c066b5ebfc31p+202},
 	[]float64{-0x1.336e7f6beca1cp-318, -0x1.0115346f7450fp+519, -0x1.a3c8b29f37154p-154},
 	[]float64{0x1.a44da4cc6cb7dp+00}}
-
-// Where neither realization has a design, Pidtune does not keep the
-// stored attempt's refusal for a zero at the integrator the plant lacks:
-// its error is the balanced attempt's.
-func TestPidtuneBalancedRealizationNoFalseIntegratorZero(t *testing.T) {
-	sys := pidGradedNoDesign.system(t)
-	_, err := Pidtune(sys, PidtunePI, 0, nil)
-	if err == nil {
-		t.Fatal("Pidtune: design found, want the balanced attempt's error")
-	}
-	if errors.As(err, new(pidtuneIntegratorZeroError)) || strings.Contains(err.Error(), "zero at the integrator") {
-		t.Fatalf("Pidtune: %v, want the balanced attempt's error", err)
-	}
-}

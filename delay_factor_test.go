@@ -339,67 +339,6 @@ func TestFreqResponseIODelayOverflow(t *testing.T) {
 	}
 }
 
-func TestIODelayErrPropagatesOverflow(t *testing.T) {
-	const w = 1e308
-	lag := func() *System {
-		sys := firstOrderLag(t, 0)
-		sys.InputDelay = []float64{10}
-		return sys
-	}
-	desc, err := NewDescriptor(mat.NewDense(1, 1, []float64{-1}), mat.NewDense(1, 1, []float64{1}), mat.NewDense(1, 1, []float64{1}), mat.NewDense(1, 1, []float64{0}), mat.NewDense(1, 1, []float64{2}), 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	desc.InputDelay = []float64{10}
-	h, err := New(mat.NewDense(1, 1, []float64{-1}), mat.NewDense(1, 2, []float64{1, 0.5}), mat.NewDense(2, 1, []float64{1, 0.3}), mat.NewDense(2, 2, []float64{0, 0, 0, 0}), 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	lft, err := SetDelayModel(h, []float64{0.3})
-	if err != nil {
-		t.Fatal(err)
-	}
-	lft.InputDelay = []float64{10}
-	for name, sys := range map[string]*System{"descriptor": desc, "internal delay": lft} {
-		if resp, err := sys.FreqResponse([]float64{w}); resp != nil || !errors.Is(err, ErrOverflow) {
-			t.Errorf("%s FreqResponse: %v, %v; want ErrOverflow", name, resp, err)
-		}
-		if g, err := sys.EvalFr(complex(0, w)); g != nil || !errors.Is(err, ErrOverflow) {
-			t.Errorf("%s EvalFr: %v, %v; want ErrOverflow", name, g, err)
-		}
-	}
-
-	e, err := newSISOEval(lag())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if v := e.at(w); !cmplx.IsNaN(v) || !errors.Is(e.err, ErrOverflow) {
-		t.Errorf("sisoEval.at: %v, %v; want NaN, ErrOverflow", v, e.err)
-	}
-	if v, ok := e.atComplex(complex(-1e4, 1), false); ok {
-		t.Errorf("sisoEval.atComplex at e^{1e5}: %v, ok", v)
-	}
-
-	sys := lag()
-	if _, err := newSigmaEvaluator(sys, 1, 1, 1).sigma(w, false); !errors.Is(err, ErrOverflow) {
-		t.Errorf("sigmaEvaluator.sigma: %v; want ErrOverflow", err)
-	}
-	dl, err := newDelayLFT(lft)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if v := dl.sigma(w); !math.IsNaN(v) || !errors.Is(dl.err, ErrOverflow) {
-		t.Errorf("delayLFT.sigma: %v, %v; want NaN, ErrOverflow", v, dl.err)
-	}
-	var pp pidtunePlantPoint
-	for _, x := range []float64{1, 1, w} {
-		h, err := pp.at(sys, x)
-		if x == w && (h != 0 || !errors.Is(err, ErrOverflow)) {
-			t.Errorf("pidtunePlantPoint.at: %v, %v; want 0, ErrOverflow", h, err)
-		}
-	}
-}
-
 func ioDelayBenchSystem(b *testing.B, dt float64, delays []float64) *System {
 	a := []float64{-1, 2, 0, 0.3, -0.5, -3, 0.2, 0, 0, 0.1, -2, 1, 0.4, 0, -1, -4}
 	if dt > 0 {

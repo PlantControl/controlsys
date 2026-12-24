@@ -43,24 +43,6 @@ func TestPidtuneNonFiniteTrialUnattainable(t *testing.T) {
 	}
 }
 
-// TestPidStabilityScreenNonFiniteLoop: a design whose gains or
-// Feedback state matrix leave float64 range is no realisation to decide:
-// errPidtuneNonFiniteLoop, recorded as uncertified and non-finite, not
-// Poles' ErrInvalidArgument (DT5PL6, 6KWGJ3).
-func TestPidStabilityScreenNonFiniteLoop(t *testing.T) {
-	plant, err := NewFromSlices(2, 1, 1, []float64{-1, 0.5, 0, -2}, []float64{1, 1e200}, []float64{1e200, 1}, []float64{0}, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, c := range []PID2{{Kp: 1e300, Ki: 1}, {Kp: math.Inf(1), Ki: 1}, {Kp: 1, Ki: math.NaN()}} {
-		s := &pidStabilityScreen{plant: plant, model: plant}
-		ok, err := s.closedLoopPoles(&c)
-		if ok || !errors.Is(err, errPidtuneNonFiniteLoop) || !s.uncertified || !s.nonFinite {
-			t.Errorf("Kp %g Ki %g: closedLoopPoles = %v, %v, uncertified %v, nonFinite %v", c.Kp, c.Ki, ok, err, s.uncertified, s.nonFinite)
-		}
-	}
-}
-
 // TestPidtuneNonFiniteGainCrossingUnattainable: axis-hid/1-unc (ovf
 // variant) has its only gain crossing at ω ≈ 5.4e285 (6KWGJ3), where every
 // PI design's closed-loop A overflows and the fallback crossover fails

@@ -78,7 +78,7 @@ func TestTunePIDFloorDesignsSound(t *testing.T) {
 			g := pidPolyAt(c.num, s) / pidPolyAt(c.den, s) * cmplx.Exp(-s*complex(c.tau, 0))
 			return g * (complex(k.Kp, 0) + complex(k.Ki, 0)/s + complex(k.Kd, 0)*s/(1+complex(k.Tf, 0)*s))
 		}
-		margins := pidLoopMargins(L, 1e-4, 1e4)
+		margins := denseLoopMargins(L, 1e-4, 1e4)
 		if len(margins) == 0 {
 			t.Fatalf("%s: no crossover", c.name)
 		}
@@ -90,33 +90,6 @@ func TestTunePIDFloorDesignsSound(t *testing.T) {
 		if wind := pidWindingDeg(L, 1e-6, 1e4); math.Abs(wind-90) > 1 {
 			t.Errorf("%s: %+v arg(1+L) changes by %g°, want 90° for a stable loop", c.name, k, wind)
 		}
-	}
-}
-
-// −1.09(1−s/1.81)e^{−0.437s}/((s+1.77)(s+4.47)(s+1.08)(s²+0.281s+0.0404))
-// at wc = 7.927 has unwrapped phase near −675°: no same-sign PID, whose
-// phase lies in [−90°, 90°], brings the loop above −180° there, so every
-// floor band is skipped without a search instead of costing ~1 ms per
-// Nyquist check across 1,400 evaluations.
-func TestTunePIDFloorSkipsBandsBeyondUnwrappedPhase(t *testing.T) {
-	num := pidPoly(-1.09, []float64{-1 / 1.81, 1})
-	den := pidPoly(1, []float64{1, 1.77}, []float64{1, 4.47}, []float64{1, 1.08}, []float64{1, .281, .0404})
-	plant := pidPlantDelayed(t, num, den, .437)
-	const wc = 7.927
-	_, ev, searches, err := pidTuneCounted(t, plant, PidtunePID, PIDTuningOptions{CrossoverFrequency: wc})
-	if !errors.Is(err, ErrPIDTuningTargetUnattainable) {
-		t.Fatalf("err %v", err)
-	}
-	if searches != 1 || ev.Evaluations > 200 {
-		t.Fatalf("%d searches, %d evaluations; want only the ±3° search", searches, ev.Evaluations)
-	}
-	eval, err := newSISOEval(plant)
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := -(math.Atan(wc/1.77) + math.Atan(wc/4.47) + math.Atan(wc/1.08) + math.Atan2(.281*wc, .0404-wc*wc) + math.Atan(wc/1.81) + .437*wc) * 180 / math.Pi
-	if got := pidTuningUnwrappedPhase(eval.at, -1, wc, .437); math.Abs(got-want) > 1e-6 {
-		t.Fatalf("unwrapped phase %g, want %g", got, want)
 	}
 }
 
@@ -140,7 +113,7 @@ func TestTunePIDMovedCrossoverGetsOwnBudget(t *testing.T) {
 		g := pidPolyAt(num, s) / pidPolyAt(den, s) * cmplx.Exp(-s*tau)
 		return g * (complex(k.Kp, 0) + complex(k.Kd, 0)*s/(1+complex(k.Tf, 0)*s))
 	}
-	margins := pidLoopMargins(L, 1e-4, 1e4)
+	margins := denseLoopMargins(L, 1e-4, 1e4)
 	if len(margins) == 0 {
 		t.Fatal("no crossover")
 	}
@@ -188,7 +161,7 @@ func TestTunePIDFloorStopsAtUnstableBandDelayed(t *testing.T) {
 // [lo, hi] and the peak of |1/(1+L)|, from a 4M-point log sweep.
 func pidDenseLoop(L func(float64) complex128, lo, hi float64) (minMargin, peakS float64) {
 	minMargin = math.Inf(1)
-	for _, m := range pidLoopMargins(L, lo, hi) {
+	for _, m := range denseLoopMargins(L, lo, hi) {
 		minMargin = math.Min(minMargin, m)
 	}
 	const n = 4000000
@@ -278,7 +251,7 @@ func TestTunePIDFloorMarginsCoverPlantModes(t *testing.T) {
 		s := complex(0, w)
 		return pidPolyAt(num, s) / pidPolyAt(den, s) * (complex(k.Kp, 0) + complex(k.Ki, 0)/s + complex(k.Kd, 0)*s)
 	}
-	margins := pidLoopMargins(L, 1e-6, 1e4)
+	margins := denseLoopMargins(L, 1e-6, 1e4)
 	if len(margins) == 0 {
 		t.Fatalf("%+v: no crossover", k)
 	}

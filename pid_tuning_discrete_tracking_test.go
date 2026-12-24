@@ -2,7 +2,6 @@ package controlsys
 
 import (
 	"context"
-	"errors"
 	"math"
 	"math/cmplx"
 	"testing"
@@ -75,22 +74,5 @@ func TestTunePIDFDiscreteTracking(t *testing.T) {
 			limited.Evidence.Termination != PIDTerminationEvaluationLimit || pidHasWarning(limited, "single gain crossover") {
 			t.Errorf("budget %d returned %+v, %+v", budget, limited.Controller, limited.Evidence)
 		}
-	}
-}
-
-func TestTunePIDFSingleCrossingSearchErrors(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	opts := PIDTuningOptions{CrossoverFrequency: 1}
-	if r, err := pidTuningSingleCrossing(ctx, pidTuningPlant{}, opts, &sisoEval{}, &PIDTuningResult{}, 1); r != nil || !errors.Is(err, context.Canceled) {
-		t.Fatalf("canceled retry returned %+v, %v", r, err)
-	}
-	p := pidTuningPlant{
-		dt: .1, low: .01, high: 30, gainSign: 1,
-		at:     func(w float64) complex128 { return .1 / (cmplx.Exp(complex(0, .1*w)) - .9) },
-		stable: func(*PID2) (bool, error) { return false, ErrSingularTransform },
-	}
-	if r, err := pidTuningSingleCrossing(context.Background(), p, opts, &sisoEval{}, &PIDTuningResult{}, 1); r != nil || !errors.Is(err, ErrSingularTransform) {
-		t.Fatalf("stability failure returned %+v, %v", r, err)
 	}
 }

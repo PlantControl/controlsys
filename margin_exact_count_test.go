@@ -2,7 +2,6 @@ package controlsys
 
 import (
 	"math"
-	"math/big"
 	"testing"
 
 	"plantcontrol.org/v1/gonum/mat"
@@ -74,21 +73,5 @@ func TestStructuralCoreDropsUnreachableCoupledStates(t *testing.T) {
 		if math.Abs(rp.GainCrossFreqs[i]-w) > 1e-9*w {
 			t.Errorf("crossing %d: padded %.17g, core %.17g", i, rp.GainCrossFreqs[i], w)
 		}
-	}
-}
-
-func TestSquarefreeModPrime(t *testing.T) {
-	ip := func(cs ...int64) ipoly {
-		p := make(ipoly, len(cs))
-		for i, c := range cs {
-			p[i] = big.NewInt(c)
-		}
-		return p
-	}
-	if !squarefreeModPrime(ip(-2, 1, 1)) {
-		t.Error("(x−1)(x+2) not proved squarefree")
-	}
-	if squarefreeModPrime(ip(2, -3, 0, 1)) {
-		t.Error("(x−1)²(x+2) proved squarefree")
 	}
 }

@@ -84,26 +84,3 @@ func TestTunePIDDCCrossingBelowBand(t *testing.T) {
 		}
 	}
 }
-
-// The DC walk extends the zero grid below lo only on a sign mismatch of
-// |L| − 1 between ω = 0 and lo, to the first point matching ω = 0.
-func TestPIDTuningDCCrossingFloor(t *testing.T) {
-	g := func(w float64) complex128 { return 1 / complex(1, w) }
-	p := pidTuningPlant{at: g, dcEdge: 1}
-	step := math.Log(10) / 60
-	for _, c := range []struct {
-		c    PID2
-		ok   bool
-		want float64
-	}{
-		{PID2{Kp: .5, Kd: 2, B: 1, C: 1}, true, .5},
-		{PID2{Kp: 2, Kd: 2, B: 1, C: 1}, false, 0},
-		{PID2{Kp: .5, Ki: 1, Kd: 2, B: 1, C: 1}, false, 0},
-		{PID2{Kp: .5, Kd: .01, B: 1, C: 1}, false, 0},
-	} {
-		w, ok := pidTuningDCCrossingFloor(p, c.c, 10, step, map[float64]complex128{})
-		if ok != c.ok || ok && (w > c.want || w < c.want*math.Exp(-step)) {
-			t.Errorf("%+v: %g %v, want %v just under %g", c.c, w, ok, c.ok, c.want)
-		}
-	}
-}

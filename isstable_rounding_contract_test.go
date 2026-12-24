@@ -126,7 +126,7 @@ func bandEdgeDistance(a *mat.Dense, continuous bool) float64 {
 }
 
 // exactBandStable decides the band on the exact float64 A by the integer
-// Routh / Schur–Cohn test of pidTuningExactRootsStable: Re λ < −1e-10 or
+// Routh / Schur–Cohn test of exactRootsStable: Re λ < −1e-10 or
 // |λ| < 1−1e-10, IsStable's band for every pole with |λ| ≤ 1.
 func exactBandStable(a *mat.Dense, continuous bool) bool {
 	n, _ := a.Dims()
@@ -165,7 +165,7 @@ func exactBandStable(a *mat.Dense, continuous bool) bool {
 	} else {
 		ln.Lsh(ln, uint(-emin))
 	}
-	return pidTuningExactRootsStable(intCharPoly(m), ln, ld, continuous)
+	return exactRootsStable(intCharPoly(m), ln, ld, continuous)
 }
 
 func TestIsStable_BandEdgeWitnessRejectsClearModel(t *testing.T) {
@@ -464,4 +464,19 @@ func TestNorm_H2InfiniteFollowsIsStable(t *testing.T) {
 			}
 		})
 	}
+}
+
+// exactRootsStable reports whether every root of p, scaled by ln/ld, is stable
+// by the margin of poleStabilityTolerance.
+func exactRootsStable(p []*big.Int, ln, ld *big.Int, continuous bool) bool {
+	const tol = 1e-10
+	if continuous {
+		t := new(big.Rat).SetFloat64(tol)
+		intScaleRoots(p, big.NewInt(1), new(big.Int).Mul(ld, t.Denom()))
+		return intHurwitz(intShift(p, new(big.Int).Neg(new(big.Int).Mul(ln, t.Num()))))
+	}
+	rho := new(big.Rat).SetFloat64(1 - tol)
+	intScaleRoots(p, new(big.Int).Mul(ln, rho.Num()), new(big.Int).Mul(ld, rho.Denom()))
+	intContent(p)
+	return intSchur(p)
 }

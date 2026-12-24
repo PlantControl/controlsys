@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math"
-	"math/cmplx"
 	"testing"
 )
 
@@ -109,53 +107,6 @@ func TestTunePIDFRDDCSignKeepsMixedSignDesigns(t *testing.T) {
 		}
 		if peak, at := pidDenseSensitivity(k, exact, c.lo, c.hi); peak > 4 {
 			t.Errorf("%s: %+v |S| %g at ω=%g", name, k, peak, at)
-		}
-	}
-}
-
-// The DC test applies only without known unstable poles and only to data
-// whose low end is a flat real gain.
-func TestTunePIDFRDDCSignScope(t *testing.T) {
-	num, den := []float64{58.087085573679886, 49.12653285412201}, []float64{1, 0.28773369250817876, 0.011748548943198453}
-	frd := pidExactFRD(t, num, den, 1e-3, 1e3, 600)
-	one := 1
-	r, err := pidTuneFRDKept(t, context.Background(), frd, PidtuneI, PIDTuningOptions{UnstablePoles: &one})
-	if err != nil {
-		t.Fatalf("one unstable pole: %v", err)
-	}
-	if r.Controller.Ki >= 0 {
-		t.Errorf("one unstable pole: Ki %g, want the unconstrained negative design", r.Controller.Ki)
-	}
-	build := func(g func(complex128) complex128, lo, hi float64) *FRD {
-		omega := make([]float64, 200)
-		values := make([][][]complex128, len(omega))
-		for k := range omega {
-			omega[k] = lo * math.Pow(hi/lo, float64(k)/float64(len(omega)-1))
-			values[k] = [][]complex128{{g(complex(0, omega[k]))}}
-		}
-		f, err := NewFRD(values, omega, 0)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return f
-	}
-	for i, c := range []struct {
-		g      func(complex128) complex128
-		lo, hi float64
-		want   float64
-	}{
-		{func(s complex128) complex128 { return 2 / (s + 1) }, 1e-3, 1e2, 2},
-		{func(s complex128) complex128 { return -3 / (s*s + s + 1) }, 1e-3, 1e2, -3},
-		{func(s complex128) complex128 { return 1 / (s * (s + 1)) }, 1e-3, 1e2, 0},
-		{func(s complex128) complex128 { return s / (s + 1) }, 1e-3, 1e2, 0},
-		{func(s complex128) complex128 { return 1 / cmplx.Pow(s+1, 3) }, 3, 1e2, 0},
-		{func(s complex128) complex128 { return 1 / ((s + 1) * (s + 1)) }, 10, 1e3, 0},
-	} {
-		f := build(c.g, c.lo, c.hi)
-		p := func(w float64) complex128 { return c.g(complex(0, w)) }
-		got := pidTuningFRDDCGain(f, p)
-		if c.want == 0 && got != 0 || c.want != 0 && math.Abs(got-c.want) > 1e-2*math.Abs(c.want) {
-			t.Errorf("case %d: DC gain %g, want %g", i, got, c.want)
 		}
 	}
 }

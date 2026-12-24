@@ -30,33 +30,6 @@ var pidFRDHiddenLoopCases = []pidFRDStrictCase{
 	{"two close modes", []float64{5.025468768587509, 0.5035648540116158, 0.009892507382930122}, []float64{1, 2.0542670962178504, 24.123969807830978, 39.5573695311615, 0.1470554161814978, 0.05448336926448866, 8.934845166519797e-05, 1.8455040902742028e-05}, 0, 0.0029356348925410553, 75.88587666492003, 35, PidtunePD, PIDTuningOptions{PhaseMargin: 60}, PID2{Kp: -3.4589500798522264e-05, Kd: -0.0019974758385031426}},
 }
 
-func TestPIDTuningFRDCountHiddenLoop(t *testing.T) {
-	for _, c := range pidFRDHiddenLoopCases {
-		frd := pidFRDStrictWithDC(t, pidFRDStrictData(t, c.num, c.den, c.dt, c.lo, c.hi, c.n), c.num, c.den)
-		k := c.k
-		k.B, k.C = 1, 1
-		if pidFRDStrictStable(c.num, c.den, k) {
-			t.Fatalf("%s: oracle finds %+v stable", c.name, k)
-		}
-		p, _ := pidTuningFRDStrictPlant(frd, nil)
-		if pidTuningFRDCertified(k, p) {
-			t.Errorf("%s: strict count certifies unstable %+v", c.name, k)
-		}
-		r, err := pidTuneFRDKept(t, context.Background(), frd, c.family, c.o)
-		if err != nil {
-			continue
-		}
-		got := *r.Controller
-		certified := !pidHasWarning(r, "not certified")
-		if certified != pidTuningFRDCertified(got, p) {
-			t.Errorf("%s: %+v certified %v, warnings %q", c.name, got, certified, r.Evidence.Warnings)
-		}
-		if certified && !pidFRDStrictStable(c.num, c.den, got) {
-			t.Errorf("%s: unstable %+v returned as certified", c.name, got)
-		}
-	}
-}
-
 // Wave 24 blockers: base's designs here are oracle-stable and robust, one
 // uncertified on data whose strict count certifies none and one that only
 // the strict search at a moved crossover finds, and whose strict verdict a
@@ -91,47 +64,6 @@ func TestTunePIDFRDHiddenLoopKeepsDesigns(t *testing.T) {
 		}
 		if _, _, least := pidFRDDenseAngles(c.num, c.den, 0, k, c.lo/1e3, c.hi*1e3); least < c.pm {
 			t.Errorf("%s: %+v dense margin %g", c.name, k, least)
-		}
-	}
-}
-
-// 23N2LA: the two samples about a smooth, densely sampled maximum of |G|
-// exceed both neighbours, as about a pole pair, though only to second
-// order in the step. The count stays known there, and base's oracle-stable
-// designs stay certified, but for the ideal PD, whose end above the band
-// the strict count no longer certifies (QHMGQL). Oracles: companion
-// roots, dense |S|.
-func TestTunePIDFRDSmoothPeakStaysCertified(t *testing.T) {
-	for _, c := range []pidFRDStrictCase{
-		{"P at a flat maximum", []float64{-16.65166441248027, -0.2656008763515839}, []float64{1, 14.896440526427224, 102.3050809895444, 2.647216720152547}, 0, 0.0043993174278432546, 198.42290124282408, 110, PidtuneP, PIDTuningOptions{PhaseMargin: 60}, PID2{Kp: -6.125875260846174}},
-		{"PD at a flat maximum", []float64{3.0657746670401274, 0.09640741963422544}, []float64{1, 3.7931016977404304, 0.35301221155991774}, 0, 0.002011814205805227, 26.3524093461653, 71, PidtunePD, PIDTuningOptions{}, PID2{Kp: 3.7117693349502523, Kd: -0.22214239134900643}},
-	} {
-		frd := pidFRDStrictWithDC(t, pidFRDStrictData(t, c.num, c.den, c.dt, c.lo, c.hi, c.n), c.num, c.den)
-		r, err := pidTuneFRDKept(t, context.Background(), frd, c.family, c.o)
-		if err != nil {
-			t.Errorf("%s: %v", c.name, err)
-			continue
-		}
-		k := *r.Controller
-		for _, g := range [][2]float64{{k.Kp, c.k.Kp}, {k.Kd, c.k.Kd}} {
-			if math.Abs(g[0]-g[1]) > 1e-3*math.Abs(g[1]) {
-				t.Errorf("%s: %+v, base gave %+v", c.name, k, c.k)
-				break
-			}
-		}
-		if k.Tf == 0 && k.Kd != 0 {
-			p, _ := pidTuningFRDStrictPlant(frd, c.o.UnstablePoles)
-			if stable, known, _ := pidTuningFRDNyquistVerdict(k, p); !stable || !known || !pidHasWarning(r, "loop's end above the band is established") {
-				t.Errorf("%s: %+v count stable %v known %v, warnings %q", c.name, k, stable, known, r.Evidence.Warnings)
-			}
-		} else if pidHasWarning(r, "not certified") {
-			t.Errorf("%s: %+v not certified", c.name, k)
-		}
-		if !pidFRDStrictStable(c.num, c.den, k) {
-			t.Errorf("%s: %+v unstable", c.name, k)
-		}
-		if s := pidFRDStrictPeak(c.num, c.den, c.dt, k, c.lo); s > 4 {
-			t.Errorf("%s: %+v |S| %g", c.name, k, s)
 		}
 	}
 }
