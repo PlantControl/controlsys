@@ -40,14 +40,14 @@ func newSampledResponse(sys *System, pts []complex128) sampledResponse {
 			x[i] = s*complex(e[i], 0) - complex(a[i], 0)
 		}
 		out.eta[k] = math.Inf(1)
-		if !cgeppFactor(x, n, piv) {
+		if !cLUFactor(x, piv, n) {
 			continue
 		}
 		clear(rinv)
 		for i := range n {
 			rinv[i*n+i] = 1
 		}
-		cgeppSolve(x, n, piv, rinv, n)
+		cLUSolve(x, piv, rinv, n, n)
 		for i, z := range rinv {
 			absR[i] = cabs(z)
 		}
@@ -68,7 +68,7 @@ func newSampledResponse(sys *System, pts []complex128) sampledResponse {
 		}
 		for err := eta; ; err *= eta {
 			pencilResidualDD(a, e, b, s, u, zero, n, m, res)
-			cgeppSolve(x, n, piv, res, m)
+			cLUSolve(x, piv, res, n, m)
 			for i := range u {
 				u[i] += res[i]
 			}

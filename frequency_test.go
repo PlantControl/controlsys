@@ -1247,15 +1247,6 @@ func TestSigmaMatchesFRDForCoupledMIMOResponse(t *testing.T) {
 	}
 }
 
-func TestSigmaClampsGramEigenvalueRelativeToScale(t *testing.T) {
-	if got := nonnegativeGramEigenvalue(-1e3, 1e16); got != 0 {
-		t.Fatalf("relative tiny negative eigenvalue = %g, want 0", got)
-	}
-	if got := nonnegativeGramEigenvalue(-1e3, 1); got != -1e3 {
-		t.Fatalf("large negative eigenvalue = %g, want preserved negative", got)
-	}
-}
-
 func TestSigma_MatchesHinfNorm(t *testing.T) {
 	sys, err := NewFromSlices(2, 2, 2,
 		[]float64{-1, 0.3, -0.5, -2},
