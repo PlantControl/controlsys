@@ -58,7 +58,7 @@ func newPencilBoundedResponse(sys *System, pts []complex128) pencilBoundedResp {
 				k++
 			}
 		}
-		gam[i] = float64(24*k+8) * ddOpErr
+		gam[i] = float64(24*k+8) * 0x1p-100
 	}
 	safety, gn := 1+2*float64(n+4)*eps(), gammaN(n+1)
 	// point evaluates point k at s from the data a, e, b, c, whose response

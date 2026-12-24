@@ -421,11 +421,7 @@ func (e frequencyEvaluator) pointAt(w float64) frequencyPoint {
 // bit-identical across entry points.
 func (e frequencyEvaluator) pointSolver(nw int) frequencyPointSolver {
 	if e.sys.IsDescriptor() || e.useDenseSweep(nw) {
-		bd := newBalancedDense(e.sys, e.n, e.m, e.p)
-		if e.sys.internalDelayCount() == 0 {
-			bd.sys = e.sys
-		}
-		return bd
+		return newBalancedDense(e.sys, e.n, e.m, e.p)
 	}
 	return newHessenbergSweep(e.sys, e.n, e.m, e.p)
 }

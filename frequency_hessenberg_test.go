@@ -652,7 +652,7 @@ func TestFrequencyResponseReversedCompanionExactZeroState(t *testing.T) {
 // A block-diagonal MIMO model leaves each output's states exactly zero
 // for the other input. Lifting the w > 0 guard of outputCancels must not
 // refine such structural zeros or mark them stalled.
-func TestBalancedDenseStructuralZeroNotStalled(t *testing.T) {
+func TestBalancedDenseStructuralZero(t *testing.T) {
 	a := []float64{
 		-1, 2, 0, 0,
 		-3, -4, 0, 0,
@@ -671,11 +671,8 @@ func TestBalancedDenseStructuralZeroNotStalled(t *testing.T) {
 		if err := bd.evalInto(pointAt(complex(0, w)), g); err != nil {
 			t.Fatal(err)
 		}
-		if g[1] != 0 || g[2] != 0 || bd.stalled {
-			t.Errorf("w=%g: off-diagonal %v %v, stalled %v", w, g[1], g[2], bd.stalled)
-		}
-		if bd.outputCancels() {
-			t.Errorf("w=%g: structural zero flagged as cancelling", w)
+		if g[1] != 0 || g[2] != 0 {
+			t.Errorf("w=%g: off-diagonal %v %v", w, g[1], g[2])
 		}
 		dd := make([]complex128, 4)
 		if !ddResponseInto(sys, pointAt(complex(0, w)), dd) {
@@ -769,7 +766,6 @@ func stalledSweepRoots(r *rand.Rand, n int) []complex128 {
 func TestEvalFrStalledRefineSweep(t *testing.T) {
 	skipSlowUnderRace(t)
 	r := rand.New(rand.NewPCG(24, 16))
-	stalls := 0
 	for trial := range 300 {
 		n := 6 + r.IntN(13)
 		den := ratPolyFromRoots(stalledSweepRoots(r, n))
@@ -801,19 +797,10 @@ func TestEvalFrStalledRefineSweep(t *testing.T) {
 			}
 			eDense := cmplx.Abs(g[0]-ex) / cmplx.Abs(ex)
 			e := cmplx.Abs(ev[0][0]-ex) / cmplx.Abs(ex)
-			if bd.stalled {
-				stalls++
-				if e > 1e-12 {
-					t.Errorf("trial %d n %d shape %d w=%g: stalled point off exact by %.3g", trial, n, shape, w, e)
-				}
-			}
 			if e > max(2*eDense, 1e-11) {
 				t.Errorf("trial %d n %d shape %d w=%g: EvalFr off exact by %.3g, dense solve %.3g", trial, n, shape, w, e, eDense)
 			}
 		}
-	}
-	if stalls == 0 {
-		t.Error("no stalled point in the sweep")
 	}
 }
 

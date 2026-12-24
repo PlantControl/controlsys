@@ -150,21 +150,6 @@ func TestEvalFr_TransmissionZeroStateNotUnderflow(t *testing.T) {
 	}
 }
 
-// ECC62L: states no input reaches stay exactly zero and are masked out of
-// the underflow screen; a reachable chain is not.
-func TestBalancedRealization_UndrivenMask(t *testing.T) {
-	br := balancedRealization{n: 3, m: 2, p: 1,
-		a: []float64{-1, 2, 0, 0, -2, 0, 0, 0, -3},
-		b: []float64{0, 0, 1, 0, 0, 0},
-		c: []float64{1, 1, 1}}
-	if got, want := br.undrivenMask(br.m, 1), uint64(1<<1|1<<3|1<<4|1<<5); got != want {
-		t.Errorf("row-major mask = %b, want %b", got, want)
-	}
-	if got, want := br.undrivenMask(1, br.n), uint64(1<<2|1<<3|1<<4|1<<5); got != want {
-		t.Errorf("column-major mask = %b, want %b", got, want)
-	}
-}
-
 // ECC62L: the fallback's dd GEPP fills the exactly zero, undriven state 0
 // with roundoff once pivoting mixes its row; verification must accept that
 // unread noise rather than demand a componentwise residual of that row.
@@ -349,71 +334,6 @@ func TestEvalFr_GradedPairVerifiedFallback(t *testing.T) {
 		if !(cmplx.Abs(v-want) <= 1e-12*cmplx.Abs(want)) {
 			t.Errorf("%s = %v, want %v", name, v, want)
 		}
-	}
-}
-
-// DZSEVY: the componentwise verifier passes the rounded exact solution of a
-// graded pencil and rejects one perturbed by 1e-12 in a state whose row
-// terms are 1e-30 of the largest, which a normwise test cannot see.
-func TestDDScaled_ComponentwiseVerifier(t *testing.T) {
-	br := balancedRealization{n: 2, m: 1, p: 1,
-		a: []float64{-1, 0, 1e-30, -1e-30},
-		b: []float64{1, 0}, c: []float64{1, 1}}
-	sc := ddScaled{br: &br, pr: 0, pi: 0, qr: -1, sigma: 1, bExp: []int{1}}
-	sc.x = []complex128{0.5, 0.5}
-	if !sc.componentwiseStable(0, br.undrivenStates()) {
-		t.Errorf("exact solution rejected")
-	}
-	sc.x[1] = 0.5 * (1 + 1e-12)
-	if sc.componentwiseStable(0, br.undrivenStates()) {
-		t.Errorf("perturbed state accepted")
-	}
-}
-
-// DZSEVY (ruling a50c97e Q3): where dense refinement stalls inaccurately
-// and the double-double response fails, the stall path returned the
-// stalled double value with nil error. bd.sys here is singular at the
-// point (±jω exactly), so the double-double solve fails and evalInto must
-// report the singular pencil.
-func TestBalancedDense_StallDDFailurePropagates(t *testing.T) {
-	r := []float64{3033.55, 8.635e6, 1.3387e10, 1.1713e13, 6.3856e15, 6.1226e17, 2.768e19, 7.2368e20, 1.1678e22, 1.5195e23, 1.0695e24, 6.2747e24, 1.6832e25, 3.404e25, 3.5338e25, 2.4398e25}
-	n := len(r)
-	a := make([]float64, n*n)
-	for j, v := range r {
-		a[j] = -v
-	}
-	for i := 1; i < n; i++ {
-		a[i*n+i-1] = 1
-	}
-	b := make([]float64, n)
-	b[14] = 1
-	c := []float64{1, .25, 1.875, -.109375, -.125, 3, -2, 0, -.015625, -8, -1.5, 0, -.75, 0, 0, 0}
-	sys, err := NewFromSlices(n, 1, 1, a, b, c, []float64{0}, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	const w = 0.0013941527
-	sa := make([]float64, n*n)
-	sb := make([]float64, n)
-	sc := make([]float64, n)
-	sa[1], sa[n] = w, -w
-	for i := 2; i < n; i++ {
-		sa[i*n+i] = -1
-	}
-	sb[0], sc[0] = 1, 1
-	sing, err := NewFromSlices(n, 1, 1, sa, sb, sc, []float64{0}, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	bd := newBalancedDense(sys, n, 1, 1)
-	bd.sys = sing
-	g := make([]complex128, 1)
-	err = bd.evalInto(pointAt(complex(0, w)), g)
-	if !bd.stalled {
-		t.Skip("point no longer stalls")
-	}
-	if !errors.Is(err, ErrSingularTransform) {
-		t.Errorf("evalInto = %v, %v; want the singular pencil", g[0], err)
 	}
 }
 

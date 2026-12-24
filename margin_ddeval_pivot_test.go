@@ -62,17 +62,15 @@ func BenchmarkDDSISOSolve(b *testing.B) {
 		b.Fatal(err)
 	}
 	pt := pointAt(complex(0, 1e-3))
-	for _, noise := range []bool{false, true} {
-		name := "response"
-		if noise {
-			name = "noise"
+	for b.Loop() {
+		if _, ok := ddSISOResponse(res.Sys, pt); !ok {
+			b.Fatal("solve failed")
 		}
-		b.Run(name, func(b *testing.B) {
-			for b.Loop() {
-				if _, _, _, ok := ddSISOSolve(res.Sys, pt, noise); !ok {
-					b.Fatal("solve failed")
-				}
-			}
-		})
 	}
+}
+
+func ddSISOResponse(sys *System, pt frequencyPoint) (complex128, bool) {
+	var h [1]complex128
+	ok := ddResponseInto(sys, pt, h[:])
+	return h[0], ok
 }
