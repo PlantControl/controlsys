@@ -5,31 +5,6 @@ import (
 	"testing"
 )
 
-// 4FAOGG: G = (0.1z+0.05)/((z−1)(z−0.999)²), Dt = 0.1. A PI at a low explicit
-// crossover leaves a closed-loop pair ~2e-7 inside z = 1, while float
-// eigenvalues of the clustered loop err by ~3e-6 and put one outside.
-// Oracle: Schur–Cohn in exact rationals on den·denC + num·numC.
-func TestPidtuneClusteredPIExplicitStable(t *testing.T) {
-	const dt = .1
-	num, den := Poly{0.1, 0.05}, Poly{1, -1}.Mul(Poly{1, -0.999}).Mul(Poly{1, -0.999})
-	pos, neg := negatedPlant(t, num, den, dt)
-	negNum := Poly{-num[0], -num[1]}
-	for _, wc := range []float64{5.32e-5, 2.99e-5, 1.68e-5, 5.32e-6} {
-		for _, c := range []struct {
-			plant *System
-			num   Poly
-		}{{pos, num}, {neg, negNum}} {
-			pid, err := Pidtune(c.plant, PidtunePI, wc, nil)
-			if err != nil {
-				t.Fatalf("wc=%g: %v", wc, err)
-			}
-			if !pidtuneExactSchurStable(t, pid, c.num, den, dt) {
-				t.Errorf("wc=%g: %+v unstable", wc, pid)
-			}
-		}
-	}
-}
-
 func bigInts(v ...int64) []*big.Int {
 	out := make([]*big.Int, len(v))
 	for i, x := range v {

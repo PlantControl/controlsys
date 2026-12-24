@@ -329,9 +329,9 @@ const (
 // pidtuneGainSign returns the sign of every Pidtune gain: that of the DC
 // gain of a stable plant, else of N(0)/a for the minimal G = N/D with D's
 // leading coefficient a (N(1)/a in z) when it is forced, else of c/a for
-// N's term c·sᵏ largest at |s| = wc (c·zᵏ largest at |z| = 1). The closed-loop polynomial P = D·Dc + N·Nc of a
-// stable loop keeps the sign of its leading coefficient on [0, ∞) (z ≥ 1),
-// where P(0) is D(0) + K·N(0) for P/PD and K·N(0) under integral action.
+// N's term c·sᵏ largest at |s| = wc (c·zᵏ largest at |z| = 1). The closed-loop
+// polynomial P = D·Dc + N·Nc of a stable loop keeps the sign of its leading
+// coefficient on [0, ∞) (z ≥ 1), where P(0) is D(0) + K·N(0) for P/PD and K·N(0) under integral action.
 // When that leading coefficient has the sign of a, as for every loop whose
 // L(∞) is 0, K·N(0)/a > 0 is forced if D(0)/a ≤ 0 (an integrator or an odd
 // count of unstable real poles) or integral is set: the DC gain sign of G
@@ -437,7 +437,7 @@ func pidtuneNearIntegrator(plant *System, wc float64) bool {
 const pidZeroAtIntegrator = "a plant zero at the integrator cancels the integral term, leaving a closed-loop pole on the stability boundary"
 
 // pidtuneZeroAtIntegrator returns whether plant has more zeros than poles at
-// s = 0 (z = 1) up to rounding, counted as pidtuneIntegratorCluster does
+// s = 0 (z = 1) up to rounding, counted
 // with the root scale of poles and zeros together: G vanishes there, and an
 // integral term's pole cancels against the zero into a closed-loop pole at
 // the integrator for every gain. A zero strictly inside the stability
@@ -501,20 +501,28 @@ func noGainCrossover(plant *System) (float64, error) {
 		wc, err := pidtuneIntegratingCrossover(plant)
 		return wc, err
 	}
+	poles, perr := plant.timeResponsePoles()
+	if perr != nil {
+		return 0, perr
+	}
 	if err != nil || dc.At(0, 0) != 0 && !pidtuneZeroAtIntegrator(plant) {
 		bw, err := Bandwidth(plant, -3)
 		if err != nil {
 			return 0, err
 		}
-		if bw > 0 && !math.IsInf(bw, 0) {
+		fast := 0.0
+		for _, p := range poles {
+			if plant.Dt > 0 {
+				p = cmplx.Log(p) / complex(plant.Dt, 0)
+			}
+			fast = max(fast, cmplx.Abs(p))
+		}
+		// A band far past every pole is measured from a DC gain next to zero.
+		if bw > 0 && bw <= 1e3*fast {
 			return bw, nil
 		}
 	}
 
-	poles, err := plant.timeResponsePoles()
-	if err != nil {
-		return 0, err
-	}
 	at, tol := pidtuneIntegratorCluster(plant, poles)
 	if w := pidtuneSlowestRoot(plant, poles, at, tol); !math.IsInf(w, 1) {
 		w *= 0.5

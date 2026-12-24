@@ -49,7 +49,7 @@ func TestTunePIDFRDDCEdgeStable(t *testing.T) {
 	if re := pidClosedLoopMaxRe(num, den, k); !(re < 0) {
 		t.Errorf("%+v: closed-loop root at Re %g", k, re)
 	}
-	if s := pidExactSensitivityPeak(num, den, k, 1e-8, 1e3); s > 4*1.05 || !pidHasWarning(r, "lowered") {
+	if s := pidExactSensitivityPeak(num, den, k, 1e-8, 1e3); s > 4*1.05 || !pidHasWarning(r, "moved to") {
 		t.Errorf("%+v: |S| %g, warnings %q", k, s, r.Evidence.Warnings)
 	}
 	if r.Evidence.AchievedPhaseMargin < 27 {

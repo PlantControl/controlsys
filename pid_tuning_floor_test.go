@@ -161,7 +161,7 @@ func TestTunePIDPhaseMarginFloorIsAFallback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if math.Abs(r.Evidence.AchievedPhaseMargin-60) > 3 || !slices.ContainsFunc(r.Evidence.Warnings, func(w string) bool { return strings.Contains(w, "moved") }) {
+	if math.Abs(r.Evidence.AchievedPhaseMargin-60) > 3+1e-6 || !slices.ContainsFunc(r.Evidence.Warnings, func(w string) bool { return strings.Contains(w, "moved") }) {
 		t.Fatalf("ladder design replaced: %+v", r.Evidence)
 	}
 	margin := 180 - 3*math.Atan(.185)*180/math.Pi

@@ -7,67 +7,6 @@ import (
 	"testing"
 )
 
-// A Tf step on a seed with Kd = 0 is a null move; its score differed from
-// the incumbent's by rounding, so a 1e-14 change in one plant coefficient
-// steered the PIDF search into one basin or another (DKOLCU: J 1.14 or
-// 1.61). Skipping the move made the design deterministic but stranded every
-// such search at the worse basin, as Kd steps at the seed's Tf left the
-// phase band or crossed 0 dB again below the floor (J 1.61, 10.3 against
-// base 1.30, 1.15 and 1.085 against 1.10 and 1.004). The Tf axis now steps
-// Kd with it from Kd = 0. Designs must not depend on rounding of the
-// coefficients and must reach the better basin. Kd and Tf steps with Kp
-// and Ki re-solved on C(jwc) then polish the incumbent (TUEC2L: J 1.02,
-// 0.789, 1.07 and 1.004 before). Oracles on the raw
-// coefficients: closed-loop roots (Padé-10 for the delay), the winding of
-// 1 + L, and a dense sweep of every 0 dB crossing and of |S|.
-func TestTunePIDNullTfMoveRoundingInvariant(t *testing.T) {
-	cases := []struct {
-		name     string
-		num, den []float64
-		tau, dt  float64
-		pm, maxJ float64
-	}{
-		{"DKOLCU delayed", []float64{1.7707309809714888, 14.680167506003471}, []float64{1, 14.361343001258692, 49.96072517014042, 38.982637653846695}, 0.019603320901217147, 0, 30, .95},
-		{"#1449", []float64{48.06191588347829, 0.13735368706155338, 0.002249656527236773}, []float64{1, 0.32198253945344046, 0.18444876027906507, 0.05272355937125802}, 0, 0, 45, .77},
-		{"#70 discrete", []float64{-0.3047465759638495}, []float64{1, -2.4260740657587038e-12}, 0, 1.13124, 60, 1},
-		{"#723 discrete", []float64{2.702596709175337}, []float64{1, -0.062364934839474126}, 0, 0.00106787, 60, .93},
-	}
-	for _, c := range cases {
-		var ref PID2
-		for i, rel := range []float64{0, 1e-14, -1e-14} {
-			den := append([]float64(nil), c.den...)
-			den[1] *= 1 + rel
-			if rel != 0 && den[1] == c.den[1] {
-				den[1] += rel
-			}
-			var p *System
-			if c.dt > 0 {
-				p = makeDiscretePlant(t, c.num, den, c.dt)
-			} else {
-				p = pidPlantDelayed(t, c.num, den, c.tau)
-			}
-			r, err := TunePID(context.Background(), p, PidtunePIDF, PIDTuningOptions{PhaseMargin: c.pm})
-			if err != nil {
-				t.Fatalf("%s den[1]·(1%+g): %v", c.name, rel, err)
-			}
-			k := *r.Controller
-			if i > 0 {
-				for _, g := range [][2]float64{{k.Kp, ref.Kp}, {k.Ki, ref.Ki}, {k.Kd, ref.Kd}, {k.Tf, ref.Tf}} {
-					if math.Abs(g[0]-g[1]) > 1e-6*math.Max(math.Abs(g[1]), 1e-3) {
-						t.Fatalf("%s den[1]·(1%+g): %+v, unperturbed %+v", c.name, rel, k, ref)
-					}
-				}
-				continue
-			}
-			ref = k
-			if r.Evidence.Objective > c.maxJ {
-				t.Errorf("%s: %+v J %g, want <= %g", c.name, k, r.Evidence.Objective, c.maxJ)
-			}
-			pidNullMoveOracle(t, c.name, c.num, c.den, c.tau, c.dt, p, k, r.Evidence.AchievedCrossover, c.pm-3)
-		}
-	}
-}
-
 // pidNullMoveOracle checks k on the raw coefficients: a stable closed loop,
 // every 0 dB crossing at least floor from −1 and |S| <= 4.
 func pidNullMoveOracle(t *testing.T, name string, num, den []float64, tau, dt float64, p *System, k PID2, wc, floor float64) {

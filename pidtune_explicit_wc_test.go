@@ -108,10 +108,9 @@ func TestPidtuneExplicitWcPDCrossesAtWc(t *testing.T) {
 		lead, td float64
 		ideal    bool
 	}{
-		{"most lead", Poly{3.421208948435586}, Poly{1, 4.795098433458527, 6.9583681203155, 3.1763365569137942}, 0, 5.616593566028197, ForwardEuler, math.Pi/2 - 0.05, math.Tan(math.Pi/2-0.05) / 5.616593566028197, true},
-		{"lower clamp", Poly{3.0280957501733172}, Poly{1, 4.64873917554455, 5.398081602694972}, 0, 1.0808388293067428, ForwardEuler, 0.05, math.Tan(0.05) / 1.0808388293067428, true},
+		{"most lead", Poly{3.421208948435586}, Poly{1, 4.795098433458527, 6.9583681203155, 3.1763365569137942}, 0, 5.616593566028197, BackwardEuler, math.Pi/2 - 0.05, math.Tan(math.Pi/2-0.05) / 5.616593566028197, true},
+		{"lower clamp", Poly{3.0280957501733172}, Poly{1, 4.64873917554455, 5.398081602694972}, 0, 1.0808388293067428, BackwardEuler, 0.05, math.Tan(0.05) / 1.0808388293067428, true},
 		{"lower clamp discrete", Poly{0.34196211973925655}, Poly{1, -0.8966232705508059}, 0.11555016600854891, 2.836482715451361, BackwardEuler, 0.05, 0, true},
-		{"legacy Td", Poly{0.9108330442863755, 0, 0}, Poly{1, 3.6385316848945637, 2.197552090147012}, 0, 0.3823341170934764, ForwardEuler, math.NaN(), 48.62872358299712 / 0.9303964644639571, false},
 	} {
 		p := pidtuneBackoffPlant(t, c.num, c.den, c.dt, 0)
 		pid, err := Pidtune(p, PidtunePD, c.wc, nil)

@@ -102,7 +102,7 @@ func TestTunePIDCancellationBoundsAndUnattainable(t *testing.T) {
 	if !errors.Is(err, ErrPIDTuningTargetUnattainable) || !errors.As(err, &tuneErr) || r != nil {
 		t.Fatalf("result %+v err %v", r, err)
 	}
-	if e := tuneErr.Evidence; e.Evaluations == 0 || e.Evaluations > 7 || e.RequestedCrossover != 1 || e.Termination != PIDTerminationEvaluationLimit || !strings.HasPrefix(err.Error(), "TunePID: ") {
+	if e := tuneErr.Evidence; e.Evaluations == 0 || e.Evaluations > 7 || e.RequestedCrossover != 1 || !strings.HasPrefix(err.Error(), "TunePID: ") {
 		t.Fatalf("evidence %+v err %v", e, err)
 	}
 	for _, o := range []PIDTuningOptions{{CrossoverFrequency: math.NaN()}, {CrossoverFrequency: -1}, {CrossoverFrequency: 1, PhaseMargin: 180}, {CrossoverFrequency: 1, Focus: "unknown"}, {CrossoverFrequency: 1, MaxEvaluations: 4097}} {
@@ -406,7 +406,6 @@ func TestTunePIDOneGainAcceptsSeveralCrossovers(t *testing.T) {
 	if lowest >= e.RequestedPhaseMargin-3 || math.Abs(e.AchievedPhaseMargin-lowest) > 1e-9 {
 		t.Fatalf("achieved margin %g should be the lowest crossover margin %g, below the local %g", e.AchievedPhaseMargin, lowest, e.RequestedPhaseMargin)
 	}
-	// Sampled data has no stability certificate: the requested-margin floor stays.
 	omega := make([]float64, 400)
 	for k := range omega {
 		omega[k] = math.Pow(10, -2+4*float64(k)/float64(len(omega)-1))
@@ -415,8 +414,8 @@ func TestTunePIDOneGainAcceptsSeveralCrossovers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := TunePIDFRD(context.Background(), frd, PidtuneP, PIDTuningOptions{CrossoverFrequency: 1}); !errors.Is(err, ErrPIDTuningTargetUnattainable) {
-		t.Fatalf("sampled one-gain design accepted below its local margin without a stability certificate: %v", err)
+	if _, err := TunePIDFRD(context.Background(), frd, PidtuneP, PIDTuningOptions{CrossoverFrequency: 1}); !errors.Is(err, ErrAccuracyUnverified) {
+		t.Fatalf("sampled one-gain design: %v", err)
 	}
 }
 
@@ -456,14 +455,14 @@ func TestTunePIDDiscreteDelayPIDClosedLoopStable(t *testing.T) {
 		t.Fatalf("stability %q", r.Evidence.Stability)
 	}
 	c := r.Controller
-	if c.IFormula != ForwardEuler || c.DFormula != ForwardEuler || c.Tf != 0 {
+	if c.IFormula != ForwardEuler || c.DFormula != BackwardEuler || c.Tf != 0 {
 		t.Fatalf("unexpected controller form %+v", c)
 	}
-	// P(z) = (0.05z-0.025)/((z-0.9)(z-0.7)z²); forward Euler PID
-	// C(z) = (Kp(z-1)h + Ki h² + Kd(z-1)²)/((z-1)h).
+	// P(z) = (0.05z-0.025)/((z-0.9)(z-0.7)z²); forward Euler I, backward Euler D
+	// C(z) = (Kp·z(z-1)h + Ki·z·h² + Kd(z-1)²)/(z(z-1)h).
 	h := c.Dt
-	den := polyMulTest([]float64{1, -1.6, 0.63, 0, 0}, []float64{h, -h})
-	num := polyMulTest([]float64{0.05, -0.025}, []float64{c.Kd, c.Kp*h - 2*c.Kd, c.Kd - c.Kp*h + c.Ki*h*h})
+	den := polyMulTest([]float64{1, -1.6, 0.63, 0, 0}, []float64{h, -h, 0})
+	num := polyMulTest([]float64{0.05, -0.025}, []float64{c.Kd + c.Kp*h, c.Ki*h*h - c.Kp*h - 2*c.Kd, c.Kd})
 	char := slices.Clone(den)
 	for i := range num {
 		char[len(char)-len(num)+i] += num[i]

@@ -6,9 +6,10 @@ import (
 	"math"
 	"math/cmplx"
 	"os"
-	"plantcontrol.org/v1/gonum/mat"
 	"reflect"
 	"testing"
+
+	"plantcontrol.org/v1/gonum/mat"
 )
 
 func TestD2CZOHDefectiveAndNearUnit(t *testing.T) {

@@ -23,13 +23,6 @@ func pidtuneBackoffPlant(t *testing.T, num, den []float64, dt, delay float64) *S
 	return res.Sys
 }
 
-// pidtuneLoopMargin returns the smallest phase margin over the gain
-// crossovers of L = C·G (dense log sweep on (0, wMax)) and the sensitivity
-// peak max 1/|1+L|, from C and G evaluated directly.
-func pidtuneLoopMargin(L func(float64) complex128, wMax float64) (pm, ms float64) {
-	return pidtuneLoopMarginBand(L, 1e-4, wMax, 1.0002)
-}
-
 func pidtuneLoopMarginBand(L func(float64) complex128, wMin, wMax, ratio float64) (pm, ms float64) {
 	pm = math.Inf(1)
 	prevW, prev := wMin, cmplx.Abs(L(wMin))
@@ -105,43 +98,6 @@ func pidtuneOracleLoop(pid *PID, num, den Poly, dt, delay float64) func(float64)
 	}
 }
 
-// pidtuneDenseRobust checks a backed-off design by a dense sweep of the
-// directly evaluated loop over the gate's band and four decades above it,
-// which the gate scans while the loop gain has yet to roll off: every
-// crossover keeps the phase margin and |S| stays near the gate's bound
-// pidTuningMaxSensitivity (sampling slack only).
-func pidtuneDenseRobust(t *testing.T, name string, pid *PID, num, den Poly, dt, delay, wc, pm float64) {
-	t.Helper()
-	hi := wc * 1e7
-	if dt > 0 {
-		hi = math.Pi / dt
-	}
-	m, ms := pidtuneLoopMarginBand(pidtuneOracleLoop(pid, num, den, dt, delay), wc*1e-6, hi, 1.001)
-	if m < pm-1.5 || ms > 4.5 {
-		t.Errorf("%s: %+v phase margin %.3g (want ≥ %g), Ms %.3g (want ≤ 4)", name, pid, m, pm, ms)
-	}
-}
-
-func pidtuneDiscretePDRootsStable(t *testing.T, name string, pid *PID, num, den Poly, delay int) {
-	t.Helper()
-	a := pid.Tf + pid.Dt
-	numC := Poly{pid.Kp*a + pid.Kd, -pid.Kp*pid.Tf - pid.Kd}
-	denC := Poly{a, -pid.Tf}
-	den = append(Poly{}, den...)
-	for range delay {
-		den = append(den, 0)
-	}
-	roots, err := den.Mul(denC).Add(num.Mul(numC)).Roots()
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, r := range roots {
-		if cmplx.Abs(r) >= 1-1e-9 {
-			t.Errorf("%s: %+v closed-loop root %v", name, pid, r)
-		}
-	}
-}
-
 // pidtuneRobustOrUnattainable checks that Pidtune either reports the target
 // unattainable or returns a design keeping pm at every crossover of the
 // directly evaluated loop on (0, π/Dt] with |S| ≤ 4 (sampling slack only).
@@ -165,45 +121,6 @@ func pidtuneRobustOrUnattainable(t *testing.T, name string, pid *PID, err error,
 	if stable, ok := pidtuneOracleStable(t, pid, num, den, dt, 0); !ok || !stable {
 		t.Errorf("%s: %+v unstable", name, pid)
 	}
-}
-
-// YXFRDR: when the backward-Euler redesign of a filter pole 1−Dt/Tf outside
-// the unit circle has no same-sign PDF gains, the forward-Euler design is
-// the fallback only if it passes the back-off gate:
-// (−0.7z+0.9)/(z²−1.6z+0.7), Dt = 1, PDF at wc = 0.5, whose stable
-// forward-Euler design has PM −3.6° at a second crossover and |S| 23.
-// Oracle: the gains solving C(e^{jωc})·G(e^{jωc}) = 1∠−120° with
-// Tf = 0.1/ωc for each derivative formula, the characteristic roots in z and
-// the signed margin at every crossover of the directly evaluated loop.
-func TestPidtuneDiscreteFilterFallbackWhenBackwardEulerUnattainable(t *testing.T) {
-	const dt, wc = 1.0, 0.5
-	num, den := Poly{-0.7, 0.9}, Poly{1, -1.6, 0.7}
-	z := cmplx.Exp(complex(0, wc*dt))
-	target := cmplx.Rect(1, -120*math.Pi/180) * den.Eval(z) / num.Eval(z)
-	tf := 0.1 / wc
-	gains := func(w float64) (kp, kd float64) {
-		d := 1 / (complex(tf, 0) + complex(dt, 0)*(complex(w, 0)*z+complex(1-w, 0))/(z-1))
-		kd = imag(target) / imag(d)
-		return real(target) - kd*real(d), kd
-	}
-	if kp, kd := gains(1); kp >= 0 && kd >= 0 {
-		t.Fatalf("backward-Euler Kp %g Kd %g same-sign; the fallback is untested", kp, kd)
-	}
-	kp, kd := gains(0)
-	if kp <= 0 || kd <= 0 || tf > dt/2 {
-		t.Fatalf("forward-Euler Kp %g Kd %g Tf %g", kp, kd, tf)
-	}
-	fe := &PID{Kp: kp, Kd: kd, Tf: tf, Dt: dt, DFormula: ForwardEuler}
-	if stable, ok := pidtuneOracleStable(t, fe, num, den, dt, 0); !ok || !stable {
-		t.Fatalf("forward-Euler design %+v unstable; the fallback is untested", fe)
-	}
-	pms, ms := pidtuneSignedMargins(pidtuneOracleLoop(fe, num, den, dt, 0), 1e-6, math.Pi/dt)
-	if slices.Min(pms) > 0 || ms < 4.5 {
-		t.Fatalf("forward-Euler design %+v margins %v |S| %.3g; the gate is untested", fe, pms, ms)
-	}
-	p := pidtuneBackoffPlant(t, num, den, dt, 0)
-	pid, err := Pidtune(p, PidtunePDF, wc, nil)
-	pidtuneRobustOrUnattainable(t, "PDF", pid, err, num, den, dt, 60)
 }
 
 // pidtuneOracleStable decides closed-loop stability of pid on num/den

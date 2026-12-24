@@ -111,11 +111,12 @@ func (t *pidTuner) tune(ctx context.Context, wc0 float64) (*PIDTuningResult, err
 	if explicit {
 		bands = 30
 	}
+	pm := cmp.Or(t.opts.PhaseMargin, 60)
 	res, first := t.at(ctx, wc0, bound, bands)
-	if explicit || first == nil || !errors.Is(first, ErrPIDTuningTargetUnattainable) {
+	if explicit || first != nil && !errors.Is(first, ErrPIDTuningTargetUnattainable) {
 		return res, first
 	}
-	move := func(list []float64) (*PIDTuningResult, error) {
+	move := func(list []float64, bands int) (*PIDTuningResult, error) {
 		t.budget = t.used + t.opts.MaxEvaluations
 		for _, wc := range list {
 			if t.used >= t.budget {
@@ -124,9 +125,9 @@ func (t *pidTuner) tune(ctx context.Context, wc0 float64) (*PIDTuningResult, err
 			if !(wc > t.lo && wc < t.hi) || t.zeroGain(wc) {
 				continue
 			}
-			res, err := t.at(ctx, wc, bound, 2)
+			res, err := t.at(ctx, wc, bound, bands)
 			if err == nil {
-				res.Evidence.Warnings = append(res.Evidence.Warnings, fmt.Sprintf("Default crossover %.4g moved to %.4g rad/s, where the design keeps |S| <= %d.", wc0, wc, pidTuningMaxSensitivity))
+				res.Evidence.Warnings = append(res.Evidence.Warnings, fmt.Sprintf("Default crossover %.4g moved to %.4g rad/s to meet the targets.", wc0, wc))
 			}
 			if err == nil || !errors.Is(err, ErrPIDTuningTargetUnattainable) {
 				return res, err
@@ -134,13 +135,24 @@ func (t *pidTuner) tune(ctx context.Context, wc0 float64) (*PIDTuningResult, err
 		}
 		return nil, first
 	}
+	near := t.phaseCrossovers(wc0)
+	if first == nil {
+		// PD only adds lead: a plant with phase to spare crosses faster.
+		if (t.family == PidtunePD || t.family == PidtunePDF) && res.Evidence.AchievedPhaseMargin > pm+3+1e-6 {
+			bound = pidTuningGoalSensitivity
+			if faster, err := move(near, 1); faster != nil || err != nil && !errors.Is(err, ErrPIDTuningTargetUnattainable) {
+				return faster, err
+			}
+		}
+		return res, nil
+	}
 	var lower, raise []float64
 	for j := 1.; j <= 20; j++ {
 		lower, raise = append(lower, wc0*math.Pow(2, -j/2)), append(raise, wc0*math.Pow(2, j/2))
 	}
-	lists := [][]float64{t.phaseCrossovers(wc0), lower, raise}
+	lists := [][]float64{near, lower, raise}
 	for _, list := range lists {
-		if res, err := move(list); err == nil || !errors.Is(err, ErrPIDTuningTargetUnattainable) {
+		if res, err := move(list, 2); err == nil || !errors.Is(err, ErrPIDTuningTargetUnattainable) {
 			return res, err
 		}
 	}
@@ -148,7 +160,7 @@ func (t *pidTuner) tune(ctx context.Context, wc0 float64) (*PIDTuningResult, err
 		t.anyMargin = true
 		var best *PIDTuningResult
 		for _, wc := range slices.Concat(lists...) {
-			res, err := move([]float64{wc})
+			res, err := move([]float64{wc}, 2)
 			if err != nil && !errors.Is(err, ErrPIDTuningTargetUnattainable) {
 				return nil, err
 			}
@@ -167,7 +179,8 @@ func (t *pidTuner) tune(ctx context.Context, wc0 float64) (*PIDTuningResult, err
 	return nil, first
 }
 
-// phaseCrossovers returns the frequencies nearest wc0 where the plant's phase
+// phaseCrossovers returns the frequencies nearest wc0, at most 1024 times
+// away, where the plant's phase
 // leaves a family without both I and D action a lead it can supply for the
 // phase margin. On a resonance they lie too close together for the half
 // octaves.
@@ -183,10 +196,7 @@ func (t *pidTuner) phaseCrossovers(wc0 float64) (list []float64) {
 	case PidtunePD, PidtunePDF:
 		leads = []float64{15, 30, 45, 60}
 	}
-	pm := t.opts.PhaseMargin
-	if pm == 0 {
-		pm = 60
-	}
+	pm := cmp.Or(t.opts.PhaseMargin, 60)
 	q := t.grid
 	for _, lead := range leads {
 		for _, sign := range []float64{1, -1} {
@@ -205,7 +215,7 @@ func (t *pidTuner) phaseCrossovers(wc0 float64) (list []float64) {
 					best = w
 				}
 			}
-			if best > 0 {
+			if best > wc0/1024 && best < wc0*1024 {
 				list = append(list, best)
 			}
 		}
@@ -223,10 +233,7 @@ func (t *pidTuner) zeroGain(wc float64) bool {
 // at designs at wc for the phase margin within ±3°, then for the nearest 6°
 // band above that has a design, trying at most bands of those the gains reach.
 func (t *pidTuner) at(ctx context.Context, wc, bound float64, bands int) (*PIDTuningResult, error) {
-	pm := t.opts.PhaseMargin
-	if pm == 0 {
-		pm = 60
-	}
+	pm := cmp.Or(t.opts.PhaseMargin, 60)
 	s, err := t.newSearch(wc, pm-3, bound)
 	if err != nil {
 		return nil, err
@@ -271,8 +278,8 @@ type pidSearch struct {
 	offSign, offMargin, offBound, offStable bool
 }
 
-// pidCandidate ranks by ok, whether it meets the targets, by excess, how far it misses the margin floor and
-// pidTuningGoalSensitivity, then by score.
+// pidCandidate ranks by ok, whether it meets the targets, then by excess, how
+// far it misses the margin floor and pidTuningGoalSensitivity, then by score.
 type pidCandidate struct {
 	pidPoint
 	c             PID2
@@ -506,7 +513,12 @@ func (s *pidSearch) oneGain(ctx context.Context, pm float64) (*PIDTuningResult, 
 	if best == nil {
 		return nil, s.unattainable(pm)
 	}
-	return s.result(best), nil
+	res := s.result(best)
+	res.Evidence.RequestedPhaseMargin = pm
+	if s.opts.PhaseMargin == 0 {
+		res.Evidence.RequestedPhaseMargin = math.Abs(math.Remainder(180+cmplx.Phase(s.h*pidTuningFeedback(best.c, s.wc))*180/math.Pi, 360))
+	}
+	return res, nil
 }
 
 func (s *pidSearch) result(v *pidCandidate) *PIDTuningResult {

@@ -72,20 +72,14 @@ type PIDTuningOptions struct {
 	// from the plant, capped by its delay phase budget (TunePID), or the
 	// geometric band centre (TunePIDFRD).
 	CrossoverFrequency float64
-	// PhaseMargin in degrees, in (0, 180); 0 means 60, or the plant's own
-	// margin for the one-gain P and I families. TunePID treats it as a
-	// floor, as pidtune does: it targets PM±3° and, failing that, the
-	// nearest feasible margin above.
+	// PhaseMargin in degrees, in (0, 180), is a floor met within ±3° where a
+	// design can; 0 means 60, or the plant's own margin for P and I.
 	PhaseMargin        float64
 	Focus              PIDDesignFocus
 	IFormula, DFormula PIDFormula
 	Weights            *PIDTuningWeights
-	// MaxEvaluations bounds candidate evaluations of each TunePID search,
-	// 1..4096; 0 means 4096. The ±3° attempt and each moved crossover are
-	// searches; the floor bands at one crossover share one, as do all
-	// backed-off crossovers, and all raised ones. Retries for the refined
-	// crossing check or a single PIDF crossover share the search's budget.
-	// Evidence counts the whole call.
+	// MaxEvaluations bounds the candidates tried at the first crossover, and
+	// again in each search for a moved one, 1..4096; 0 means 4096.
 	MaxEvaluations int
 	// UnstablePoles is optional user knowledge for TunePIDFRD; nil means
 	// unknown. TunePID rejects it with ErrOptionUnsupported.
@@ -109,38 +103,25 @@ type PIDTuningEvidence struct {
 	Components, Normalizers                  PIDTuningObjective
 	Evaluations                              int
 	Termination                              PIDTuningTermination
-	// Stability names the check applied to every accepted candidate.
-	// Discrete delays are absorbed into the closed-loop poles. Continuous
-	// delayed plants use a Nyquist encirclement count on a delay-aware
-	// adaptive grid when the plant is standard with an acyclic delay network;
-	// otherwise only sampled frequencies are checked, which is deliberately
-	// not a global stability certificate, and TunePID returns the design
-	// with ErrAccuracyUnverified. TunePIDFRD always reports it; its
-	// warnings, not this field, say whether it certified the design.
+	// Stability names the check every accepted design passed. A continuous
+	// delayed plant outside the Nyquist count's scope (an algebraic delay
+	// loop) and all measured data are checked only at sampled frequencies.
 	Stability PIDStabilityEvidence
 	Warnings  []string
 }
 
-// PIDTuningResult is a feasible TunePID or TunePIDFRD design and its
-// evidence. It comes with a nil error when the design is certified, or with
-// one wrapping ErrAccuracyUnverified when its closed-loop stability, phase
-// margins or sensitivity peak are not; Evidence then says why.
+// PIDTuningResult is a TunePID or TunePIDFRD design and its evidence. An
+// error wrapping ErrAccuracyUnverified comes with a design whose stability
+// was checked only at sampled frequencies.
 type PIDTuningResult struct {
 	Controller *PID2
 	Evidence   PIDTuningEvidence
 }
 
-// pidTuningDCSign returns the sign of the DC gain of a stable plant, or 0
-// when the plant is not known to be stable, Pidtune recognises an
-// integrator, or its DC gain is zero relative to the peak of |G| sampled
-// over six decades around wc. Pidtune recognises an integrator itself, by
-// integratingDCGain, whose transfer limit takes a DC gain at coefficient
-// rounding for infinite: DCGain, like MATLAB dcgain, is finite for an
-// integrator rounded inside the unit circle. A pole radius alone cannot
-// tell: rounded integrators lie up to 3e-4 from z = 1, beside genuine slow
-// poles. A frequency response at DC is no substitute either: next to such
-// an integrator it is finite, and the samples below wc then fail. A sample
-// try cannot resolve is skipped, so it never fails the design.
+// pidTuningDCSign returns the sign of a stable plant's DC gain, or 0 when the
+// plant is unstable or integrating or that gain is zero to rounding beside
+// |G| within three decades of wc. integratingDCGain, unlike DCGain, takes an
+// integrator that rounding moved inside the stability region for one.
 func pidTuningDCSign(plant *System, try func(float64) (complex128, bool), wc float64) float64 {
 	if stable, err := plant.isStable(polesLegacy); err != nil || !stable {
 		return 0

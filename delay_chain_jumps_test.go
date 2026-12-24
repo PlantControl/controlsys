@@ -2,9 +2,10 @@ package controlsys
 
 import (
 	"math"
-	"plantcontrol.org/v1/gonum/mat"
 	"slices"
 	"testing"
+
+	"plantcontrol.org/v1/gonum/mat"
 )
 
 func TestDelayChainPaddedJumps(t *testing.T) {

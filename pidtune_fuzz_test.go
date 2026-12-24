@@ -630,7 +630,7 @@ func fzPidCheckEvidence(t *testing.T, name string, pl *fzPidPlant, g, scan func(
 	}
 	fzPidCheckMissed(t, name, g, scan, grid, missedSkip, c, ev)
 	wcMargin := fzPidWrap(180 + cmplx.Phase(fzPidMust(g(ev.AchievedCrossover))*c.resp(ev.AchievedCrossover))*180/math.Pi)
-	if tol := fzPidLoopTol * fzPidSlope(pl, g, c, ev.AchievedCrossover) * 180 / math.Pi; ev.AchievedPhaseMargin > wcMargin+tol {
+	if tol := fzPidLoopTol * fzPidSlope(pl, g, c, ev.AchievedCrossover) * 180 / math.Pi; ev.AchievedPhaseMargin > math.Abs(wcMargin)+tol {
 		t.Fatalf("%s: achieved margin %.9g above the wrapped margin %.9g at wc", name, ev.AchievedPhaseMargin, wcMargin)
 	}
 }

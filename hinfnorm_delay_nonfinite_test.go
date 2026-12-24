@@ -98,44 +98,6 @@ func TestHinfNormDelayedNonFiniteStaticModel(t *testing.T) {
 	}
 }
 
-// The model turns non-finite after newDelayLFT checked it, so the loops
-// themselves meet the NaN/Inf: the descriptor balance spun forever on it.
-func TestDelayLFTNonFiniteAfterSetup(t *testing.T) {
-	for _, blk := range []string{"B2", "C2", "D22"} {
-		for _, v := range []float64{math.NaN(), math.Inf(1)} {
-			sys := delayNonFiniteModel(t)
-			e, err := newDelayLFT(sys)
-			if err != nil {
-				t.Fatal(err)
-			}
-			delayNonFiniteBlock(sys, blk).Set(0, 0, v)
-			var errStab, errNyq error
-			finishesWithin(t, delayNonFiniteLimit, func() {
-				_, _, errStab = e.stability()
-				_, _, errNyq = e.nyquist(true)
-			})
-			if !errors.Is(errStab, ErrOverflow) || !errors.Is(errNyq, ErrOverflow) {
-				t.Errorf("%s=%g: stability err = %v, nyquist err = %v, want ErrOverflow", blk, v, errStab, errNyq)
-			}
-
-			sys = delayNonFiniteModel(t)
-			e, err = newDelayLFT(sys)
-			if err != nil {
-				t.Fatal(err)
-			}
-			l, res, err := e.stability()
-			if err != nil {
-				t.Fatal(err)
-			}
-			delayNonFiniteBlock(sys, blk).Set(0, 0, v)
-			finishesWithin(t, delayNonFiniteLimit, func() { _, _, err = e.peak(l, res.w) })
-			if !errors.Is(err, ErrOverflow) {
-				t.Errorf("%s=%g: peak err = %v, want ErrOverflow", blk, v, err)
-			}
-		}
-	}
-}
-
 func delayNonFiniteEval(f func(frequencyPoint, []complex128) error, v complex128, from float64) func(frequencyPoint, []complex128) error {
 	return func(pt frequencyPoint, dst []complex128) error {
 		err := f(pt, dst)

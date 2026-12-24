@@ -263,42 +263,6 @@ func TestC2DMatchedLowFrequencyResponse(t *testing.T) {
 	}
 }
 
-// matchedSingularPencilModel is an explicit model with det(A) = 0 exactly and
-// a finite DC limit: rows 0 and 1 of A, and of B, differ by the factor k, so
-// the mode at 0 is uncontrollable; the entries are float32 values, so k·x is
-// exact, and the LU need not meet a zero pivot.
-func matchedSingularPencilModel(t *testing.T, a, b float32, k float64, tail []float64) *System {
-	t.Helper()
-	m := len(tail)
-	n := 2 + m
-	A := mat.NewDense(n, n, nil)
-	A.Set(0, 0, float64(a))
-	A.Set(0, 1, float64(b))
-	A.Set(1, 0, k*float64(a))
-	A.Set(1, 1, k*float64(b))
-	B := mat.NewDense(n, 1, nil)
-	B.Set(0, 0, float64(a))
-	B.Set(1, 0, k*float64(a))
-	C := mat.NewDense(1, n, nil)
-	C.Set(0, 0, 0.5)
-	C.Set(0, 1, -0.25)
-	for i, l := range tail {
-		A.Set(2+i, 0, 1+float64(i))
-		A.Set(2+i, 1, 2-float64(i))
-		if i > 0 {
-			A.Set(2+i, 1+i, 0.75)
-		}
-		A.Set(2+i, 2+i, -l)
-		B.Set(2+i, 0, 1)
-		C.Set(0, 2+i, 2-0.5*float64(i))
-	}
-	sys, err := New(A, B, C, mat.NewDense(1, 1, []float64{0}), 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return sys
-}
-
 // AQU6M7 (U-B): where the gain through 1 − e^{p·dt} misses the DC bar and
 // the stored discrete roots' gain is taken, their DC product rescaled to
 // DCGain must be within terms (R2), else the DC-matched model comes with

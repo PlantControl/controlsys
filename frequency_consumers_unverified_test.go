@@ -199,29 +199,3 @@ func TestTuningGoalHardErrorNoValue(t *testing.T) {
 		wantHardError(t, name, res.GoalName != "", err)
 	}
 }
-
-// cycleLaplacianModel is the order-(k+1) model whose first k states form
-// −L, L the Laplacian of a k-cycle (an exact eigenvalue at 0, irreducible),
-// and whose last state is a decoupled stable pole.
-func cycleLaplacianModel(t *testing.T, k int) *System {
-	t.Helper()
-	n := k + 1
-	a := make([]float64, n*n)
-	for i := range k {
-		a[i*n+i] = -2
-		a[i*n+(i+1)%k] = 1
-		a[i*n+(i+k-1)%k] = 1
-	}
-	a[k*n+k] = -1
-	b, c := make([]float64, n), make([]float64, n)
-	for i := range n {
-		b[i], c[i] = 1, 1
-	}
-	b[1] = 0.5
-	c[2] = -0.25
-	sys, err := NewFromSlices(n, 1, 1, a, b, c, []float64{0}, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return sys
-}

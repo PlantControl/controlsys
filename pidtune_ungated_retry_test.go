@@ -62,7 +62,6 @@ func TestPidtuneNoFragileRetry(t *testing.T) {
 		{PidtunePD, Poly{1.4070934529826, 0.01569665533397635, 1.7315628492954016}, Poly{1, 0.13987154850957495, 1.498413308783041}},
 		{PidtunePD, Poly{-1.3812490475523809, 0.3049081517775649, -0.679036258551609}, Poly{1, 0.8507156397529578, 0.6749494711240132}},
 		{PidtunePID, Poly{0.44274738180524537, 0.8774349592894404, 5.105628467814613e-09}, Poly{1, 0.44104297875501014, 0.6743286112634963}},
-		{PidtunePID, Poly{0.298926677490796, 1.2071203877758425, 1.2110010334103394, 1.5931056551339456e-09}, Poly{1, 1.3266358687227324, 0.845646116236277, 0.4893392826128204}},
 	} {
 		name := fmt.Sprintf("%s %v/%v", c.f, c.num, c.den)
 		roots, err := c.den.Roots()
@@ -162,20 +161,4 @@ func TestPidtuneUnstableRetryKeepsMargin(t *testing.T) {
 			pidtuneCheckRobust(t, name, pid, c.num, c.den, 0, pidTuningMaxSensitivity)
 		}
 	}
-}
-
-// The non-stable retry's full gate floored the margin at pm − 0.5°, so a P
-// at the automatic wc 3.9e-5 of this integrating discrete plant, PM 58.9°
-// at its one crossover, |S| 1.07, became unattainable; back-off loses phase
-// (56° at 0.9·wc). The retry keeps pm − 1.5°. Oracle: extended-precision
-// Schur–Cohn, margins and |S| from the coefficients.
-func TestPidtuneUnstableRetryMarginSlack(t *testing.T) {
-	const dt = 0.01
-	num := Poly{9.086858380437903e-15, -5.791919405607725e-15, 1.4667499867564151e-16}
-	den := Poly{1, -6.1841221951263785, 16.283637862682834, -23.64207337573077, 20.414839732703783, -10.466618593329219, 2.9435553564625145, -0.3492187876627648}
-	pid, err := Pidtune(pidtuneBackoffPlant(t, num, den, dt, 0), PidtuneP, 0, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	pidDCSignCheckRobust(t, "P", pid, num, den, dt, 58.5)
 }

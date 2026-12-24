@@ -167,7 +167,7 @@ func TestTunePIDFreeILowersCrossoverBelowLightlyDampedMode(t *testing.T) {
 	if c.Kp != 0 || c.Kd != 0 || math.Abs(c.Ki-ki(wc)) > 1e-6*math.Abs(ki(wc)) {
 		t.Fatalf("gains %+v, want Ki %g", c, ki(wc))
 	}
-	if !slices.ContainsFunc(r.Evidence.Warnings, func(w string) bool { return strings.Contains(w, "lowered to") }) {
+	if !slices.ContainsFunc(r.Evidence.Warnings, func(w string) bool { return strings.Contains(w, "moved to") }) {
 		t.Fatalf("no back-off warning: %v", r.Evidence.Warnings)
 	}
 	L := func(w float64) complex128 { return complex(c.Ki, 0) / complex(0, w) * g(w) }
