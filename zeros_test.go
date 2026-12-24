@@ -1168,23 +1168,6 @@ func gridCorpus(t *testing.T) []gridCorpusModel {
 	return out
 }
 
-func legacyDefaultFrequencyGrid(sys *System, zeros []complex128, nPoints int) ([]float64, error) {
-	if nPoints <= 0 {
-		nPoints = 200
-	}
-	poles, err := sys.Poles()
-	if err != nil {
-		return nil, err
-	}
-	roots := append(append([]complex128{}, poles...), zeros...)
-	wMin, wMax := autoFreqRange(sys, roots, systemDelays(sys))
-	omega := logspace(math.Log10(wMin), math.Log10(wMax), nPoints)
-	if nPoints > 1 {
-		omega[nPoints-1] = wMax
-	}
-	return omega, nil
-}
-
 // exactZero is a root of det P(s) (or of the gcd of the maximal minors of
 // P(s) for non-square models) of the stored float64 data and its first-order
 // relative sensitivity to entrywise ε perturbations of A, B, C, D (-1 when

@@ -70,6 +70,5 @@ func eFullRank(E *mat.Dense, n int) bool {
 		return false
 	}
 	sv := svd.Values(nil)
-	r, _, _ := descriptorRank(sv, sv[0], n, true)
-	return r == n
+	return matlabRank(sv) == n
 }

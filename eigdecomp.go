@@ -1,12 +1,10 @@
 package controlsys
 
 import (
-	"cmp"
 	"errors"
 	"fmt"
 	"math"
 	"math/cmplx"
-	"math/rand/v2"
 	"slices"
 
 	"plantcontrol.org/v1/gonum/blas"
@@ -28,13 +26,26 @@ func decomposeByEigenvalues(op string, sys *System, isGroup1 func(complex128) bo
 	if err != nil {
 		return nil, nil, fmt.Errorf("%s: %w", op, err)
 	}
-	if !sure && !sys.splitMatchesResponse(group1, group2) {
+	if !sure && (sys.leaksPolynomial(group2) || !sys.splitMatchesResponse(group1, group2)) {
 		err = fmt.Errorf("%s: the parts do not add up to the model's response: %w", op, ErrAccuracyUnverified)
 	}
 	if feedthroughInGroup1 {
 		group1.D, group2.D = group2.D, group1.D
 	}
 	return group1, group2, err
+}
+
+// leaksPolynomial reports whether part of a proper sys is improper: the
+// residue of a stiff pole has moved to the infinite modes.
+func (sys *System) leaksPolynomial(part *System) bool {
+	if !part.IsDescriptor() {
+		return false
+	}
+	if _, err := part.weierstrassReduce(); !errors.Is(err, ErrImproperModel) {
+		return false
+	}
+	proper, err := sys.isProper()
+	return err == nil && proper
 }
 
 func (sys *System) splitMatchesResponse(parts ...*System) bool {
@@ -221,30 +232,17 @@ func descriptorFoldInaccurate(E *mat.Dense) bool {
 // (T11 is nonsingular); G2 keeps E = T22. The infinite structure is deflated
 // to the trailing block first (deflateInfinite), so QZ never has to resolve
 // an infinite Jordan chain, which it does only to |β|/|α| ~ ε^(1/k).
-// When the rank decisions are ambiguous or blurred, or E has a stiff singular value
-// and the pencil index ≥ 2 (the staircase then deflates the null space of E
-// only), the whole pencil goes to QZ instead (decomposeGeneralizedQZ).
-// A mode with |β| ≤ 10⁻³·ε·|α|·‖E‖_F/‖A‖_F is never selected.
 func decomposeGeneralized(sys *System, isGroup1 func(complex128) bool) (group1, group2 *System, err error) {
-	a, e, qd, zd, nf, stiff, _, blur, _, ok := deflateInfinite(sys.A, sys.E, true)
-	ok = ok && blur == 1
-	if ok && stiff {
-		_, ok = pencilIndexOne(sys.A, sys.E, sys.A.RawMatrix().Rows, mat.Norm(sys.A, 2))
-	}
+	a, e, qd, zd, nf, _, ok := deflateInfinite(sys.A, sys.E)
 	if !ok {
-		return decomposeGeneralizedQZ(sys, isGroup1)
+		return nil, nil, fmt.Errorf("singular pencil (A, E): %w", ErrDescriptorSingular)
 	}
 	policy := newRealizationTransformPolicy(sys)
 	if nf == 0 {
 		return modesAllInGroup2(policy, sys)
 	}
-	normA, normE := mat.Norm(sys.A, 2), mat.Norm(sys.E, 2)
-	infTol := qzInfiniteTol(1e-3*eps(), normA, normE)
 	selct := func(ar, ai, b float64) bool {
-		if b == 0 || qzInfinite(ar, ai, b, infTol) {
-			return false
-		}
-		return isGroup1(complex(ar/b, ai/b))
+		return b != 0 && isGroup1(complex(ar/b, ai/b))
 	}
 	s, t, q, z, n1, recip, err := deflatedSchur(a, e, qd, zd, nf, selct, false)
 	if err != nil {
@@ -360,395 +358,120 @@ func deflatedSchur(a, e, qd, zd *mat.Dense, nf int, selct func(ar, ai, b float64
 // with the staircase of Van Dooren: compress the rows of E to expose its
 // null space, compress the matching rows of A onto the trailing columns,
 // and repeat on the leading block until its E is nonsingular. The rank of
-// E is that of descriptorRank; a nonsingular E deflates nothing (nf = n).
-// When it reports stiff, only the null space of E is deflated (index 1 is
-// assumed) and stiff is set: the deflated block can mix the stiff finite
-// pole with that null space, so callers that can should classify on the
-// whole pencil. leak, at most qzInfiniteGap, is the factor by which
-// rounding of A, turning Z of each level by ε·‖A‖/σ_min(A row block), may
-// leave more than ε-level rounding in the deflated blocks and in Qᵀ·B:
-// callers widen their zero tests by it. A rank of a deflated E block that
-// descriptorRank finds ambiguous is decided by deflatedRank, which may
-// deflate no more than infiniteChainCount directions per level (a level
-// past the first asserts that many chains of length ≥ 2) and only values
-// leakedZeros finds to be rounding: a finite pole small in E is otherwise
-// taken as infinite; blur is then leak, else 1.
-// egap, the E-side counterpart of leak, is the largest σ₁(E)/σ_r of a
-// deflated E block, σ_r its least nonzero singular value: a
-// finite pole that is small in E (near ∞ chordally) turns the null space
-// of that block, so Q and Z, by ε·egap, and that rounding of Qᵀ·B and the
-// deflated blocks is not bounded by leak.
-// An ambiguous rank, or a near rank-deficient row block of A
-// (a nearly singular pencil), sets ok false.
-func deflateInfinite(A, E *mat.Dense, wantQZ bool) (a, e, q, z *mat.Dense, nf int, stiff bool, leak, blur, egap float64, ok bool) {
-	a, e, q, z, nf, stiff, leak, blur, egap, _, ok = deflateStaircase(A, E, wantQZ, false, -1, 0)
-	return a, e, q, z, nf, stiff, leak, blur, egap, ok
-}
-
-// deflateStiffChain is deflateInfinite for a pencil of index ≥ 2
-// (pencilIndexOne) whose E has stiff singular values: those are finite, as
-// in MATLAB's rank (D62TAA), and the staircase goes on past the null space
-// of E, deciding the ranks of the deflated E blocks by stiffChainRank. It
-// fails (ok false) when E is not stiff or the index is 1. It also fails
-// when the staircase keeps all rank(E) (MATLAB rank) values finite: index
-// ≥ 2 leaves more than n − rank(E) infinite eigenvalues, so such a count
-// contradicts the pencil (a level-1 value at the qzInfiniteGap edge of
-// stiffChainRank, which rounding puts on either side).
-func deflateStiffChain(A, E *mat.Dense) (a, e, q, z *mat.Dense, nf int, leak, blur, egap float64, ok bool) {
-	a, e, q, z, nf, _, leak, blur, egap, _, ok = deflateStaircase(A, E, true, true, -1, 0)
-	if ok && nf >= stiffChainERank(E) {
-		return nil, nil, nil, nil, 0, 0, 0, 0, false
-	}
-	return a, e, q, z, nf, leak, blur, egap, ok
-}
-
-// deflateStaircase is deflateInfinite, or deflateStiffChain with
-// stiffChain. With probe ≥ 0 it stops at that level (0 the full E) and
-// returns only the cnt eigenvalues of its leading k×k pencil nearest ∞
-// (nearInfiniteEigs) with k, nil when the staircase ends first; zeros
-// deflatedRank takes on the way are not checked by leakedZeros.
-func deflateStaircase(A, E *mat.Dense, wantQZ, stiffChain bool, probe, cnt int) (a, e, q, z *mat.Dense, nf int, stiff bool, leak, blur, egap float64, probeEig []complex128, ok bool) {
+// E is MATLAB's; an index-1 pencil, whose A is nonsingular between the null
+// spaces of E, stops there. Deeper blocks carry the rounding of the levels
+// above, which loss bounds in units of ε. A pencil that a level finds
+// singular sets ok false.
+func deflateInfinite(A, E *mat.Dense) (a, e, q, z *mat.Dense, nf int, loss float64, ok bool) {
 	n, _ := A.Dims()
-	if n == 0 {
-		return nil, nil, nil, nil, 0, false, 0, 0, 0, nil, false
-	}
-	buf := make([]float64, 6*n*n+n)
-	ad, ed, ud, vtd, sd, td := buf[:n*n], buf[n*n:2*n*n], buf[2*n*n:3*n*n], buf[3*n*n:4*n*n], buf[4*n*n:5*n*n], buf[5*n*n:6*n*n]
-	sv := buf[6*n*n:]
-	aRaw, eRaw := A.RawMatrix(), E.RawMatrix()
-	copyStrided(ad, n, aRaw.Data, aRaw.Stride, n, n)
-	copyStrided(ed, n, eRaw.Data, eRaw.Stride, n, n)
-	var qd, zd []float64
-	if wantQZ {
-		qd, zd = make([]float64, n*n), make([]float64, n*n)
-		for i := range n {
-			qd[i*n+i], zd[i*n+i] = 1, 1
-		}
-	}
-	gen := func(data []float64, r, c, stride int) blas64.General {
-		return blas64.General{Rows: r, Cols: c, Stride: stride, Data: data}
-	}
-	var work []float64
-	grow := func(lw float64) {
-		if len(work) < int(lw) {
-			work = make([]float64, int(lw))
-		}
-	}
-	svd := func(jobU, jobVT lapack.SVDJob, m, k int) bool {
-		var query [1]float64
-		impl.Dgesvd(jobU, jobVT, m, k, sd, k, sv, ud, max(1, m), vtd, k, query[:], -1)
-		grow(query[0])
-		return impl.Dgesvd(jobU, jobVT, m, k, sd, k, sv, ud, max(1, m), vtd, k, work, len(work))
-	}
-	mulInto := func(dst []float64, stride, rows, cols int, x, y blas64.General, tx blas.Transpose) {
-		blas64.Gemm(tx, blas.NoTrans, 1, x, y, 0, gen(td, rows, cols, cols))
-		copyStrided(dst, stride, td, cols, rows, cols)
-	}
-	ratio := 1e3 * float64(n) * eps()
-	normA := mat.Norm(A, 2)
-	tolA := ratio * normA
-	scaleE := mat.Norm(E, 2)
-	leak, blur, egap = 1.0, 1.0, 1.0
-	chains := -1
-	stiffPoles := 0
+	a, e, q, z = mat.DenseCopyOf(A), mat.DenseCopyOf(E), eyeDense(n), eyeDense(n)
+	normA, normE := mat.Norm(A, 2), mat.Norm(E, 2)
+	loss = 1
 	k := n
-	for level := 0; k > 0 && !stiff; level++ {
-		if clearlyNonsingular(ed, n, k, sd, qzInfiniteGap*ratio*scaleE) {
-			break
+	for k > 0 {
+		var svd mat.SVD
+		if !svd.Factorize(e.Slice(0, k, 0, k), mat.SVDFull) {
+			return nil, nil, nil, nil, 0, 0, false
 		}
-		copyStrided(sd, k, ed, n, k, k)
-		if !svd(lapack.SVDAll, lapack.SVDNone, k, k) {
-			return nil, nil, nil, nil, 0, false, 0, 0, 0, nil, false
-		}
+		sv := svd.Values(nil)
+		r := 0
 		if k == n {
-			scaleE = sv[0]
+			r = matlabRank(sv)
+		} else {
+			r = rankAtGap(sv, float64(n)*eps()*normE)
 		}
-		if level == probe {
-			eig, eok := nearInfiniteEigs(ad, ed, n, k, cnt)
-			return nil, nil, nil, nil, k, false, 0, 0, 0, eig, eok
-		}
-		r, st, ok := descriptorRank(sv[:k], scaleE, n, k == n)
-		switch {
-		case stiffChain && k == n:
-			if _, index1 := pencilIndexOne(A, E, n, normA); !st || index1 {
-				return nil, nil, nil, nil, 0, false, 0, 0, 0, nil, false
-			}
-			st = false
-			for _, s := range sv[:r] {
-				if s <= qzInfiniteGap*1e3*float64(n)*eps()*scaleE {
-					stiffPoles++
-				}
-			}
-		case stiffChain:
-			r, ok = stiffChainRank(sv[:k], 1e3*float64(n)*eps()*scaleE, stiffPoles)
-		}
-		if !ok && k < n && !stiffChain {
-			tol := 1e3 * float64(n) * eps() * scaleE
-			if r, ok = deflatedRank(sv[:k], tol, leak); ok && r < k {
-				if chains < 0 {
-					chains = infiniteChainCount(A, E, n, normA)
-				}
-				ok = k-r <= chains && (probe >= 0 || leakedZeros(A, E, ad, ed, level, k, k-r))
-			}
-			blur = max(blur, leak)
-		}
-		if !ok {
-			return nil, nil, nil, nil, 0, false, 0, 0, 0, nil, false
-		}
-		stiff = st
 		d := k - r
 		if d == 0 {
 			break
 		}
 		if r > 0 {
-			egap = max(egap, scaleE/sv[r-1])
+			loss = max(loss, normE/sv[r-1])
 		}
-		u := gen(ud, k, k, k)
-		mulInto(ad, n, k, n, u, gen(ad, k, n, n), blas.Trans)
-		mulInto(ed, n, k, n, u, gen(ed, k, n, n), blas.Trans)
-		if wantQZ {
-			blas64.Gemm(blas.NoTrans, blas.NoTrans, 1, gen(qd, n, k, n), u, 0, gen(td, n, k, k))
-			copyStrided(qd, n, td, k, n, k)
-		}
+		var u, v mat.Dense
+		svd.UTo(&u)
+		svd.VTo(&v)
+		applyLeft(a, &u, k)
+		applyLeft(e, &u, k)
+		applyRight(q, &u, k)
 		for i := r; i < k; i++ {
-			clear(ed[i*n : i*n+k])
-		}
-
-		for i := range k {
-			for j := range d {
-				ud[i*k+j] = ad[(r+j)*n+i]
+			for j := range k {
+				e.Set(i, j, 0)
 			}
 		}
-		tau := sv[:d]
-		var query [2]float64
-		impl.Dgeqrf(k, d, ud, k, tau, query[:], -1)
-		impl.Dorgqr(k, k, d, ud, k, tau, query[1:], -1)
-		grow(max(query[0], query[1]))
-		impl.Dgeqrf(k, d, ud, k, tau, work, len(work))
-		clear(sd[:d*d])
-		for i := range d {
-			copy(sd[i*d+i:i*d+d], ud[i*k+i:i*k+d])
+		var null mat.Dense
+		null.Mul(a.Slice(r, k, 0, k), v.Slice(0, k, r, k))
+		var nullSVD mat.SVD
+		index1 := k == n && nullSVD.Factorize(&null, mat.SVDNone) && nullSVD.Values(nil)[d-1] > math.Sqrt(eps())*normA
+
+		// Rows r..k of A, by an orthogonal Zk, become [0 R].
+		var svdA mat.SVD
+		if !svdA.Factorize(a.Slice(r, k, 0, k), mat.SVDFullV) {
+			return nil, nil, nil, nil, 0, 0, false
 		}
-		impl.Dorgqr(k, k, d, ud, k, tau, work, len(work))
-		if !svd(lapack.SVDNone, lapack.SVDNone, d, d) || sv[d-1] <= qzInfiniteGap*tolA {
-			return nil, nil, nil, nil, 0, false, 0, 0, 0, nil, false
+		sa := svdA.Values(nil)
+		if !(sa[d-1] > 10*float64(n)*eps()*normA) {
+			return nil, nil, nil, nil, 0, 0, false
 		}
-		leak = min(qzInfiniteGap, leak*max(1, normA/sv[d-1]))
-		zk := vtd[:k*k]
+		loss *= max(1, normA/sa[d-1])
+		var w mat.Dense
+		svdA.VTo(&w)
+		zk := mat.NewDense(k, k, nil)
 		for i := range k {
 			for j := range k {
-				zk[i*k+(j+r)%k] = ud[i*k+j]
+				zk.Set(i, (j+r)%k, w.At(i, j))
 			}
 		}
-		zg := gen(zk, k, k, k)
-		mulInto(ad, n, k, k, gen(ad, k, k, n), zg, blas.NoTrans)
-		mulInto(ed, n, k, k, gen(ed, k, k, n), zg, blas.NoTrans)
-		if wantQZ {
-			blas64.Gemm(blas.NoTrans, blas.NoTrans, 1, gen(zd, n, k, n), zg, 0, gen(td, n, k, k))
-			copyStrided(zd, n, td, k, n, k)
-		}
+		applyRight(a, zk, k)
+		applyRight(e, zk, k)
+		applyRight(z, zk, k)
 		for i := r; i < k; i++ {
-			clear(ad[i*n : i*n+r])
+			for j := range r {
+				a.Set(i, j, 0)
+			}
 		}
 		k = r
+		if index1 {
+			break
+		}
 	}
-	return mat.NewDense(n, n, ad), mat.NewDense(n, n, ed), denseOrNil(qd, n), denseOrNil(zd, n), k, stiff, leak, blur, egap, nil, true
+	return a, e, q, z, k, loss, true
 }
 
-// leakedZeros reports whether the cnt singular values that deflatedRank
-// takes as zero in the E block of staircase level (size k, deflated pencil
-// ad, ed) of (A, E) are rounding the leak left rather than a finite pole
-// small in E, which deflating would drop. Kept, such a value makes the
-// leading k×k pencil carry cnt eigenvalues near ∞ (nearInfiniteEigs). From
-// a finite pole they are a function of the data: the same eigenvalues come
-// back to leakStableTol from each of leakDraws copies of A and E with
-// entries scaled by 1 + δ, |δ| ≤ 4ε. From rounding of an infinite chain
-// they are perturbed chain eigenvalues, which move at first order (ε^(1/j)
-// for a chain of length j) and so do not; a copy that reaches that level
-// with another block size also reports leaked.
-func leakedZeros(A, E *mat.Dense, ad, ed []float64, level, k, cnt int) bool {
-	n, _ := A.Dims()
-	ref, ok := nearInfiniteEigs(ad, ed, n, k, cnt)
-	if !ok {
-		return true
-	}
-	rng := rand.New(rand.NewPCG(3, 5))
-	jitter := func(m *mat.Dense) *mat.Dense {
-		c := mat.DenseCopyOf(m)
-		raw := c.RawMatrix()
-		for i := range raw.Rows {
-			row := raw.Data[i*raw.Stride : i*raw.Stride+raw.Cols]
-			for j := range row {
-				row[j] *= 1 + 4*eps()*(2*rng.Float64()-1)
-			}
+// rankAtGap is the rank by the widest gap of the descending singular values sv
+// between unit and 1e7·unit: the rounding a level of the staircase leaves can
+// reach far above unit, and a finite pole near infinity far below the rest.
+func rankAtGap(sv []float64, unit float64) int {
+	top := 1e7 * unit
+	at := func(i int) float64 {
+		if i < len(sv) {
+			return min(max(sv[i], unit), top)
 		}
-		return c
+		return unit
 	}
-	for range leakDraws {
-		_, _, _, _, kc, _, _, _, _, got, ok := deflateStaircase(jitter(A), jitter(E), false, false, level, cnt)
-		if !ok || kc != k || got == nil {
-			return true
+	rank, widest, above := 0, 0.0, top
+	for i := 0; i <= len(sv); i++ {
+		if gap := above / at(i); gap >= widest && (gap > 1 || i == 0) {
+			rank, widest = i, gap
 		}
-		for _, w := range ref {
-			found := false
-			for _, g := range got {
-				found = found || cmplx.Abs(g-w) <= leakStableTol*cmplx.Abs(w)
-			}
-			if !found {
-				return true
-			}
-		}
+		above = at(i)
 	}
-	return false
+	return rank
 }
 
-// nearInfiniteEigs returns the cnt generalized eigenvalues of the leading
-// k×k block of the pencil (ad, ed) (stride n) of least |β|/|α|; ok is false
-// when QZ fails or one of them is infinite or not finite.
-func nearInfiniteEigs(ad, ed []float64, n, k, cnt int) (eig []complex128, ok bool) {
-	alphar, alphai, beta, ok := qzEigenvalues(k, ad, n, ed, n)
-	if !ok {
-		return nil, false
-	}
-	idx := make([]int, k)
-	for i := range idx {
-		idx[i] = i
-	}
-	ratio := func(i int) float64 { return math.Abs(beta[i]) / math.Hypot(alphar[i], alphai[i]) }
-	slices.SortFunc(idx, func(i, j int) int { return cmp.Compare(ratio(i), ratio(j)) })
-	for _, i := range idx[:cnt] {
-		if beta[i] == 0 {
-			return nil, false
-		}
-		w := complex(alphar[i]/beta[i], alphai[i]/beta[i])
-		if cmplx.IsInf(w) || cmplx.IsNaN(w) {
-			return nil, false
-		}
-		eig = append(eig, w)
-	}
-	return eig, true
+// applyLeft overwrites the leading k rows of m by uᵀ times them.
+func applyLeft(m, u *mat.Dense, k int) {
+	_, c := m.Dims()
+	var t mat.Dense
+	t.Mul(u.T(), m.Slice(0, k, 0, c))
+	m.Slice(0, k, 0, c).(*mat.Dense).Copy(&t)
 }
 
-// leakDraws and leakStableTol set leakedZeros. Over the package tests and
-// 3000 chains beside a pole small in E (cond(U), cond(V) up to 1e4), the
-// eigenvalues of finite poles moved by at most 5.6e-6 relative, those of
-// leaked rounding by at least 2.9e-2.
-const (
-	leakDraws     = 3
-	leakStableTol = 1e-3
-)
-
-// deflatedRank decides the rank of a deflated E block of the staircase that
-// descriptorRank finds ambiguous: Z of each level is the row space of a block
-// of A with σ_min σa, so rounding of A, ε·‖A‖, turns it by ε·‖A‖/σa and
-// leaks into the next E block as that times its rounding tol. A singular
-// value up to leak·tol is zero, leak ≤ qzInfiniteGap keeping the nonzero
-// side of descriptorRank as is.
-func deflatedRank(sv []float64, tol, leak float64) (rank int, ok bool) {
-	for j, s := range sv {
-		switch {
-		case s > qzInfiniteGap*tol:
-		case s <= leak*tol:
-			return j, true
-		default:
-			return 0, false
-		}
-	}
-	return len(sv), true
-}
-
-// stiffChainRank is descriptorRank of a deflated E block of
-// deflateStiffChain, tol = 1e3·n·ε·σ₁(E): the stiff singular values of the
-// full E, stiff of them, are finite as in MATLAB's rank (D62TAA) and stay
-// in each deflated E block, so up to stiff values in (tol,
-// qzInfiniteGap·tol] are nonzero; more there are ambiguous (ok false). A
-// value at most tol is zero.
-func stiffChainRank(sv []float64, tol float64, stiff int) (rank int, ok bool) {
-	for j, s := range sv {
-		switch {
-		case s > qzInfiniteGap*tol:
-		case s <= tol:
-			return j, true
-		case stiff > 0:
-			stiff--
-		default:
-			return 0, false
-		}
-	}
-	return len(sv), true
-}
-
-// clearlyNonsingular reports whether the leading k×k block of e (stride
-// lde) has σ_min > 10·bound, from its LU and estimated 1-norm reciprocal
-// condition number: σ_min ≥ rcond·‖B‖₁/√k, with a factor 10 for an
-// estimate too large. scratch (k×k) is overwritten.
-func clearlyNonsingular(e []float64, lde, k int, scratch []float64, bound float64) bool {
-	copyStrided(scratch, k, e, lde, k, k)
-	work := make([]float64, 4*k)
-	iwork := make([]int, k)
-	anorm := impl.Dlange(lapack.MaxColumnSum, k, k, scratch, k, work)
-	if anorm == 0 || !impl.Dgetrf(k, k, scratch, k, iwork) {
-		return false
-	}
-	rcond := impl.Dgecon(lapack.MaxColumnSum, k, scratch, k, anorm, work, iwork)
-	return rcond*anorm/math.Sqrt(float64(k)) > 10*bound
-}
-
-func denseOrNil(d []float64, n int) *mat.Dense {
-	if d == nil {
-		return nil
-	}
-	return mat.NewDense(n, n, d)
-}
-
-// decomposeGeneralizedQZ is decomposeGeneralized on the whole pencil:
-// eigenvalues with |β| ≤ 100·n·ε·|α|·‖E‖/‖A‖ are infinite; a large retained
-// one that certifyFiniteRetained cannot certify finite fails closed.
-func decomposeGeneralizedQZ(sys *System, isGroup1 func(complex128) bool) (group1, group2 *System, err error) {
-	policy := newRealizationTransformPolicy(sys)
-	n, _, _ := sys.Dims()
-	s := make([]float64, n*n)
-	t := make([]float64, n*n)
-	q := make([]float64, n*n)
-	z := make([]float64, n*n)
-	alphar := make([]float64, n)
-	alphai := make([]float64, n)
-	beta := make([]float64, n)
-	normA, normE := mat.Norm(sys.A, 2), mat.Norm(sys.E, 2)
-	infTol := qzInfiniteTol(100*float64(n)*eps(), normA, normE)
-	selct := func(ar, ai, b float64) bool {
-		return !qzInfinite(ar, ai, b, infTol) && isGroup1(complex(ar/b, ai/b))
-	}
-	n1, recip, ok := orderedQZ(n, sys.A.RawMatrix(), sys.E.RawMatrix(), selct, s, t, q, z, alphar, alphai, beta)
-	if !ok {
-		return nil, nil, fmt.Errorf("ordered generalized Schur failed: %w", ErrSchurFailed)
-	}
-	ninf := 0
-	for i := range n {
-		if beta[i] == 0 && alphar[i] == 0 && alphai[i] == 0 {
-			return nil, nil, fmt.Errorf("singular pencil (A, E): %w", ErrDescriptorSingular)
-		}
-		if qzInfinite(alphar[i], alphai[i], beta[i], infTol) {
-			ninf++
-		}
-	}
-	if n1 > 0 {
-		retol, err := certifyFiniteRetained(sys.A, sys.E, n, n1, ninf, alphar, alphai, beta, qzInfiniteTol(qzLargeRatio, normA, normE), normA)
-		if err != nil {
-			return nil, nil, err
-		}
-		if retol > 0 {
-			infTol = retol
-			n1, recip, ok = orderedQZ(n, sys.A.RawMatrix(), sys.E.RawMatrix(), selct, s, t, q, z, alphar, alphai, beta)
-			if !ok {
-				return nil, nil, fmt.Errorf("ordered generalized Schur failed: %w", ErrSchurFailed)
-			}
-		}
-	}
-	if n1 == 0 {
-		return modesAllInGroup2(policy, sys)
-	}
-	return splitGeneralizedSchur(policy, sys, s, t, q, z, n1, recip)
+// applyRight overwrites the leading k columns of m by them times v.
+func applyRight(m, v *mat.Dense, k int) {
+	r, _ := m.Dims()
+	var t mat.Dense
+	t.Mul(m.Slice(0, r, 0, k), v)
+	m.Slice(0, r, 0, k).(*mat.Dense).Copy(&t)
 }
 
 // splitGeneralizedSchur decouples the n1 leading modes of the generalized
@@ -999,172 +722,16 @@ func qzInfinite(ar, ai, b, tol float64) bool {
 	return math.Abs(b) <= tol*math.Hypot(ar, ai)
 }
 
-// qzLargeRatio is the norm-scaled |β|/|α| below which a retained
-// eigenvalue may be an infinite one that QZ resolved only to
-// |β|/|α| ~ ε/σ_min(A22) (index 1, A22 nearly singular) or ε^(1/k)
-// (an infinite Jordan chain of length k ≥ 2).
-const qzLargeRatio = 1e-3
-
-// certifyFiniteRetained checks the n1 retained eigenvalues of the
-// generalized Schur form of (a, e) once one is large (|β| ≤ largeTol·|α|).
-// They are certified finite when the pencil has index 1, so Ulᵀ·A·Vr is
-// well conditioned for the null spaces Ul, Vr of E, and QZ marked all
-// d = n − rank(E) of its infinite eigenvalues (ninf). When it marked
-// fewer, the d eigenvalues of least |β|/|α| are the infinite ones and
-// infTol, if nonzero, is the |β|/|α| bound that selects them; anything
-// else fails closed.
-func certifyFiniteRetained(a, e *mat.Dense, n, n1, ninf int, alphar, alphai, beta []float64, largeTol, normA float64) (infTol float64, err error) {
-	large := false
-	for i := range n1 {
-		large = large || qzInfinite(alphar[i], alphai[i], beta[i], largeTol)
+// matlabRank is MATLAB's rank from the descending singular values sv of a
+// square matrix: those above n·eps(σ₁), with eps(σ₁) the float spacing at σ₁.
+func matlabRank(sv []float64) int {
+	n := len(sv)
+	tol := float64(n) * (math.Nextafter(sv[0], math.Inf(1)) - sv[0])
+	r := 0
+	for r < n && sv[r] > tol {
+		r++
 	}
-	if !large {
-		return 0, nil
-	}
-	leak := fmt.Errorf("a retained mode may be infinite: %w", ErrSchurFailed)
-	d, index1 := pencilIndexOne(a, e, n, normA)
-	if d == 0 {
-		return 0, nil
-	}
-	if !index1 {
-		return 0, leak
-	}
-	if ninf >= d {
-		return 0, nil
-	}
-	ratio := make([]float64, n)
-	for i := range n {
-		ratio[i] = math.Abs(beta[i]) / math.Hypot(alphar[i], alphai[i])
-	}
-	slices.Sort(ratio)
-	next := math.Inf(1)
-	if d < n {
-		next = ratio[d]
-	}
-	if ratio[d-1] > largeTol || !(next > qzInfiniteGap*ratio[d-1]) {
-		return 0, leak
-	}
-	return ratio[d-1] * math.Sqrt(qzInfiniteGap), nil
-}
-
-// pencilIndexOne returns d = n − rank(E) (descriptorRank, MATLAB rank) and
-// whether the pencil (a, e) has index at most 1: Ulᵀ·A·Vr is well
-// conditioned, σ_min > tol·normA, for the null spaces Ul, Vr of E, with
-// tol = √ε, or when E has a stiff singular value σs the larger of
-// stiffIndexTol and stiffIndexCoef·n·ε·σ₁(E)/σs. Only
-// then does E have exactly d infinite eigenvalues; an infinite Jordan chain
-// leaves Ulᵀ·A·Vr singular. A failed SVD reports index1 false.
-func pencilIndexOne(a, e *mat.Dense, n int, normA float64) (d int, index1 bool) {
-	sv, sv22, rank, stiff, ok := nullCoupling(a, e, n)
-	if !ok {
-		return n, false
-	}
-	d = n - rank
-	if d == 0 {
-		return 0, true
-	}
-	tol := math.Sqrt(eps())
-	if stiff {
-		tol = max(stiffIndexTol, stiffIndexCoef*float64(n)*eps()*sv[0]/sv[rank-1])
-	}
-	return d, sv22 != nil && sv22[d-1] > tol*normA
-}
-
-// infiniteChainCount returns the number of infinite Jordan chains of length
-// at least 2 of (a, e) when E's rank is not stiff: the singular values of
-// Ulᵀ·A·Vr (nullCoupling) at most 100·n·ε·normA, which a chain leaves at
-// rounding level (Ulᵀ·A·Vr couples the tail and head of each chain) while
-// an index-1 pencil with ill-conditioned coordinates keeps them orders of
-// magnitude above it. It is -1 when undecided (failed SVD, stiff rank).
-func infiniteChainCount(a, e *mat.Dense, n int, normA float64) int {
-	_, sv22, rank, stiff, ok := nullCoupling(a, e, n)
-	if !ok || stiff || rank < n && sv22 == nil {
-		return -1
-	}
-	c := 0
-	for _, s := range sv22 {
-		if s <= 100*float64(n)*eps()*normA {
-			c++
-		}
-	}
-	return c
-}
-
-// nullCoupling returns the singular values sv of E, its rank
-// (descriptorRank, MATLAB rank) with the stiff flag, and the singular
-// values sv22 of Ulᵀ·A·Vr for the null spaces Ul, Vr of E, nil when E is
-// nonsingular or their SVD fails. ok is false when the SVD of E fails.
-func nullCoupling(a, e *mat.Dense, n int) (sv, sv22 []float64, rank int, stiff, ok bool) {
-	var svd mat.SVD
-	if !svd.Factorize(e, mat.SVDFull) {
-		return nil, nil, 0, false, false
-	}
-	sv = svd.Values(nil)
-	rank, stiff, _ = descriptorRank(sv, sv[0], n, true)
-	if rank == n {
-		return sv, nil, rank, stiff, true
-	}
-	var u, v mat.Dense
-	svd.UTo(&u)
-	svd.VTo(&v)
-	var av, a22 mat.Dense
-	av.Mul(a, v.Slice(0, n, rank, n))
-	a22.Mul(u.Slice(0, n, rank, n).T(), &av)
-	var svd22 mat.SVD
-	if !svd22.Factorize(&a22, mat.SVDNone) {
-		return sv, nil, rank, stiff, true
-	}
-	return sv, svd22.Values(nil), rank, stiff, true
-}
-
-// stiffIndexTol and stiffIndexCoef bound pencilIndexOne when E has a stiff
-// singular value σs: rounding tilts the null spaces of E toward the stiff
-// direction by ~n·ε·σ₁/σs, which leaves Ulᵀ·A·Vr of an index-2 chain up to
-// ~3e-4·n·ε·σ₁/σs·‖A‖ instead of rounding level (7e-5·‖A‖ with σs 3× the
-// rounding); an index-1 pencil keeps it near ‖A‖.
-const (
-	stiffIndexTol  = 1e-5
-	stiffIndexCoef = 3e-3
-)
-
-// qzInfiniteGap is the least factor between the |β|/|α| of the infinite
-// and of the finite eigenvalues for certifyFiniteRetained to tell them apart,
-// and the least factor above a rank tolerance for deflateInfinite to call a
-// singular value nonzero.
-const qzInfiniteGap = 1e4
-
-// descriptorRank returns the rank of E from its descending singular values
-// sv, n the order of the pencil and scale ≈ σ_max(E), with tol =
-// 1e3·n·ε·scale and floor = n·ε·scale. For the whole E (full) the rank is
-// MATLAB's: the singular values above floor = n·eps(scale), with eps(scale)
-// the float spacing at scale (ε·scale/2 just below a power of two). A
-// nonsingular E thus has no infinite modes, however stiff its poles, and
-// one in (floor, qzInfiniteGap·tol] of a singular E sets stiff: a stiff
-// finite pole beside the rounding of an infinite one, which the staircase
-// cannot separate reliably. The deflated
-// blocks of the staircase carry more rounding: a singular value at most tol
-// is zero, one above qzInfiniteGap·tol is nonzero and one in between is
-// ambiguous (ok false).
-func descriptorRank(sv []float64, scale float64, n int, full bool) (rank int, stiff, ok bool) {
-	floor := float64(n) * eps() * scale
-	tol := 1e3 * floor
-	if full {
-		floor = float64(n) * (math.Nextafter(scale, math.Inf(1)) - scale)
-	}
-	for j, s := range sv {
-		switch {
-		case s <= floor:
-			return j, stiff, true
-		case s > qzInfiniteGap*tol:
-		case full:
-			stiff = true
-		case s <= tol:
-			return j, false, true
-		default:
-			return 0, false, false
-		}
-	}
-	return len(sv), false, true
+	return r
 }
 
 // qzSylvester solves S11·R − L·S22 = scale·C, T11·R − L·T22 = scale·F for

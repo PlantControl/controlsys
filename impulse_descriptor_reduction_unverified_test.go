@@ -52,7 +52,7 @@ func TestInitialDescriptorReductionZeroState(t *testing.T) {
 		sys := k.sys
 		n, _, _ := sys.Dims()
 		resp, err := Initial(sys, mat.NewVecDense(n, nil), 0)
-		if err != nil || resp == nil {
+		if valueErr(err) != nil || resp == nil {
 			t.Fatalf("%s: zero x0: response %t, err %v", k.name, resp != nil, err)
 		}
 		r, c := resp.Y.Dims()
