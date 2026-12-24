@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Local CI gate (the repo is private; GitHub Actions has no credits). Becomes
+# Local gate beside .github/workflows/ci.yml, which runs the full suite. Becomes
 # the per-merge gate once the nightly full run below is scheduled. Runs scripts/selecttests against BASE (default
 # origin/main) on the working tree and executes the commands of its tier:
 # native, GOARCH=amd64 and -race tests plus the bench job, reduced to the
