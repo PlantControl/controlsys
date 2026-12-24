@@ -64,9 +64,9 @@ func newGramian(op string, A, F *mat.Dense, discrete bool) (*gramian, error) {
 	blas64.Gemm(blas.NoTrans, blas.Trans, 1, fg, fg, 0, blas64.General{Rows: n, Cols: n, Stride: n, Data: q})
 	blas64.Gemm(blas.Trans, blas.NoTrans, 1, rg, rg, 0, blas64.General{Rows: n, Cols: n, Stride: n, Data: g.x})
 	symmetrize(g.x, n, n)
-	corr := schur.correct(A, q, n, g.x)
-	g.xCorr = corr * corr
-	if !(corr <= gramianFactorTol) {
+	corr := schur.estimate(A, q, n, g.x)
+	g.xCorr = corr
+	if !(corr <= lyapunovTau) {
 		g.xCorr = schur.refine(A, q, n, g.x)
 	}
 	for i, di := range d {

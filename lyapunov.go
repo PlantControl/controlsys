@@ -158,6 +158,9 @@ func solveRefined(op string, A, Q *mat.Dense, opts *LyapunovOpts, discrete bool)
 	}
 	qRaw := Q.RawMatrix()
 	x := X.RawMatrix().Data
+	if s.estimate(A, qRaw.Data, qRaw.Stride, x) <= lyapunovTau {
+		return X, nil
+	}
 	corr := s.refine(A, qRaw.Data, qRaw.Stride, x)
 	switch {
 	case !(corr < lyapunovSingularCorrection):
@@ -202,27 +205,68 @@ func (s *schurLyapunov) refine(A *mat.Dense, q []float64, ldq int, x []float64) 
 	return prev
 }
 
+// estimate returns the size relative to x of the correction for the residual
+// of x in working precision. Its rounding is that of a Schur solve, so it
+// bounds the error of x in practice, but is no use as a correction.
+func (s *schurLyapunov) estimate(A *mat.Dense, q []float64, ldq int, x []float64) float64 {
+	n, tmp := s.n, s.tmp
+	r, d, _ := s.refinement()
+	xg, rg := blas64.General{Rows: n, Cols: n, Stride: n, Data: x}, blas64.General{Rows: n, Cols: n, Stride: n, Data: r}
+	if !s.discrete {
+		blas64.Gemm(blas.NoTrans, blas.NoTrans, 1, A.RawMatrix(), xg, 0, rg)
+		for i := range n {
+			for j := i; j < n; j++ {
+				v := r[i*n+j] + r[j*n+i] + q[i*ldq+j]
+				r[i*n+j], r[j*n+i] = v, v
+			}
+		}
+	} else {
+		tg := blas64.General{Rows: n, Cols: n, Stride: n, Data: tmp}
+		blas64.Gemm(blas.NoTrans, blas.NoTrans, 1, A.RawMatrix(), xg, 0, tg)
+		blas64.Gemm(blas.NoTrans, blas.Trans, 1, tg, A.RawMatrix(), 0, rg)
+		for i := range n {
+			for j := range n {
+				r[i*n+j] += q[i*ldq+j] - x[i*n+j]
+			}
+		}
+		symmetrize(r, n, n)
+	}
+	return s.solveCorrection(r, d, x)
+}
+
 // correct adds to the solution x (n×n, stride n) of the equation of A and q
-// the solution d for its residual, and returns ‖d‖/‖x‖, +Inf when there is
-// none.
+// the solution d for its residual in twice the working precision, and
+// returns ‖d‖/‖x‖, +Inf when there is none.
 func (s *schurLyapunov) correct(A *mat.Dense, q []float64, ldq int, x []float64) float64 {
-	n := s.n
-	ws := s.ws
-	buf := reuseSlice(&ws, 4*n*n, func(w *LyapunovWorkspace) *[]float64 { return &w.refine })
-	r, d := buf[:n*n], buf[n*n:2*n*n]
-	lyapunovResidual(A, x, q, ldq, s.discrete, buf[2*n*n:3*n*n], buf[3*n*n:], r)
-	if err := s.solve(r, n, d); err != nil {
+	nn := s.n * s.n
+	r, d, scratch := s.refinement()
+	lyapunovResidual(A, x, q, ldq, s.discrete, scratch[:nn], scratch[nn:], r)
+	corr := s.solveCorrection(r, d, x)
+	if corr > 0 && !math.IsInf(corr, 0) {
+		for i, v := range d {
+			x[i] += v
+		}
+	}
+	return corr
+}
+
+func (s *schurLyapunov) refinement() (r, d, scratch []float64) {
+	ws, nn := s.ws, s.n*s.n
+	buf := reuseSlice(&ws, 4*nn, func(w *LyapunovWorkspace) *[]float64 { return &w.refine })
+	return buf[:nn], buf[nn : 2*nn], buf[2*nn:]
+}
+
+// solveCorrection solves for the correction d of the residual r and returns
+// its size relative to x.
+func (s *schurLyapunov) solveCorrection(r, d, x []float64) float64 {
+	if s.solve(r, s.n, d) != nil {
 		return math.Inf(1)
 	}
 	dn := scaledNorm2(d)
 	if dn == 0 {
 		return 0
 	}
-	corr := dn / scaledNorm2(x[:n*n])
-	for i, v := range d {
-		x[i] += v
-	}
-	return corr
+	return dn / scaledNorm2(x[:s.n*s.n])
 }
 
 // lyap is the unrefined Lyap solve, for callers that verify X themselves.
