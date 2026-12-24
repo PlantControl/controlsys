@@ -197,38 +197,6 @@ type pidTuningPlant struct {
 	nyquistCount bool
 	lowAnchor    bool
 	lowOrder     int
-	// lowAnchored marks a dcGain sampled at ω = 0 rather than extrapolated
-	// from the band; topOrder, when topAnchored, is the order n of a high
-	// end G ≈ K·(jω)^n that continuous data establish
-	// (pidTuningFRDTopOrder). The strict count certifies only loops whose
-	// ends both anchor so.
-	lowAnchored bool
-	topOrder    int
-	topAnchored bool
-	// resonances holds, by the index k of its lower sample, the fitted
-	// interpolants of each step samples[k] → samples[k+1] of the strict
-	// plant across which a resonance the data do not resolve may loop
-	// (pidTuningFRDResonances).
-	resonances [][]pidTuningFRDMode
-	// arcs holds, by step as resonances, the fitted interpolants of each
-	// step of sampled data across which a lightly damped mode's circle
-	// turns past π/8, the trusted ones (pidTuningFRDTrusted), along which
-	// pidTuningSensitivityPeak also reads |S| (pidTuningFRDArcs).
-	arcs [][]pidTuningFRDMode
-	// crossArcs holds, by step as resonances, both fits of each step of
-	// the strict plant's data whose fitted circle turns past π/8 or which
-	// resonances marks, along which the crossings are read
-	// (pidTuningArcCrossingsOf).
-	crossArcs [][]pidTuningFRDMode
-	// unresolved marks, by step as resonances, the steps of the strict
-	// plant's data that may hide a resonance, each with its fits, non-nil
-	// where marked (pidTuningFRDUnresolved).
-	unresolved [][]pidTuningFRDMode
-	// arcSearch scans every candidate's crossings along crossArcs too
-	// (pidTuningFRDArcCrossings); without it only the returned design's
-	// are, and one failing them is searched for again with it, so a design
-	// that passes them keeps the search path the chord alone gives.
-	arcSearch bool
 	// markov, if nonzero, is lim sG(s) that continuous sampled data show at
 	// their top (pidTuningFRDMarkov), and markovSpread its change over the
 	// top half decade.
@@ -317,12 +285,6 @@ const (
 type pidCoarseRejected struct{ evaluations int }
 
 func (*pidCoarseRejected) Error() string { return "coarse design fails refined crossing check" }
-
-// pidArcRejected reports a design whose crossings along sampled data's
-// fitted resonance arcs fall below the floor.
-type pidArcRejected struct{ evaluations int }
-
-func (*pidArcRejected) Error() string { return "design fails arc crossing check" }
 
 // pidZeroRejected reports a design that fails the crossing check down to
 // its controller zeros.
@@ -2346,33 +2308,7 @@ func tunePID(ctx context.Context, op string, p pidTuningPlant, family PidtuneTyp
 	return r, err
 }
 
-// tunePIDScan is tunePIDScanOnce, searched again with arcSearch, with the
-// rest of the budget, when the design fails its arc crossings.
 func tunePIDScan(ctx context.Context, op string, p pidTuningPlant, family PidtuneType, o PIDTuningOptions) (*PIDTuningResult, error) {
-	r, err := tunePIDScanOnce(ctx, op, p, family, o)
-	ar, ok := errors.AsType[*pidArcRejected](err)
-	if !ok {
-		return r, err
-	}
-	budget := o.MaxEvaluations
-	if budget == 0 {
-		budget = 4096
-	}
-	if ar.evaluations >= budget {
-		return nil, &PIDTuningError{Op: op, Evidence: PIDTuningEvidence{RequestedCrossover: o.CrossoverFrequency, RequestedPhaseMargin: o.PhaseMargin, Evaluations: ar.evaluations, Termination: PIDTerminationEvaluationLimit, Stability: p.stability}}
-	}
-	p.arcSearch = true
-	o.MaxEvaluations = budget - ar.evaluations
-	r, err = tunePIDScanOnce(ctx, op, p, family, o)
-	if te, ok := errors.AsType[*PIDTuningError](err); ok {
-		te.Evidence.Evaluations += ar.evaluations
-	} else if err == nil {
-		r.Evidence.Evaluations += ar.evaluations
-	}
-	return r, err
-}
-
-func tunePIDScanOnce(ctx context.Context, op string, p pidTuningPlant, family PidtuneType, o PIDTuningOptions) (*PIDTuningResult, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, fmt.Errorf("%s: %w", op, err)
 	}
@@ -3001,13 +2937,6 @@ func tunePIDScanOnce(ctx context.Context, op string, p pidTuningPlant, family Pi
 		return nil, &pidCoarseRejected{evaluations: evidence.Evaluations}
 	} else if violated && !p.zeroSearch && p.crossScan != pidCrossGrid {
 		return nil, &pidZeroRejected{evaluations: evidence.Evaluations}
-	}
-	if !p.arcSearch {
-		ws, ms := pidTuningArcCrossingsOf(q, best)
-		if _, violated, _, _, _ := violationOf(best, ws, ms, true); violated && p.crossScan != pidCrossGrid {
-			return nil, &pidArcRejected{evaluations: evidence.Evaluations}
-		}
-		evidence.GainCrossovers, evidence.PhaseMargins = append(evidence.GainCrossovers, ws...), append(evidence.PhaseMargins, ms...)
 	}
 	for i, margin := range evidence.PhaseMargins {
 		margin = pidTuningCrossingMargin(wc, evidence.GainCrossovers[i], margin, floor, p.stable != nil)
@@ -4340,7 +4269,7 @@ func pidTuningSensitivityPeak(p pidTuningPlant, c PID2) float64 {
 		return v
 	}
 	s := func(w float64) float64 { return sample(w, false) }
-	peak := math.Max(pidTuningEdgeSensitivity(p, c), pidTuningFRDArcPeak(p.arcs, p.samples, c))
+	peak := pidTuningEdgeSensitivity(p, c)
 	high, extend, inBand := top, p.loopTail != nil && p.maxSensitivity > 1, 0
 	var w0, v0, w1, v1 float64
 	for k, w := 0, start; ; k++ {
@@ -4538,35 +4467,7 @@ func pidTuningCrossingsOn(p pidTuningPlant, c PID2, omega []float64, wc float64,
 		}
 		before, previous = previous, next
 	}
-	return pidTuningArcCrossings(p, c, crossings, pidTuningMargins(p, c, crossings))
-}
-
-// pidTuningArcCrossings appends to crossings and margins c's along
-// sampled data's fitted resonance arcs (pidTuningArcCrossingsOf) under
-// p.arcSearch.
-func pidTuningArcCrossings(p pidTuningPlant, c PID2, crossings, margins []float64) ([]float64, []float64) {
-	if !p.arcSearch {
-		return crossings, margins
-	}
-	ws, ms := pidTuningArcCrossingsOf(p, c)
-	return append(crossings, ws...), append(margins, ms...)
-}
-
-// pidTuningArcCrossingsOf returns c's crossings along sampled data's
-// fitted resonance arcs (pidTuningFRDArcCrossings) on the strict plant,
-// and none on any other, each margin the crossing's angle from −1 either
-// way round: a design of the strict plant must pass its count, which takes
-// the loop stable, and then a crossing on the far side of −1 erodes none
-// (pidTuningCrossingMargin's certified case).
-func pidTuningArcCrossingsOf(p pidTuningPlant, c PID2) (crossings, margins []float64) {
-	if p.crossArcs == nil || !p.nyquistCount {
-		return nil, nil
-	}
-	ws, ms := pidTuningFRDArcCrossings(p.crossArcs, p.samples, p.at, c)
-	for i, m := range ms {
-		ms[i] = math.Abs(m)
-	}
-	return ws, ms
+	return crossings, pidTuningMargins(p, c, crossings)
 }
 
 // pidTuningCoarseCrossings scans omega for sign changes of |L| − 1 only,
@@ -4596,7 +4497,7 @@ func pidTuningCoarseCrossings(p pidTuningPlant, c PID2, omega []float64, wc floa
 		}
 		previous = next
 	}
-	return pidTuningArcCrossings(p, c, crossings, pidTuningMargins(p, c, crossings))
+	return crossings, pidTuningMargins(p, c, crossings)
 }
 
 func pidTuningMargins(p pidTuningPlant, c PID2, crossings []float64) (margins []float64) {

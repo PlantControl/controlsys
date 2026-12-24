@@ -514,14 +514,6 @@ func powMod(a, e uint64) uint64 {
 	return r
 }
 
-// squarefreeModPrime reports a proof that p is squarefree over the
-// rationals: modulo the prime, which does not divide its leading
-// coefficient, gcd(p, p′) is a constant. False proves nothing.
-func squarefreeModPrime(p ipoly) bool {
-	dp := ipolyDeriv(p)
-	return len(reduceModPrime(dp)) == len(dp) && coprimeModPrime(p, dp)
-}
-
 // coprimeModPrime reports a proof that p and q have no common factor over
 // the rationals: modulo the prime, which does not divide p's leading
 // coefficient, gcd(p, q) is a constant. A common factor g of degree ≥ 1

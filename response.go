@@ -749,13 +749,6 @@ func exactBlockSingularAt(a blas64.General, blk []int, x0 float64) bool {
 // computes; larger ones keep the LU condition estimate alone.
 const exactDetMaxOrder = 16
 
-// exactDetIsZero reports whether the square matrix a is exactly singular,
-// by fraction-free (Bareiss) elimination over the integers its entries
-// become once scaled by a common power of two.
-func exactDetIsZero(a blas64.General) bool {
-	return exactShiftedDetIsZero(a, 0)
-}
-
 // exactShiftedDetIsZero reports whether a − x0·I is exactly singular, with
 // the shift applied in exact arithmetic.
 func exactShiftedDetIsZero(a blas64.General, x0 float64) bool {
