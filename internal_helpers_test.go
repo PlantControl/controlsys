@@ -11,10 +11,13 @@ import (
 	"plantcontrol.org/v1/gonum/mat"
 )
 
-// balanceUncertified is Balreal without the certificate of TL·TR = I.
-func balanceUncertified(sys *System) (*BalrealResult, error) {
-	br, _, err := balanceResolved(sys)
-	return br, err
+// sameModel reports whether a and b have equal matrices.
+func sameModel(a, b *System) bool {
+	if !mat.Equal(a.D, b.D) {
+		return false
+	}
+	n, _, _ := a.Dims()
+	return n == 0 || mat.Equal(a.A, b.A) && mat.Equal(a.B, b.B) && mat.Equal(a.C, b.C)
 }
 
 // continuousNonStablePoleCount is the number of poles of the explicit
@@ -1040,13 +1043,6 @@ func exactOutputEntry(sys *System, ur, ui [][]*big.Rat, i, j int) (re, im big.Ra
 }
 
 func plantCrossoverFreq(plant *System) (float64, error) { return autoCrossover(plant, 60) }
-
-// absDense returns |a| entrywise.
-func absDense(a *mat.Dense) *mat.Dense {
-	var r mat.Dense
-	r.Apply(func(_, _ int, v float64) float64 { return math.Abs(v) }, a)
-	return &r
-}
 
 // integerDescending returns the ascending rational q as a descending
 // integer polynomial with the same roots and signs, trimmed of exactly

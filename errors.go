@@ -169,13 +169,13 @@ var (
 	// ErrUnstable reports an operation that requires a stable model.
 	ErrUnstable = errors.New("controlsys: system is unstable")
 
-	// ErrNotMinimal reports a model that is not minimal: its stored data has
-	// an exactly rank-deficient controllability or observability matrix, so a
-	// gramian is singular.
+	// ErrNotMinimal reports a model that is not minimal to working precision:
+	// a Hankel singular value is zero or at the rounding of the largest.
 	ErrNotMinimal = errors.New("controlsys: system is not minimal")
 
-	// ErrMinimalityUndetermined reports a model whose minimality the exact
-	// Kalman rank test could not decide within its work bound.
+	// ErrMinimalityUndetermined is no longer returned.
+	//
+	// Deprecated: Balreal returns ErrNotMinimal.
 	ErrMinimalityUndetermined = errors.New("controlsys: minimality of the stored model undetermined")
 
 	// ErrInvalidOrder reports a requested model or approximation order out of

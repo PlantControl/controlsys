@@ -25,7 +25,7 @@ var (
 	}
 )
 
-// GEFTJ6 / ESR456: before ESR456, H2Norm returned (0, nil) on these clustered
+// H2Norm once returned (0, nil) on these clustered
 // lightly damped pairs (g3 rotZ/104, 221 exactly unstable; rotZ/128 inside
 // the band; rotZ/374 exactly stable), its trace of an indefinite Lyapunov
 // solution clamped to 0. Whatever IsStable decides, H2Norm errors, and

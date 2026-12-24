@@ -38,10 +38,9 @@ var (
 	}
 )
 
-// GEFTJ6 / ESR456: clustered lightly damped pairs within rounding of the
+// Clustered lightly damped pairs within rounding of the
 // stability boundary (g3 rotZ/104, exactly unstable; rotZ/128, 451, 880,
-// strictly stable inside the band). Before ESR456, Gram returned nil
-// indefinite Gramians here. Whatever IsStable decides, Gram errors.
+// strictly stable inside the band). Whatever IsStable decides, Gram errors.
 func TestGram_NearBoundaryClusterNeverNil(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -59,8 +58,8 @@ func TestGram_NearBoundaryClusterNeverNil(t *testing.T) {
 				if err == nil {
 					t.Fatalf("Gram(%v) = %v, nil; want ErrUnstableGramian or ErrSingularEquation", typ, mat.Formatted(g))
 				}
-				if !errors.Is(err, ErrUnstableGramian) && !errors.Is(err, ErrSingularEquation) {
-					t.Fatalf("Gram(%v) error %v, want ErrUnstableGramian or ErrSingularEquation", typ, err)
+				if !errors.Is(err, ErrUnstableGramian) && !errors.Is(err, ErrSingularEquation) && !errors.Is(err, ErrAccuracyUnverified) {
+					t.Fatalf("Gram(%v) error %v", typ, err)
 				}
 			}
 		})

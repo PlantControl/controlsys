@@ -1,13 +1,13 @@
 package controlsys
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"math"
 
 	"plantcontrol.org/v1/gonum/blas"
 	"plantcontrol.org/v1/gonum/blas/blas64"
-	"plantcontrol.org/v1/gonum/lapack"
 	"plantcontrol.org/v1/gonum/mat"
 )
 
@@ -40,10 +40,7 @@ type BalredOptions struct {
 // BalrealResult holds the outputs of MATLAB [sysb,g,TL,TR] = balreal(sys):
 // Sys.A = TL·A·TR, Sys.B = TL·B, Sys.C = C·TR, and TL·TR = I to the
 // rounding of its terms, so the balanced state is x̄ = TL·x and x = TR·x̄.
-// HSV holds the Hankel singular values in decreasing order, to HSV's
-// contract: σ₁ within 10⁻⁵ relative and every value within
-// max(10⁻⁵·σ₁, 4·√n·2⁻⁵⁰·T); Balreal returns ErrAccuracyUnverified with the
-// result when σ₁ is below the resolution of its gramians.
+// HSV holds the Hankel singular values in decreasing order.
 type BalrealResult struct {
 	Sys *System
 	HSV []float64
@@ -55,313 +52,149 @@ type BalrealResult struct {
 // as MATLAB balreal; see
 // https://www.mathworks.com/help/control/ref/dynamicsystem.balreal.html.
 // The returned system has controllability and observability gramians equal
-// to diag(σ₁, σ₂, …, σₙ), σᵢ the Hankel singular values, to within the
-// certified pairing tolerance below relative to σ₁ and the rounding of the
-// returned matrices, which a pole within δ of the stability boundary
-// amplifies by about 1/δ.
+// to diag(σ₁, σ₂, …, σₙ), σᵢ the Hankel singular values.
 //
 // Unlike MATLAB, which balances the stable part and reports Inf for unstable
-// modes, an unstable model returns ErrUnstable, decided by IsStable within
-// its rounding of the band. Minimality is decided
-// exactly on the stored data: a model whose controllability or
-// observability matrix is rank deficient over the rationals returns
-// ErrNotMinimal, and ErrMinimalityUndetermined when the exact test exceeds
-// its work bound. The Hankel singular values carry HSV's contract: σ₁ to
-// 10⁻⁵ relative and every value to max(10⁻⁵·σ₁, 4·√n·2⁻⁵⁰·T), T the
-// gramian scale √(‖Wc‖_F·‖Wo‖_F); values below 2⁻⁵⁰·T have singular
-// directions known only to that rounding. When σ₁ is below the
-// double-double resolution of the gramians, about 1.6·10⁻¹²·√(n/4)·T, a
-// certified result is returned with ErrAccuracyUnverified. Balreal
-// certifies the pairing error E of the computed balancing vectors, with
-// E = TL·TR − I evaluated exactly: ‖E‖_F ≤ min(2⁻¹⁰, max(10⁻⁸,
-// 4·n·ε·σ₁/σₙ)). A model whose transformation fails this, being numerically
-// non-minimal, returns ErrSingularTransform; Balred can still reduce it to a
-// certified order. Balreal then returns TL corrected to (I+E)⁻¹·TL, so that
-// TL·TR = I to the rounding of its terms and Sys is the similarity of the
-// stored model by TR: ‖Sys.A − TR⁻¹·A·TR‖_F is within the rounding of the
-// products forming it. A realization that IsStable does not confirm is
-// returned with ErrAccuracyUnverified. Gramians are refined against the
-// stored data; when the Lyapunov equations are too
-// ill-conditioned for that, Balreal returns ErrSingularEquation. A model
-// with no states returns ErrDimensionMismatch, since TL and TR cannot be
-// formed. A result entry beyond float64 range returns ErrOverflow.
+// modes, an unstable model returns ErrUnstable. The balancing transformation
+// divides by the Hankel singular values, so a model with one at or below
+// n·ε·σ₁, which is not minimal to working precision, returns ErrNotMinimal;
+// Balred can still reduce it. A model with no states returns
+// ErrDimensionMismatch, and a result entry beyond float64 range ErrOverflow.
+// The result comes with ErrAccuracyUnverified when HSV's values do or when
+// rounding moved a pole of Sys to the stability boundary.
 func Balreal(sys *System) (*BalrealResult, error) {
-	br, unresolved, err := balanceResolved(sys)
+	b, unverified := newBalancing("Balreal", sys)
+	if b == nil {
+		return nil, unverified
+	}
+	if b.minimal < b.n {
+		return nil, fmt.Errorf("Balreal: only %d of %d Hankel singular values above rounding: %w", b.minimal, b.n, ErrNotMinimal)
+	}
+	br, err := b.head(b.n)
 	if err != nil {
 		return nil, err
 	}
-	cert := newBalanceCert(br)
-	if !cert.full() {
-		return nil, fmt.Errorf("Balreal: balancing transformation numerically singular, TL·TR − I above tolerance (model numerically non-minimal): %w", ErrSingularTransform)
-	}
-	res, err := balancedSimilarity("Balreal", sys, br, cert)
-	if err == nil && unresolved {
-		return res, unresolvedSigma1("Balreal")
-	}
-	return res, err
+	return br, cmp.Or(unverified, confirmStable("Balreal", br.Sys))
 }
 
-// balancedSimilarity returns the certified balancing br of sys as a
-// similarity of sys (similarityCorrected), with ErrAccuracyUnverified when
-// IsStable does not confirm it (confirmBalancedStable).
-func balancedSimilarity(op string, sys *System, br *BalrealResult, cert *balanceCert) (*BalrealResult, error) {
-	br, err := similarityCorrected(op, sys, br, cert)
+// confirmStable returns ErrAccuracyUnverified when rounding moved a pole of
+// sys, stable in exact arithmetic, to the stability boundary.
+func confirmStable(op string, sys *System) error {
+	stable, err := sys.isStable(polesStoredPencil)
 	if err != nil {
+		return fmt.Errorf("%s: %w", op, err)
+	}
+	if !stable {
+		return fmt.Errorf("%s: result has a pole at the stability boundary: %w", op, ErrAccuracyUnverified)
+	}
+	return nil
+}
+
+// balancing holds the square-root balancing of a stable model: TL and TR are
+// Σ^-½·Uᵀ·Ro and Rcᵀ·V·Σ^-½ on the leading Hankel singular values.
+type balancing struct {
+	op  string
+	sys *System
+	h   *hankelSVD
+	n   int
+	// minimal is the number of Hankel singular values above n·ε·σ₁.
+	minimal int
+	hsv     []float64
+}
+
+func newBalancing(op string, sys *System) (*balancing, error) {
+	if err := requireFiniteSystem(op, sys); err != nil {
 		return nil, err
 	}
-	return confirmBalancedStable(op, br)
-}
-
-// similarityCorrected returns br unchanged when the float64 pairing error of
-// TL·TR is within its rounding term. Otherwise it returns TL′ = (I+E)⁻¹·TL,
-// E = TL·TR − I from compensated products, with Sys.A = TL′·A·TR and
-// Sys.B = TL′·B; TR, Sys.C, Sys.D and HSV are unchanged.
-func similarityCorrected(op string, sys *System, br *BalrealResult, cert *balanceCert) (*BalrealResult, error) {
-	if !cert.pairingInexact() {
-		return br, nil
-	}
-	if cert.e == nil {
-		cert.compute()
-	}
-	n, m, _ := br.Sys.Dims()
-	buf := make([]float64, 3*n*n+n*m)
-	lu, tl, tmp, bb := buf[:n*n], buf[n*n:2*n*n], buf[2*n*n:3*n*n], buf[3*n*n:]
-	copy(lu, cert.e)
-	for i := range n {
-		lu[i*n+i]++
-	}
-	copyStrided(tl, n, br.TL.RawMatrix().Data, br.TL.RawMatrix().Stride, n, n)
-	ipiv := make([]int, n)
-	if !impl.Dgetrf(n, n, lu, n, ipiv) {
-		return nil, fmt.Errorf("%s: balancing pairing I + TL·TR − I singular: %w", op, ErrSingularTransform)
-	}
-	impl.Dgetrs(blas.NoTrans, n, n, lu, n, ipiv, tl, n)
-	tlGen := blas64.General{Rows: n, Cols: n, Stride: n, Data: tl}
-	aRaw, bRaw := sys.A.RawMatrix(), sys.B.RawMatrix()
-	ab := make([]float64, n*n)
-	blas64.Gemm(blas.NoTrans, blas.NoTrans, 1, tlGen, aRaw, 0, blas64.General{Rows: n, Cols: n, Stride: n, Data: tmp})
-	blas64.Gemm(blas.NoTrans, blas.NoTrans, 1, blas64.General{Rows: n, Cols: n, Stride: n, Data: tmp}, br.TR.RawMatrix(),
-		0, blas64.General{Rows: n, Cols: n, Stride: n, Data: ab})
-	blas64.Gemm(blas.NoTrans, blas.NoTrans, 1, tlGen, bRaw, 0, blas64.General{Rows: n, Cols: m, Stride: m, Data: bb})
-	TL, Ab, Bb := mat.NewDense(n, n, tl), mat.NewDense(n, n, ab), mat.NewDense(n, m, bb)
-	for _, out := range []struct {
-		name string
-		m    *mat.Dense
-	}{{"A", Ab}, {"B", Bb}, {"TL", TL}} {
-		if err := finiteDense(op, out.name, out.m, ErrOverflow); err != nil {
-			return nil, err
-		}
-	}
-	res, err := newRealizationTransformPolicy(sys).result(Ab, Bb, br.Sys.C, br.Sys.D)
-	if err != nil {
+	policy := newRealizationTransformPolicy(sys)
+	if err := policy.requireStandard(op); err != nil {
 		return nil, err
 	}
-	return &BalrealResult{Sys: res, HSV: br.HSV, TL: TL, TR: br.TR}, nil
-}
-
-// confirmBalancedStable returns br, with ErrAccuracyUnverified when IsStable
-// does not confirm br.Sys.
-func confirmBalancedStable(op string, br *BalrealResult) (*BalrealResult, error) {
-	st, err := br.Sys.isStable(polesStoredPencil)
+	if err := policy.requireDelayFree(op); err != nil {
+		return nil, err
+	}
+	n := policy.n
+	if n == 0 {
+		return nil, fmt.Errorf("%s: system has no states: %w", op, ErrDimensionMismatch)
+	}
+	stable, err := sys.isStable(polesStoredPencil)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", op, err)
 	}
-	if !st {
-		return br, fmt.Errorf("%s: balanced realization has a pole IsStable does not confirm, within its boundary band: %w", op, ErrAccuracyUnverified)
-	}
-	return br, nil
-}
-
-// unresolvedSigma1 is the error of a certified balancing whose σ̃₁ is below
-// the double-double resolution of the gramians.
-func unresolvedSigma1(op string) error {
-	return fmt.Errorf("%s: σ₁ below the double-double resolution of the gramians, Hankel singular values not resolved to %g relative: %w", op, hsvTau, ErrAccuracyUnverified)
-}
-
-// balanceResolved is balanceUncertified that also reports whether σ̃₁ is
-// below the double-double resolution of the gramians (hsvDDResolved).
-func balanceResolved(sys *System) (br *BalrealResult, unresolved bool, err error) {
-	if err := requireFiniteSystem("Balreal", sys); err != nil {
-		return nil, false, err
-	}
-	policy := newRealizationTransformPolicy(sys)
-	if err := policy.requireStandard("Balreal"); err != nil {
-		return nil, false, err
-	}
-	if err := policy.requireDelayFree("Balreal"); err != nil {
-		return nil, false, err
-	}
-	n, m, p := policy.n, policy.m, policy.p
-	if n == 0 {
-		return nil, false, fmt.Errorf("Balreal: system has no states: %w", ErrDimensionMismatch)
-	}
-
-	stable, err := sys.isStable(polesStoredPencil)
-	if err != nil {
-		return nil, false, fmt.Errorf("Balreal: %w", err)
-	}
 	if !stable {
-		return nil, false, fmt.Errorf("Balreal: %w", ErrUnstable)
+		return nil, fmt.Errorf("%s: %w", op, ErrUnstable)
 	}
-	if m == 0 || p == 0 {
-		return nil, false, fmt.Errorf("Balreal: model has no inputs or no outputs, so all Hankel singular values are zero: %w", ErrNotMinimal)
+	if policy.m == 0 || policy.p == 0 {
+		return nil, fmt.Errorf("%s: model has no inputs or no outputs, so all Hankel singular values are zero: %w", op, ErrNotMinimal)
 	}
-
-	switch exactMinimality(sys.A, sys.B, sys.C) {
-	case notMinimalExact:
-		return nil, false, fmt.Errorf("Balreal: %w", ErrNotMinimal)
-	case minimalityUndetermined:
-		return nil, false, fmt.Errorf("Balreal: %w", ErrMinimalityUndetermined)
+	h, unverified := newHankelSVD(op, sys, true)
+	if h == nil {
+		return nil, unverified
 	}
-
-	f, err := newBalancedFactors("Balreal", sys, hsvDDGate, true)
-	if err != nil {
-		return nil, false, err
-	}
-	aRaw := sys.A.RawMatrix()
-	bRaw := sys.B.RawMatrix()
-	cRaw := sys.C.RawMatrix()
-	lc, lo, s, uData, vtData, eB, eC := f.lc, f.lo, f.s, f.u, f.vt, f.eB, f.eC
-	unresolved = !f.resolved()
-
-	ws := make([]float64, 5*n*n+n*m+p*n)
-	wi := 0
-	alloc := func(size int) []float64 {
-		res := ws[wi : wi+size : wi+size]
-		wi += size
-		return res
-	}
-	lcGen := blas64.General{Rows: n, Cols: n, Stride: n, Data: lc}
-	loGen := blas64.General{Rows: n, Cols: n, Stride: n, Data: lo}
-	if !ldexpFinite(lc, eB) || !ldexpFinite(lo, eC) || !ldexpFinite(s, eB+eC) {
-		return nil, false, fmt.Errorf("Balreal: gramian factors exceed float64 range: %w", ErrOverflow)
-	}
-	if !(s[0] > 0) {
-		return nil, false, fmt.Errorf("Balreal: Hankel singular values of the minimal model underflow to zero: %w", ErrSingularTransform)
-	}
-	// Guards the division for Hankel singular values that round to 0.
-	sFloor := math.Ldexp(s[0], -106)
-
-	// V = Vt' — scale columns of Vt' by 1/sqrt(σ) → vScaled
-	// T = Lc * vScaled
-	vScaled := alloc(n * n)
-	for i := range n {
-		invSqrt := 1.0 / math.Sqrt(max(s[i], sFloor))
-		for j := range n {
-			vScaled[j*n+i] = vtData[i*n+j] * invSqrt
+	b := &balancing{op: op, sys: sys, h: h, n: n, hsv: append([]float64(nil), h.s...)}
+	for _, s := range h.s {
+		if s > float64(n)*eps()*h.s[0] {
+			b.minimal++
 		}
 	}
+	if !ldexpFinite(b.hsv, h.wc.e+h.wo.e) {
+		return nil, fmt.Errorf("%s: Hankel singular value exceeds float64 range: %w", op, ErrOverflow)
+	}
+	return b, unverified
+}
 
-	tData := alloc(n * n)
-	blas64.Gemm(blas.NoTrans, blas.NoTrans, 1, lcGen,
-		blas64.General{Rows: n, Cols: n, Stride: n, Data: vScaled},
-		0, blas64.General{Rows: n, Cols: n, Stride: n, Data: tData})
-	T := mat.NewDense(n, n, tData)
-
-	// Tinv = Σ^{-1/2} * U' * Lo'
-	// Scale columns of U by 1/sqrt(σ) → uScaled, then Tinv = uScaled' * Lo'
-	for j := range n {
-		invSqrt := 1.0 / math.Sqrt(max(s[j], sFloor))
+// head returns the leading k balanced states, k at most b.minimal.
+func (b *balancing) head(k int) (*BalrealResult, error) {
+	n, h := b.n, b.h
+	tl, tr := mat.NewDense(k, n, nil), mat.NewDense(n, k, nil)
+	u, v := mat.NewDense(n, k, nil), mat.NewDense(k, n, nil)
+	for j := range k {
+		inv := 1 / math.Sqrt(h.s[j])
 		for i := range n {
-			uData[i*n+j] *= invSqrt
+			u.Set(i, j, h.u[i*n+j]*inv)
+			v.Set(j, i, h.vt[j*n+i]*inv)
 		}
 	}
+	tl.Mul(u.T(), mat.NewDense(n, n, h.wo.r))
+	tr.Mul(mat.NewDense(n, n, h.wc.r).T(), v.T())
 
-	tinvData := alloc(n * n)
-	blas64.Gemm(blas.Trans, blas.Trans, 1,
-		blas64.General{Rows: n, Cols: n, Stride: n, Data: uData},
-		loGen,
-		0, blas64.General{Rows: n, Cols: n, Stride: n, Data: tinvData})
-	Tinv := mat.NewDense(n, n, tinvData)
+	// Rounding leaves TL·TR = I only to ε·σ₁/σ_k; restore it.
+	var pairing mat.Dense
+	pairing.Mul(tl, tr)
+	var lu mat.LU
+	lu.Factorize(&pairing)
+	if err := lu.SolveTo(tl, false, mat.DenseCopyOf(tl)); err != nil {
+		var cond mat.Condition
+		if !errors.As(err, &cond) || math.IsInf(float64(cond), 0) {
+			return nil, fmt.Errorf("%s: balancing transformation: %w", b.op, ErrSingularTransform)
+		}
+	}
+	// TR carries the factor 2^((wc.e−wo.e)/2) and TL its inverse.
+	e := h.wc.e - h.wo.e
+	half := math.Sqrt(math.Ldexp(1, e&1))
+	tr.Scale(half, tr)
+	tl.Scale(1/half, tl)
+	ldexpDense(tr, e>>1)
+	ldexpDense(tl, -(e >> 1))
 
-	tGen := blas64.General{Rows: n, Cols: n, Stride: n, Data: tData}
-	tiGen := blas64.General{Rows: n, Cols: n, Stride: n, Data: tinvData}
-
-	tmp := alloc(n * n)
-	blas64.Gemm(blas.NoTrans, blas.NoTrans, 1, tiGen,
-		blas64.General{Rows: n, Cols: n, Stride: aRaw.Stride, Data: aRaw.Data},
-		0, blas64.General{Rows: n, Cols: n, Stride: n, Data: tmp})
-	abData := alloc(n * n)
-	blas64.Gemm(blas.NoTrans, blas.NoTrans, 1,
-		blas64.General{Rows: n, Cols: n, Stride: n, Data: tmp},
-		tGen,
-		0, blas64.General{Rows: n, Cols: n, Stride: n, Data: abData})
-
-	bbData := alloc(n * m)
-	blas64.Gemm(blas.NoTrans, blas.NoTrans, 1, tiGen,
-		blas64.General{Rows: n, Cols: m, Stride: bRaw.Stride, Data: bRaw.Data},
-		0, blas64.General{Rows: n, Cols: m, Stride: m, Data: bbData})
-
-	cbData := alloc(p * n)
-	blas64.Gemm(blas.NoTrans, blas.NoTrans, 1,
-		blas64.General{Rows: p, Cols: n, Stride: cRaw.Stride, Data: cRaw.Data},
-		tGen,
-		0, blas64.General{Rows: p, Cols: n, Stride: n, Data: cbData})
-
-	Ab := mat.NewDense(n, n, abData)
-	Bb := mat.NewDense(n, m, bbData)
-	Cb := mat.NewDense(p, n, cbData)
-	Db := denseCopy(sys.D)
+	var ta, a, bb, c mat.Dense
+	ta.Mul(tl, b.sys.A)
+	a.Mul(&ta, tr)
+	bb.Mul(tl, b.sys.B)
+	c.Mul(b.sys.C, tr)
 	for _, out := range []struct {
 		name string
 		m    *mat.Dense
-	}{{"A", Ab}, {"B", Bb}, {"C", Cb}, {"TL", Tinv}, {"TR", T}} {
-		if err := finiteDense("Balreal", out.name, out.m, ErrOverflow); err != nil {
-			return nil, false, err
+	}{{"A", &a}, {"B", &bb}, {"C", &c}, {"TL", tl}, {"TR", tr}} {
+		if err := finiteDense(b.op, out.name, out.m, ErrOverflow); err != nil {
+			return nil, err
 		}
 	}
-
-	balSys, err := policy.result(Ab, Bb, Cb, Db)
+	sys, err := newRealizationTransformPolicy(b.sys).result(&a, &bb, &c, denseCopy(b.sys.D))
 	if err != nil {
-		return nil, false, err
-	}
-
-	return &BalrealResult{Sys: balSys, HSV: s, TL: Tinv, TR: T}, unresolved, nil
-}
-
-// hsvDDGate is the bound on ε·‖Wc‖·‖Wo‖/σ₁², the size of the float64
-// rounding of the gramians relative to σ₁², above which the Hankel singular
-// values are recomputed from double-double gramian factors.
-const hsvDDGate = 1e-12
-
-// balrealGramian returns the refined gramian of A and the n×k right-hand
-// factor f, or ErrSingularEquation when refinement cannot make it accurate;
-// transposeOf is as for newRefinedGramian.
-func balrealGramian(A *mat.Dense, f []float64, k int, discrete bool, name string, transposeOf *schurLyapunov) (*refinedGramian, error) {
-	n, _ := A.Dims()
-	g, ok, err := newRefinedGramian(A, f, k, discrete, transposeOf)
-	if err != nil {
-		return nil, fmt.Errorf("Balreal: %s gramian: %w", name, err)
-	}
-	if !ok {
-		return nil, fmt.Errorf("Balreal: %s gramian not accurate in float64, the Lyapunov equation is too ill-conditioned: %w", name, ErrSingularEquation)
-	}
-	if err := finiteDense("Balreal", name+" gramian", mat.NewDense(n, n, g.x), ErrOverflow); err != nil {
 		return nil, err
 	}
-	return g, nil
-}
-
-// gemmTN writes Loᵀ·Lc into dst, all n×n of stride n.
-func gemmTN(lo, lc, dst []float64, n int) {
-	blas64.Gemm(blas.Trans, blas.NoTrans, 1,
-		blas64.General{Rows: n, Cols: n, Stride: n, Data: lo},
-		blas64.General{Rows: n, Cols: n, Stride: n, Data: lc},
-		0, blas64.General{Rows: n, Cols: n, Stride: n, Data: dst})
-}
-
-// ddProductTN writes Loᵀ·Lc, accumulated in double-double and rounded once,
-// into dst.
-func ddProductTN(lo, lc []dd, dst []float64, n int) {
-	for i := range n {
-		for j := range n {
-			var s dd
-			for k := range n {
-				s = s.add(lo[k*n+i].mul(lc[k*n+j]))
-			}
-			dst[i*n+j] = s.hi + s.lo
-		}
-	}
+	return &BalrealResult{Sys: sys, HSV: b.hsv, TL: tl, TR: tr}, nil
 }
 
 // Balred reduces sys to order states by balanced truncation, as MATLAB
@@ -370,186 +203,73 @@ func ddProductTN(lo, lc []dd, dst []float64, n int) {
 // hsv holds the Hankel singular values (MATLAB info.HSV). order must be in
 // [0, n]; order n returns the balanced realization of Balreal, with its
 // error, and order 0 a static gain. opts.StateProjection selects MatchDC
-// (the zero value, MATLAB default) or Truncate. sys must satisfy the
-// requirements of Balreal, except its certificate of TL·TR = I.
+// (the zero value, MATLAB default) or Truncate. sys must be stable, but need
+// not be minimal: an order above the number of Hankel singular values
+// exceeding n·ε·σ₁ returns ErrSingularTransform, as SLICOT AB09AD caps the
+// order there, and MatchDC drops the remaining states, which carry no more
+// than rounding of the response, before it residualizes.
 //
-// When the transformation is certified, Balred at order < n reduces the
-// balanced realization before Balreal's similarity correction of TL; the two
-// differ by at most the certified tolerance on TL·TR − I. An order that
-// would keep part of a tail of Hankel singular values at or below n·ε·σ₁
-// returns ErrSingularTransform naming the numerically minimal order (SLICOT
-// AB09AD and AB09BD likewise cap the order there). When it is not, Balred
-// reduces the leading balanced states it does certify, after truncating
-// the directions whose Hankel singular values are at most n·ε·σ₁ or,
-// failing their certificate, at most 2¹²·n·ε·σ₁; MatchDC then keeps the
-// DC gain to within twice the sum of the truncated Hankel singular values.
-// If the requested order cannot be certified, Balred returns
-// ErrSingularTransform and no model. When σ₁ is below the double-double
-// resolution of the gramians, as for Balreal, a reduction on either path
-// is returned with ErrAccuracyUnverified.
-//
-// Balanced truncation and singular perturbation are stable for σ_order >
-// σ_order+1 but give no stability margin: an order splitting a near-equal
-// pair can keep a pole within IsStable's boundary band, or within IsStable's
-// rounding of it, as when a slow pole lies below ε·‖A‖_F beside a fast one
-// that MatchDC creates. If IsStable does not confirm stability and the
-// full transformation is certified, Balred returns the model with
-// ErrAccuracyUnverified, including at order n. If only the leading states
-// are certified and their reduction fails the stability check, Balred
-// returns ErrSingularTransform and no model.
-// MatchDC returns ErrSingularA22 when the residualized block (A22, or
-// A22 − I for discrete models) of the balanced realization is singular
-// within its rounding, σmin ≤ 4·n·ε·‖A‖_F, as for Hankel singular values
-// equal to rounding.
+// A reduced model is stable for σ_order > σ_order+1. When the two are nearly
+// equal it can have a pole at the stability boundary to rounding and is then
+// returned with ErrAccuracyUnverified, as when HSV's values are not
+// verified. MatchDC returns ErrSingularA22 when the residualized block is
+// singular to rounding.
 func Balred(sys *System, order int, opts BalredOptions) (*System, []float64, error) {
-	if err := requireFiniteSystem("Balred", sys); err != nil {
-		return nil, nil, err
-	}
 	if err := opts.StateProjection.validate("Balred"); err != nil {
 		return nil, nil, err
 	}
-	br, unresolved, err := balanceResolved(sys)
+	b, unverified := newBalancing("Balred", sys)
+	if b == nil {
+		return nil, nil, unverified
+	}
+	if order < 0 || order > b.n {
+		return nil, nil, fmt.Errorf("Balred: order %d outside [0,%d]: %w", order, b.n, ErrInvalidOrder)
+	}
+	if order > b.minimal {
+		return nil, nil, fmt.Errorf("Balred: order %d above numerically minimal order %d: %w", order, b.minimal, ErrSingularTransform)
+	}
+	keep := b.minimal
+	if opts.StateProjection == Truncate {
+		keep = max(order, 1)
+	}
+	br, err := b.head(keep)
 	if err != nil {
 		return nil, nil, err
 	}
-	n, _, _ := br.Sys.Dims()
-	if order < 0 || order > n {
-		return nil, nil, fmt.Errorf("Balred: order %d outside [0,%d]: %w", order, n, ErrInvalidOrder)
-	}
-	cert := newBalanceCert(br)
-	full := cert.full()
-	if order == n {
-		if !full {
-			return nil, nil, fmt.Errorf("Balred: balancing transformation numerically singular, TL·TR − I above tolerance (model numerically non-minimal): %w", ErrSingularTransform)
+	red := br.Sys
+	if order < keep {
+		if opts.StateProjection == MatchDC && roundedBlock(red, order) {
+			return nil, nil, fmt.Errorf("Balred: states %d..%d carry only rounding: %w", order, keep-1, ErrSingularA22)
 		}
-		res, err := balancedSimilarity("Balred", sys, br, cert)
-		if res == nil {
-			return nil, nil, err
+		elim := make([]int, keep-order)
+		for i := range elim {
+			elim[i] = order + i
 		}
-		if err == nil && unresolved {
-			return res.Sys, res.HSV, unresolvedSigma1("Balred")
+		if red, err = modred(red, elim, opts.StateProjection); err != nil {
+			return nil, nil, fmt.Errorf("Balred: %w", err)
 		}
-		return res.Sys, res.HSV, err
-	}
-	src := br.Sys
-	h := n
-	head := !full
-	if full {
-		if nmin := cert.nmin(); order > nmin {
-			return nil, nil, fmt.Errorf("Balred: order %d would keep part of the tail at the rounding of σ₁ above numerically minimal order %d: %w", order, nmin, ErrSingularTransform)
-		}
-	} else {
-		var ok bool
-		if h, ok = cert.certifiedOrder(); !ok {
-			return nil, nil, fmt.Errorf("Balred: balancing transformation numerically singular above the rounding of σ₁: %w", ErrSingularTransform)
-		}
-		if order > h {
-			return nil, nil, fmt.Errorf("Balred: order %d exceeds certified order %d of the balancing transformation (model numerically non-minimal): %w", order, h, ErrSingularTransform)
-		}
-		if src, err = balancedHead(sys, br, h); err != nil {
-			return nil, nil, err
-		}
-	}
-	if opts.StateProjection == MatchDC && order < h && residualizedBlockSingular(src, order, n) {
-		return nil, nil, fmt.Errorf("Balred: residualized states %d..%d singular within the rounding of the balanced realization: %w", order, h-1, ErrSingularA22)
-	}
-	elim := make([]int, 0, h-order)
-	for i := order; i < h; i++ {
-		elim = append(elim, i)
-	}
-	red, err := modred(src, elim, opts.StateProjection)
-	if err != nil {
-		return nil, nil, fmt.Errorf("Balred: %w", err)
 	}
 	propagateIONames(red, sys)
 	if red, err = derivedOp("Balred").model(red, nil); err != nil {
 		return nil, nil, err
 	}
-	if err := reductionStability(red, order, br.HSV, head); err != nil {
-		if errors.Is(err, ErrAccuracyUnverified) {
-			return red, br.HSV, err
-		}
-		return nil, nil, err
-	}
-	if unresolved {
-		return red, br.HSV, unresolvedSigma1("Balred")
-	}
-	return red, br.HSV, nil
+	return red, b.hsv, cmp.Or(unverified, confirmStable("Balred", red))
 }
 
-// balanceA22K scales the rounding floor K·n·ε·‖A‖_F below which Balred treats
-// the residualized block as singular.
-const balanceA22K = 4
-
-// residualizedBlockSingular reports whether the block of M = src.A (src.A − I
-// when discrete) on states order.. has σmin ≤ balanceA22K·n·ε·‖M‖_F.
-func residualizedBlockSingular(src *System, order, n int) bool {
-	h, _, _ := src.Dims()
-	r := h - order
-	raw := src.A.RawMatrix()
-	buf := make([]float64, h*h+r*r+r)
-	m, m22, sv := buf[:h*h], buf[h*h:h*h+r*r], buf[h*h+r*r:]
-	copyStrided(m, h, raw.Data, raw.Stride, h, h)
-	if src.IsDiscrete() {
-		for i := range h {
-			m[i*h+i]--
-		}
+// roundedBlock reports whether the block of A (A − I when discrete) on the
+// states from k on is singular to the rounding of the balanced A, as between
+// equal Hankel singular values.
+func roundedBlock(sys *System, k int) bool {
+	n, _, _ := sys.Dims()
+	A := mat.DenseCopyOf(sys.A)
+	if sys.IsDiscrete() {
+		A.Sub(A, eyeDense(n))
 	}
-	copyStrided(m22, r, m[order*h+order:], h, r, r)
-	wq := make([]float64, 1)
-	impl.Dgesvd(lapack.SVDNone, lapack.SVDNone, r, r, m22, r, sv, nil, 1, nil, 1, wq, -1)
-	work := make([]float64, int(wq[0]))
-	if !impl.Dgesvd(lapack.SVDNone, lapack.SVDNone, r, r, m22, r, sv, nil, 1, nil, 1, work, len(work)) {
-		return false
+	var svd mat.SVD
+	if !svd.Factorize(A.Slice(k, n, k, n), mat.SVDNone) {
+		return true
 	}
-	return sv[r-1] <= balanceA22K*float64(n)*eps()*scaledNorm2(m)
-}
-
-// reductionStability returns nil when red passes IsStable. Otherwise a
-// reduction of a certified transformation returns ErrAccuracyUnverified,
-// the caller keeping the model, and one of the certified head of a
-// numerically non-minimal model ErrSingularTransform.
-func reductionStability(red *System, order int, hsv []float64, head bool) error {
-	st, err := red.isStable(polesStoredPencil)
-	if err != nil {
-		return fmt.Errorf("Balred: %w", err)
-	}
-	if st {
-		return nil
-	}
-	if head {
-		return fmt.Errorf("Balred: order %d reduction of the certified head is not stable: %w", order, ErrSingularTransform)
-	}
-	return fmt.Errorf("Balred: order %d reduction (σ[%d] = %.17g, σ[%d] = %.17g) has a pole IsStable does not confirm, within its boundary band or its rounding of it: %w", order, order-1, hsv[max(order-1, 0)], order, hsv[order], ErrAccuracyUnverified)
-}
-
-// balancedHead returns the leading h states of the balanced realization,
-// (TL₁·A·TR₁, TL₁·B, C·TR₁, D) with TL₁ the first h rows of TL and TR₁ the
-// first h columns of TR.
-func balancedHead(sys *System, br *BalrealResult, h int) (*System, error) {
-	policy := newRealizationTransformPolicy(sys)
-	n, m, p := policy.n, policy.m, policy.p
-	tl, tr := br.TL.RawMatrix(), br.TR.RawMatrix()
-	tl1 := blas64.General{Rows: h, Cols: n, Stride: tl.Stride, Data: tl.Data}
-	tr1 := blas64.General{Rows: n, Cols: h, Stride: tr.Stride, Data: tr.Data}
-	aRaw, bRaw, cRaw := sys.A.RawMatrix(), sys.B.RawMatrix(), sys.C.RawMatrix()
-	buf := make([]float64, n*h+h*h+h*m+p*h)
-	at, ah, bh, ch := buf[:n*h], buf[n*h:n*h+h*h], buf[n*h+h*h:n*h+h*h+h*m], buf[n*h+h*h+h*m:]
-	blas64.Gemm(blas.NoTrans, blas.NoTrans, 1, aRaw, tr1, 0, blas64.General{Rows: n, Cols: h, Stride: h, Data: at})
-	blas64.Gemm(blas.NoTrans, blas.NoTrans, 1, tl1, blas64.General{Rows: n, Cols: h, Stride: h, Data: at},
-		0, blas64.General{Rows: h, Cols: h, Stride: h, Data: ah})
-	blas64.Gemm(blas.NoTrans, blas.NoTrans, 1, tl1, bRaw, 0, blas64.General{Rows: h, Cols: m, Stride: m, Data: bh})
-	blas64.Gemm(blas.NoTrans, blas.NoTrans, 1, cRaw, tr1, 0, blas64.General{Rows: p, Cols: h, Stride: h, Data: ch})
-	Ah, Bh, Ch := mat.NewDense(h, h, ah), mat.NewDense(h, m, bh), mat.NewDense(p, h, ch)
-	for _, out := range []struct {
-		name string
-		m    *mat.Dense
-	}{{"A", Ah}, {"B", Bh}, {"C", Ch}} {
-		if err := finiteDense("Balred", out.name, out.m, ErrOverflow); err != nil {
-			return nil, err
-		}
-	}
-	return policy.result(Ah, Bh, Ch, denseCopy(sys.D))
+	return svd.Values(nil)[n-k-1] <= 4*float64(n)*eps()*mat.Norm(A, 2)
 }
 
 // Modred eliminates the states with 0-based indices elim, as MATLAB

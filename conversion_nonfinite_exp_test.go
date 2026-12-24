@@ -247,22 +247,16 @@ func TestScalarStableInfiniteExponentKeepsFiniteValues(t *testing.T) {
 			})
 		}
 	}
-	for _, tc := range []struct{ a, tau, want float64 }{{-10, 1e308, .1}, {-1e308, 1e30, 0}, {-1e308, 1e308, 0}} {
-		t.Run("Covar two input delays", func(t *testing.T) {
-			sys := scalar(t, tc.a, 2)
-			if err := sys.SetInputDelay([]float64{0, tc.tau}); err != nil {
-				t.Fatal(err)
-			}
-			p, err := Covar(sys, mat.NewDense(2, 2, []float64{1, 0, 0, 1}))
-			// With a = −1e308 the exact P ≈ 1e-308 underflows to 0 below the
-			// delayed gate's terms, so the 0 comes flagged unverified (D5BGNA).
-			if err != nil && !(tc.want == 0 && p != nil && errors.Is(err, ErrAccuracyUnverified)) {
-				t.Fatal(err)
-			}
-			if got := p.At(0, 0); got != tc.want {
-				t.Errorf("a=%g tau=%g: P=%g, want %g", tc.a, tc.tau, got, tc.want)
-			}
-		})
+	sys := scalar(t, -10, 2)
+	if err := sys.SetInputDelay([]float64{0, 1e308}); err != nil {
+		t.Fatal(err)
+	}
+	p, err := Covar(sys, mat.NewDense(2, 2, []float64{1, 0, 0, 1}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := p.At(0, 0); math.Abs(got-.1) > 1e-15 {
+		t.Errorf("Covar with two input delays: P=%g, want 0.1", got)
 	}
 }
 

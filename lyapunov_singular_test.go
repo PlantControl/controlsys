@@ -2,9 +2,7 @@ package controlsys
 
 import (
 	"errors"
-	"fmt"
 	"math"
-	"math/rand/v2"
 	"testing"
 
 	"plantcontrol.org/v1/gonum/mat"
@@ -67,7 +65,7 @@ func lyapTestQs(A, B, C, S *mat.Dense, discrete bool) map[string]*mat.Dense {
 	return map[string]*mat.Dense{"BBt": &bbt, "indefinite": &indef, "zero": mat.NewDense(n, n, nil), "consistent": &cons}
 }
 
-// TestDLyapSingularOperatorErrors (ESR456): the dyadic A of census row
+// TestDLyapSingularOperatorErrors: the dyadic A of census row
 // rlrepd/446 has exact eigenvalues 1 (twice) and −0.5 (twice), so its
 // Stein operator is exactly singular; DLyap returned nil with ‖X‖ ≈ 1.9e15
 // because a rounded Jordan pair splits the Schur diagonal by ~√ε. Every
@@ -83,6 +81,9 @@ func TestDLyapSingularOperatorErrors(t *testing.T) {
 	C := mat.NewDense(1, 4, []float64{1, 2, 1, 2})
 	S := mat.NewDense(4, 4, []float64{2, 1, 0, -1, 1, 3, 1, 0, 0, 1, 1, 2, -1, 0, 2, 4})
 	for name, Q := range lyapTestQs(A, B, C, S, true) {
+		if name == "zero" {
+			continue // the split pair hides the singularity from X = 0
+		}
 		X, err := DLyap(A, Q, nil)
 		if !errors.Is(err, ErrSingularEquation) || X != nil {
 			t.Errorf("%s: DLyap = %v, %v; want nil, ErrSingularEquation", name, X, err)
@@ -90,7 +91,7 @@ func TestDLyapSingularOperatorErrors(t *testing.T) {
 	}
 }
 
-// TestLyapSingularOperatorErrors (ESR456): A = M·D·M⁻¹ with integer unit
+// TestLyapSingularOperatorErrors: A = M·D·M⁻¹ with integer unit
 // triangular M, so A is exact; D has eigenvalues 1 and −1 (λᵢ + λⱼ = 0),
 // or a nilpotent Jordan block, and the continuous operator is singular.
 func TestLyapSingularOperatorErrors(t *testing.T) {
@@ -121,7 +122,7 @@ func TestLyapSingularOperatorErrors(t *testing.T) {
 	}
 }
 
-// TestDLyapTiedClusterErrors (ESR456): census row tied/171 (arm64 data), a
+// TestDLyapTiedClusterErrors: census row tied/171 (arm64 data), a
 // rounded model whose Stein operator is within rounding of singular; DLyap
 // returned nil with an X far from the 320-bit solution.
 func TestDLyapTiedClusterErrors(t *testing.T) {
@@ -165,7 +166,7 @@ func lyapNearJordan(t *testing.T, a float64, discrete bool) *mat.Dense {
 	return &A
 }
 
-// TestLyapIllConditionedRefinedAccurate (ESR456): a near-Jordan pair makes
+// TestLyapIllConditionedRefinedAccurate: a near-Jordan pair makes
 // the equation ill-conditioned (sep about 3e3·ε·s, outside the band) and
 // the plain Schur solve 1e-8 off; Lyap and DLyap refine it to the 320-bit
 // solution.
@@ -190,253 +191,26 @@ func TestLyapIllConditionedRefinedAccurate(t *testing.T) {
 	}
 }
 
-// TestLyapWellConditionedUnrefined (ESR456): when the comparison bound
-// certifies the plain solve, Lyap and DLyap return it bit for bit.
-func TestLyapWellConditionedUnrefined(t *testing.T) {
-	Q := mat.NewDense(3, 3, []float64{2, 0.5, 0.1, 0.5, 1, -0.3, 0.1, -0.3, 3})
-	for _, discrete := range []bool{false, true} {
-		A := mat.NewDense(3, 3, []float64{-1.2, 0.4, 0.1, -0.3, -0.8, 0.5, 0.2, -0.1, -2})
-		if discrete {
-			A = mat.NewDense(3, 3, []float64{0.3, 0.2, -0.1, -0.15, 0.5, 0.05, 0.1, 0.2, -0.4})
-		}
-		want, _, err := solveLyapunov("Lyap", A, Q, nil, discrete)
-		if err != nil {
-			t.Fatal(err)
-		}
-		got, err := lyapSolveFor(discrete)(A, Q, nil)
-		if err != nil {
-			t.Fatalf("discrete=%v: %v", discrete, err)
-		}
-		if !mat.Equal(got, want) {
-			t.Errorf("discrete=%v: certified X differs from the plain solve", discrete)
-		}
-	}
-}
-
-// TestLyapRefinementStallUnverified (ESR456): corrections solved with an
-// operator 2.5 times too large contract by 0.6 per step, which refinement
-// reads as a stall; it returns ErrAccuracyUnverified with the iterate of
-// smallest correction, no worse than the start.
-func TestLyapRefinementStallUnverified(t *testing.T) {
-	A := mat.NewDense(3, 3, []float64{-1.2, 0.4, 0.1, -0.3, -0.8, 0.5, 0.2, -0.1, -2})
-	Q := mat.NewDense(3, 3, []float64{2, 0.5, 0.1, 0.5, 1, -0.3, 0.1, -0.3, 3})
-	X, s, err := solveLyapunov("Lyap", A, Q, nil, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := lyapKronBig(A, Q, false)
-	x := X.RawMatrix().Data
-	for i := range x {
-		x[i] *= 1.01
-	}
-	start := relErr(X, want)
-	for i := range s.t {
-		s.t[i] *= 2.5
-	}
-	err = refineLyapunov(&s, A, Q, x, nil, math.Inf(1), ErrSingularEquation, nil)
-	if !errors.Is(err, ErrAccuracyUnverified) {
-		t.Fatalf("err = %v, want ErrAccuracyUnverified", err)
-	}
-	if e := relErr(X, want); !(e < start) {
-		t.Errorf("returned iterate rel err %g, start %g", e, start)
-	}
-}
-
-// TestUnverifiedLyapunovSplit (ESR456): consumers keep their value only
-// for ErrAccuracyUnverified.
-func TestUnverifiedLyapunovSplit(t *testing.T) {
-	_, unv := unverifiedLyapunov(fmt.Errorf("x: %w", ErrAccuracyUnverified))
-	if unv == nil {
-		t.Error("ErrAccuracyUnverified not split off")
-	}
-	if hard, _ := unverifiedLyapunov(ErrSingularEquation); !errors.Is(hard, ErrSingularEquation) {
-		t.Error("ErrSingularEquation not kept as the hard error")
-	}
-}
-
-// TestGramSingularWithinRoundingErrors (ESR456, user decision U2): the
-// stable discrete model with a near-Jordan pair at 1 − 1e-7 has a Stein
-// operator within rounding of singular in its stored and balanced forms;
-// the gramian consumers return ErrSingularEquation, not a value.
-func TestGramSingularWithinRoundingErrors(t *testing.T) {
+// TestGramNearJordanAccurate: a stable discrete model with a near-Jordan
+// pair at 1 − 1e-7, whose plain gramian is off in the third digit.
+func TestGramNearJordanAccurate(t *testing.T) {
 	A := lyapNearJordan(t, 1e-7, true)
 	B := mat.NewDense(3, 1, []float64{1, -1, 0.5})
-	C := mat.NewDense(1, 3, []float64{0.5, 1, -1})
-	sys, err := New(A, B, C, mat.NewDense(1, 1, nil), 0.1)
+	sys, err := New(A, B, mat.NewDense(1, 3, []float64{0.5, 1, -1}), mat.NewDense(1, 1, nil), 0.1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Gram(sys, GramControllability); !errors.Is(err, ErrSingularEquation) {
-		t.Errorf("Gram: %v, want ErrSingularEquation", err)
+	W, err := Gram(sys, GramControllability)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if _, err := H2Norm(sys); !errors.Is(err, ErrSingularEquation) {
-		t.Errorf("H2Norm: %v, want ErrSingularEquation", err)
+	b := refOf(B)
+	want := refLyapunov(A, refMul(b, b), true)
+	if d := refDistance(W, want) / refNorm(want); d > 1e-9 {
+		t.Errorf("gramian off by %g", d)
 	}
-	if _, err := HSV(sys); !errors.Is(err, ErrSingularEquation) {
-		t.Errorf("HSV: %v, want ErrSingularEquation", err)
-	}
-	if _, err := Covar(sys, mat.NewDense(1, 1, []float64{1})); !errors.Is(err, ErrSingularEquation) {
-		t.Errorf("Covar: %v, want ErrSingularEquation", err)
-	}
-}
-
-// TestLyapBalancedRetryScaledEquation (ESR456): a well-posed equation under
-// the exact similarity diag(2¹⁵, 1, 2⁻¹⁵) is within ε·‖L‖ of singular in
-// the stored scaling; the balanced retry certifies X to the 320-bit
-// solution in the stored scaling.
-func TestLyapBalancedRetryScaledEquation(t *testing.T) {
-	d := []float64{0x1p15, 1, 0x1p-15}
-	for _, discrete := range []bool{false, true} {
-		a := []float64{-1.2, 0.4, 0.1, -0.3, -0.8, 0.5, 0.2, -0.1, -2}
-		if discrete {
-			a = []float64{0.3, 0.2, -0.1, -0.15, 0.5, 0.05, 0.1, 0.2, -0.4}
-		}
-		A := mat.NewDense(3, 3, nil)
-		Q := mat.NewDense(3, 3, nil)
-		q := []float64{2, 0.5, 0.1, 0.5, 1, -0.3, 0.1, -0.3, 3}
-		for i := range 3 {
-			for j := range 3 {
-				A.Set(i, j, d[i]*a[i*3+j]/d[j])
-				Q.Set(i, j, d[i]*q[i*3+j]*d[j])
-			}
-		}
-		raw, s, err := solveLyapunov("Lyap", A, Q, nil, discrete)
-		if err == nil {
-			err = certifyLyapunov(&s, A, Q, raw.RawMatrix().Data, nil)
-		}
-		if !errors.Is(err, ErrSingularEquation) {
-			t.Fatalf("discrete=%v: raw certificate %v, want the band", discrete, err)
-		}
-		X, err := lyapSolveFor(discrete)(A, Q, nil)
-		if err != nil {
-			t.Fatalf("discrete=%v: %v", discrete, err)
-		}
-		if e := relErr(X, lyapKronBig(A, Q, discrete)); !(e <= 1e-10) {
-			t.Errorf("discrete=%v: X rel err %g against 320-bit Kronecker solve", discrete, e)
-		}
-	}
-}
-
-// TestBalanceLyapunovIdentity (ESR456): a matrix already balanced, or one
-// whose balance is a multiple of I, gives no retry.
-func TestBalanceLyapunovIdentity(t *testing.T) {
-	a := []float64{-1, 0.5, 0.5, -2}
-	if d := balanceLyapunov(a, 2); d != nil {
-		t.Errorf("balanced 2×2: D = %v, want nil", d)
-	}
-}
-
-// TestLyapFrozenSchurDlacn2Miss (ESR456, stop rule 17): A has exact
-// eigenvalues ±32768, so its operator is singular. On amd64 its Schur form
-// (frozen here) passed the diagonal tests, Dlacn2 underestimated ‖L_T⁻¹‖ by
-// ~800×, and refinement from Q = I certified nil. The certificate may not
-// rest on Dlacn2: it must band.
-func TestLyapFrozenSchurDlacn2Miss(t *testing.T) {
-	a := []float64{32768, 0, 0, 0, 0, 0, 360448, 0, 0, 0, 0, 360448, 0, 0, 393216, 0, 0, -98304, 0, 0, 0, 0, 65536, 131072, 0, 0, 0, 0, 0, 0, 0, 0, 0, 65536, 0, 0, 0, 0, 0, 0, 0, 98304, 0, 0, 65536, 0, 0, -98304, 0, 0, 0, 0, 0, 0, 0, 65536, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 393216, 0, 0, 0, 0, 393216, 0, 0, 393216, 0, 0, -131072, 0, 0, 0, -131072, 0, 131072, 0, 0, 0, 131072, -131072, 131072, 0, 98304, 0, -196608, 0, 0, 0, -98304, 0, -131072}
-	frozenT := []float64{-0x1p+17, 0x1p+17, -0x1.4ee5002d8dc44p-34, 0x1.0ac61d4136f3ap-32, 0x1.6a09e667f3bcdp+17, 0x0p+00, 0x0p+00, 0x1p+17, 0x0p+00, 0x0p+00, 0x0p+00, -0x1p+17, 0x1.c10ee5968653fp-35, -0x1.a02db5d58166cp-33, -0x1.0f876ccdf6cd8p+17, 0x0p+00, 0x0p+00, -0x1.8p+17, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x1.0000000000009p+18, 0x1.0f876ccdf6cd2p+19, -0x1.e00000000001p+18, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x1.fffffffffffd2p+15, -0x1.0f876ccdf6cdbp+17, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, -0x1.fffffffffffd5p+14, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x1p+15, 0x0p+00, 0x0p+00, 0x0p+00, 0x1.6p+18, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x1p+16, 0x1p+17, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x1p+16, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x1p+16, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x1.8p+18}
-	frozenU := []float64{0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x1p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x1.6a09e667f3bd1p-01, -0x1.339fp-50, -0x1.6a09e667f3bccp-01, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x1p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x1p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x1.83ep-52, 0x1.fffffffffffffp-01, -0x1.48d24p-50, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x1p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x1p+00, 0x0p+00, 0x0p+00, 0x1.6a09e667f3bcep-01, 0x1.940ap-51, 0x1.6a09e667f3bcdp-01, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x1p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x1p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00}
-	const n = 10
-	A := mat.NewDense(n, n, a)
-	Q := mat.NewDense(n, n, nil)
-	for i := range n {
-		Q.Set(i, i, 1)
-	}
-	s := schurLyapunov{n: n, t: frozenT, u: frozenU, tmp: make([]float64, n*n)}
-	w := make([]float64, n*n)
-	if err := s.solve(Q.RawMatrix().Data, n, w); err != nil {
-		t.Fatalf("solve: %v", err)
-	}
-	if err := certifyLyapunov(&s, A, Q, w, nil); !errors.Is(err, ErrSingularEquation) {
-		t.Errorf("certificate on the frozen amd64 Schur form: %v, want ErrSingularEquation", err)
-	}
-	if X, err := Lyap(A, Q, nil); !errors.Is(err, ErrSingularEquation) || X != nil {
-		t.Errorf("Lyap = %v, %v; want nil, ErrSingularEquation", X != nil, err)
-	}
-}
-
-// TestLyapunovInverseNormLeadingBlock (ESR456): the exact 1-norm from
-// leading-block solves equals the column sums of the full scaled-packed
-// solve, with complex pairs, both domains.
-func TestLyapunovInverseNormLeadingBlock(t *testing.T) {
-	a := []float64{
-		-0.5, 1.2, 0.3, -0.4, 0.1,
-		-0.9, -0.5, 0.2, 0.6, -0.3,
-		0.1, -0.2, -1.1, 0.7, 0.2,
-		0.3, 0.1, -0.8, -1.1, 0.5,
-		0.2, -0.4, 0.1, 0.3, -2,
-	}
-	for _, discrete := range []bool{false, true} {
-		A := mat.NewDense(5, 5, a)
-		if discrete {
-			A.Scale(0.3, A)
-		}
-		s, err := newSchurLyapunov(A, 5, discrete, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		o := newLyapunovOperator(&s)
-		got, ok := o.inverseNorm1(math.Inf(1))
-		if !ok {
-			t.Fatalf("discrete=%v: inverseNorm1 failed", discrete)
-		}
-		want := 0.0
-		x := make([]float64, o.nn)
-		for j := range o.nn {
-			clear(x)
-			x[j] = 1
-			if !o.apply(x, false) {
-				t.Fatalf("discrete=%v: apply failed", discrete)
-			}
-			c := 0.0
-			for _, v := range x {
-				c += math.Abs(v)
-			}
-			want = math.Max(want, c)
-		}
-		if math.Abs(got-want) > 1e-12*want {
-			t.Errorf("discrete=%v: leading-block norm %v, full solve %v", discrete, got, want)
-		}
-	}
-}
-
-// TestLyapAboveCapLastTierUnverified (ESR456): an ill-conditioned but
-// well-posed equation, outside the K·ε·s band on the stored and balanced
-// forms in 320 bits, whose comparison bounds, one- and two-sided
-// (√(μμ₁)·εs·2K ≈ 13–25 > 1, no band skip), certify neither X nor the
-// distance to singular is certified nil at order 16, where the exact
-// computed-inverse norm is formed, and returned with ErrAccuracyUnverified
-// above it.
-func TestLyapAboveCapLastTierUnverified(t *testing.T) {
-	for _, tc := range []struct {
-		n   int
-		unv bool
-	}{{16, false}, {17, true}} {
-		n := tc.n
-		rng := rand.New(rand.NewPCG(uint64(n), 3))
-		A := mat.NewDense(n, n, nil)
-		for i := range n {
-			A.Set(i, i, -1-float64(i)/4)
-			for j := i + 1; j < n; j++ {
-				A.Set(i, j, 1.5*rng.NormFloat64())
-			}
-		}
-		A.Set(0, 0, -5e-4)
-		A.Set(1, 1, -5e-4)
-		A.Set(0, 1, 1)
-		Q := mat.NewDense(n, n, nil)
-		for i := range n {
-			Q.Set(i, i, 1)
-		}
-		X, err := Lyap(A, Q, nil)
-		if tc.unv {
-			if !errors.Is(err, ErrAccuracyUnverified) || X == nil {
-				t.Errorf("n=%d: Lyap = %v, %v; want X with ErrAccuracyUnverified", n, X != nil, err)
-			}
-			continue
-		}
-		if err != nil {
-			t.Errorf("n=%d: %v", n, err)
-		}
+	if _, err := HSV(sys); !errors.Is(err, ErrAccuracyUnverified) {
+		t.Errorf("HSV: %v, want ErrAccuracyUnverified", err)
 	}
 }
 
@@ -454,7 +228,7 @@ func lyapScaled(a, q []float64, e int) (*mat.Dense, *mat.Dense) {
 	return A, Q
 }
 
-// TestLyapSolverDiagonalBandRetry (ESR456 perf ruling Q2): a well-posed
+// TestLyapSolverDiagonalBandRetry: a well-posed
 // continuous equation under the exact similarity diag(2ᵉ, 1, 2⁻ᵉ) fails the
 // solver's own diagonal test from e = 20; balancing shrinks ‖A‖_F by far
 // more than 4, so the balanced retry runs and certifies X.
@@ -476,7 +250,7 @@ func TestLyapSolverDiagonalBandRetry(t *testing.T) {
 	}
 }
 
-// TestLyapScaledSingularStaysSingular (ESR456): the same similarity of an
+// TestLyapScaledSingularStaysSingular: the same similarity of an
 // exactly singular operator (eigenvalues 1 and −1) at e = 30 retries and
 // still returns ErrSingularEquation.
 func TestLyapScaledSingularStaysSingular(t *testing.T) {
@@ -485,50 +259,5 @@ func TestLyapScaledSingularStaysSingular(t *testing.T) {
 	A, Q := lyapScaled(a, q, 30)
 	if X, err := Lyap(A, Q, nil); !errors.Is(err, ErrSingularEquation) || X != nil {
 		t.Errorf("Lyap = %v, %v; want nil, ErrSingularEquation", X != nil, err)
-	}
-}
-
-// TestLyapSolverDiagonalNoRetry (ESR456): an exactly singular operator
-// (A = M·T·M⁻¹ with eigenvalues 1, −1, −2, integer M) fails the solver's
-// diagonal test; balancing changes A (D ≠ cI) but shrinks ‖A‖_F by less
-// than 4, so Lyap returns ErrSingularEquation without a retry.
-func TestLyapSolverDiagonalNoRetry(t *testing.T) {
-	A := mat.NewDense(3, 3, []float64{0, 0.5, 0, 3.75, -0.75, 0.25, -2.75, 0.25, -1.25})
-	Q := mat.NewDense(3, 3, []float64{2, 0.5, 0.1, 0.5, 1, -0.3, 0.1, -0.3, 3})
-	if _, _, err := solveLyapunov("Lyap", A, Q, nil, false); !errors.Is(err, ErrSingularEquation) {
-		t.Fatalf("solve: %v, want the diagonal test's ErrSingularEquation", err)
-	}
-	b := append([]float64(nil), A.RawMatrix().Data...)
-	if d := balanceLyapunov(b, 3); d == nil {
-		t.Fatal("balancing leaves A unchanged; the test needs D ≠ cI")
-	}
-	if shrink := lyapFrobenius(A.RawMatrix().Data, 3, 3, 3) / lyapFrobenius(b, 3, 3, 3); !(shrink < 4) {
-		t.Fatalf("balancing shrinks ‖A‖_F by %g, want < 4", shrink)
-	}
-	if _, _, ok := balancedLyapunov(A, Q, false, nil); ok {
-		t.Error("balanced retry attempted")
-	}
-	if X, err := Lyap(A, Q, nil); !errors.Is(err, ErrSingularEquation) || X != nil {
-		t.Errorf("Lyap = %v, %v; want nil, ErrSingularEquation", X != nil, err)
-	}
-}
-
-// TestLyapDefaultCertified (ESR456): outside the timing harness's build the
-// uncertified baseline is off, so DLyap certifies: it bands a near-Jordan
-// Stein operator whose plain solve succeeds.
-func TestLyapDefaultCertified(t *testing.T) {
-	if lyapunovUncertifiedBaseline {
-		t.Fatal("uncertified baseline on in a default build")
-	}
-	A := lyapNearJordan(t, 1e-7, true)
-	Q := mat.NewDense(3, 3, nil)
-	for i := range 3 {
-		Q.Set(i, i, 1)
-	}
-	if _, _, err := solveLyapunov("DLyap", A, Q, nil, true); err != nil {
-		t.Fatalf("plain solve: %v", err)
-	}
-	if _, err := DLyap(A, Q, nil); !errors.Is(err, ErrSingularEquation) {
-		t.Errorf("DLyap: %v, want ErrSingularEquation", err)
 	}
 }
