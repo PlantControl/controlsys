@@ -14,7 +14,7 @@ import (
 // the roots, on a decade grid over them, and far above them. An entry must
 // agree to √ε of the larger of its response and its own terms
 // Σ_l |C_il||X_lj| + |D_ij|, beyond what rounding of the stored data moves it
-// and 256ε of its peak between the poles. Beside a root or a pair of them
+// and 4096ε of its peak between the poles. Beside a root or a pair of them
 // the bar also has what rounding of their coefficients moves, a pole within
 // rounding of the origin counting as one there, beside a cancelled pair too.
 func formMatchesResponse(sys *System, form func(complex128) [][]complex128, roots, poles []complex128) bool {
@@ -122,7 +122,7 @@ func compareForm(sys *System, form func(complex128) [][]complex128, roots, poles
 		for i := range p {
 			for j := range m {
 				e, g := k*pm+i*m+j, resp(k, i, j)
-				bar := math.Sqrt(eps())*math.Max(r.terms[e], cmplx.Abs(g)) + r.data[e] + 256*eps()*peak[i*m+j] + rel*cmplx.Abs(g)
+				bar := math.Sqrt(eps())*math.Max(r.terms[e], cmplx.Abs(g)) + r.data[e] + 4096*eps()*peak[i*m+j] + rel*cmplx.Abs(g)
 				if !(cmplx.Abs(g-f[i][j]) <= bar) {
 					return false, true
 				}

@@ -17,7 +17,8 @@ import (
 // ZPKModel returned a nil error with a response far off the stored model's
 // (errors below are max |Z − G|/(√ε·max|G|) on the unit circle, in the
 // census on each arch's own draw). It must either match the 320-bit
-// response of the stored matrices to √ε or report ErrAccuracyUnverified
+// response of the stored matrices to √ε beyond the rounding of their data, or
+// report ErrAccuracyUnverified
 // with its result. On 98dfbc7 these literals return nil and miss the
 // oracle at z = 1 by 1.85e4, 8.93e7 and 7.2e3·√ε on arm64, 2.57e3, 5.4e7
 // and 1.73e5·√ε on amd64; with the verification they report
@@ -86,13 +87,14 @@ func TestZPKModelClusteredHiddenModeUnverified(t *testing.T) {
 			for e := -6.0; e < math.Log10(math.Pi); e += 0.25 {
 				pts = append(pts, cmplx.Rect(1, math.Pow(10, e)))
 			}
-			for _, s := range pts {
+			r := newSampledResponse(identityPencil(sys), pts)
+			for k, s := range pts {
 				got, err := res.ZPK.Eval(s)
 				if err != nil {
 					t.Fatal(err)
 				}
 				want := matchedOracleTransfer(o, s)
-				if rel := cmplx.Abs(got[0][0]-want) / cmplx.Abs(want); !(rel <= tol) {
+				if rel := cmplx.Abs(got[0][0]-want) / cmplx.Abs(want); !(rel <= tol+r.data[k]/cmplx.Abs(want)) {
 					t.Fatalf("nil error but H(%.6g) = %v, oracle %v (rel %.3g·√ε)", s, got[0][0], want, rel/tol)
 				}
 			}

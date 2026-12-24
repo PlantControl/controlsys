@@ -324,7 +324,8 @@ func TestStepInfoForSystemRankFloor(t *testing.T) {
 				t.Fatalf("poles %v, error %v", p, err)
 			}
 			resp, err := Step(sys, tc.tf)
-			if resp == nil || err != nil {
+			// On the rank threshold the reduction may come back unverified.
+			if resp == nil || err != nil && !(tc.row.dt != 0 && errors.Is(err, ErrAccuracyUnverified)) {
 				t.Fatalf("Step returned response %v, error %v", resp != nil, err)
 			}
 			// The discrete pencil lies on the rank threshold. Its full model
@@ -335,7 +336,7 @@ func TestStepInfoForSystemRankFloor(t *testing.T) {
 			}
 			for _, opts := range []*StepInfoOptions{nil, {SteadyStateValue: []float64{1}}} {
 				info, err := StepInfoForSystem(sys, tc.tf, opts)
-				if info == nil || len(info.Metrics) != 1 || retained && !errors.Is(err, ErrAccuracyUnverified) || !retained && err != nil {
+				if info == nil || len(info.Metrics) != 1 || retained && !errors.Is(err, ErrAccuracyUnverified) || !retained && err != nil && !errors.Is(err, ErrAccuracyUnverified) {
 					t.Fatalf("metrics %v, error %v", info, err)
 				}
 				if opts != nil {

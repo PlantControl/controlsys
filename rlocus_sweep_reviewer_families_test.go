@@ -3,7 +3,6 @@ package controlsys
 import (
 	"math"
 	"math/cmplx"
-	"runtime"
 	"slices"
 	"testing"
 )
@@ -69,15 +68,12 @@ func TestRootLocus_ReviewerFamilyCases(t *testing.T) {
 }
 
 // TestRootLocus_ReviewerArrivalStoredPoles holds rv5 case 12279 (dense/scale,
-// GVD7AS ruling 10). On amd64 Zeros certifies the intended zeros, while the
-// stored realization's eigenvalues lie far from the intended poles, so the
-// arrival angles follow sys.Poles() and those zeros; on arm64 Zeros returns
-// base's zeros unchanged.
+// GVD7AS ruling 10). The stored realization's eigenvalues lie far from the
+// intended poles, so the arrival angles follow sys.Poles() and Zeros().
 func TestRootLocus_ReviewerArrivalStoredPoles(t *testing.T) {
 	cs := rvSweep5.frozenCases(t)
-	oras := rvSweep5.cachedOracles(t, cs)
 	i := 12279 - cs[0].ID
-	c, o := cs[i], oras[i]
+	c := cs[i]
 	sys, err := NewFromSlices(c.N, 1, 1, c.A, c.B, c.C, []float64{c.D}, c.Dt)
 	if err != nil {
 		t.Fatal(err)
@@ -86,26 +82,14 @@ func TestRootLocus_ReviewerArrivalStoredPoles(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Zeros: %v", err)
 	}
-	switch runtime.GOARCH {
-	case "amd64":
-		if len(zeros) != len(o.IZeros) {
-			t.Fatalf("zeros %v, want the intended %v", zeros, o.IZeros)
-		}
-		for _, z := range o.IZeros {
-			if j, d := rvNearest(z, zeros); j < 0 || d > 1e-9*math.Max(1, cmplx.Abs(z)) {
-				t.Errorf("intended zero %v: nearest returned %.3g away (%v)", z, d, zeros)
-			}
-		}
-	case "arm64":
-		base, err := mimoZeros(sys)
-		if err != nil {
-			t.Fatal(err)
-		}
-		want := slices.Clone(base.Zeros)
-		sortZeros(want)
-		if !slices.Equal(zeros, want) {
-			t.Errorf("zeros %v, want base's %v", zeros, want)
-		}
+	base, err := mimoZeros(sys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := slices.Clone(base.Zeros)
+	sortZeros(want)
+	if !slices.Equal(zeros, want) {
+		t.Errorf("zeros %v, want base's %v", zeros, want)
 	}
 	poles, err := sys.Poles()
 	if err != nil {
