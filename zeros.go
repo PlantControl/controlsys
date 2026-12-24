@@ -5,10 +5,12 @@ import (
 	"fmt"
 	"math"
 	"math/cmplx"
+	"slices"
 	"sort"
 
 	"plantcontrol.org/v1/gonum/blas"
 	"plantcontrol.org/v1/gonum/blas/blas64"
+	"plantcontrol.org/v1/gonum/floats"
 	"plantcontrol.org/v1/gonum/lapack"
 	"plantcontrol.org/v1/gonum/mat"
 )
@@ -52,14 +54,7 @@ func (sys *System) Zeros() ([]complex128, error) {
 // zerosValue is Zeros without the check of each zero, for callers that use
 // the zeros as seeds or scales.
 func (sys *System) zerosValue() ([]complex128, error) {
-	return sys.zerosValueOpt(false)
-}
-
-// zerosValueOpt is zerosValue, with the A−BD⁻¹C eigenvalues of a square
-// invertible-D model from mat.Eigen as stored when legacy is set (see
-// timeResponsePoles).
-func (sys *System) zerosValueOpt(legacy bool) ([]complex128, error) {
-	res, err := sys.zerosDetailOpt("Zeros", false, legacy)
+	res, err := sys.zerosDetailOpt("Zeros", false)
 	if res == nil {
 		return nil, err
 	}
@@ -77,10 +72,10 @@ func (sys *System) ZerosDetail() (*ZerosResult, error) {
 }
 
 func (sys *System) zerosDetail(op string) (*ZerosResult, error) {
-	return sys.zerosDetailOpt(op, true, false)
+	return sys.zerosDetailOpt(op, true)
 }
 
-func (sys *System) zerosDetailOpt(op string, certify, legacy bool) (*ZerosResult, error) {
+func (sys *System) zerosDetailOpt(op string, certify bool) (*ZerosResult, error) {
 	if err := requireFiniteSystem(op, sys); err != nil {
 		return nil, err
 	}
@@ -99,12 +94,12 @@ func (sys *System) zerosDetailOpt(op string, certify, legacy bool) (*ZerosResult
 		return &ZerosResult{}, warning
 	case n == 0:
 		e := &mat.Dense{}
-		_, _, _, rank, _ := zerosStaircase(e, e, e, sys.D, 0, m, p)
+		_, _, _, rank := zerosStaircase(e, e, e, sys.D, 0, m, p)
 		return &ZerosResult{Rank: rank}, warning
 	case sys.IsDescriptor():
 		res, err = descriptorZeros(sys)
 	default:
-		res, err = mimoZerosWork(sys, &zerosWork{legacy: legacy})
+		res, err = mimoZerosWork(sys, new(zerosWork))
 		if err == nil && certify && m == p && !zerosBackwardOK(sys, res.Zeros, res.Rank) {
 			err = fmt.Errorf("a zero does not lower the pencil's rank within rounding: %w", ErrAccuracyUnverified)
 		}
@@ -180,7 +175,7 @@ func descriptorZeros(sys *System) (*ZerosResult, error) {
 	Dh := mat.NewDense(ph, mh, dh)
 
 	if r == 0 {
-		_, _, _, rank, _ := zerosStaircase(&mat.Dense{}, &mat.Dense{}, &mat.Dense{}, Dh, 0, mh, ph)
+		_, _, _, rank := zerosStaircase(&mat.Dense{}, &mat.Dense{}, &mat.Dense{}, Dh, 0, mh, ph)
 		return &ZerosResult{Rank: rank - q}, nil
 	}
 	ah := make([]float64, r*r)
@@ -200,79 +195,270 @@ func descriptorZeros(sys *System) (*ZerosResult, error) {
 	return res, nil
 }
 
-// mimoZeros returns eig(A − B·D⁻¹·C) for square models with invertible D,
-// else the finite eigenvalues of the staircase-reduced pencil of the
-// balanced model (prescaledStaircaseZeros). For square models the zeros
-// those may have computed inaccurately are then refined against the exact
-// pencil (refineZeros): those below ε·max(‖zs‖, ‖sys‖)/zeroRefineTol, and
-// all of them when the scaling shrank the pencil norm by more than
-// zeroRefineAllRatio, since that leaves zeros of any modulus with errors
-// well above ε·‖sys‖; for non-square ones with outputs (inputs) dependent
-// to rounding, the zeros of the square model without them replace the
-// staircase ones when at least as many pass zeroBackwardOK
-// (squareDownZeros). eig(A − B·D⁻¹·C) is backward stable for
-// M = A − B·D⁻¹·C, so its zeros carry an absolute error of about
-// ε·(‖A‖ + ‖B‖‖D⁻¹C‖), which swamps zeros small against ‖B·D⁻¹·C‖; when such
-// a zero cannot be refined, the staircase zeros of that size, accurate to
-// ε·‖[A B; C D]‖, seed the refinement instead (hybridZeros).
+// mimoZeros returns the finite eigenvalues of the staircase-reduced pencil of
+// the scaled model (zerosPrescale), and the normal rank.
 func mimoZeros(sys *System) (*ZerosResult, error) {
 	return mimoZerosWork(sys, new(zerosWork))
 }
 
 // mimoZerosWork is mimoZeros with the buffers of w, which callers computing
 // the zeros of many models of one size reuse; the zeros are freshly
-// allocated. An all-zero square D skips the LU, whose singular factor
-// would send it to the staircase anyway.
+// allocated.
 func mimoZerosWork(sys *System, w *zerosWork) (*ZerosResult, error) {
-	_, m, p := sys.Dims()
-	if m == p && !(m > 0 && allZeroDense(sys.D)) {
-		var luD mat.LU
-		luD.Factorize(sys.D)
-		if !nearZero(luD.Det()) || luD.Cond() <= dInvCondMax {
-			var DinvC mat.Dense
-			if err := luD.SolveTo(&DinvC, false, sys.C); err == nil {
-				zeros, err := eigZeros(sys, &DinvC, w.legacy)
-				if err != nil {
-					return nil, err
-				}
-				return &ZerosResult{Zeros: zeros, Rank: m}, nil
-			}
-		}
-	}
-
+	sys = dropDependentChannels(sys)
 	zs := zerosPrescaleWork(sys, w)
-	zeros, rank, err := prescaledStaircaseZerosWork(sys, zs, w)
+	if zeros, ok := invertibleDZeros(zs); ok {
+		polishZeros(zs, zeros, max(pencilNorm(zs), pencilNorm(sys)))
+		sortZeros(zeros)
+		return &ZerosResult{Zeros: zeros, Rank: len(zs.D.RawRowView(0))}, nil
+	}
+	st := reduceStaircaseWork(zs, w)
+	zeros, err := st.zerosWork(w)
 	if err != nil {
 		return nil, err
 	}
-	if m == 1 && p == 1 && rank == 1 && len(zeros) > 0 {
+	if _, m, p := sys.Dims(); m == 1 && p == 1 && st.rank == 1 && len(zeros) > 0 {
 		zeros = capSISOZerosWork(sys, zeros, w)
 	}
-	if m == p && rank == m && len(zeros) > 0 {
-		scale, raw := pencilNorm(zs), pencilNorm(sys)
-		tol := eps() * math.Max(scale, raw) / zeroRefineTol
-		huge := math.Min(scale, raw)
-		all := raw > zeroRefineAllRatio*scale
-		refineZeros(zs, zeros, scale, func(az float64) bool { return all || az < tol || az > huge })
-	}
-	if m != p && rank == min(m, p) {
-		if sq, err := squareDownZeros(sys, zs, rank); err == nil && len(sq) > 0 && len(sq) >= countBackwardOK(zs, zeros, rank) {
-			zeros = sq
-		}
+	if _, m, p := sys.Dims(); m == p && st.rank == m {
+		polishZeros(zs, zeros, max(pencilNorm(zs), pencilNorm(sys)))
 	}
 	sortZeros(zeros)
-	return &ZerosResult{Zeros: zeros, Rank: rank}, nil
+	return &ZerosResult{Zeros: zeros, Rank: st.rank}, nil
+}
+
+// dropDependentChannels removes every output, and every input, that is a
+// linear combination of earlier ones. The zeros and the normal rank stay, but
+// the staircase would lose zeros eliminating it through an ill-conditioned D.
+func dropDependentChannels(sys *System) *System {
+	_, m, p := sys.Dims()
+	if m < 2 && p < 2 {
+		return sys
+	}
+	rows := independentLines(p, sys.C, sys.D, false)
+	cols := independentLines(m, sys.B, sys.D, true)
+	if len(rows) == p && len(cols) == m {
+		return sys
+	}
+	out := *sys
+	n := sys.n()
+	out.B, out.C, out.D = newDense(n, len(cols)), newDense(len(rows), n), newDense(len(rows), len(cols))
+	for i, r := range rows {
+		for k := range n {
+			out.C.Set(i, k, sys.C.At(r, k))
+		}
+		for j, c := range cols {
+			out.D.Set(i, j, sys.D.At(r, c))
+		}
+	}
+	for j, c := range cols {
+		for k := range n {
+			out.B.Set(k, j, sys.B.At(k, c))
+		}
+	}
+	return &out
+}
+
+// independentLines lists the rows of [x d], or the columns of [x; d], that
+// are not a linear combination of earlier ones to rounding.
+func independentLines(count int, x, d *mat.Dense, columns bool) []int {
+	var basis [][]float64
+	var keep []int
+	for i := range count {
+		var line []float64
+		if columns {
+			line = append(mat.Col(nil, i, x), mat.Col(nil, i, d)...)
+		} else {
+			line = append(mat.Row(nil, i, x), mat.Row(nil, i, d)...)
+		}
+		norm := floats.Norm(line, 2)
+		for range 2 {
+			for _, q := range basis {
+				floats.AddScaled(line, -floats.Dot(line, q), q)
+			}
+		}
+		if left := floats.Norm(line, 2); i == 0 || left > 2*float64(len(line))*eps()*norm {
+			keep = append(keep, i)
+			if left > 0 {
+				floats.Scale(1/left, line)
+				basis = append(basis, line)
+			}
+		}
+	}
+	return keep
+}
+
+// invertibleDZeros returns the zeros of a square model with a well-conditioned
+// D, the eigenvalues of A − B·D⁻¹·C, where that term does not swamp A; else false.
+func invertibleDZeros(sys *System) ([]complex128, bool) {
+	n, m, p := sys.Dims()
+	if n == 0 || m == 0 || m != p {
+		return nil, false
+	}
+	var lu mat.LU
+	if lu.Factorize(sys.D); !(lu.Cond() <= 1e12) {
+		return nil, false
+	}
+	var x, a mat.Dense
+	if lu.SolveTo(&x, false, sys.C) != nil {
+		return nil, false
+	}
+	a.Mul(sys.B, &x)
+	if !(mat.Norm(&a, 1) <= 1e3*mat.Norm(sys.A, 1)) {
+		return nil, false
+	}
+	a.Sub(sys.A, &a)
+	var eig storedEigen
+	if !eig.Factorize(&a, mat.EigenNone) {
+		return nil, false
+	}
+	return eig.Values(nil), true
+}
+
+// polishZeros refines the zeros of a square model that rounding of the
+// pencil's norm may have moved by more than 1e-12 relative, by secant steps
+// on det P(s), P(s) = [sI−A −B; C D], in double-double. Together the zeros of
+// an ill-conditioned set are more accurate than each alone, so where one does
+// not converge near its start, as a multiple one, all are kept.
+func polishZeros(sys *System, zeros []complex128, scale float64) {
+	const tol = 1e-13
+	if n, m, _ := sys.Dims(); !isFinite(scale) || n+m > maxPolishOrder {
+		return
+	}
+	loose := func(z complex128) bool {
+		az := cmplx.Abs(z)
+		return az != 0 && (1e-12*az < eps()*scale || az > scale)
+	}
+	if !slices.ContainsFunc(zeros, loose) {
+		return
+	}
+	p, start := zerosPencil(sys), slices.Clone(zeros)
+	for i, z := range start {
+		if imag(z) < 0 || !loose(z) {
+			continue
+		}
+		reach := cmplx.Abs(z)/2 + 1e3*eps()*scale
+		conj := -1
+		if imag(z) > 0 {
+			best := 1e-8 * cmplx.Abs(z)
+			for j, v := range start {
+				if d := cmplx.Abs(v - cmplx.Conj(z)); imag(v) < 0 && d <= best {
+					conj, best = j, d
+				}
+			}
+		}
+		for j, v := range start {
+			if j != i && j != conj {
+				reach = min(reach, cmplx.Abs(v-z)/2)
+			}
+		}
+		if imag(z) > 0 && conj < 0 {
+			copy(zeros, start)
+			return
+		}
+		w, done := z, false
+		for k := 0; k < 8 && !done && cmplx.Abs(w-z) <= reach; k++ {
+			h := complex(0x1p-20*cmplx.Abs(w), 0)
+			f, fe := pencilDet(p, sys.n(), w)
+			g, ge := pencilDet(p, sys.n(), w+h)
+			if g.abs1() == 0 {
+				break
+			}
+			rho := f.div(g).complex128() * complex(math.Ldexp(1, max(-1000, min(1000, fe-ge))), 0)
+			step := (w + h - w) * rho / (1 - rho)
+			w -= step
+			done = cmplx.Abs(step) <= tol*cmplx.Abs(w)
+		}
+		if !done || !(cmplx.Abs(w-z) <= reach) {
+			copy(zeros, start)
+			return
+		}
+		if conj < 0 {
+			w = complex(real(w), 0)
+		} else {
+			zeros[conj] = cmplx.Conj(w)
+		}
+		zeros[i] = w
+	}
+}
+
+// maxPolishOrder bounds the O(N³) double-double determinants of polishZeros.
+const maxPolishOrder = 40
+
+// zerosPencil is [−A −B; C D], row-major.
+func zerosPencil(sys *System) []float64 {
+	n, m, _ := sys.Dims()
+	N := n + m
+	p := make([]float64, N*N)
+	for i := range N {
+		for j := range N {
+			switch {
+			case i < n && j < n:
+				p[i*N+j] = -sys.A.At(i, j)
+			case i < n:
+				p[i*N+j] = -sys.B.At(i, j-n)
+			case j < n:
+				p[i*N+j] = sys.C.At(i-n, j)
+			default:
+				p[i*N+j] = sys.D.At(i-n, j-n)
+			}
+		}
+	}
+	return p
+}
+
+// pencilDet returns d and e with det(p + s·diag(I, 0)) = d·2ᵉ, by GEPP in
+// double-double.
+func pencilDet(p []float64, n int, s complex128) (d ddComplex, e int) {
+	N := int(math.Sqrt(float64(len(p))))
+	a := make([]ddComplex, len(p))
+	for i, v := range p {
+		a[i].re.hi = v
+	}
+	for i := range n {
+		a[i*N+i] = a[i*N+i].add(ddComplex{dd{real(s), 0}, dd{imag(s), 0}})
+	}
+	d.re.hi = 1
+	for k := range N {
+		piv := k
+		for i := k + 1; i < N; i++ {
+			if a[i*N+k].abs1() > a[piv*N+k].abs1() {
+				piv = i
+			}
+		}
+		if a[piv*N+k].abs1() == 0 {
+			return ddComplex{}, 0
+		}
+		if piv != k {
+			for j := k; j < N; j++ {
+				a[k*N+j], a[piv*N+j] = a[piv*N+j], a[k*N+j]
+			}
+			d = ddComplex{d.re.neg(), d.im.neg()}
+		}
+		d = d.mul(a[k*N+k])
+		_, x := math.Frexp(d.abs1())
+		d, e = ddComplex{d.re.ldexp(-x), d.im.ldexp(-x)}, e+x
+		for i := k + 1; i < N; i++ {
+			if a[i*N+k].abs1() == 0 {
+				continue
+			}
+			f := a[i*N+k].div(a[k*N+k])
+			for j := k + 1; j < N; j++ {
+				a[i*N+j] = a[i*N+j].sub(f.mul(a[k*N+j]))
+			}
+		}
+	}
+	return d, e
 }
 
 // zerosWork holds the buffers of mimoZerosWork and its helpers; the zero
 // value is ready for use. Each buffer is cleared when handed out, so a reused
 // one computes exactly what a fresh allocation does.
 type zerosWork struct {
-	legacy                        bool
 	real, d                       []float64
 	bf, af, pencil, dp, tau, pass []float64
 	query, work, qz, rd           []float64
-	out                           [2][2][]float64
+	out                           [2][]float64
 	infz, kronl, kronr, rdExp     []int
 }
 
@@ -316,128 +502,6 @@ func realizationCopyInto(sys *System, n, m, p int, f []float64) balancedRealizat
 		copyStrided(br.c, n, c.Data, c.Stride, p, n)
 	}
 	return br
-}
-
-// eigZeros returns the refined eigenvalues of A − B·(D⁻¹C), sorted.
-func eigZeros(sys *System, DinvC *mat.Dense, legacy bool) ([]complex128, error) {
-	var M mat.Dense
-	M.Mul(sys.B, DinvC)
-	M.Sub(sys.A, &M)
-	var ok bool
-	var zeros []complex128
-	if legacy {
-		var eig mat.Eigen
-		if ok = eig.Factorize(&M, mat.EigenNone); ok {
-			zeros = eig.Values(nil)
-		}
-	} else {
-		var eig storedEigen
-		if ok = eig.Factorize(&M, mat.EigenNone); ok {
-			zeros = eig.Values(nil)
-		}
-	}
-	if !ok {
-		return nil, fmt.Errorf("eigenvalues of A-BD⁻¹C did not converge: %w", ErrSchurFailed)
-	}
-	scale := mat.Norm(sys.A, 1) + mat.Norm(sys.B, 1)*mat.Norm(DinvC, 1)
-	tol := eps() * scale / zeroRefineTol
-	if failed := refineZeros(sys, zeros, scale, func(az float64) bool { return az < tol }); failed > 0 {
-		zeros = hybridZeros(sys, zeros, scale, tol, failed)
-	}
-	sortZeros(zeros)
-	return zeros, nil
-}
-
-// hybridZeros replaces the eig zeros below tol by the staircase zeros below
-// tol when both sets have the same size and either the staircase seeds
-// refine with fewer failures or their a priori error ε·‖[A B; C D]‖ is below
-// the eig one ε·scale (a near-multiple zero fails refinement either way).
-func hybridZeros(sys *System, zeros []complex128, scale, tol float64, failed int) []complex128 {
-	st, _, err := prescaledStaircaseZeros(sys, zerosPrescale(sys))
-	if err != nil {
-		return zeros
-	}
-	var low []complex128
-	for _, z := range st {
-		if cmplx.Abs(z) < tol {
-			low = append(low, z)
-		}
-	}
-	cand := make([]complex128, 0, len(zeros))
-	for _, z := range zeros {
-		if cmplx.Abs(z) >= tol {
-			cand = append(cand, z)
-		}
-	}
-	if len(cand)+len(low) != len(zeros) {
-		return zeros
-	}
-	cand = append(cand, low...)
-	if f := refineZeros(sys, cand, scale, func(az float64) bool { return az < tol }); f < failed || pencilNorm(sys) < scale {
-		return cand
-	}
-	return zeros
-}
-
-// prescaledStaircaseZeros returns the staircase zeros and normal rank of the
-// balanced model zs. Balancing evens out the entries the rank decisions
-// compare with ε·‖[A B; C D]‖, which often recovers zeros the unbalanced
-// reduction loses, but it can also lift the roundoff in a block that is
-// exactly zero above that threshold, or amplify it through a nearly
-// singular D and then clear the threshold by a wide margin. So when a
-// decision on zs came within rankMarginMin of its threshold, or within
-// rankMarginTrust and the reductions disagree on the pencil order or
-// normal rank (unless zs is square of full normal rank, whose zeros
-// mimoZeros refines on the exact pencil), the unscaled reduction of sys
-// competes: the set with more zeros passing zeroBackwardOK on zs, not
-// counting those beyond ‖zs‖ that a point of the same modulus matches
-// (classifyBackward), wins, then
-// the one with fewer clearly not zeros (classifyBackward), then the
-// unscaled one unless its smallest margin is below that of zs. The test
-// uses the larger of the two normal ranks unless the pencil at a generic
-// point already passes it.
-func prescaledStaircaseZeros(sys, zs *System) ([]complex128, int, error) {
-	return prescaledStaircaseZerosWork(sys, zs, new(zerosWork))
-}
-
-func prescaledStaircaseZerosWork(sys, zs *System, w *zerosWork) ([]complex128, int, error) {
-	pre := reduceStaircaseWork(zs, w, 0)
-	if zs == sys {
-		z, err := pre.zerosWork(w)
-		return z, pre.rank, err
-	}
-	_, m, p := sys.Dims()
-	low := pre.margin < rankMarginMin
-	if !low && (pre.margin >= rankMarginTrust || m == p && pre.rank == m) {
-		z, err := pre.zerosWork(w)
-		return z, pre.rank, err
-	}
-	raw := reduceStaircaseWork(sys, w, 1)
-	preferRaw := !low || raw.margin >= pre.margin
-	if !low && raw.nu == pre.nu && raw.rank == pre.rank {
-		z, err := pre.zerosWork(w)
-		return z, pre.rank, err
-	}
-	zr, errRaw := raw.zerosWork(w)
-	zp, errPre := pre.zerosWork(w)
-	switch {
-	case errRaw != nil && errPre != nil:
-		return nil, 0, errRaw
-	case errRaw != nil:
-		return zp, pre.rank, nil
-	case errPre != nil:
-		return zr, raw.rank, nil
-	}
-	rank := max(raw.rank, pre.rank)
-	if zeroBackwardOK(zs, complex(0.31, 0.83)*complex(pencilNorm(zs), 0), rank) {
-		rank = min(raw.rank, pre.rank)
-	}
-	okP, badP := classifyBackward(zs, zp, rank, true)
-	okR, badR := classifyBackward(zs, zr, rank, true)
-	if okP > okR || okP == okR && (badP < badR || badP == badR && !preferRaw) {
-		return zp, pre.rank, nil
-	}
-	return zr, raw.rank, nil
 }
 
 func capSISOZerosWork(sys *System, zeros []complex128, w *zerosWork) []complex128 {
@@ -558,153 +622,19 @@ func unitScale(x []float64) int {
 	return e
 }
 
-// squareDownZeros returns, when all but r rows of the I/O-scaled [C D] of
-// zs (columns of [B; D] when m > p) are combinations of the other r to
-// within rounding, the zeros of the square model keeping those r that pass
-// zeroBackwardOK on zs. The tall pencil then has the zeros of the square
-// one, and selecting rows rounds nothing, so an exactly dependent output
-// (input) costs no accuracy, unlike the staircase's elimination of it
-// through a nearly singular D.
-func squareDownZeros(sys, zs *System, r int) ([]complex128, error) {
-	n, m, p := zs.Dims()
-	a, b, c, d := zs.A, zs.B, zs.C, zs.D
-	if m > p {
-		a, b, c, d = mat.DenseCopyOf(a.T()), mat.DenseCopyOf(c.T()), mat.DenseCopyOf(b.T()), mat.DenseCopyOf(d.T())
-		m, p = p, m
-	}
-	rows := dependentRowBasis(c, d, n, m, p, r)
-	if rows == nil {
-		return nil, nil
-	}
-	cs, ds := mat.NewDense(r, n, nil), mat.NewDense(r, m, nil)
-	for k, i := range rows {
-		cs.SetRow(k, c.RawRowView(i))
-		ds.SetRow(k, d.RawRowView(i))
-	}
-	res, err := mimoZeros(&System{A: a, B: b, C: cs, D: ds, Dt: sys.Dt})
-	if err != nil || res.Rank != r {
-		return nil, err
-	}
-	var out []complex128
-	for _, z := range res.Zeros {
-		if zeroBackwardOK(zs, z, r) {
-			out = append(out, z)
-		}
-	}
-	return out, nil
-}
-
-// rowDependentTol is the residual, relative to the largest row norm and in
-// units of (n+m)·ε, below which dependentRowBasis counts a row of [C D] as
-// a combination of the chosen ones. Rows dependent up to the rounding of
-// their entries leave a residual below about 1.5 in these units; a looser
-// bound squares down models whose extra row is only nearly dependent and
-// returns zeros of the square model the tall pencil lacks.
-const rowDependentTol = 2
-
-// dependentRowBasis picks r rows of the p×(n+m) matrix [C D] by
-// Gram–Schmidt with largest-residual pivoting and returns them when every
-// other row's residual is within rowDependentTol, else nil.
-func dependentRowBasis(c, d *mat.Dense, n, m, p, r int) []int {
-	w := n + m
-	q := make([]float64, p*w)
-	var nmax float64
-	bl := blas64.Implementation()
-	for i := range p {
-		copy(q[i*w:i*w+n], c.RawRowView(i))
-		copy(q[i*w+n:(i+1)*w], d.RawRowView(i))
-		nmax = math.Max(nmax, bl.Dnrm2(w, q[i*w:(i+1)*w], 1))
-	}
-	tol := rowDependentTol * float64(w) * eps() * nmax
-	used := make([]bool, p)
-	rows := make([]int, 0, r)
-	for k := 0; k <= r; k++ {
-		best, bn := -1, 0.0
-		for i := range p {
-			if !used[i] {
-				if v := bl.Dnrm2(w, q[i*w:(i+1)*w], 1); v > bn {
-					best, bn = i, v
-				}
-			}
-		}
-		if k == r {
-			if bn > tol {
-				return nil
-			}
-			return rows
-		}
-		if !(bn > tol) {
-			return nil
-		}
-		used[best] = true
-		rows = append(rows, best)
-		qb := q[best*w : (best+1)*w]
-		for i := range p {
-			if !used[i] {
-				qi := q[i*w : (i+1)*w]
-				bl.Daxpy(w, -bl.Ddot(w, qi, 1, qb, 1)/(bn*bn), qb, 1, qi, 1)
-			}
-		}
-	}
-	return rows
-}
-
 // staircase is the reduced pencil s·bf − af of order nu from zerosStaircase.
 type staircase struct {
 	af, bf   []float64
 	nu, rank int
-	margin   float64
 }
 
 // reduceStaircaseWork is reduceStaircase with the buffers of w; the reduced
-// pencil lives in output slot 0 or 1 of w until the next reduction into it.
-func reduceStaircaseWork(sys *System, w *zerosWork, slot int) staircase {
+// pencil lives in w.out until the next reduction into it.
+func reduceStaircaseWork(sys *System, w *zerosWork) staircase {
 	n, m, p := sys.Dims()
-	af, bf, nu, rank, margin := zerosStaircaseWork(sys.A, sys.B, sys.C, sys.D, n, m, p, w, slot)
-	return staircase{af: af, bf: bf, nu: nu, rank: rank, margin: margin}
+	af, bf, nu, rank := zerosStaircaseWork(sys.A, sys.B, sys.C, sys.D, n, m, p, w)
+	return staircase{af: af, bf: bf, nu: nu, rank: rank}
 }
-
-func countBackwardOK(sys *System, zeros []complex128, rank int) int {
-	ok, _ := classifyBackward(sys, zeros, rank, false)
-	return ok
-}
-
-// classifyBackward counts the zeros passing zeroBackwardOK and those
-// clearly not zeros (ratio above zeroNotZeroRatio). With distinct, a
-// passing zero z with |z| > ‖sys‖ is not counted when a generic point w of
-// the same modulus passes too, with a ratio within zeroDistinctRatio of
-// that of z: the ratio of a strictly proper model tends to 0 as |s| grows,
-// so far out every point passes, including the rounding-noise zeros a rank
-// decision on a vanishing Markov parameter leaves where the model has
-// infinite zeros (MATLAB tzero returns those as infinite). But P(w) passes
-// beside true zeros beyond the pole band too, and ‖sys‖ grows with a large
-// C or B while the zeros stay put, so zeros inside ‖sys‖, or standing out
-// from w, count.
-func classifyBackward(sys *System, zeros []complex128, rank int, distinct bool) (ok, bad int) {
-	n, m, p := sys.Dims()
-	tol := zeroBackwardTol * math.Sqrt(float64((n+p)*(n+m))) * eps()
-	norm := pencilNorm(sys)
-	for _, z := range zeros {
-		switch r := zeroBackwardRatio(sys, z, rank); {
-		case r <= tol:
-			if az := cmplx.Abs(z); distinct && az > norm {
-				if rw := zeroBackwardRatio(sys, cmplx.Rect(az, 1+cmplx.Phase(z)), rank); rw <= tol && rw <= zeroDistinctRatio*r {
-					continue
-				}
-			}
-			ok++
-		case r > zeroNotZeroRatio:
-			bad++
-		}
-	}
-	return ok, bad
-}
-
-// zeroDistinctRatio is the factor within which the backward ratio at a
-// generic point of the same modulus marks a zero beyond ‖sys‖ as
-// indistinguishable. Rounding-noise zeros came within 5, true ones
-// beyond the pole band above 50; 4 to 64 lost no true zero in sweeps.
-const zeroDistinctRatio = 16
 
 // zeroBackwardTol bounds σ_{n+rank}(P(z))/σ₁(P(z)) in zeroBackwardOK, in
 // units of the staircase rank tolerance ε·√((n+p)(n+m)).
@@ -722,12 +652,12 @@ func zeroBackwardOK(sys *System, z complex128, rank int) bool {
 // zerosBackwardOK reports whether every zero passes zeroBackwardOK on the
 // scaled model.
 func zerosBackwardOK(sys *System, zeros []complex128, rank int) bool {
-	return len(zeros) == 0 || countBackwardOK(zerosPrescale(sys), zeros, rank) == len(zeros)
+	if len(zeros) == 0 {
+		return true
+	}
+	zs := zerosPrescale(sys)
+	return !slices.ContainsFunc(zeros, func(z complex128) bool { return !zeroBackwardOK(zs, z, rank) })
 }
-
-// zeroNotZeroRatio is the σ_{n+rank}(P(z))/σ₁(P(z)) above which z is
-// clearly not a zero, whatever its conditioning.
-const zeroNotZeroRatio = 1e-6
 
 // zeroBackwardRatio returns σ_{n+rank}(P(z))/σ₁(P(z)), +Inf when the rank
 // is out of range or the SVD fails.
@@ -774,19 +704,6 @@ func zeroBackwardRatio(sys *System, z complex128, rank int) float64 {
 	}
 	return sv[2*k-1] / sv[0]
 }
-
-// rankMarginTrust is the margin above which the balanced reduction is used
-// without comparing it with the unscaled one; the disagreements seen on
-// sweeps of nearly singular D came at margins up to about 1e4.
-const rankMarginTrust = 1e8
-
-// rankMarginMin is the factor by which every staircase rank decision on the
-// balanced model must clear its threshold for its result to be used.
-const rankMarginMin = 100
-
-// dInvCondMax is the condition number of D up to which mimoZeros uses
-// eig(A − B·D⁻¹·C) even when det D is tiny.
-const dInvCondMax = 1e12
 
 func (st staircase) zerosWork(w *zerosWork) ([]complex128, error) {
 	afData, bfData, nu := st.af, st.bf, st.nu
@@ -953,278 +870,6 @@ func binaryExp(x float64) (int, bool) {
 	return e, true
 }
 
-// pencilNorm returns ‖[A B; C D]‖_F.
-func pencilNorm(sys *System) float64 {
-	var s float64
-	for _, a := range []*mat.Dense{sys.A, sys.B, sys.C, sys.D} {
-		s = math.Hypot(s, mat.Norm(a, 2))
-	}
-	return s
-}
-
-// refineZeros polishes in place the zeros selected by sel(|z|), which seed
-// Newton's method on the exact pencil (zeroRefiner); scale is the norm the
-// zeros' absolute error is proportional to. A polished value replaces the
-// original only when the iteration converged without moving more than half
-// way to another zero or by more than half its modulus (plus 1e3·ε·scale),
-// and no two polished values merged, so a failed refinement leaves the
-// original value. It returns the number of selected zeros (conjugate pairs
-// counted once) left unpolished.
-func refineZeros(sys *System, zeros []complex128, scale float64, sel func(az float64) bool) (failed int) {
-	const slack = 1e3
-	if !(scale > 0) || math.IsInf(scale, 0) {
-		return 0
-	}
-	var zr *zeroRefiner
-	ref := make([]complex128, len(zeros))
-	copy(ref, zeros)
-	tried := make([]bool, len(zeros))
-	for i, z := range zeros {
-		if imag(z) < 0 {
-			continue
-		}
-		az := cmplx.Abs(z)
-		if !sel(az) {
-			continue
-		}
-		tried[i] = true
-		failed++
-		conj := -1
-		if imag(z) > 0 {
-			best := 1e-8 * az
-			for j, v := range zeros {
-				if d := cmplx.Abs(v - cmplx.Conj(z)); imag(v) < 0 && d <= best {
-					conj, best = j, d
-				}
-			}
-			if conj < 0 {
-				continue
-			}
-		}
-		gap := math.Inf(1)
-		for j, v := range zeros {
-			if j != i && j != conj {
-				gap = math.Min(gap, cmplx.Abs(v-z))
-			}
-		}
-		if zr == nil {
-			zr = newZeroRefiner(sys)
-		}
-		w, ok := zr.refine(z)
-		if !ok {
-			continue
-		}
-		if d := cmplx.Abs(w - z); !(d <= gap/2 && d <= az/2+slack*eps()*scale) {
-			continue
-		}
-		if imag(z) == 0 {
-			w = complex(real(w), 0)
-		}
-		ref[i] = w
-		if conj >= 0 {
-			ref[conj] = cmplx.Conj(w)
-		}
-		failed--
-	}
-	merged := make([]bool, len(zeros))
-	for i := range ref {
-		for j := i + 1; j < len(ref); j++ {
-			if zeros[i] != ref[i] || zeros[j] != ref[j] {
-				if cmplx.Abs(ref[i]-ref[j]) <= 1e-8*cmplx.Abs(ref[i]) && zeros[i] != zeros[j] {
-					merged[i], merged[j] = true, true
-				}
-			}
-		}
-	}
-	for i, v := range ref {
-		if merged[i] {
-			if tried[i] && imag(zeros[i]) >= 0 {
-				failed++
-			}
-			continue
-		}
-		zeros[i] = v
-	}
-	return failed
-}
-
-// zeroRefineTol is the estimated relative error above which
-// refineZeros polishes a zero.
-const zeroRefineTol = 1e-12
-
-// zeroRefineAllRatio is the ‖sys‖/‖zs‖ above which mimoZeros refines every
-// staircase zero of a square model. In sweeps of strongly scaled square
-// models, unrefined zeros at ratios down to 256 came out 100× less accurate
-// than without I/O scaling, none below 64; well-scaled models skip the
-// extra cost.
-const zeroRefineAllRatio = 16
-
-// zeroRefiner runs Newton's method on P(s)w = 0, P(s) = [sI−A −B; C D],
-// with w_k = 1 for the largest entry of the initial inverse-iteration
-// vector. The residual P(z)w is accumulated in compensated arithmetic from
-// the stored float64 entries, so the iteration converges to a zero of the
-// stored model to about working precision unless the zero is multiple or
-// ill-conditioned to the reciprocal of ε.
-type zeroRefiner struct {
-	n, m       int
-	a, b, c, d blas64.General
-	lu, w, r   []complex128
-	piv        []int
-	scale      float64 // max |A_ij|; zeros below ε²·scale count as converged
-}
-
-func newZeroRefiner(sys *System) *zeroRefiner {
-	n, m, _ := sys.Dims()
-	N := n + m
-	buf := make([]complex128, N*N+2*N)
-	return &zeroRefiner{
-		n: n, m: m,
-		a: sys.A.RawMatrix(), b: sys.B.RawMatrix(), c: sys.C.RawMatrix(), d: sys.D.RawMatrix(),
-		lu: buf[:N*N], w: buf[N*N : N*N+N], r: buf[N*N+N:],
-		piv: make([]int, N), scale: maxAbsDense(sys.A),
-	}
-}
-
-// fill sets lu to P(z), with column k replaced by [w₁..wₙ; 0] when k ≥ 0.
-func (zr *zeroRefiner) fill(z complex128, k int) {
-	n, m := zr.n, zr.m
-	N := n + m
-	for i := range n {
-		row := zr.lu[i*N : (i+1)*N]
-		for j, v := range zr.a.Data[i*zr.a.Stride : i*zr.a.Stride+n] {
-			row[j] = complex(-v, 0)
-		}
-		row[i] += z
-		for j, v := range zr.b.Data[i*zr.b.Stride : i*zr.b.Stride+m] {
-			row[n+j] = complex(-v, 0)
-		}
-	}
-	for i := range m {
-		row := zr.lu[(n+i)*N : (n+i+1)*N]
-		for j, v := range zr.c.Data[i*zr.c.Stride : i*zr.c.Stride+n] {
-			row[j] = complex(v, 0)
-		}
-		for j, v := range zr.d.Data[i*zr.d.Stride : i*zr.d.Stride+m] {
-			row[n+j] = complex(v, 0)
-		}
-	}
-	if k >= 0 {
-		for i := range N {
-			if i < n {
-				zr.lu[i*N+k] = zr.w[i]
-			} else {
-				zr.lu[i*N+k] = 0
-			}
-		}
-	}
-}
-
-// residual sets r = −P(z)w in compensated arithmetic.
-func (zr *zeroRefiner) residual(z complex128) {
-	n, m, w := zr.n, zr.m, zr.w
-	zre, zim := real(z), imag(z)
-	for i := range n {
-		var re, im compensatedSum
-		re.addProd(zre, real(w[i]))
-		re.addProd(-zim, imag(w[i]))
-		im.addProd(zre, imag(w[i]))
-		im.addProd(zim, real(w[i]))
-		for j, v := range zr.a.Data[i*zr.a.Stride : i*zr.a.Stride+n] {
-			re.addProd(-v, real(w[j]))
-			im.addProd(-v, imag(w[j]))
-		}
-		for j, v := range zr.b.Data[i*zr.b.Stride : i*zr.b.Stride+m] {
-			re.addProd(-v, real(w[n+j]))
-			im.addProd(-v, imag(w[n+j]))
-		}
-		zr.r[i] = complex(-re.value(), -im.value())
-	}
-	for i := range m {
-		var re, im compensatedSum
-		for j, v := range zr.c.Data[i*zr.c.Stride : i*zr.c.Stride+n] {
-			re.addProd(v, real(w[j]))
-			im.addProd(v, imag(w[j]))
-		}
-		for j, v := range zr.d.Data[i*zr.d.Stride : i*zr.d.Stride+m] {
-			re.addProd(v, real(w[n+j]))
-			im.addProd(v, imag(w[n+j]))
-		}
-		zr.r[n+i] = complex(-re.value(), -im.value())
-	}
-}
-
-// refine returns the zero Newton's method reaches from z0 and whether it
-// converged.
-func (zr *zeroRefiner) refine(z0 complex128) (complex128, bool) {
-	const maxIt = 10
-	N := zr.n + zr.m
-	k, ok := -1, false
-	for _, h := range [...]float64{0, 0x1p-40, 0x1p-26} {
-		if k, ok = zr.nullVector(z0 + complex(h, h)*complex(math.Max(cmplx.Abs(z0), 1), 0)); ok {
-			break
-		}
-	}
-	if !ok {
-		return z0, false
-	}
-	z := z0
-	for range maxIt {
-		zr.residual(z)
-		zr.fill(z, k)
-		if !cLUFactor(zr.lu, zr.piv, N) {
-			return z0, false
-		}
-		cLUSolve(zr.lu, zr.piv, zr.r, N, 1)
-		dz := zr.r[k]
-		for i, v := range zr.r {
-			if i != k {
-				zr.w[i] += v
-			}
-		}
-		z += dz
-		if cmplx.IsNaN(z) || cmplx.IsInf(z) {
-			return z0, false
-		}
-		if cmplx.Abs(dz) <= 4*eps()*(cmplx.Abs(z)+eps()*zr.scale) {
-			return z, true
-		}
-	}
-	return z0, false
-}
-
-// nullVector sets w to the inverse-iteration approximation of the right
-// null vector of P(z), scaled so its largest entry w_k is 1, and returns k.
-func (zr *zeroRefiner) nullVector(z complex128) (int, bool) {
-	N := zr.n + zr.m
-	zr.fill(z, -1)
-	if !cLUFactor(zr.lu, zr.piv, N) {
-		return 0, false
-	}
-	for i := range zr.w {
-		zr.w[i] = complex(1+0.25*float64(i%3), 0)
-	}
-	cLUSolve(zr.lu, zr.piv, zr.w, N, 1)
-	k, wMax := 0, 0.0
-	for i, v := range zr.w {
-		a := cabs1(v)
-		if math.IsNaN(a) || math.IsInf(a, 0) {
-			return 0, false
-		}
-		if a > wMax {
-			k, wMax = i, a
-		}
-	}
-	if !(wMax > 0) {
-		return 0, false
-	}
-	inv := crecip(zr.w[k])
-	for i := range zr.w {
-		zr.w[i] *= inv
-	}
-	zr.w[k] = 1
-	return k, true
-}
-
 // dggevEigenvaluesWorkLen returns the Dggev workspace length for an
 // eigenvalues-only n×n pencil. The optimal size includes Dormqr's 64×64
 // block-reflector buffer, but while k ≤ n stays within the Dgeqrf crossover
@@ -1242,17 +887,16 @@ func dggevEigenvaluesWorkLen(n int) int {
 	return int(work[0])
 }
 
-func zerosStaircase(A, B, C, D *mat.Dense, n, m, p int) (afOut, bfOut []float64, nu, rank int, margin float64) {
-	return zerosStaircaseWork(A, B, C, D, n, m, p, new(zerosWork), 0)
+func zerosStaircase(A, B, C, D *mat.Dense, n, m, p int) (afOut, bfOut []float64, nu, rank int) {
+	return zerosStaircaseWork(A, B, C, D, n, m, p, new(zerosWork))
 }
 
 // zerosStaircaseWork is zerosStaircase with the buffers of w, returning the
-// pencil in output slot 0 or 1 of w. Every LAPACK work array keeps the
+// pencil in w.out. Every LAPACK work array keeps the
 // length zerosStaircase gives it, since lwork selects blocked code.
-func zerosStaircaseWork(A, B, C, D *mat.Dense, n, m, p int, w *zerosWork, slot int) (afOut, bfOut []float64, nu, rank int, margin float64) {
-	margin = math.Inf(1)
+func zerosStaircaseWork(A, B, C, D *mat.Dense, n, m, p int, w *zerosWork) (afOut, bfOut []float64, nu, rank int) {
 	if n == 0 && min(m, p) == 0 {
-		return nil, nil, 0, 0, margin
+		return nil, nil, 0, 0
 	}
 
 	np := n + p
@@ -1284,7 +928,7 @@ func zerosStaircaseWork(A, B, C, D *mat.Dense, n, m, p int, w *zerosWork, slot i
 
 	// Tolerance
 	thresh := math.Sqrt(float64(np*mn)) * eps()
-	tol := thresh
+	tol := 10 * thresh
 
 	// svlmax = Frobenius norm of compound matrix
 	svlmax := 0.0
@@ -1298,12 +942,12 @@ func zerosStaircaseWork(A, B, C, D *mat.Dense, n, m, p int, w *zerosWork, slot i
 	kronl := growInts(&w.kronl, n+1)
 	kronr := growInts(&w.kronr, n+1)
 
-	nu, mu, _, ninfz := zerosStaircasePass(n, m, p, p, 0, svlmax, bf, stride, 0, infz, kronl, tol, &margin, growFloats(&w.pass, max(m+n, p+n, 1)))
+	nu, mu, _, ninfz := zerosStaircasePass(n, m, p, p, 0, svlmax, bf, stride, 0, infz, kronl, tol, growFloats(&w.pass, max(m+n, p+n, 1)))
 	rank = mu
 
 	numu := nu + mu
 	if numu == 0 {
-		return nil, nil, 0, rank, margin
+		return nil, nil, 0, rank
 	}
 	mnu := m + nu
 
@@ -1328,11 +972,11 @@ func zerosStaircaseWork(A, B, C, D *mat.Dense, n, m, p int, w *zerosWork, slot i
 		// Pass 2: reduce D to square invertible
 		ro2 := pp - mm
 		sigma2 := mm
-		nu, mu, _, _ = zerosStaircasePass(nn, mm, pp, ro2, sigma2, svlmax, af, afStride, ninfz, infz, kronr, tol, &margin, growFloats(&w.pass, max(mm+nn, pp+nn, 1)))
+		nu, mu, _, _ = zerosStaircasePass(nn, mm, pp, ro2, sigma2, svlmax, af, afStride, ninfz, infz, kronr, tol, growFloats(&w.pass, max(mm+nn, pp+nn, 1)))
 	}
 
 	if nu == 0 {
-		return nil, nil, 0, rank, margin
+		return nil, nil, 0, rank
 	}
 
 	// Pencil extraction
@@ -1362,16 +1006,16 @@ func zerosStaircaseWork(A, B, C, D *mat.Dense, n, m, p int, w *zerosWork, slot i
 	}
 
 	// Extract Af = af[0:nu, mu:mu+nu] and Bf = bf[0:nu, mu:mu+nu]
-	afOut = growFloats(&w.out[slot][0], nu*nu)
-	bfOut = growFloats(&w.out[slot][1], nu*nu)
+	afOut = growFloats(&w.out[0], nu*nu)
+	bfOut = growFloats(&w.out[1], nu*nu)
 	copyBlock(afOut, nu, 0, 0, af, afStride, 0, mu, nu, nu)
 	copyBlock(bfOut, nu, 0, 0, bfPencil, i1, 0, mu, nu, nu)
 
-	return afOut, bfOut, nu, rank, margin
+	return afOut, bfOut, nu, rank
 }
 
 func zerosStaircasePass(n, m, p, ro, sigma int, svlmax float64, abcd []float64, stride int,
-	ninfz int, infz, kronl []int, tol float64, margin *float64, work []float64) (nu, mu, nkrol, ninfzOut int) {
+	ninfz int, infz, kronl []int, tol float64, work []float64) (nu, mu, nkrol, ninfzOut int) {
 
 	mu = p
 	nu = n
@@ -1415,8 +1059,7 @@ func zerosStaircasePass(n, m, p, ro, sigma int, svlmax float64, abcd []float64, 
 			if sigma < m {
 				i1 := sigma
 				irow := nu + sigma
-				rankQR, svQR, jpvtSub, tauSub := colPivotQR(ro1, m-sigma, abcd[irow*stride+i1:], stride, tol, svlmax)
-				*margin = math.Min(*margin, rankMargin(svQR, rankQR, min(ro1, m-sigma), tol, svlmax))
+				rankQR, _, jpvtSub, tauSub := colPivotQR(ro1, m-sigma, abcd[irow*stride+i1:], stride, tol, svlmax)
 
 				// Apply column permutation to rows 0:nu+sigma, cols i1:i1+m-sigma
 				impl.Dlapmt(true, nu+sigma, m-sigma, abcd[i1:], stride, jpvtSub)
@@ -1461,8 +1104,7 @@ func zerosStaircasePass(n, m, p, ro, sigma int, svlmax float64, abcd []float64, 
 			// Step c: rank-revealing RQ on C2 block
 			c2row := nu + sigma
 			mntau := min(tau, nu)
-			rank2, sv2, _, tau2 := rowPivotRQ(tau, nu, abcd[c2row*stride+mm1:], stride, tol, svlmax)
-			*margin = math.Min(*margin, rankMargin(sv2, rank2, min(tau, nu), tol, svlmax))
+			rank2, _, _, tau2 := rowPivotRQ(tau, nu, abcd[c2row*stride+mm1:], stride, tol, svlmax)
 
 			if rank2 > 0 {
 				irow2 := c2row + tau - rank2
@@ -1510,25 +1152,6 @@ func zerosStaircasePass(n, m, p, ro, sigma int, svlmax float64, abcd []float64, 
 	return nu, mu, nkrol, ninfzOut
 }
 
-// rankMargin returns how far a pivoted QR/RQ rank decision with estimates
-// sv = (σmax, σmin of the kept part, σmin had one more been kept) cleared
-// its threshold, as a ratio ≥ 1 (+Inf when nothing was rejected or kept).
-func rankMargin(sv [3]float64, rank, k int, rcond, svlmax float64) float64 {
-	thr := rcond * math.Max(svlmax, sv[0])
-	margin := math.Inf(1)
-	if rank > 0 && thr > 0 {
-		margin = sv[1] / thr
-	}
-	if rank < k && sv[2] > 0 {
-		margin = math.Min(margin, thr/sv[2])
-	}
-	return margin
-}
-
-func nearZero(x float64) bool {
-	return math.Abs(x) < 1e-14
-}
-
 // sortZerosInsertion is the length up to which sort.Slice insertion-sorts.
 const sortZerosInsertion = 12
 
@@ -1552,4 +1175,9 @@ func sortZeros(z []complex128) {
 	sort.Slice(z, func(i, j int) bool {
 		return cmplx.Abs(z[i]) < cmplx.Abs(z[j])
 	})
+}
+
+// pencilNorm bounds the norm of [A B; C D].
+func pencilNorm(sys *System) float64 {
+	return math.Hypot(math.Hypot(mat.Norm(sys.A, 2), mat.Norm(sys.B, 2)), math.Hypot(mat.Norm(sys.C, 2), mat.Norm(sys.D, 2)))
 }

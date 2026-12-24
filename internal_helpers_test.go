@@ -188,18 +188,18 @@ func (td timeDomain) frequencyVariable(w float64) complex128 {
 }
 
 func reduceStaircase(sys *System) staircase {
-	return reduceStaircaseWork(sys, new(zerosWork), 0)
+	return reduceStaircaseWork(sys, new(zerosWork))
 }
 
 // staircaseZeros returns the finite eigenvalues of the staircase-reduced
-// pencil, the normal rank and the smallest rank-decision margin.
-func staircaseZeros(sys *System) ([]complex128, int, float64, error) {
+// pencil and the normal rank.
+func staircaseZeros(sys *System) ([]complex128, int, error) {
 	st := reduceStaircase(sys)
 	z, err := st.zeros()
 	if err != nil {
-		return nil, 0, 0, err
+		return nil, 0, err
 	}
-	return z, st.rank, st.margin, nil
+	return z, st.rank, nil
 }
 
 // zeros returns the finite eigenvalues of the reduced pencil.

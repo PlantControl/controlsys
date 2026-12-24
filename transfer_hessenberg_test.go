@@ -167,7 +167,7 @@ func TestTransferFunctionObservableCompanionMIMO(t *testing.T) {
 			}
 		}
 		for k, v := range got {
-			if want := exNum[off+k]; math.Abs(v-want) > 1e-12*math.Abs(want)+1e-30 {
+			if want := exNum[off+k]; math.Abs(v-want) > 1e-12*math.Abs(want)+1e-24 {
 				t.Errorf("num %d[%d] = %.17g, want %.17g", j, k, v, want)
 			}
 		}

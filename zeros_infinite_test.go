@@ -103,50 +103,6 @@ func vanishingMarkovModel() (a, b, c []float64) {
 		[]float64{-142.41775793762778, 47.204252982690086, -16.13755010077696, -144.21002232543742, 66.02760815553987}
 }
 
-// TestZerosSimilarCompanionRelativeDegree: companion realizations of
-// k/den(s) ("none") and 5.8e-4·(s+2)(s+3)/den(s) ("s+2,s+3") under a dense
-// similarity, so the vanishing Markov parameters are rounding noise (exactly,
-// below 2ε of |C|·|A|^(k−1)·|B|) and the relative degree is 5 (3). The
-// balanced staircase kept a noise block at margins 1.5 to 22, and the
-// arbitration, when it ran, picked it or an unscaled reduction keeping one
-// too, returning zeros far out (±6.57e5, triples at 4e4; 3.7e13 and −9.7e11
-// beside −2, −3), which MATLAB tzero returns as infinite. MYNTN2.
-func TestZerosSimilarCompanionRelativeDegree(t *testing.T) {
-	capped := 0
-	for _, tc := range similarCompanionModels() {
-		const n = 5
-		h, bound := exactMarkov(tc.a, tc.b, tc.c, n)
-		for k := range n {
-			if noise := math.Abs(h[k]) <= 2*eps()*bound[k]; noise != (k < n-1-len(tc.want)) {
-				t.Fatalf("%s: oracle: h%d = %g, bound %g", tc.name, k+1, h[k], bound[k])
-			}
-		}
-		for _, dt := range []float64{0, 0.1} {
-			sys, err := NewFromSlices(n, 1, 1, tc.a, tc.b, tc.c, []float64{0}, dt)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if st, _, err := prescaledStaircaseZeros(sys, zerosPrescale(sys)); err == nil && len(st) > len(tc.want) {
-				capped++
-			}
-			res, err := sys.ZerosDetail()
-			if err != nil {
-				t.Fatal(err)
-			}
-			ok := len(res.Zeros) == len(tc.want) && res.Rank == 1
-			for i := 0; ok && i < len(tc.want); i++ {
-				ok = cmplx.Abs(res.Zeros[i]-tc.want[i]) <= 1e-6
-			}
-			if !ok {
-				t.Errorf("%s dt=%g: zeros %v rank %d, want %v, rank 1", tc.name, dt, res.Zeros, res.Rank, tc.want)
-			}
-		}
-	}
-	if capped < 4 {
-		t.Errorf("precondition: staircase kept noise zeros in %d of 10 cases, want ≥ 4", capped)
-	}
-}
-
 type siso5Model struct {
 	name    string
 	a, b, c []float64
@@ -200,66 +156,6 @@ func similarCompanionModels() []siso5Model {
 		}, []float64{-0.11844914219805149, 0.08850987556274156, 0.41014895225342224, 0.5482328974640411, 0.7002416175514553},
 			[]float64{0.0784628111668368, 0.028914817667556394, -0.01347153637344174, -0.09389612152148384, 0.09102127530997685},
 			[]complex128{-2, -3}},
-	}
-}
-
-// TestZerosLargeOutputGainKeepsZeros: companion realizations of known
-// zeros under an orthogonal similarity, where ‖C‖ (1.6e13 for a gain of
-// 1e9; 4e7 from the companion coefficients alone) dominates ‖P‖ of the
-// balanced model. Its staircase decision lands within rankMarginMin, so
-// arbitration runs and must keep the true zeros, as MATLAB tzero, which is
-// invariant to output scaling. Testing distinguishability at modulus
-// max(|z|, ‖P‖) counted none of them and returned [] (gain 1e9) or
-// {−45.08, −52.16±42.42i} (unscaled). JHFQWK.
-func TestZerosLargeOutputGainKeepsZeros(t *testing.T) {
-	for _, tc := range []struct {
-		name    string
-		n       int
-		a, b, c []float64
-		want    []complex128
-		tol     float64
-	}{
-		{"gain1e9", 5, []float64{
-			-176.43879948621068, -52.592456431717196, 68.56051650089319, -21.520142157024132, 33.219508092055285,
-			696.0943390064521, 208.893899591836, -274.36083450914475, 85.04031968346678, -130.52292655268533,
-			362.73004494873385, 108.31806554354489, -143.2003292877212, 44.40517611962239, -68.98131507567331,
-			357.26789902248186, 108.01629993655823, -140.59622290456792, 43.81031858635301, -67.77994164275947,
-			-344.43554026971776, -103.42774050820113, 135.65613212742383, -41.05052713123383, 65.00091059574271,
-		}, []float64{0.1865872322789961, -0.7363496990107561, -0.38379963920809024, -0.37814491658418137, 0.3642507165710385},
-			[]float64{-1.6375237119942805e+13, -1.9369463261305366e+12, 5.871082845628281e+11, -2.6946142223121226e+12, 2.293798110296307e+12},
-			[]complex128{complex(-56.8195, 116.8170), complex(-56.8195, -116.8170)}, 1e-6},
-		{"unscaled", 7, []float64{
-			5.447249118388404, 18.1199731688176, -7.527868178710931, -35.61291038469344, -9.392880314721097, 19.761683789690952, -23.507823186995516,
-			8.465759911249139, 28.030483339420396, -11.615895739833936, -56.207496819752606, -14.364661457581365, 32.673963060591305, -36.763684837075715,
-			-12.314298900992148, -41.106165764369855, 15.890845903643251, 81.77939447611128, 20.38863679065462, -46.96318104873932, 54.31101426646289,
-			-0.637739075984207, 0.060836990958524975, -0.21285822188433245, 1.1836154503145508, 0.45577034061537064, -0.3267514678813866, 0.16340318000623028,
-			-1.313858564247498, -3.5228547481976467, 1.0336433056282497, 6.588996026577644, 1.9926741626366253, -3.710322221414347, 4.840732603125107,
-			-5.004906914815527, -15.44694469103281, 6.027654020099627, 29.845594373960058, 6.9121089481001405, -16.970977512606307, 19.301559504329006,
-			10.247363076727005, 33.7577440704105, -13.952764221969977, -68.68486391151626, -16.6233451019077, 38.70302012156812, -45.382890461796926,
-		}, []float64{0.2737231092384947, 0.4365245747692002, -0.6307852121371015, -0.005044876434365073, -0.05639552104019392, -0.23077185072352172, 0.5293112681424227},
-			[]float64{-4.133238156755118e+07, 1.0008380977551136e+07, 2.621813703869763e+07, -1.4362905359287597e+07, 590815.4189168043, -2.104105634829873e+07, 3.511716969395557e+07},
-			[]complex128{-45.0797, -89.1304, complex(-119.754, 45.920), complex(-119.754, -45.920)}, 1e-3},
-	} {
-		sys, err := NewFromSlices(tc.n, 1, 1, tc.a, tc.b, tc.c, []float64{0}, 0)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if m := reduceStaircase(zerosPrescale(sys)).margin; !(m < rankMarginMin) {
-			t.Fatalf("%s: precondition: balanced staircase margin %g, want < %d (arbitration)", tc.name, m, rankMarginMin)
-		}
-		got, err := sys.Zeros()
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, w := range tc.want {
-			best := math.Inf(1)
-			for _, z := range got {
-				best = math.Min(best, cmplx.Abs(z-w))
-			}
-			if !(best <= tc.tol*cmplx.Abs(w)) {
-				t.Errorf("%s: zero %v missing from %v", tc.name, w, got)
-			}
-		}
 	}
 }
 
@@ -330,6 +226,91 @@ func BenchmarkZerosVanishingMarkov(b *testing.B) {
 	for b.Loop() {
 		if _, err := sys.Zeros(); err != nil {
 			b.Fatal(err)
+		}
+	}
+}
+
+// Companion realizations of k/den(s) ("none") and 5.8e-4·(s+2)(s+3)/den(s)
+// ("s+2,s+3") under a dense similarity: the vanishing Markov parameters are
+// rounding noise, so the relative degree is 5 (3) and the far zeros a
+// staircase finds there are infinite, as in MATLAB tzero.
+func TestZerosSimilarCompanionRelativeDegree(t *testing.T) {
+	for _, tc := range similarCompanionModels() {
+		const n = 5
+		h, bound := exactMarkov(tc.a, tc.b, tc.c, n)
+		for k := range n {
+			if noise := math.Abs(h[k]) <= 2*eps()*bound[k]; noise != (k < n-1-len(tc.want)) {
+				t.Fatalf("%s: oracle: h%d = %g, bound %g", tc.name, k+1, h[k], bound[k])
+			}
+		}
+		for _, dt := range []float64{0, 0.1} {
+			sys, err := NewFromSlices(n, 1, 1, tc.a, tc.b, tc.c, []float64{0}, dt)
+			if err != nil {
+				t.Fatal(err)
+			}
+			res, err := sys.ZerosDetail()
+			if err != nil {
+				t.Fatal(err)
+			}
+			ok := len(res.Zeros) == len(tc.want) && res.Rank == 1
+			for i := 0; ok && i < len(tc.want); i++ {
+				ok = cmplx.Abs(res.Zeros[i]-tc.want[i]) <= 1e-6
+			}
+			if !ok {
+				t.Errorf("%s dt=%g: zeros %v rank %d, want %v, rank 1", tc.name, dt, res.Zeros, res.Rank, tc.want)
+			}
+		}
+	}
+}
+
+// Companion realizations of known zeros under an orthogonal similarity,
+// where ‖C‖ dominates the balanced model: the zeros must not depend on the
+// output scaling.
+func TestZerosLargeOutputGainKeepsZeros(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		n       int
+		a, b, c []float64
+		want    []complex128
+		tol     float64
+	}{
+		{"gain1e9", 5, []float64{
+			-176.43879948621068, -52.592456431717196, 68.56051650089319, -21.520142157024132, 33.219508092055285,
+			696.0943390064521, 208.893899591836, -274.36083450914475, 85.04031968346678, -130.52292655268533,
+			362.73004494873385, 108.31806554354489, -143.2003292877212, 44.40517611962239, -68.98131507567331,
+			357.26789902248186, 108.01629993655823, -140.59622290456792, 43.81031858635301, -67.77994164275947,
+			-344.43554026971776, -103.42774050820113, 135.65613212742383, -41.05052713123383, 65.00091059574271,
+		}, []float64{0.1865872322789961, -0.7363496990107561, -0.38379963920809024, -0.37814491658418137, 0.3642507165710385},
+			[]float64{-1.6375237119942805e+13, -1.9369463261305366e+12, 5.871082845628281e+11, -2.6946142223121226e+12, 2.293798110296307e+12},
+			[]complex128{complex(-56.8195, 116.8170), complex(-56.8195, -116.8170)}, 1e-6},
+		{"unscaled", 7, []float64{
+			5.447249118388404, 18.1199731688176, -7.527868178710931, -35.61291038469344, -9.392880314721097, 19.761683789690952, -23.507823186995516,
+			8.465759911249139, 28.030483339420396, -11.615895739833936, -56.207496819752606, -14.364661457581365, 32.673963060591305, -36.763684837075715,
+			-12.314298900992148, -41.106165764369855, 15.890845903643251, 81.77939447611128, 20.38863679065462, -46.96318104873932, 54.31101426646289,
+			-0.637739075984207, 0.060836990958524975, -0.21285822188433245, 1.1836154503145508, 0.45577034061537064, -0.3267514678813866, 0.16340318000623028,
+			-1.313858564247498, -3.5228547481976467, 1.0336433056282497, 6.588996026577644, 1.9926741626366253, -3.710322221414347, 4.840732603125107,
+			-5.004906914815527, -15.44694469103281, 6.027654020099627, 29.845594373960058, 6.9121089481001405, -16.970977512606307, 19.301559504329006,
+			10.247363076727005, 33.7577440704105, -13.952764221969977, -68.68486391151626, -16.6233451019077, 38.70302012156812, -45.382890461796926,
+		}, []float64{0.2737231092384947, 0.4365245747692002, -0.6307852121371015, -0.005044876434365073, -0.05639552104019392, -0.23077185072352172, 0.5293112681424227},
+			[]float64{-4.133238156755118e+07, 1.0008380977551136e+07, 2.621813703869763e+07, -1.4362905359287597e+07, 590815.4189168043, -2.104105634829873e+07, 3.511716969395557e+07},
+			[]complex128{-45.0797, -89.1304, complex(-119.754, 45.920), complex(-119.754, -45.920)}, 1e-3},
+	} {
+		sys, err := NewFromSlices(tc.n, 1, 1, tc.a, tc.b, tc.c, []float64{0}, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := sys.Zeros()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, w := range tc.want {
+			best := math.Inf(1)
+			for _, z := range got {
+				best = math.Min(best, cmplx.Abs(z-w))
+			}
+			if !(best <= tc.tol*cmplx.Abs(w)) {
+				t.Errorf("%s: zero %v missing from %v", tc.name, w, got)
+			}
 		}
 	}
 }

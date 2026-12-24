@@ -418,7 +418,7 @@ func pidtuneNearIntegrator(plant *System, wc float64) bool {
 	if err != nil {
 		return false
 	}
-	zeros, _ := model.zerosValueOpt(true)
+	zeros, _ := model.zerosValue()
 	at, tol := pidtuneIntegratorTol(plant, poles, wc)
 	near := 0
 	for _, p := range poles {
@@ -451,7 +451,7 @@ func pidtuneZeroAtIntegrator(plant *System) bool {
 	if err != nil {
 		return false
 	}
-	zeros, err := model.zerosValueOpt(true)
+	zeros, err := model.zerosValue()
 	if err != nil {
 		return false
 	}
@@ -556,7 +556,7 @@ func pidtuneIntegratingCrossover(plant *System) (float64, error) {
 	at, tol := pidtuneIntegratorCluster(plant, poles)
 	w := pidtuneSlowestRoot(plant, poles, at, tol)
 	if math.IsInf(w, 1) {
-		zeros, err := model.zerosValueOpt(true)
+		zeros, err := model.zerosValue()
 		if err != nil {
 			return 0, err
 		}

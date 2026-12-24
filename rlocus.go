@@ -356,7 +356,7 @@ func breakPoints(sys *System, delay int, poles, zeros []complex128, negative boo
 			add(c.at, c.reach)
 		}
 	}
-	stationary, err := slope.zerosDetailOpt("breakaway points", false, false)
+	stationary, err := slope.zerosDetailOpt("breakaway points", false)
 	if err != nil {
 		return points, err
 	}
