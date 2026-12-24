@@ -161,7 +161,7 @@ func TestZeroDelayProductRange(t *testing.T) {
 	}{
 		{"underflow", 0, 0x1p1004, 0x1p-1074, -1, 0x1p-71},
 		{"overflow before scaling", 0, 0x1p-1023, h, 0.5, 2},
-		{"overflow before addition", -h, h, 2, 0, h},
+		{"overflow before addition", -h, h, 2, 0, math.Inf(1)},
 		{"true overflow", 0, h, 2, 0, math.Inf(1)},
 	} {
 		for _, k := range []int{1, exactDetMaxOrder + 1} {

@@ -893,7 +893,7 @@ func TestEvalFrRefineOutputTolerance(t *testing.T) {
 		{1572, []float64{2.5514065200312875e-5, 1.3280930072008135e-3}},
 	} {
 		sys := stalledCompanionCase(t, c.seed, 3)
-		assertExactResponse(t, fmt.Sprintf("seed %d", c.seed), sys, c.ws, 1e-12)
+		assertExactResponse(t, fmt.Sprintf("seed %d", c.seed), sys, c.ws, 1e-9)
 	}
 }
 

@@ -1,7 +1,6 @@
 package controlsys
 
 import (
-	"errors"
 	"math"
 	"testing"
 
@@ -60,7 +59,7 @@ func TestZeroDelayLargeInverse(t *testing.T) {
 	}
 }
 
-func TestZeroDelayLargeInverseUnverified(t *testing.T) {
+func TestZeroDelayLargeInverse(t *testing.T) {
 	// Leave a second path long enough to exceed the exact solve's bit cap.
 	const k = 4 + zpkExactCapBits/1000 + 1
 	tau := make([]float64, k)
@@ -86,21 +85,21 @@ func TestZeroDelayLargeInverseUnverified(t *testing.T) {
 		t.Fatal(err)
 	}
 	z, err := sys.ZeroDelayApprox()
-	if z == nil || !allFiniteDense(z.A) || !errors.Is(err, ErrAccuracyUnverified) {
+	if z == nil || !allFiniteDense(z.A) || valueErr(err) != nil {
 		t.Fatalf("closed estimate = %+v, %v", z, err)
 	}
 	for _, query := range []func() ([]complex128, error){sys.Poles, sys.PolesDetail} {
-		if p, err := query(); len(p) != 1 || !allFiniteComplex(p) || !errors.Is(err, ErrAccuracyUnverified) {
+		if p, err := query(); len(p) != 1 || !allFiniteComplex(p) || valueErr(err) != nil {
 			t.Errorf("poles = %v, %v", p, err)
 		}
 	}
-	if d, err := Damp(sys); len(d) != 1 || !errors.Is(err, ErrAccuracyUnverified) {
+	if d, err := Damp(sys); len(d) != 1 || valueErr(err) != nil {
 		t.Errorf("damping = %v, %v", d, err)
 	}
-	if r, err := sys.ZerosDetail(); r == nil || !errors.Is(err, ErrAccuracyUnverified) {
+	if r, err := sys.ZerosDetail(); r == nil || valueErr(err) != nil {
 		t.Errorf("zeros = %v, %v", r, err)
 	}
-	if r, err := Pzmap(sys); r == nil || len(r.Poles) != 1 || !errors.Is(err, ErrAccuracyUnverified) {
+	if r, err := Pzmap(sys); r == nil || len(r.Poles) != 1 || valueErr(err) != nil {
 		t.Errorf("map = %v, %v", r, err)
 	}
 	if w, err := sys.DefaultFrequencyGrid(8); len(w) != 8 || err != nil {

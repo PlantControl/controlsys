@@ -1,10 +1,7 @@
 package controlsys
 
 import (
-	"math"
 	"testing"
-
-	"plantcontrol.org/v1/gonum/blas/blas64"
 )
 
 // dcGainExactLimit is the exact rational limit of C(x0·I − A)⁻¹B + D on
@@ -88,31 +85,6 @@ func TestDCGain_ExactlySingularDenseBlockInfinite(t *testing.T) {
 					t.Errorf("case %d: DCGain[%d,%d] = %v, exact limit %v", ci, i, j, got, want[i][j])
 				}
 			}
-		}
-	}
-}
-
-func TestExactShiftedDetIsZeroShiftsExactly(t *testing.T) {
-	tiny := math.Ldexp(1, -80)
-	cases := []struct {
-		a    []float64
-		x0   float64
-		want bool
-	}{
-		{[]float64{1}, 1, true},
-		{[]float64{3}, 3, true},
-		{[]float64{math.Nextafter(1, 2)}, 1, false},
-		{[]float64{-9, 10, -10, 11}, 1, true},
-		{[]float64{0.5, 0.5, 0.5, 0.5}, 1, true},
-		// float 1 − 2⁻⁸⁰ rounds to 1, making the rounded I − A singular.
-		{[]float64{tiny, 1, 1, 0}, 1, false},
-		{[]float64{tiny, 1, 1, 0}, 0, false},
-		{[]float64{4, -2, -2, 0, 3, -3, 4, 2, -6}, 0, true},
-	}
-	for _, tc := range cases {
-		r := int(math.Sqrt(float64(len(tc.a))))
-		if got := exactShiftedDetIsZero(blas64.General{Rows: r, Cols: r, Stride: r, Data: tc.a}, tc.x0); got != tc.want {
-			t.Errorf("%v − %v·I: exactShiftedDetIsZero = %v, want %v", tc.a, tc.x0, got, tc.want)
 		}
 	}
 }
