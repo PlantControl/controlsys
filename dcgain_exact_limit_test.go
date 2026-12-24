@@ -4,7 +4,6 @@ import (
 	"math"
 	"math/big"
 	"math/rand/v2"
-	"slices"
 	"testing"
 )
 
@@ -152,28 +151,6 @@ func TestBareissSolve_AdjugateIdentityAndSingular(t *testing.T) {
 					t.Fatalf("trial %d: (M·y)[%d,%d] = %v, want det·R = %v", trial, i, j, s, want)
 				}
 			}
-		}
-	}
-}
-
-// FSLFI7: interpolation on nodes skipped where σ̂I + P̂ is singular
-// recovers the polynomial exactly.
-func TestNewtonAscending_NonConsecutiveNodes(t *testing.T) {
-	coef := []int64{0, -7, 3, 0, 11, -2}
-	xs := []int64{1, 2, 4, 5, 9, 13}
-	y := make([]*big.Int, len(xs))
-	for k, x := range xs {
-		v := new(big.Int)
-		for _, c := range slices.Backward(coef) {
-			v.Mul(v, big.NewInt(x))
-			v.Add(v, big.NewInt(c))
-		}
-		y[k] = v
-	}
-	got := newtonAscending(xs, y)
-	for d, c := range coef {
-		if got[d].Cmp(big.NewRat(c, 1)) != 0 {
-			t.Fatalf("coef[%d] = %v, want %d", d, got[d], c)
 		}
 	}
 }

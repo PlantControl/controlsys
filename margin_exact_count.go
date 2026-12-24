@@ -3,7 +3,6 @@ package controlsys
 import (
 	"math"
 	"math/big"
-	"math/bits"
 )
 
 // marginCountMaxOrder caps the order whose gain crossings exactCrossings
@@ -69,83 +68,6 @@ func ipolyAxpy(a *big.Int, x ipoly, b *big.Int, y ipoly) ipoly {
 		}
 	}
 	return o.trim()
-}
-
-func ipolyContent(p ipoly) *big.Int {
-	g := new(big.Int)
-	for _, v := range p {
-		g.GCD(nil, nil, g, v)
-		if g.BitLen() == 1 {
-			break
-		}
-	}
-	return g
-}
-
-func ipolyPrimitive(p ipoly) ipoly {
-	g := ipolyContent(p)
-	if g.Sign() == 0 || g.Cmp(big.NewInt(1)) == 0 {
-		return p
-	}
-	o := newIpoly(len(p))
-	for i, v := range p {
-		o[i].Quo(v, g)
-	}
-	return o
-}
-
-// ipolyPseudoRem is the pseudo-remainder of a by b.
-func ipolyPseudoRem(a, b ipoly) ipoly {
-	r := a.clone()
-	lb := b[len(b)-1]
-	t := new(big.Int)
-	for len(r) >= len(b) && len(r) > 0 {
-		lr := r[len(r)-1]
-		sh := len(r) - len(b)
-		for _, c := range r[:len(r)-1] {
-			c.Mul(c, lb)
-		}
-		for i, v := range b[:len(b)-1] {
-			r[sh+i].Sub(r[sh+i], t.Mul(lr, v))
-		}
-		r = r[:len(r)-1].trim()
-	}
-	return r
-}
-
-// ipolyGCD is the primitive gcd of a and b (primitive PRS).
-func ipolyGCD(a, b ipoly) ipoly {
-	a, b = ipolyPrimitive(a.trim()), ipolyPrimitive(b.trim())
-	if len(a) < len(b) {
-		a, b = b, a
-	}
-	for len(b) > 0 {
-		r := ipolyPrimitive(ipolyPseudoRem(a, b))
-		a, b = b, r
-	}
-	return a
-}
-
-// ipolyExactQuo divides a by b, which divides it exactly over the rationals;
-// the quotient is scaled to a primitive integer polynomial.
-func ipolyExactQuo(a, b ipoly) ipoly {
-	n := len(a) - len(b) + 1
-	if n <= 0 {
-		return nil
-	}
-	// By Gauss's lemma the primitive divisor gives an integer quotient.
-	b = ipolyPrimitive(b)
-	d := len(b) - 1
-	r := a.clone()
-	q := make(ipoly, n)
-	t := new(big.Int)
-	for k := n - 1; k >= 0; k-- {
-		q[k] = r[k+d].Quo(r[k+d], b[d])
-		for i, v := range b[:d] {
-			r[k+i].Sub(r[k+i], t.Mul(q[k], v))
-		}
-	}
-	return ipolyPrimitive(q.trim())
 }
 
 func ipolyReverse(p ipoly) ipoly {
@@ -381,75 +303,6 @@ func newLoopPolys(n int, a, b, c []float64, d, dt float64) (*loopPolys, bool) {
 	return lp, true
 }
 
-// structuralCore is the SISO explicit sys restricted to the states that
-// the input reaches and that reach the output through the exact nonzero
-// pattern of A: the other states enter the transfer function through
-// exactly zero blocks only, so it is the same exactly. It is sys itself
-// where every state is kept, and nil where none is.
-func structuralCore(sys *System) *System {
-	n, _, _ := sys.Dims()
-	ar, br, cr := sys.A.RawMatrix(), sys.B.RawMatrix(), sys.C.RawMatrix()
-	reach, obs := make([]bool, n), make([]bool, n)
-	var stack []int
-	for i := range n {
-		if br.Data[i*br.Stride] != 0 {
-			reach[i] = true
-			stack = append(stack, i)
-		}
-	}
-	for len(stack) > 0 {
-		j := stack[len(stack)-1]
-		stack = stack[:len(stack)-1]
-		for i := range n {
-			if !reach[i] && ar.Data[i*ar.Stride+j] != 0 {
-				reach[i] = true
-				stack = append(stack, i)
-			}
-		}
-	}
-	for j := range n {
-		if cr.Data[j] != 0 {
-			obs[j] = true
-			stack = append(stack, j)
-		}
-	}
-	for len(stack) > 0 {
-		i := stack[len(stack)-1]
-		stack = stack[:len(stack)-1]
-		for j := range n {
-			if !obs[j] && ar.Data[i*ar.Stride+j] != 0 {
-				obs[j] = true
-				stack = append(stack, j)
-			}
-		}
-	}
-	var keep []int
-	for i := range n {
-		if reach[i] && obs[i] {
-			keep = append(keep, i)
-		}
-	}
-	if len(keep) == n {
-		return sys
-	}
-	k := len(keep)
-	if k == 0 {
-		return nil
-	}
-	a, b, c := make([]float64, k*k), make([]float64, k), make([]float64, k)
-	for ii, i := range keep {
-		for jj, j := range keep {
-			a[ii*k+jj] = ar.Data[i*ar.Stride+j]
-		}
-		b[ii], c[ii] = br.Data[i*br.Stride], cr.Data[i]
-	}
-	core, err := NewFromSlices(k, 1, 1, a, b, c, []float64{sys.D.At(0, 0)}, sys.Dt)
-	if err != nil {
-		return nil
-	}
-	return core
-}
-
 func (sys *System) n() int {
 	n, _, _ := sys.Dims()
 	return n
@@ -466,89 +319,6 @@ func taylorShiftBy(p ipoly, a *big.Int) ipoly {
 		}
 	}
 	return q
-}
-
-// squarefreePrime is the Mersenne prime 2^61 − 1.
-const squarefreePrime = 1<<61 - 1
-
-func mulMod(a, b uint64) uint64 {
-	hi, lo := bits.Mul64(a, b)
-	_, r := bits.Div64(hi, lo, squarefreePrime)
-	return r
-}
-
-func powMod(a, e uint64) uint64 {
-	r := uint64(1)
-	for ; e > 0; e >>= 1 {
-		if e&1 == 1 {
-			r = mulMod(r, a)
-		}
-		a = mulMod(a, a)
-	}
-	return r
-}
-
-// coprimeModPrime reports a proof that p and q have no common factor over
-// the rationals: modulo the prime, which does not divide p's leading
-// coefficient, gcd(p, q) is a constant. A common factor g of degree ≥ 1
-// keeps its degree modulo the prime (its leading coefficient divides
-// p's) and divides both. False proves nothing.
-func coprimeModPrime(p, q ipoly) bool {
-	a := reduceModPrime(p)
-	if len(a) != len(p) || len(a) == 0 {
-		return false
-	}
-	b := reduceModPrime(q)
-	for len(b) > 0 {
-		inv := powMod(b[len(b)-1], squarefreePrime-2)
-		for len(a) >= len(b) {
-			q := mulMod(a[len(a)-1], inv)
-			sh := len(a) - len(b)
-			for i, c := range b {
-				a[sh+i] = (a[sh+i] + squarefreePrime - mulMod(q, c)) % squarefreePrime
-			}
-			for len(a) > 0 && a[len(a)-1] == 0 {
-				a = a[:len(a)-1]
-			}
-			if len(a) == 0 {
-				break
-			}
-		}
-		a, b = b, a
-	}
-	return len(a) == 1
-}
-
-func reduceModPrime(q ipoly) []uint64 {
-	m := big.NewInt(squarefreePrime)
-	o := make([]uint64, len(q))
-	t := new(big.Int)
-	for i, c := range q {
-		o[i] = t.Mod(c, m).Uint64()
-	}
-	for len(o) > 0 && o[len(o)-1] == 0 {
-		o = o[:len(o)-1]
-	}
-	return o
-}
-
-// exactLoopPolys is the loopPolys of the structural core of the explicit
-// SISO sys, or with descriptor set of the descriptor SISO sys itself; nil
-// outside the exact scope.
-func exactLoopPolys(sys *System, descriptor bool) *loopPolys {
-	if _, m, p := sys.Dims(); m != 1 || p != 1 || sys.internalDelayCount() != 0 {
-		return nil
-	}
-	if newDescriptorPolicy(sys).isDescriptor() {
-		if !descriptor {
-			return nil
-		}
-		return loopPolysOf(sys)
-	}
-	if core := structuralCore(sys); core != nil {
-		return loopPolysOf(core)
-	}
-	return nil
 }
 
 func loopPolysOf(sys *System) *loopPolys {

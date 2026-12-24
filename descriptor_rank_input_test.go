@@ -125,13 +125,3 @@ func TestDescriptorBalancedInputCancellationWarning(t *testing.T) {
 		t.Fatalf("fold: %+v", ex)
 	}
 }
-
-func TestDescriptorRecoveredUnstableHorizon(t *testing.T) {
-	sys := gradedRankModel(t, 2, 0)
-	if got := autoHorizon(sys, 0); !(math.Abs(got-3.5) <= 1e-13) {
-		t.Fatalf("horizon: got %g, want seven time constants of the growing pole", got)
-	}
-	if got := autoHorizon(sys, 1.5); got != 1.5 {
-		t.Fatalf("supplied horizon: got %g, want 1.5", got)
-	}
-}

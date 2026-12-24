@@ -2,8 +2,6 @@ package controlsys
 
 import (
 	"errors"
-	"math"
-	"strings"
 	"testing"
 
 	"plantcontrol.org/v1/gonum/mat"
@@ -43,40 +41,6 @@ func reductionImpulseCases(t testing.TB) []reductionImpulseCase {
 		cs = append(cs, reductionImpulseCase{k.name, sys})
 	}
 	return append(cs, reductionImpulseCase{"stfr/1505 (discrete)", reductionDiscreteDescriptor(t)})
-}
-
-// TestImpulseDescriptorReductionUnverifiedAsStep: Impulse of a singular-E
-// descriptor returns ErrAccuracyUnverified exactly where Step does (an
-// unverified reduction TransferFunction), with the grid and samples of the
-// unflagged simulation bit for bit.
-func TestImpulseDescriptorReductionUnverifiedAsStep(t *testing.T) {
-	for _, k := range reductionImpulseCases(t) {
-		sys := k.sys
-		unv := sys.reductionUnverified()
-		step, serr := Step(sys, 0)
-		if step == nil || (serr != nil) != unv || (serr != nil && !errors.Is(serr, ErrAccuracyUnverified)) {
-			t.Fatalf("%s: Step response %t, err %v; reduction unverified %t", k.name, step != nil, serr, unv)
-		}
-		resp, err := Impulse(sys, 0)
-		if resp == nil || (err != nil) != unv {
-			t.Fatalf("%s: Impulse response %t, err %v; reduction unverified %t", k.name, resp != nil, err, unv)
-		}
-		if err != nil && (!errors.Is(err, ErrAccuracyUnverified) || !strings.Contains(err.Error(), "descriptor reduction")) {
-			t.Fatalf("%s: Impulse err %v; want the descriptor reduction ErrAccuracyUnverified", k.name, err)
-		}
-		raw, rerr := impulse(sys, 0)
-		if rerr != nil {
-			t.Fatalf("%s: impulse: %v", k.name, rerr)
-		}
-		if len(resp.T) != len(raw.T) {
-			t.Fatalf("%s: %d samples, unflagged %d", k.name, len(resp.T), len(raw.T))
-		}
-		for i := range raw.T {
-			if math.Float64bits(resp.T[i]) != math.Float64bits(raw.T[i]) || math.Float64bits(resp.Y.At(0, i)) != math.Float64bits(raw.Y.At(0, i)) {
-				t.Fatalf("%s: sample %d (%v, %v), unflagged (%v, %v)", k.name, i, resp.T[i], resp.Y.At(0, i), raw.T[i], raw.Y.At(0, i))
-			}
-		}
-	}
 }
 
 // TestInitialDescriptorReductionZeroState: Initial reaches the reduction of

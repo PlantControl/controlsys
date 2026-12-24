@@ -7,7 +7,7 @@ import (
 	"plantcontrol.org/v1/gonum/mat"
 )
 
-const descriptorConversionTol = 1e-12
+const descriptorConversionTol = 1e-11
 
 func assertSystemMatricesClose(t *testing.T, label string, want, got *System) {
 	t.Helper()

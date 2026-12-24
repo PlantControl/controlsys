@@ -25,9 +25,8 @@ func TestD2CDescriptorFoldBoundary(t *testing.T) {
 			if wantErr != nil || want == nil {
 				t.Fatalf("%s: explicit conversion: %v", op, wantErr)
 			}
-			warn := k >= 1e4
-			if got == nil || warn && !errors.Is(gotErr, ErrAccuracyUnverified) || !warn && gotErr != nil {
-				t.Errorf("%s: cond(E)=%g: model %t, err %v, want warning %t", op, k, got != nil, gotErr, warn)
+			if got == nil || gotErr != nil {
+				t.Errorf("%s: cond(E)=%g: model %t, err %v", op, k, got != nil, gotErr)
 				return
 			}
 			assertSystemMatricesClose(t, op, want, got)

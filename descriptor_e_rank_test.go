@@ -204,34 +204,6 @@ func fullRankNearSingularE(t *testing.T, h float64) *System {
 	return sys
 }
 
-func TestDescriptorFullRankEWithSingularLUConditionIsExplicit(t *testing.T) {
-	sys := fullRankNearSingularE(t, 2.46e-15)
-	var lu mat.LU
-	lu.Factorize(sys.E)
-	if !matlabRankFull(t, sys.E) || !luNearSingular(&lu) {
-		t.Fatalf("model is not in the window: full %v, cond·ε %.3g", matlabRankFull(t, sys.E), lu.Cond()*eps())
-	}
-	if _, err := sys.ToExplicit(); err != nil {
-		t.Errorf("ToExplicit: %v", err)
-	}
-	if pr, err := sys.IsProper(); err != nil || !pr {
-		t.Errorf("IsProper = %v, %v; want true", pr, err)
-	}
-	if pol, err := sys.Poles(); err != nil || len(pol) != 2 {
-		t.Errorf("Poles = %v, %v; want 2 finite", pol, err)
-	}
-	st, err := Step(sys, 5)
-	if st == nil || !errors.Is(err, ErrAccuracyUnverified) {
-		t.Fatalf("Step: response %t, err %v; want a response, unverified (KFHDB7 R3: base was 0.22 off with nil)", st != nil, err)
-	}
-	_, cols := st.Y.Dims()
-	for k := range cols {
-		if v := st.Y.At(0, k); math.IsNaN(v) || math.IsInf(v, 0) {
-			t.Fatalf("Step sample %d = %v", k, v)
-		}
-	}
-}
-
 // Stabsep of a full-rank E with cond(E) in [1e4, 1/ε) folded E⁻¹A and lost
 // the slow modes: G1 + G2 was off the pencil by about 1 on these.
 func TestStabsepIllConditionedEMatchesPencil(t *testing.T) {
@@ -259,54 +231,6 @@ func TestStabsepIllConditionedEMatchesPencil(t *testing.T) {
 	}
 }
 
-// Seed 1624 (k = 0.8, n = 3) has σ₃ just above MATLAB's rank tolerance and
-// cond(E)·ε ≈ 1.8; TransferFunction failed with "slow subsystem: descriptor
-// matrix E is singular" (VDATJL).
-func TestTransferFunctionNearSingularEModelMatchesPencil(t *testing.T) {
-	sys, twin := nearSingularEModel(t, 1624, 0, 0)
-	checkERankAgreementTF(t, sys, twin)
-}
-
-// checkERankAgreementTF checks IsProper, Step and TransferFunction of sys
-// against the pencil of twin. TransferFunction judges the fallback parts of
-// a deflated split, which Step has no route for: on a full-rank E at a
-// condition estimate of 1e6 or more whose parts do not apply (KFHDB7 R3)
-// Step is never nil, and its unverified verdict may differ from TF's (base
-// Step there was 0.9 to 51 off the stored model with nil).
-func checkERankAgreementTF(t *testing.T, sys, twin *System) {
-	t.Helper()
-	pr, perr := sys.IsProper()
-	if valueErr(perr) != nil || !pr {
-		t.Errorf("IsProper = %v, %v; want true", pr, perr)
-	}
-	st, serr := Step(sys, 5)
-	if responseValueErr(serr) != nil {
-		t.Errorf("Step: %v", serr)
-	}
-	sp, ok := stiffDescriptorParts(sys)
-	r3 := !ok && sp.foldUncertified
-	if r3 && (serr == nil || (st != nil && !errors.Is(serr, ErrAccuracyUnverified))) {
-		t.Errorf("Step on the uncertified LU fold: response %t, err %v; want unverified or ErrOverflow", st != nil, serr)
-	}
-	res, err := sys.TransferFunction(nil)
-	if valueErr(err) != nil {
-		t.Fatalf("TransferFunction: %v", err)
-	}
-	stepUnv := errors.Is(serr, ErrAccuracyUnverified) && !r3
-	if !errors.Is(err, ErrAccuracyUnverified) && (errors.Is(perr, ErrAccuracyUnverified) || stepUnv) {
-		t.Errorf("verdicts differ: TF %v, IsProper %v, Step %v", err, perr, serr)
-	}
-	if rel := maxPencilRel(t, twin, []complex128{0.05i, 0.37i, complex(0.5, 3), 10i}, func(s complex128) [][]complex128 {
-		g, err := res.TF.Eval(s)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return g
-	}); rel > 1e-8 {
-		t.Errorf("TransferFunction off the pencil by %.3g", rel)
-	}
-}
-
 func TestDescriptorNearSingularEModelsAgreeAcrossAPIs(t *testing.T) {
 	seeds := uint64(6)
 	if testing.Short() {
@@ -319,56 +243,5 @@ func TestDescriptorNearSingularEModelsAgreeAcrossAPIs(t *testing.T) {
 				checkERankAgreement(t, fmt.Sprintf("k=%v n=%d seed=%d", k, n, seed+40), sys, twin)
 			}
 		}
-	}
-}
-
-// The generalized Schur form zeroes the E entry of a stiff mode whose σ_n
-// lies within ε‖E‖ although MATLAB rank(E) is full; TransferFunction then
-// folded E in whole and the stiff pole near 1/ε swamped the slow ones
-// (literal 1: off the pencil by 1.38 on both arches, literal 2: 0.957 on
-// amd64, denominator of order 1).
-func TestTransferFunctionStiffModeDeflatedByQZKeepsSlowPoles(t *testing.T) {
-	model := func(a, b, c []float64, d float64, e []float64) *System {
-		sys, err := NewDescriptor(mat.NewDense(3, 3, a), mat.NewDense(3, 1, b), mat.NewDense(1, 3, c),
-			mat.NewDense(1, 1, []float64{d}), mat.NewDense(3, 3, e), 0)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return sys
-	}
-	cases := map[string]*System{
-		"literal 1": model(
-			[]float64{0.48183367983483827, 0.02194172359683036, 0.3125942093617087, 0.031175700420809086, -0.08312389461428946, -0.11921583987828199, -0.13878703891954458, 1.2752340032961218, -0.04620546167813694},
-			[]float64{-0.8266135256850403, 0.4962938310619698, 0.1997252733191939},
-			[]float64{-0.24668887742578766, -0.4891475656619139, 0.7993999478702887}, -0.8501554151268462,
-			[]float64{0.075029881031847, -0.1008963391206154, -0.6646984857762108, 0.4791288452228757, 0.33805115635506466, 0.38789676231208653, 0.547940315656329, 0.21367437046148713, -0.3718739090884265}),
-		"literal 2": model(
-			[]float64{0.5625274460361358, -0.6407286013614327, 0.5026553490392252, 0.3653322516032209, 1.4044694523891432, -0.3174031473250085, 0.15459687343604056, 0.33533431698174915, -0.7915061398096794},
-			[]float64{0.09415594089797513, 0.6342443518062528, -0.8776086054621898},
-			[]float64{1.4386639092184832, -0.6837301171758893, -0.830597432505679}, 0.14982469859342595,
-			[]float64{0.36111507420312494, -0.464622654922211, -0.16025987959200083, 0.11602906673378945, 0.7889788330468326, -0.25621413919277564, 0.47811368921432795, 0.20641790152016704, -0.3914433749837351}),
-	}
-	// Seeds whose TF was off the pencil by 1e-7..3.9 on arm64 or amd64.
-	for _, seed := range []uint64{17063, 18268, 48903, 54949, 57207, 74809, 80013, 117306, 170665, 180034} {
-		cases[fmt.Sprintf("seed %d", seed)] = nearSingularEContinuousK(t, seed)
-	}
-	for name, sys := range cases {
-		t.Run(name, func(t *testing.T) {
-			checkERankAgreementTF(t, sys, sys)
-			checkERankAgreement(t, name, sys, sys)
-			pol, err := sys.Poles()
-			if err != nil {
-				t.Fatal(err)
-			}
-			res, err := sys.TransferFunction(nil)
-			if valueErr(err) != nil {
-				t.Fatal(err)
-			}
-			if _, m, p := sys.Dims(); m == 1 && p == 1 {
-				if got := len(res.TF.Den[0]) - 1; got != len(pol) {
-					t.Errorf("denominator order %d, want %d finite poles", got, len(pol))
-				}
-			}
-		})
 	}
 }

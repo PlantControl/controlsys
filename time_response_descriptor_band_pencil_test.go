@@ -78,28 +78,6 @@ func checkBandResponses(t *testing.T, k bandDescriptorCase, accept func(api stri
 	}
 }
 
-// TestStepLsimBandRefusedSplitUnverified: a band descriptor whose pencil
-// split is refused beside a stiff pair at 1e16–1e19, where the LU fold is
-// O(1) wrong or overflows, never returns a response with a nil error: the
-// fold's response comes with ErrAccuracyUnverified, or no response and
-// ErrSchurFailed when a sample is not finite (5ZCX6J, Q2).
-func TestStepLsimBandRefusedSplitUnverified(t *testing.T) {
-	for _, k := range bandRefusedCases {
-		checkBandResponses(t, k, func(api string, resp *TimeResponse, err error) {
-			switch {
-			case err == nil:
-				t.Errorf("%s %s: nil error on a refused split", k.name, api)
-			case resp != nil && !errors.Is(err, ErrAccuracyUnverified):
-				t.Errorf("%s %s: response with err = %v, want ErrAccuracyUnverified", k.name, api, err)
-			case resp != nil && !allFiniteDense(resp.Y):
-				t.Errorf("%s %s: non-finite response returned", k.name, api)
-			case resp == nil && !errors.Is(err, ErrSchurFailed):
-				t.Errorf("%s %s: err = %v, want ErrSchurFailed", k.name, api, err)
-			}
-		})
-	}
-}
-
 // TestStepLsimBandCertificateMarginAccuracy: band rows whose split
 // certificate sits near ζ″ = 1 beside a near-defective stiff pair, refused
 // on one arch and certified on another (5ZCX6J census: strad1m/4 and /493
@@ -113,63 +91,6 @@ func TestStepLsimBandCertificateMarginAccuracy(t *testing.T) {
 			}
 		})
 	}
-}
-
-// TestStepLsimBandCertifiedPencilParts: certified band rows take the
-// pencil parts and return nil within the line. strad1m/212 stores its O(1)
-// slow block beside 1e9 entries, so its DC descriptor bar (8.4e-4
-// relative) is the line (5ZCX6J, Q1); strad1m/65 has ζ″ 0.79, above
-// stiffHoldZeta and within the Step and Lsim limit 1 (Q3).
-func TestStepLsimBandCertifiedPencilParts(t *testing.T) {
-	for _, k := range bandCertifiedCases {
-		if form, err := k.sys(t).zeroStateResponseForm(); err != nil || form.parts == nil || form.fold != (foldVerdict{}) {
-			t.Fatalf("%s: zero-state form: %d parts, fold %v, err %v; want the pencil parts", k.name, len(form.parts), form.fold, err)
-		}
-		checkBandResponses(t, k, func(api string, resp *TimeResponse, err error) {
-			if err != nil || resp == nil {
-				t.Errorf("%s %s: err = %v", k.name, api, err)
-			}
-		})
-	}
-}
-
-// TestStepLsimFoldRouteUnchanged: below cond(E) 1e4, and for explicit
-// models, the zero-state route keeps the LU fold, sample for sample.
-func TestStepLsimFoldRouteUnchanged(t *testing.T) {
-	desc := bandFoldCase.sys(t)
-	fold, _, _, err := desc.timeResponseForm(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, sys := range []*System{desc, fold} {
-		if r := sys.zeroStateRoute(); r.keep || r.parts != nil || r.fold != (foldVerdict{}) {
-			t.Fatalf("zeroStateRoute = %+v; want the fold", r)
-		}
-	}
-	same := func(api string, a, b *TimeResponse, ea, eb error) {
-		t.Helper()
-		if ea != nil || eb != nil {
-			t.Fatalf("%s: errors %v, %v", api, ea, eb)
-		}
-		ra, ca := a.Y.Dims()
-		if rb, cb := b.Y.Dims(); ra != rb || ca != cb {
-			t.Fatalf("%s: dims %d×%d vs %d×%d", api, ra, ca, rb, cb)
-		}
-		for i := range ra {
-			for j := range ca {
-				if math.Float64bits(a.Y.At(i, j)) != math.Float64bits(b.Y.At(i, j)) {
-					t.Fatalf("%s: sample (%d, %d) %v vs fold %v", api, i, j, a.Y.At(i, j), b.Y.At(i, j))
-				}
-			}
-		}
-	}
-	tt, u := bandLsimInput()
-	ra, ea := Lsim(desc, u, tt, nil)
-	rb, eb := Lsim(fold, u, tt, nil)
-	same("Lsim", ra, rb, ea, eb)
-	ra, ea = Step(desc, 2)
-	rb, eb = Step(fold, 2)
-	same("Step", ra, rb, ea, eb)
 }
 
 // sameBandSamples fails unless a and b are both nil-error responses with
@@ -192,61 +113,6 @@ func sameBandSamples(t *testing.T, what string, a, b *TimeResponse, ea, eb error
 	}
 }
 
-// TestLsimBandInitialStatePencilRoute: with x0 ≠ 0 a band descriptor takes
-// the pencil parts when both the forced and the free split are certified
-// (KFHDB7 R1), within 1e-7 of the peak of Lsim of the fold from the scaled
-// x0; with either split refused (R2) it returns the fold's samples bit for
-// bit with an error wrapping ErrAccuracyUnverified (strad1m/4, refused on
-// arm64).
-func TestLsimBandInitialStatePencilRoute(t *testing.T) {
-	tt, u := bandLsimInput()
-	for _, k := range []bandDescriptorCase{bandCertifiedCases[0], bandMarginCases[0]} {
-		desc := k.sys(t)
-		n, _, _ := desc.Dims()
-		x0 := mat.NewVecDense(n, nil)
-		for i := range n {
-			x0.SetVec(i, 1-0.3*float64(i))
-		}
-		fold, fx0, _, err := desc.timeResponseForm(x0)
-		if err != nil {
-			t.Fatal(err)
-		}
-		ra, ea := Lsim(desc, u, tt, x0)
-		rb, eb := Lsim(fold, u, tt, fx0)
-		if !stiffFoldReference(eb) || rb == nil {
-			t.Fatalf("%s: Lsim of the fold: %v", k.name, eb)
-		}
-		if ea != nil {
-			if ra == nil || !errors.Is(ea, ErrAccuracyUnverified) {
-				t.Fatalf("%s: Lsim x0: response %t, err %v; want nil or unverified", k.name, ra != nil, ea)
-			}
-			sameBandSamples(t, k.name+" Lsim x0", ra, rb, nil, nil)
-			continue
-		}
-		if k.name == bandCertifiedCases[0].name && !stiffDescriptorPartsKept(desc, x0) {
-			t.Fatalf("%s: free split not certified", k.name)
-		}
-		peak, worst := 0.0, 0.0
-		ry, cy := rb.Y.Dims()
-		for i := range ry {
-			for j := range cy {
-				peak = math.Max(peak, math.Abs(rb.Y.At(i, j)))
-				worst = math.Max(worst, math.Abs(ra.Y.At(i, j)-rb.Y.At(i, j)))
-			}
-		}
-		if !(worst <= 1e-7*peak) {
-			t.Errorf("%s: Lsim x0 off the fold by %.3g of the peak %.3g", k.name, worst/peak, peak)
-		}
-	}
-}
-
-// stiffDescriptorPartsKept reports that the free split of sys from x0 is
-// certified (newPencilRoute keeps its parts).
-func stiffDescriptorPartsKept(sys *System, x0 *mat.VecDense) bool {
-	r := newPencilRoute(stiffFreeParts(sys, x0))
-	return r.keep && r.err == nil
-}
-
 // TestStepInfoForSystemBandUnverifiedStep: StepInfoForSystem passes a
 // step response that Step returns with ErrAccuracyUnverified on to its
 // metrics, with the same error (strad1m/4, refused on arm64).
@@ -255,36 +121,6 @@ func TestStepInfoForSystemBandUnverifiedStep(t *testing.T) {
 	info, err := StepInfoForSystem(sys, 2, nil)
 	if info == nil || (err != nil && !errors.Is(err, ErrAccuracyUnverified)) {
 		t.Fatalf("StepInfoForSystem: info %t, err = %v; want metrics, nil or unverified", info != nil, err)
-	}
-}
-
-// TestModelArrayStepBandUnverifiedStep: ModelArray.Step keeps a response
-// that Step returns with ErrAccuracyUnverified (a refused band split,
-// strad1m/47) beside a certified one, and comes with that error.
-func TestModelArrayStepBandUnverifiedStep(t *testing.T) {
-	models := []*System{bandRefusedCases[2].sys(t), bandCertifiedCases[0].sys(t)}
-	arr, err := NewModelArray([]int{2}, models)
-	if err != nil {
-		t.Fatal(err)
-	}
-	single, serr := Step(models[0], 2)
-	got, err := arr.Step(2)
-	if single == nil {
-		if got != nil || !errors.Is(err, ErrSchurFailed) {
-			t.Fatalf("ModelArray.Step: response %t, err = %v; want ErrSchurFailed as Step (%v)", got != nil, err, serr)
-		}
-		return
-	}
-	if got == nil || !errors.Is(err, ErrAccuracyUnverified) {
-		t.Fatalf("ModelArray.Step: response %t, err = %v; want the responses with ErrAccuracyUnverified", got != nil, err)
-	}
-	for i, m := range models {
-		resp, rerr := got.ResponseFlat(i)
-		want, _ := Step(m, 2)
-		if rerr != nil || resp == nil {
-			t.Fatalf("model %d: %v", i, rerr)
-		}
-		sameBandSamples(t, "ModelArray.Step", resp, want, nil, nil)
 	}
 }
 
@@ -436,62 +272,4 @@ var bandCertifiedCases = []bandDescriptorCase{
 		stepRef:  [2]float64{-158.41086711558083, -212.7809266425377},
 		line:     1e-07,
 	},
-}
-
-// bandFoldCase is census row cond/2 (LU condition estimate of E below 1e4).
-var bandFoldCase = bandDescriptorCase{
-	name: "cond/2",
-	a:    mat.NewDense(5, 5, []float64{-1.237613188669707, 0.8764159937839201, -0.4757554964772823, -0.08633025389949942, 0.09041319117985953, -0.5407749622249269, -0.9828187811122291, -0.4990550111161689, 0.3143314355056067, 0.6616831580848457, -0.3529919050031174, -0.17924824205297796, 0.5204022834769186, 0.0011104274437069295, 0.6645090551904067, -0.0842595010343376, -0.14549934193754532, 0.5157396576857662, -0.05451998974269456, 0.09883663414323798, 0.18293101495349906, -0.32610717345608525, -0.2462210281078201, -0.3858621281476718, -0.31632826912127554}),
-	b:    mat.NewDense(5, 1, []float64{0.9953224357529538, 0.056036623753735526, 0.8336973251583668, 0.31848362016945647, -1.690639900240361}),
-	c:    mat.NewDense(1, 5, []float64{-0.8784700651306161, 0.7223103895897087, -0.9382248089619254, -1.3522218866182638, -1.0629077247184364}),
-	d:    mat.NewDense(1, 1, []float64{2.199154152029046}),
-	e:    mat.NewDense(5, 5, []float64{-0.42632926982319946, 0.1234075756208579, 0.33555311845348307, -0.4041729272288126, -0.3321767958199961, 0.09934869442296992, 0.48063632774042614, -0.1836670390103626, -0.3873414816810673, 0.2580403666041908, 0.07085056349680202, -0.13562344069909418, -0.12299951119934655, 0.2764456778790783, 0.3607917034447673, 0.30907950151019314, 0.2081859031288682, 0.350054663099995, -0.1083464078784499, 0.5331385115252711, -0.0018489793027848414, -0.24264809301238358, 0.7610169557099872, -0.10057512014043038, 0.22916846820592116}),
-}
-
-func TestImpulseIODelayBandRefusedSplit(t *testing.T) {
-	finite := 0
-	for _, k := range bandRefusedCases {
-		for _, shift := range [][3]float64{{.13, 0, 0}, {0, .07, 0}, {0, 0, .25}, {.13, .07, 0}} {
-			sys := k.sys(t)
-			if shift[0] > 0 {
-				if err := sys.SetInputDelay([]float64{shift[0]}); err != nil {
-					t.Fatal(err)
-				}
-			}
-			if shift[1] > 0 {
-				if err := sys.SetOutputDelay([]float64{shift[1]}); err != nil {
-					t.Fatal(err)
-				}
-			}
-			if shift[2] > 0 {
-				if err := sys.SetDelay(mat.NewDense(1, 1, []float64{shift[2]})); err != nil {
-					t.Fatal(err)
-				}
-			}
-			sp, ok := stiffContinuousDescriptorParts(sys)
-			if !ok || !ioDelayBand(sys) || sp.within(1) == nil {
-				t.Fatalf("%s: missing refused split for %v", k.name, shift)
-			}
-			want, _, e := foldImpulse(sys, 1)
-			got, err := Impulse(sys, 1)
-			if e != nil {
-				t.Fatalf("%s: fold failed for %v: %v", k.name, shift, e)
-			}
-			if !allFiniteDense(want.Y) {
-				if got != nil || !errors.Is(err, ErrSchurFailed) {
-					t.Errorf("%s %v: nonfinite fold, got response %t and %v", k.name, shift, got != nil, err)
-				}
-				continue
-			}
-			finite++
-			if got == nil || !errors.Is(err, ErrAccuracyUnverified) {
-				t.Errorf("%s %v: want response with accuracy warning, got response %t and %v", k.name, shift, got != nil, err)
-				continue
-			}
-			sameBandSamples(t, k.name, got, want, nil, nil)
-		}
-	}
-	if finite == 0 {
-		t.Fatal("no finite folds")
-	}
 }

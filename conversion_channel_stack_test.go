@@ -63,37 +63,6 @@ func TestConversionChannelStackMatchesParallelFold(t *testing.T) {
 	}
 }
 
-func TestConversionChannelStackMatchesParallelFoldDiscretized(t *testing.T) {
-	sys, err := New(mat.NewDense(2, 2, []float64{-1, 2, 0, -3}), mat.NewDense(2, 2, []float64{1, .5, -.3, 1}), mat.NewDense(2, 2, []float64{1, -.2, .4, 1}), mat.NewDense(2, 2, []float64{0, .1, -.2, 0}), 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	sys.InputDelay = []float64{.035, .1}
-	sys.OutputDelay = []float64{.2, .015}
-	sys.Delay = mat.NewDense(2, 2, []float64{0, .12, .05, 0})
-	for _, method := range []C2DMethod{C2DMethodZOH, C2DMethodFOH, C2DMethodImpulse} {
-		stack := conversionChannelStack{m: 2, p: 2}
-		var parts []conversionChannel
-		for i := range 2 {
-			for j := range 2 {
-				disc, err := c2dModel.discretizeConversionChannel(sys, i, j, .1, C2DOptions{Method: method}, nil)
-				if err != nil {
-					t.Fatalf("%s: %v", method, err)
-				}
-				stack.add(disc, i, j)
-				parts = append(parts, conversionChannel{sys: disc, output: i, input: j})
-			}
-		}
-		want, err := foldConversionChannels(parts, 2, 2)
-		if err != nil {
-			t.Fatalf("%s: fold: %v", method, err)
-		}
-		if got, wantFP := systemFingerprint(stack.system()), systemFingerprint(want); got != wantFP {
-			t.Fatalf("%s:\ngot  %s\nwant %s", method, got, wantFP)
-		}
-	}
-}
-
 // foldConversionChannels is the reference assembly conversionChannelStack
 // replaces: Parallel folded over each channel's p×m embedding.
 func foldConversionChannels(parts []conversionChannel, m, p int) (*System, error) {

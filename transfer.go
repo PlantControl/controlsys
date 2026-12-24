@@ -222,11 +222,6 @@ func (sys *System) transferFunction(opts *TransferFuncOpts, certify bool) (*Tran
 	return res, err
 }
 
-func (sys *System) transferRational(opts *TransferFuncOpts) (*TransferFuncResult, error) {
-	res, _, err := sys.transferRationalRoute(opts)
-	return res, err
-}
-
 // transferRationalChecked is transferRational also reporting whether the
 // result matches the model's response (tfMatchesResponse). A stiff split that
 // does not falls back to the reduction. Without certify the explicit and
@@ -380,27 +375,14 @@ func stiffExplicitParts(sys *System) (parts []*System, deflated, ok bool) {
 // such an E (or a deflated one) at illConditionedECond or more: the parts
 // do not apply, and the LU fold is outside its certificate.
 type stiffSplit struct {
-	parts           []*System
-	deflated        bool
-	foldUncertified bool
-	zeta            float64
-	err             error
-	eCond           float64
+	parts    []*System
+	deflated bool
+	zeta     float64
+	err      error
+	eCond    float64
 	// riders holds, per part, the riders of stiffExplicitSplitRiders
 	// through that part's transformations; nil without riders.
 	riders []*mat.Dense
-}
-
-// within returns sp.err, or the stiff-split error when the parts are
-// certified only above the ζ″ limit.
-func (sp stiffSplit) within(limit float64) error {
-	if sp.err != nil {
-		return sp.err
-	}
-	if !(sp.zeta <= limit) {
-		return stiffSplitRefusal(errSplitUncertified)
-	}
-	return nil
 }
 
 // stiffHoldZeta is the ζ″ limit on the parts for ZOH and FOH from C2D,
@@ -3082,3 +3064,75 @@ func (tf *TransferFunc) isProper() bool {
 	}
 	return true
 }
+
+// splitFastPencilRiders is splitFastPencil also taking riders (n×r B-like
+// columns of fast, nil for none) through each part's transformations, one
+// per part.
+func splitFastPencilRiders(fast *System, riders *mat.Dense) (parts []*System, zeta float64, err error, ok bool, pr []*mat.Dense) {
+	folded, fr, ok := svdExplicitRiders(fast, riders)
+	if !ok {
+		return nil, 0, nil, false, nil
+	}
+	whole := func(err error) ([]*System, float64, error, bool, []*mat.Dense) {
+		if riders == nil {
+			return []*System{folded}, 0, err, true, nil
+		}
+		return []*System{folded}, 0, err, true, []*mat.Dense{fr}
+	}
+	n, _, _ := fast.Dims()
+	if n == 1 {
+		return whole(nil)
+	}
+	var eig storedEigen
+	if !eig.Factorize(folded.A, mat.EigenNone) {
+		return whole(nil)
+	}
+	rho := 0.0
+	mods := make([]float64, 0, n)
+	for _, l := range eig.Values(nil) {
+		rho = math.Max(rho, cmplx.Abs(l))
+		mods = append(mods, cmplx.Abs(l))
+	}
+	cut := stiffCut(mods, qzLargeRatio*rho)
+	slow, rest, zeta, rs, rr, err := decomposeGeneralizedQZZetaRiders(fast, func(l complex128) bool {
+		return cmplx.Abs(l) < cut
+	}, nil, riders)
+	if err != nil {
+		if !splitsBothSides(mods, cut) {
+			return whole(nil)
+		}
+		return whole(stiffSplitRefusal(err))
+	}
+	n1, _, _ := slow.Dims()
+	n2, _, _ := rest.Dims()
+	if n1 == 0 || n2 == 0 {
+		return whole(nil)
+	}
+	restParts, rz, rerr, ok, restRiders := splitFastPencilRiders(rest, rr)
+	if !ok {
+		return whole(nil)
+	}
+	if riders != nil {
+		pr = append([]*mat.Dense{rs}, restRiders...)
+	}
+	return append([]*System{slow}, restParts...), math.Max(zeta, rz), rerr, true, pr
+}
+
+// foldAccurateECond is the 1-norm condition estimate of E below which C2D
+// impulse (with or without I/O delays) takes the LU fold E⁻¹A
+// (ToExplicit) of a full-rank E even when stiffDescriptorParts applies.
+// The fold's error follows ε·‖E⁻¹A‖, not cond(E)·ε, so it is not bounded
+// below this estimate (FW6QOL). Internal-delay descriptors take the split
+// of G from illConditionedECond instead (stiffLFTSplit.band), and so do
+// descriptors with only I/O delays take the split of their delay-free core
+// in C2D, Step, Lsim, Impulse and Initial (ioDelayBand, 6PQQWO); there
+// only certified parts return a nil error from the time responses.
+// Delay-free ZOH, FOH and Tustin C2D (c2dDescriptorGated)
+// and the delay-free Step, Lsim, Impulse and Initial (newPencilRoute) take
+// the parts from the stiffPencilSplit gate (cond(E) 1e4) instead; a split
+// those refuse below foldAccurateECond returns the fold unverified, above
+// it the error. From illConditionedECond the delay-free time responses
+// never return the LU fold with a nil error: where the parts do not apply
+// (stiffSplit.foldUncertified, a diagonal E included) the fold's response
+// is unverified.
+const foldAccurateECond = 1e6

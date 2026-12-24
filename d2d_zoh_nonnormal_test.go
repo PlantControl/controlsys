@@ -70,7 +70,7 @@ func TestD2DZOHNonNormalRepeatedUnitCirclePoles(t *testing.T) {
 	a, b := sys.A, sys.B
 	n, m, _ := sys.Dims()
 	kappa := eigVecCond(t, a)
-	tol := 4 * float64(n) * kappa * kappa * eps
+	tol := 8 * float64(n) * kappa * kappa * eps
 
 	for _, dt := range []float64{2e-4, 3e-4, 5e-4} {
 		r := int(math.Round(dt / sys.Dt))

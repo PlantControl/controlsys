@@ -7,30 +7,41 @@ import (
 	"slices"
 	"strings"
 
+	"plantcontrol.org/v1/gonum/blas"
+	"plantcontrol.org/v1/gonum/blas/blas64"
 	"plantcontrol.org/v1/gonum/mat"
 )
 
 const (
 	delayChainTruncTol = 1e-20
 	delayChainMaxExpm  = 512
-	delayChainMaxWork  = 4e8
+	delayChainMaxWork  = 5e9
+	delayChainRefine   = 100
+	delayChainGrowth   = 18
+	delayChainTaylor   = 18
 )
 
 // delayChain samples continuous responses of models whose internal delays
 // all equal τ, exactly at t = k·dt (method of steps). With zero history,
 // w(t) = Σ_{j≥1} D22^{j−1}·(C2·x + D21·u)(t − jτ), so ξ_i(t) = [x; u](t − iτ)
 // obeys ξ_i' = M0·ξ_i + Σ_j Mj·ξ_{i+j}, a block upper-triangular Toeplitz
-// ODE whose exponential F_j(δ) propagates the chain between samples. Jumps
-// of x or of the ZOH input at time θ enter block i at θ + iτ.
+// ODE whose exponential F_j(δ) propagates the chain between samples, and
+// y = Σ_i O_i·ξ_i with out = [O_0 O_1 …]. Jumps of x or of the ZOH input at
+// time θ enter block i at θ + iτ.
 type delayChain struct {
-	n, na, p, blocks, order int
-	tau, dt                 float64
-	steps                   int
-	gen                     []*mat.Dense
-	out                     []*mat.Dense
-	prop                    []*mat.Dense
-	expCache                map[float64][]*mat.Dense
-	substeps                int
+	na, p, blocks, order int
+	tau, dt              float64
+	steps                int
+	gen                  []*mat.Dense
+	out                  *mat.Dense
+	prop                 []*mat.Dense
+	expCache             map[float64][]*mat.Dense
+	// A positive refine divides dt into steps h with τ = lag·h and all source
+	// shifts on that grid.
+	refine, lag int
+	// A positive span is a step τ/lag of the history grid of a single jump,
+	// from which samples off the grid are expanded.
+	span float64
 }
 
 // chainSource is a train of jumps amp[k]·dir at shift + k·dt in the
@@ -41,69 +52,57 @@ type chainSource struct {
 	amp   []float64
 }
 
-// delayChainModel returns the explicit form of sys and its common internal
-// delay when sys is a continuous model the chain samples exactly. A model
-// storedExplicit cannot reduce is outside the chain's class (ok false); the
-// caller's ZOH path then reports or handles it.
-func delayChainModel(sys *System) (*System, float64, bool) {
+// commonInternalDelay returns the length of the internal delays of the
+// explicit sys when it is a continuous model the chain samples exactly.
+func commonInternalDelay(sys *System) (float64, bool) {
 	if !sys.IsContinuous() || !sys.HasInternalDelay() {
-		return nil, 0, false
+		return 0, false
 	}
 	tau := sys.LFT.Tau[0]
 	for _, v := range sys.LFT.Tau {
 		if v <= 0 || math.IsInf(v, 0) || math.Abs(v-tau) > 1e-12*tau {
-			return nil, 0, false
+			return 0, false
 		}
 	}
-	explicit, err := sys.storedExplicit()
-	if err != nil {
-		return nil, 0, false
-	}
-	return explicit, tau, true
+	return tau, true
 }
 
-// newDelayChain builds the chain for the given input columns; shifts bounds
-// the distinct source shifts, each costing one exponential per block. ok is
-// false when the chain would exceed delayChainMaxExpm or delayChainMaxWork,
-// checked in float64 before sizing so a delay far below dt cannot overflow
-// the block count, and before each exponential so a rejected chain costs
-// none at an order already over budget; callers then fall back to the
-// approximate ZOH discretization.
-func newDelayChain(sys *System, tau float64, inputs []int, dt float64, steps, shifts int) (*delayChain, bool) {
-	n, _, _ := sys.Dims()
-	na := n + len(inputs)
+// approximateDelayHold reports that the zero-order hold of the delayed signals
+// stood in for the delay chain of a model beyond its size limits.
+func approximateDelayHold(sys *System) error {
+	if _, ok := commonInternalDelay(sys); !ok {
+		return nil
+	}
+	return fmt.Errorf("internal delay too short for the time span to sample exactly: %w", ErrAccuracyUnverified)
+}
+
+// newDelayChain builds the chain for the given input columns and source
+// shifts. ok is false when it would exceed delayChainMaxExpm or
+// delayChainMaxWork, checked in float64 before sizing so a delay far below dt
+// cannot overflow the block count, or when the rounding of the block chain
+// would grow by more than e^delayChainGrowth; callers then fall back to the
+// approximate ZOH discretization. single reports sources of one jump each.
+func newDelayChain(sys *System, tau float64, inputs []int, dt float64, steps int, shifts []float64, single bool) (*delayChain, bool) {
+	n, _, p := sys.Dims()
+	q := len(sys.LFT.Tau)
+	k := len(inputs)
+	na := n + k
 	if na == 0 {
 		return nil, false
 	}
 	blocks := math.Floor(float64(steps-1)*dt/tau+gridTol) + 1
-	if blocks*float64(steps) > delayChainMaxWork {
+	if blocks > delayChainMaxWork/float64(steps) {
 		return nil, false
 	}
 	K := max(int(blocks)-1, 0)
-	var c *delayChain
-	order := min(K, 4)
-	for {
-		if (order+1)*na > delayChainMaxExpm || delayChainWork(blocks, float64(steps), float64(order), float64(na), float64(shifts)) > delayChainMaxWork {
-			return nil, false
-		}
-		if c == nil {
-			c = delayBlocks(sys, tau, inputs, dt, steps, K)
-		}
-		c.order = order
-		c.prop = c.expBlocks(dt)
-		if order == K || maxAbsDense(c.prop[order]) <= delayChainTruncTol*math.Max(1, maxAbsDense(c.prop[0])) {
-			break
-		}
-		order = min(2*order, K)
+	c := &delayChain{na: na, p: p, blocks: K + 1, tau: tau, dt: dt, steps: steps, expCache: make(map[float64][]*mat.Dense)}
+	c.refine = commonGrid(dt, append(slices.Clone(shifts), tau))
+	step := dt
+	if c.refine > 0 {
+		step = dt / float64(c.refine)
+		c.lag = gridIndex(tau / step)
 	}
-	return c, true
-}
-
-func delayBlocks(sys *System, tau float64, inputs []int, dt float64, steps, K int) *delayChain {
-	n, _, p := sys.Dims()
-	q := len(sys.LFT.Tau)
-	na := n + len(inputs)
-	c := &delayChain{n: n, na: na, p: p, blocks: K + 1, tau: tau, dt: dt, steps: steps, expCache: make(map[float64][]*mat.Dense)}
+	order := min(K, 4)
 
 	left := mat.NewDense(q, na, nil)
 	top := mat.NewDense(p, na, nil)
@@ -134,8 +133,9 @@ func delayBlocks(sys *System, tau float64, inputs []int, dt float64, steps, K in
 	}
 
 	c.gen = make([]*mat.Dense, K+1)
-	c.out = make([]*mat.Dense, K+1)
-	c.gen[0], c.out[0] = gen0, top
+	c.out = mat.NewDense(p, (K+1)*na, nil)
+	c.gen[0] = gen0
+	setBlock(c.out, 0, 0, top)
 	pow := mat.NewDense(q, na, nil)
 	pow.Copy(left)
 	for j := 1; j <= K; j++ {
@@ -152,23 +152,89 @@ func delayBlocks(sys *System, tau float64, inputs []int, dt float64, steps, K in
 			g.Slice(0, n, 0, na).(*mat.Dense).Mul(sys.LFT.B2, pow)
 			c.gen[j] = g
 		}
-		if p > 0 {
-			o := mat.NewDense(p, na, nil)
-			o.Mul(sys.LFT.D12, pow)
-			c.out[j] = o
-		}
+		mulBlock(c.out, 0, j*na, sys.LFT.D12, pow)
 	}
 
-	return c
+	coupling := 0.0
+	if K > 0 && n > 0 {
+		var loop mat.Dense
+		loop.Mul(absOf(sys.LFT.C2), absOf(sys.LFT.B2))
+		coupling = mat.Norm(&loop, 1)
+	}
+	if c.refine == 0 && single && c.alignHistory() {
+		step = c.span
+	} else if c.refine == 0 && coupling > 0 {
+		var eig mat.Eigen
+		if !eig.Factorize(sys.A, mat.EigenNone) {
+			return nil, false
+		}
+		rate := math.Inf(-1)
+		for _, l := range eig.Values(nil) {
+			rate = math.Max(rate, real(l))
+		}
+		if (rate+coupling)*float64(steps-1)*dt > delayChainGrowth {
+			return nil, false
+		}
+	}
+	// The blocks F_j may grow with j until the coupling over a step is spent.
+	least := 2 * step * coupling
+	for {
+		if (order+1)*na > delayChainMaxExpm || c.work(order, len(shifts)) > delayChainMaxWork {
+			return nil, false
+		}
+		c.order = order
+		c.prop = c.expBlocks(step)
+		if order == K || float64(order) >= least && maxAbsDense(c.prop[order]) <= delayChainTruncTol*math.Max(1, maxAbsDense(c.prop[0])) {
+			return c, true
+		}
+		order = min(2*order, K)
+	}
 }
 
-// delayChainWork is the work newDelayChain bounds by delayChainMaxWork for a
-// chain of the given blocks, steps, truncation order, augmented size na and
-// source shifts. It grows with order, so newDelayChain checks it before each
-// exponential of the order-doubling search.
-func delayChainWork(blocks, steps, order, na, shifts float64) float64 {
-	size := (order + 1) * na
-	return blocks * (steps*(order+1)*(na*na) + shifts*(30*size*size*size+steps*size))
+// work estimates the operations of a run that keeps order blocks of the
+// propagator, with one exponential per block for each source shift.
+func (c *delayChain) work(order, shifts int) float64 {
+	steps, na, size := float64(c.steps), float64(c.na), float64((order+1)*c.na)
+	if c.span > 0 {
+		return (steps*c.dt/c.span*size*na + steps*c.expansionWork()) * float64(shifts)
+	}
+	if c.refine > 0 {
+		return steps*float64(c.refine)*size*na*float64(shifts) + 30*size*size*size
+	}
+	blocks := float64(c.blocks)
+	return blocks*steps*size*(na+float64(shifts)) + float64(shifts*c.offsets())*30*size*size*size
+}
+
+// commonGrid returns the least number of steps into which dt divides so that
+// every delay is a whole number of them, or 0 when it takes more than
+// delayChainRefine.
+func commonGrid(dt float64, delays []float64) int {
+	for k := 1; k <= delayChainRefine; k++ {
+		if !slices.ContainsFunc(delays, func(d float64) bool {
+			r := d / dt * float64(k)
+			return math.Abs(r-math.Round(r)) > gridTol*math.Max(1, r) || d > 0 && r < 0.5
+		}) {
+			return k
+		}
+	}
+	return 0
+}
+
+// gridIndex rounds x to an index, capped beyond every grid that fits in
+// memory: converting a larger float64 to int depends on the platform.
+func gridIndex(x float64) int {
+	return int(math.Round(math.Min(x, 1<<40)))
+}
+
+// offsets counts the distinct distances of the jumps at i·τ to the next sample.
+func (c *delayChain) offsets() int {
+	for i := 1; i < c.blocks; i++ {
+		r := float64(i) * c.tau / c.dt
+		if math.Abs(r-math.Round(r)) < gridTol {
+			return i
+		}
+	}
+	return c.blocks
 }
 
 func maxAbsDense(m *mat.Dense) float64 {
@@ -183,12 +249,7 @@ func maxAbsDense(m *mat.Dense) float64 {
 }
 
 // expBlocks returns F_0..F_order(δ), the first block row of exp(M·δ).
-// When M·δ is stiff, stiffChainBlocks splits the state part of M by its
-// modes instead of one exponential, which rounds the slow modes to ε·‖M·δ‖.
 func (c *delayChain) expBlocks(delta float64) []*mat.Dense {
-	if f, ok := c.stiffChainBlocks(delta); ok {
-		return f
-	}
 	na, J := c.na, c.order
 	size := (J + 1) * na
 	big := mat.NewDense(size, size, nil)
@@ -202,93 +263,12 @@ func (c *delayChain) expBlocks(delta float64) []*mat.Dense {
 			big.Slice(r*na, (r+1)*na, (r+j)*na, (r+j+1)*na).(*mat.Dense).Copy(&blk)
 		}
 	}
-	var e mat.Dense
-	expGuarded(&e, big)
+	e := expm(big, 1)
 	out := make([]*mat.Dense, J+1)
 	for j := range out {
 		out[j] = mat.DenseCopyOf(e.Slice(0, na, j*na, (j+1)*na))
 	}
 	return out
-}
-
-// stiffChainBlocks is expBlocks by the ZOH hold of stiffModalHold: the
-// input coordinates of every block are constant between jumps, so in the
-// order [x-parts; u-parts] M is [Ā B̄; 0 0], Ā the block upper-triangular
-// Toeplitz state generator, and exp(M·δ) = [e^{Ā·δ} Γ; 0 I] with
-// Γ = ∫₀^δ e^{Ā·s} ds·B̄. Keeping the inputs out of the mode split keeps
-// their zero eigenvalues out of the Schur reordering, whose rotations would
-// couple them by ‖B‖ and round the result back to ε·‖M·δ‖. ok is false when
-// Ā·δ is not stiff or stiffModalHold does not apply; Σ_j ‖M_j‖₁ ≥ ‖Ā‖₁
-// rejects a non-stiff Ā before it is formed.
-func (c *delayChain) stiffChainBlocks(delta float64) ([]*mat.Dense, bool) {
-	n, na, J := c.n, c.na, c.order
-	k := na - n
-	if n == 0 {
-		return nil, false
-	}
-	bound := 0.0
-	for _, g := range c.gen[:J+1] {
-		if g != nil {
-			bound += mat.Norm(g, 1)
-		}
-	}
-	if !(bound*delta*qzLargeRatio >= 1) {
-		return nil, false
-	}
-	ns, nk := (J+1)*n, (J+1)*k
-	abar, bbar := mat.NewDense(ns, ns, nil), newDense(ns, nk)
-	aRaw := abar.RawMatrix()
-	var bData []float64
-	bStride := 0
-	if nk > 0 {
-		r := bbar.RawMatrix()
-		bData, bStride = r.Data, r.Stride
-	}
-	feedback := false
-	for j := 0; j <= J; j++ {
-		if c.gen[j] == nil {
-			continue
-		}
-		if j > 0 && !feedback {
-			feedback = !allZeroDense(c.gen[j].Slice(0, n, 0, n).(*mat.Dense))
-		}
-		g := c.gen[j].RawMatrix()
-		for r := 0; r+j <= J; r++ {
-			for s := range n {
-				src := g.Data[s*g.Stride : s*g.Stride+na]
-				copy(aRaw.Data[(r*n+s)*aRaw.Stride+(r+j)*n:], src[:n])
-				if k > 0 {
-					copy(bData[(r*n+s)*bStride+(r+j)*k:], src[n:])
-				}
-			}
-		}
-	}
-	ad, gammas, ok := stiffModalHold(abar, bbar, delta, zohHoldLeaf, feedback)
-	if !ok {
-		return nil, false
-	}
-	adRaw := ad.RawMatrix()
-	out := make([]*mat.Dense, J+1)
-	for j := range out {
-		f := mat.NewDense(na, na, nil)
-		fRaw := f.RawMatrix()
-		for s := range n {
-			copy(fRaw.Data[s*fRaw.Stride:s*fRaw.Stride+n], adRaw.Data[s*adRaw.Stride+j*n:])
-		}
-		if k > 0 {
-			gRaw := gammas[0].RawMatrix()
-			for s := range n {
-				copy(fRaw.Data[s*fRaw.Stride+n:s*fRaw.Stride+na], gRaw.Data[s*gRaw.Stride+j*k:])
-			}
-		}
-		if j == 0 {
-			for t := n; t < na; t++ {
-				fRaw.Data[t*fRaw.Stride+t] = 1
-			}
-		}
-		out[j] = f
-	}
-	return out, true
 }
 
 func (c *delayChain) expAt(delta float64) []*mat.Dense {
@@ -318,15 +298,9 @@ type chainInjection struct {
 func (c *delayChain) injections(ctx context.Context, sources []chainSource) ([]chainInjection, error) {
 	var out []chainInjection
 	for _, s := range sources {
-		start := slices.IndexFunc(s.amp, func(a float64) bool { return a != 0 })
-		if start < 0 {
+		if !slices.ContainsFunc(s.amp, func(a float64) bool { return a != 0 }) {
 			continue
 		}
-		end := len(s.amp)
-		for s.amp[end-1] == 0 {
-			end--
-		}
-		amp := s.amp[start:end]
 		dir := mat.NewVecDense(c.na, s.dir)
 		for i := range c.blocks {
 			if err := ctx.Err(); err != nil {
@@ -338,10 +312,6 @@ func (c *delayChain) injections(ctx context.Context, sources []chainSource) ([]c
 				break
 			}
 			m0 := max(int(first), 0)
-			// Offset only the sample index. Moving phi would change the fractional delay.
-			if start >= c.steps-m0 {
-				break
-			}
 			delta := float64(m0)*c.dt - phi
 			if delta < gridTol*c.dt {
 				delta = 0
@@ -353,728 +323,226 @@ func (c *delayChain) injections(ctx context.Context, sources []chainSource) ([]c
 				seg := mat.NewVecDense(c.na, vec[(top-j)*c.na:(top-j+1)*c.na])
 				seg.MulVec(f[j], dir)
 			}
-			out = append(out, chainInjection{start: m0 + start, block: i - top, vec: vec, amp: amp})
+			out = append(out, chainInjection{start: m0, block: i - top, vec: vec, amp: s.amp})
 		}
 	}
 	return out, nil
 }
 
-// simulate sets row rowOffset+r of Y to output r sampled at k·dt for each
-// r in rows. Each sample adds the same products in the same order as the
-// plain block recurrence next_i = Σ_j F_j·ξ_{i+j}, y = Σ_i out_i·ξ_i, so
-// results do not depend on the kernel chosen for na.
-func (c *delayChain) simulate(ctx context.Context, sources []chainSource, Y *mat.Dense, rowOffset int, rows []int) error {
-	if c.substeps > 0 {
-		return c.simulateHistory(ctx, sources, Y, rowOffset, rows)
+// usedBlocks counts the leading blocks that reach the outputs.
+func (c *delayChain) usedBlocks() int {
+	used := c.blocks
+	for used > 1 && allZeroDense(c.out.Slice(0, c.p, (used-1)*c.na, used*c.na).(*mat.Dense)) {
+		used--
 	}
+	return used
+}
+
+func (c *delayChain) generators() int {
+	count := 1
+	for _, g := range c.gen[1:] {
+		if g != nil {
+			count++
+		}
+	}
+	return count
+}
+
+func (c *delayChain) expansionWork() float64 {
+	depth := float64(delayChainTaylor + c.usedBlocks())
+	return depth * depth / 2 * float64(c.generators()*c.na*c.na)
+}
+
+// alignHistory sets span so that the generator over it is of norm one at
+// most and the expansion between the history samples converges at once.
+func (c *delayChain) alignHistory() bool {
+	norm := 0.0
+	for _, g := range c.gen {
+		if g != nil {
+			norm += mat.Norm(g, 1)
+		}
+	}
+	lag := math.Ceil(c.tau * math.Max(1/c.dt, norm))
+	span := c.tau / lag
+	c.span = span
+	if c.work(min(c.blocks-1, 4), 1) > delayChainMaxWork {
+		c.span = 0
+		return false
+	}
+	c.lag = gridIndex(lag)
+	return true
+}
+
+// simulateAligned is simulate for one jump, on a history grid that starts at
+// the jump and divides τ.
+func (c *delayChain) simulateAligned(ctx context.Context, src chainSource) (*mat.Dense, error) {
 	na := c.na
-	yRaw := Y.RawMatrix()
-	injections, err := c.injections(ctx, sources)
-	if err != nil {
-		return err
+	Y := mat.NewDense(c.p, c.steps, nil)
+	end := float64(c.steps-1)*c.dt - src.shift
+	if src.amp[0] == 0 || end < -gridTol*c.dt {
+		return Y, nil
 	}
-	if len(injections) == 0 {
-		for _, r := range rows {
-			clear(yRaw.Data[(rowOffset+r)*yRaw.Stride : (rowOffset+r)*yRaw.Stride+c.steps])
+	count := int(math.Floor(math.Max(end, 0)/c.span+gridTol)) + 1
+	z := make([]float64, count*na)
+	state := func(m int) blas64.Vector {
+		return blas64.Vector{N: na, Inc: 1, Data: z[m*na : (m+1)*na]}
+	}
+	blas64.Axpy(src.amp[0], blas64.Vector{N: na, Inc: 1, Data: src.dir}, state(0))
+	for m := 1; m < count; m++ {
+		if err := sampleContextErr(ctx, m); err != nil {
+			return nil, err
 		}
-		return nil
-	}
-	prop := make([]float64, (c.order+1)*na*na)
-	for j, f := range c.prop[:c.order+1] {
-		raw := f.RawMatrix()
-		for r := range na {
-			copy(prop[(j*na+r)*na:(j*na+r+1)*na], raw.Data[r*raw.Stride:r*raw.Stride+na])
+		for j := 0; j <= c.order && m-1-j*c.lag >= 0; j++ {
+			blas64.Gemv(blas.NoTrans, 1, c.prop[j].RawMatrix(), state(m-1-j*c.lag), 1, state(m))
 		}
 	}
-	type outBlock struct {
-		block int
-		rows  []float64
+	used := c.usedBlocks()
+	depth := used + delayChainTaylor
+	term, sum, y := make([]float64, depth*na), make([]float64, used*na), make([]float64, c.p)
+	next := make([]float64, na)
+	block := func(data []float64, i int) blas64.Vector {
+		return blas64.Vector{N: na, Inc: 1, Data: data[i*na : (i+1)*na]}
 	}
-	var outs []outBlock
-	for i, o := range c.out[:c.blocks] {
-		if o == nil {
+	for k := range c.steps {
+		if err := sampleContextErr(ctx, k); err != nil {
+			return nil, err
+		}
+		t := float64(k)*c.dt - src.shift
+		if t < -gridTol*c.dt {
 			continue
 		}
-		raw := o.RawMatrix()
-		rows := make([]float64, c.p*na)
-		for r := range c.p {
-			copy(rows[r*na:(r+1)*na], raw.Data[r*raw.Stride:r*raw.Stride+na])
+		m := min(int(math.Floor(math.Max(t, 0)/c.span+gridTol)), count-1)
+		delta := math.Max(t-float64(m)*c.span, 0)
+		// term[i] holds the l-th Taylor term of z(t − iτ).
+		blocks := min(depth, m/c.lag+1)
+		clear(term)
+		for i := range blocks {
+			copy(term[i*na:(i+1)*na], z[(m-i*c.lag)*na:])
 		}
-		outs = append(outs, outBlock{i, rows})
+		copy(sum, term)
+		for l := 1; l <= delayChainTaylor && delta > gridTol*c.span; l++ {
+			for i := range min(blocks, depth-l) {
+				clear(next)
+				for j := 0; j < len(c.gen) && i+j < blocks; j++ {
+					if c.gen[j] != nil {
+						blas64.Gemv(blas.NoTrans, delta/float64(l), c.gen[j].RawMatrix(), block(term, i+j), 1, blas64.Vector{N: na, Inc: 1, Data: next})
+					}
+				}
+				copy(term[i*na:(i+1)*na], next)
+			}
+			for i := range sum {
+				sum[i] += term[i]
+			}
+			if maxAbsSlice(term[:min(blocks, depth-l)*na]) <= 1e-17*maxAbsSlice(sum) {
+				break
+			}
+		}
+		blas64.Gemv(blas.NoTrans, 1, c.out.Slice(0, c.p, 0, used*na).(*mat.Dense).RawMatrix(), blas64.Vector{N: used * na, Inc: 1, Data: sum}, 0, blas64.Vector{N: c.p, Inc: 1, Data: y})
+		Y.SetCol(k, y)
 	}
-	byStart := make([]int, len(injections))
-	for k := range byStart {
-		byStart[k] = k
-	}
-	slices.SortStableFunc(byStart, func(a, b int) int { return injections[a].start - injections[b].start })
-	active := make([]int, 0, len(injections))
-	pending := 0
+	return Y, nil
+}
 
-	xi := make([]float64, c.blocks*na)
-	next := make([]float64, c.blocks*na)
-	propagate := chainKernel(prop, na, c.order)
+// simulateHistory is simulate on the common grid, where every delayed state
+// is a stored one: z(t+h) = Σ_j F_j(h)·z(t−jτ).
+func (c *delayChain) simulateHistory(ctx context.Context, sources []chainSource) (*mat.Dense, error) {
+	na, count := c.na, (c.steps-1)*c.refine+1
+	Y := mat.NewDense(c.p, c.steps, nil)
+	z := make([]float64, count*na)
+	first := count
+	for _, s := range sources {
+		at := gridIndex(s.shift / c.dt * float64(c.refine))
+		for k, a := range s.amp {
+			m := at + k*c.refine
+			if m >= count {
+				break
+			}
+			if a == 0 {
+				continue
+			}
+			first = min(first, m)
+			blas64.Axpy(a, blas64.Vector{N: na, Inc: 1, Data: s.dir}, blas64.Vector{N: na, Inc: 1, Data: z[m*na : (m+1)*na]})
+		}
+	}
+	state := func(m int) blas64.Vector {
+		return blas64.Vector{N: na, Inc: 1, Data: z[m*na : (m+1)*na]}
+	}
+	y := make([]float64, c.p)
+	out := c.out.RawMatrix()
+	used := c.usedBlocks()
+	for m := first; m < count; m++ {
+		if err := sampleContextErr(ctx, m); err != nil {
+			return nil, err
+		}
+		if m > first {
+			for j := 0; j <= c.order && m-1-j*c.lag >= first; j++ {
+				blas64.Gemv(blas.NoTrans, 1, c.prop[j].RawMatrix(), state(m-1-j*c.lag), 1, state(m))
+			}
+		}
+		if m%c.refine != 0 {
+			continue
+		}
+		clear(y)
+		for i := 0; i < used && m-i*c.lag >= first; i++ {
+			block := blas64.General{Rows: c.p, Cols: na, Stride: out.Stride, Data: out.Data[i*na:]}
+			blas64.Gemv(blas.NoTrans, 1, block, state(m-i*c.lag), 1, blas64.Vector{N: c.p, Inc: 1, Data: y})
+		}
+		Y.SetCol(m/c.refine, y)
+	}
+	return Y, nil
+}
+
+// simulate returns the p×steps output sampled at k·dt.
+func (c *delayChain) simulate(ctx context.Context, sources []chainSource) (*mat.Dense, error) {
+	if c.span > 0 {
+		return c.simulateAligned(ctx, sources[0])
+	}
+	if c.refine > 0 {
+		return c.simulateHistory(ctx, sources)
+	}
+	na := c.na
+	Y := mat.NewDense(c.p, c.steps, nil)
+	injections, err := c.injections(ctx, sources)
+	if err != nil || len(injections) == 0 {
+		return Y, err
+	}
+	// Row i of xi is the block ξ_i; rows past hi are zero.
+	xi, next := make([]float64, c.blocks*na), make([]float64, c.blocks*na)
+	blocks := func(data []float64, from, to int) blas64.General {
+		return blas64.General{Rows: to - from, Cols: na, Stride: na, Data: data[from*na : to*na]}
+	}
+	out, y := c.out.RawMatrix(), make([]float64, c.p)
 	hi := -1
 	for m := range c.steps {
 		if err := sampleContextErr(ctx, m); err != nil {
-			return err
+			return nil, err
 		}
 		if m > 0 && hi >= 0 {
-			propagate(next, xi, hi)
+			beta := 0.0
+			for j := 0; j <= min(c.order, hi); j++ {
+				blas64.Gemm(blas.NoTrans, blas.Trans, 1, blocks(xi, j, hi+1), c.prop[j].RawMatrix(), beta, blocks(next, 0, hi+1-j))
+				beta = 1
+			}
 			xi, next = next, xi
 		}
-		for pending < len(byStart) && injections[byStart[pending]].start <= m {
-			k := byStart[pending]
-			at, _ := slices.BinarySearch(active, k)
-			active = slices.Insert(active, at, k)
-			pending++
-		}
-		kept := active[:0]
-		for _, id := range active {
-			inj := &injections[id]
+		for _, inj := range injections {
 			k := m - inj.start
-			if k >= len(inj.amp) {
+			if k < 0 || k >= len(inj.amp) || inj.amp[k] == 0 {
 				continue
 			}
-			kept = append(kept, id)
-			if inj.amp[k] == 0 {
-				continue
-			}
-			a := inj.amp[k]
-			dst := xi[inj.block*na : inj.block*na+len(inj.vec)]
+			base := inj.block * na
 			for idx, v := range inj.vec {
-				dst[idx] += a * v
+				xi[base+idx] += inj.amp[k] * v
 			}
 			hi = max(hi, inj.block+len(inj.vec)/na-1)
 		}
-		active = kept
-		for _, r := range rows {
-			acc := 0.0
-			for _, ob := range outs {
-				if ob.block > hi {
-					break
-				}
-				row := ob.rows[r*na : (r+1)*na]
-				blk := xi[ob.block*na : ob.block*na+na]
-				s := 0.0
-				for idx, v := range row {
-					s += v * blk[idx]
-				}
-				acc += s
-			}
-			yRaw.Data[(rowOffset+r)*yRaw.Stride+m] = acc
+		if hi >= 0 {
+			cols := (hi + 1) * na
+			blas64.Gemv(blas.NoTrans, 1, blas64.General{Rows: c.p, Cols: cols, Stride: out.Stride, Data: out.Data}, blas64.Vector{N: cols, Inc: 1, Data: xi[:cols]}, 0, blas64.Vector{N: c.p, Inc: 1, Data: y})
+			Y.SetCol(m, y)
 		}
 	}
-	return nil
-}
-
-// chainKernel returns propagateChain for prop, through a kernel that
-// advances two blocks at once for na ≤ 4, with the same sums.
-func chainKernel(prop []float64, na, order int) func(next, xi []float64, hi int) {
-	switch na {
-	case 2:
-		p := make([][4]float64, order+1)
-		for j := range p {
-			copy(p[j][:], prop[4*j:])
-		}
-		return func(next, xi []float64, hi int) { propagateChain2(next, xi, p, hi) }
-	case 3:
-		p := make([][9]float64, order+1)
-		for j := range p {
-			copy(p[j][:], prop[9*j:])
-		}
-		return func(next, xi []float64, hi int) { propagateChain3(next, xi, p, hi) }
-	case 4:
-		p := make([][16]float64, order+1)
-		for j := range p {
-			copy(p[j][:], prop[16*j:])
-		}
-		return func(next, xi []float64, hi int) { propagateChain4(next, xi, p, hi) }
-	}
-	return func(next, xi []float64, hi int) { propagateChain(next, xi, prop, na, order, hi) }
-}
-
-// Keep each dot product in column order, interleaving independent
-// rows so no partial sums need to be regrouped.
-func delayDot4(a []float64, stride int, x []float64) (u, v, w, z float64) {
-	n := len(x)
-	p, q := a[:n], a[stride:stride+n]
-	r, s := a[2*stride:2*stride+n], a[3*stride:3*stride+n]
-	for i, t := range x {
-		u += p[i] * t
-		v += q[i] * t
-		w += r[i] * t
-		z += s[i] * t
-	}
-	return u, v, w, z
-}
-
-// propagateChain sets next_i = Σ_{j ≤ min(order, hi−i)} F_j·ξ_{i+j} for
-// i ≤ hi, F_j row-major at prop[j·na²:]. Every element sums its row
-// products from 0 in column order and then the per-j sums from 0 in j order,
-// whatever the kernel; the na-specific kernels advance two blocks at once.
-func propagateChain(next, xi, prop []float64, na, order, hi int) {
-	nn := na * na
-	for i := 0; i <= hi; i++ {
-		jn := min(order, hi-i) + 1
-		x := xi[i*na : (i+jn)*na]
-		dst := next[i*na : (i+1)*na]
-		r := 0
-		for ; r+4 <= len(dst); r += 4 {
-			var a, b, c, d float64
-			for j := range jn {
-				v := x[j*na : j*na+na]
-				u0, u1, u2, u3 := delayDot4(prop[j*nn+r*na:], na, v)
-				a += u0
-				b += u1
-				c += u2
-				d += u3
-			}
-			dst[r], dst[r+1], dst[r+2], dst[r+3] = a, b, c, d
-		}
-		for ; r < len(dst); r++ {
-			acc := 0.0
-			for j := range jn {
-				row := prop[j*nn+r*na : j*nn+r*na+na]
-				v := x[j*na : j*na+na]
-				s := 0.0
-				for idx, w := range row {
-					s += w * v[idx]
-				}
-				acc += s
-			}
-			dst[r] = acc
-		}
-	}
-}
-
-func propagateChain2(next, xi []float64, prop [][4]float64, hi int) {
-	order := len(prop) - 1
-	i := 0
-	for ; i+1 <= hi; i += 2 {
-		jn := min(order, hi-i-1) + 1
-		var a00, a01, a10, a11 float64
-		x := xi[2*i:]
-		ps := prop[:jn]
-		for len(ps) >= 4 && len(x) >= 10 {
-			q0 := &ps[0]
-			q1 := &ps[1]
-			q2 := &ps[2]
-			q3 := &ps[3]
-			v := (*[10]float64)(x)
-			s000 := 0.0
-			s000 += q0[0] * v[0]
-			s000 += q0[1] * v[1]
-			a00 += s000
-			s001 := 0.0
-			s001 += q0[2] * v[0]
-			s001 += q0[3] * v[1]
-			a01 += s001
-			s010 := 0.0
-			s010 += q0[0] * v[2]
-			s010 += q0[1] * v[3]
-			a10 += s010
-			s011 := 0.0
-			s011 += q0[2] * v[2]
-			s011 += q0[3] * v[3]
-			a11 += s011
-			s100 := 0.0
-			s100 += q1[0] * v[2]
-			s100 += q1[1] * v[3]
-			a00 += s100
-			s101 := 0.0
-			s101 += q1[2] * v[2]
-			s101 += q1[3] * v[3]
-			a01 += s101
-			s110 := 0.0
-			s110 += q1[0] * v[4]
-			s110 += q1[1] * v[5]
-			a10 += s110
-			s111 := 0.0
-			s111 += q1[2] * v[4]
-			s111 += q1[3] * v[5]
-			a11 += s111
-			s200 := 0.0
-			s200 += q2[0] * v[4]
-			s200 += q2[1] * v[5]
-			a00 += s200
-			s201 := 0.0
-			s201 += q2[2] * v[4]
-			s201 += q2[3] * v[5]
-			a01 += s201
-			s210 := 0.0
-			s210 += q2[0] * v[6]
-			s210 += q2[1] * v[7]
-			a10 += s210
-			s211 := 0.0
-			s211 += q2[2] * v[6]
-			s211 += q2[3] * v[7]
-			a11 += s211
-			s300 := 0.0
-			s300 += q3[0] * v[6]
-			s300 += q3[1] * v[7]
-			a00 += s300
-			s301 := 0.0
-			s301 += q3[2] * v[6]
-			s301 += q3[3] * v[7]
-			a01 += s301
-			s310 := 0.0
-			s310 += q3[0] * v[8]
-			s310 += q3[1] * v[9]
-			a10 += s310
-			s311 := 0.0
-			s311 += q3[2] * v[8]
-			s311 += q3[3] * v[9]
-			a11 += s311
-			ps = ps[4:]
-			x = x[8:]
-		}
-		for len(ps) >= 1 && len(x) >= 4 {
-			q := &ps[0]
-			v := (*[4]float64)(x)
-			s00 := 0.0
-			s00 += q[0] * v[0]
-			s00 += q[1] * v[1]
-			a00 += s00
-			s01 := 0.0
-			s01 += q[2] * v[0]
-			s01 += q[3] * v[1]
-			a01 += s01
-			s10 := 0.0
-			s10 += q[0] * v[2]
-			s10 += q[1] * v[3]
-			a10 += s10
-			s11 := 0.0
-			s11 += q[2] * v[2]
-			s11 += q[3] * v[3]
-			a11 += s11
-			ps = ps[1:]
-			x = x[2:]
-		}
-		for j := jn; j <= min(order, hi-i); j++ {
-			q := &prop[j]
-			v := (*[2]float64)(xi[2*(i+j):])
-			s0 := 0.0
-			s0 += q[0] * v[0]
-			s0 += q[1] * v[1]
-			a00 += s0
-			s1 := 0.0
-			s1 += q[2] * v[0]
-			s1 += q[3] * v[1]
-			a01 += s1
-		}
-		dst := (*[4]float64)(next[2*i:])
-		dst[0], dst[1] = a00, a01
-		dst[2], dst[3] = a10, a11
-	}
-	for ; i <= hi; i++ {
-		var a00, a01 float64
-		for j := range prop[:min(order, hi-i)+1] {
-			q := &prop[j]
-			v := (*[2]float64)(xi[2*(i+j):])
-			s0 := 0.0
-			s0 += q[0] * v[0]
-			s0 += q[1] * v[1]
-			a00 += s0
-			s1 := 0.0
-			s1 += q[2] * v[0]
-			s1 += q[3] * v[1]
-			a01 += s1
-		}
-		dst := (*[2]float64)(next[2*i:])
-		dst[0], dst[1] = a00, a01
-	}
-}
-
-func propagateChain3(next, xi []float64, prop [][9]float64, hi int) {
-	order := len(prop) - 1
-	i := 0
-	for ; i+1 <= hi; i += 2 {
-		jn := min(order, hi-i-1) + 1
-		var a00, a01, a02, a10, a11, a12 float64
-		x := xi[3*i:]
-		ps := prop[:jn]
-		for len(ps) >= 2 && len(x) >= 9 {
-			q0 := &ps[0]
-			q1 := &ps[1]
-			v := (*[9]float64)(x)
-			s000 := 0.0
-			s000 += q0[0] * v[0]
-			s000 += q0[1] * v[1]
-			s000 += q0[2] * v[2]
-			a00 += s000
-			s001 := 0.0
-			s001 += q0[3] * v[0]
-			s001 += q0[4] * v[1]
-			s001 += q0[5] * v[2]
-			a01 += s001
-			s002 := 0.0
-			s002 += q0[6] * v[0]
-			s002 += q0[7] * v[1]
-			s002 += q0[8] * v[2]
-			a02 += s002
-			s010 := 0.0
-			s010 += q0[0] * v[3]
-			s010 += q0[1] * v[4]
-			s010 += q0[2] * v[5]
-			a10 += s010
-			s011 := 0.0
-			s011 += q0[3] * v[3]
-			s011 += q0[4] * v[4]
-			s011 += q0[5] * v[5]
-			a11 += s011
-			s012 := 0.0
-			s012 += q0[6] * v[3]
-			s012 += q0[7] * v[4]
-			s012 += q0[8] * v[5]
-			a12 += s012
-			s100 := 0.0
-			s100 += q1[0] * v[3]
-			s100 += q1[1] * v[4]
-			s100 += q1[2] * v[5]
-			a00 += s100
-			s101 := 0.0
-			s101 += q1[3] * v[3]
-			s101 += q1[4] * v[4]
-			s101 += q1[5] * v[5]
-			a01 += s101
-			s102 := 0.0
-			s102 += q1[6] * v[3]
-			s102 += q1[7] * v[4]
-			s102 += q1[8] * v[5]
-			a02 += s102
-			s110 := 0.0
-			s110 += q1[0] * v[6]
-			s110 += q1[1] * v[7]
-			s110 += q1[2] * v[8]
-			a10 += s110
-			s111 := 0.0
-			s111 += q1[3] * v[6]
-			s111 += q1[4] * v[7]
-			s111 += q1[5] * v[8]
-			a11 += s111
-			s112 := 0.0
-			s112 += q1[6] * v[6]
-			s112 += q1[7] * v[7]
-			s112 += q1[8] * v[8]
-			a12 += s112
-			ps = ps[2:]
-			x = x[6:]
-		}
-		for len(ps) >= 1 && len(x) >= 6 {
-			q := &ps[0]
-			v := (*[6]float64)(x)
-			s00 := 0.0
-			s00 += q[0] * v[0]
-			s00 += q[1] * v[1]
-			s00 += q[2] * v[2]
-			a00 += s00
-			s01 := 0.0
-			s01 += q[3] * v[0]
-			s01 += q[4] * v[1]
-			s01 += q[5] * v[2]
-			a01 += s01
-			s02 := 0.0
-			s02 += q[6] * v[0]
-			s02 += q[7] * v[1]
-			s02 += q[8] * v[2]
-			a02 += s02
-			s10 := 0.0
-			s10 += q[0] * v[3]
-			s10 += q[1] * v[4]
-			s10 += q[2] * v[5]
-			a10 += s10
-			s11 := 0.0
-			s11 += q[3] * v[3]
-			s11 += q[4] * v[4]
-			s11 += q[5] * v[5]
-			a11 += s11
-			s12 := 0.0
-			s12 += q[6] * v[3]
-			s12 += q[7] * v[4]
-			s12 += q[8] * v[5]
-			a12 += s12
-			ps = ps[1:]
-			x = x[3:]
-		}
-		for j := jn; j <= min(order, hi-i); j++ {
-			q := &prop[j]
-			v := (*[3]float64)(xi[3*(i+j):])
-			s0 := 0.0
-			s0 += q[0] * v[0]
-			s0 += q[1] * v[1]
-			s0 += q[2] * v[2]
-			a00 += s0
-			s1 := 0.0
-			s1 += q[3] * v[0]
-			s1 += q[4] * v[1]
-			s1 += q[5] * v[2]
-			a01 += s1
-			s2 := 0.0
-			s2 += q[6] * v[0]
-			s2 += q[7] * v[1]
-			s2 += q[8] * v[2]
-			a02 += s2
-		}
-		dst := (*[6]float64)(next[3*i:])
-		dst[0], dst[1], dst[2] = a00, a01, a02
-		dst[3], dst[4], dst[5] = a10, a11, a12
-	}
-	for ; i <= hi; i++ {
-		var a00, a01, a02 float64
-		for j := range prop[:min(order, hi-i)+1] {
-			q := &prop[j]
-			v := (*[3]float64)(xi[3*(i+j):])
-			s0 := 0.0
-			s0 += q[0] * v[0]
-			s0 += q[1] * v[1]
-			s0 += q[2] * v[2]
-			a00 += s0
-			s1 := 0.0
-			s1 += q[3] * v[0]
-			s1 += q[4] * v[1]
-			s1 += q[5] * v[2]
-			a01 += s1
-			s2 := 0.0
-			s2 += q[6] * v[0]
-			s2 += q[7] * v[1]
-			s2 += q[8] * v[2]
-			a02 += s2
-		}
-		dst := (*[3]float64)(next[3*i:])
-		dst[0], dst[1], dst[2] = a00, a01, a02
-	}
-}
-
-func propagateChain4(next, xi []float64, prop [][16]float64, hi int) {
-	order := len(prop) - 1
-	i := 0
-	for ; i+1 <= hi; i += 2 {
-		jn := min(order, hi-i-1) + 1
-		var a00, a01, a02, a03, a10, a11, a12, a13 float64
-		x := xi[4*i:]
-		ps := prop[:jn]
-		for len(ps) >= 2 && len(x) >= 12 {
-			q0 := &ps[0]
-			q1 := &ps[1]
-			v := (*[12]float64)(x)
-			s000 := 0.0
-			s000 += q0[0] * v[0]
-			s000 += q0[1] * v[1]
-			s000 += q0[2] * v[2]
-			s000 += q0[3] * v[3]
-			a00 += s000
-			s001 := 0.0
-			s001 += q0[4] * v[0]
-			s001 += q0[5] * v[1]
-			s001 += q0[6] * v[2]
-			s001 += q0[7] * v[3]
-			a01 += s001
-			s002 := 0.0
-			s002 += q0[8] * v[0]
-			s002 += q0[9] * v[1]
-			s002 += q0[10] * v[2]
-			s002 += q0[11] * v[3]
-			a02 += s002
-			s003 := 0.0
-			s003 += q0[12] * v[0]
-			s003 += q0[13] * v[1]
-			s003 += q0[14] * v[2]
-			s003 += q0[15] * v[3]
-			a03 += s003
-			s010 := 0.0
-			s010 += q0[0] * v[4]
-			s010 += q0[1] * v[5]
-			s010 += q0[2] * v[6]
-			s010 += q0[3] * v[7]
-			a10 += s010
-			s011 := 0.0
-			s011 += q0[4] * v[4]
-			s011 += q0[5] * v[5]
-			s011 += q0[6] * v[6]
-			s011 += q0[7] * v[7]
-			a11 += s011
-			s012 := 0.0
-			s012 += q0[8] * v[4]
-			s012 += q0[9] * v[5]
-			s012 += q0[10] * v[6]
-			s012 += q0[11] * v[7]
-			a12 += s012
-			s013 := 0.0
-			s013 += q0[12] * v[4]
-			s013 += q0[13] * v[5]
-			s013 += q0[14] * v[6]
-			s013 += q0[15] * v[7]
-			a13 += s013
-			s100 := 0.0
-			s100 += q1[0] * v[4]
-			s100 += q1[1] * v[5]
-			s100 += q1[2] * v[6]
-			s100 += q1[3] * v[7]
-			a00 += s100
-			s101 := 0.0
-			s101 += q1[4] * v[4]
-			s101 += q1[5] * v[5]
-			s101 += q1[6] * v[6]
-			s101 += q1[7] * v[7]
-			a01 += s101
-			s102 := 0.0
-			s102 += q1[8] * v[4]
-			s102 += q1[9] * v[5]
-			s102 += q1[10] * v[6]
-			s102 += q1[11] * v[7]
-			a02 += s102
-			s103 := 0.0
-			s103 += q1[12] * v[4]
-			s103 += q1[13] * v[5]
-			s103 += q1[14] * v[6]
-			s103 += q1[15] * v[7]
-			a03 += s103
-			s110 := 0.0
-			s110 += q1[0] * v[8]
-			s110 += q1[1] * v[9]
-			s110 += q1[2] * v[10]
-			s110 += q1[3] * v[11]
-			a10 += s110
-			s111 := 0.0
-			s111 += q1[4] * v[8]
-			s111 += q1[5] * v[9]
-			s111 += q1[6] * v[10]
-			s111 += q1[7] * v[11]
-			a11 += s111
-			s112 := 0.0
-			s112 += q1[8] * v[8]
-			s112 += q1[9] * v[9]
-			s112 += q1[10] * v[10]
-			s112 += q1[11] * v[11]
-			a12 += s112
-			s113 := 0.0
-			s113 += q1[12] * v[8]
-			s113 += q1[13] * v[9]
-			s113 += q1[14] * v[10]
-			s113 += q1[15] * v[11]
-			a13 += s113
-			ps = ps[2:]
-			x = x[8:]
-		}
-		for len(ps) >= 1 && len(x) >= 8 {
-			q := &ps[0]
-			v := (*[8]float64)(x)
-			s00 := 0.0
-			s00 += q[0] * v[0]
-			s00 += q[1] * v[1]
-			s00 += q[2] * v[2]
-			s00 += q[3] * v[3]
-			a00 += s00
-			s01 := 0.0
-			s01 += q[4] * v[0]
-			s01 += q[5] * v[1]
-			s01 += q[6] * v[2]
-			s01 += q[7] * v[3]
-			a01 += s01
-			s02 := 0.0
-			s02 += q[8] * v[0]
-			s02 += q[9] * v[1]
-			s02 += q[10] * v[2]
-			s02 += q[11] * v[3]
-			a02 += s02
-			s03 := 0.0
-			s03 += q[12] * v[0]
-			s03 += q[13] * v[1]
-			s03 += q[14] * v[2]
-			s03 += q[15] * v[3]
-			a03 += s03
-			s10 := 0.0
-			s10 += q[0] * v[4]
-			s10 += q[1] * v[5]
-			s10 += q[2] * v[6]
-			s10 += q[3] * v[7]
-			a10 += s10
-			s11 := 0.0
-			s11 += q[4] * v[4]
-			s11 += q[5] * v[5]
-			s11 += q[6] * v[6]
-			s11 += q[7] * v[7]
-			a11 += s11
-			s12 := 0.0
-			s12 += q[8] * v[4]
-			s12 += q[9] * v[5]
-			s12 += q[10] * v[6]
-			s12 += q[11] * v[7]
-			a12 += s12
-			s13 := 0.0
-			s13 += q[12] * v[4]
-			s13 += q[13] * v[5]
-			s13 += q[14] * v[6]
-			s13 += q[15] * v[7]
-			a13 += s13
-			ps = ps[1:]
-			x = x[4:]
-		}
-		for j := jn; j <= min(order, hi-i); j++ {
-			q := &prop[j]
-			v := (*[4]float64)(xi[4*(i+j):])
-			s0 := 0.0
-			s0 += q[0] * v[0]
-			s0 += q[1] * v[1]
-			s0 += q[2] * v[2]
-			s0 += q[3] * v[3]
-			a00 += s0
-			s1 := 0.0
-			s1 += q[4] * v[0]
-			s1 += q[5] * v[1]
-			s1 += q[6] * v[2]
-			s1 += q[7] * v[3]
-			a01 += s1
-			s2 := 0.0
-			s2 += q[8] * v[0]
-			s2 += q[9] * v[1]
-			s2 += q[10] * v[2]
-			s2 += q[11] * v[3]
-			a02 += s2
-			s3 := 0.0
-			s3 += q[12] * v[0]
-			s3 += q[13] * v[1]
-			s3 += q[14] * v[2]
-			s3 += q[15] * v[3]
-			a03 += s3
-		}
-		dst := (*[8]float64)(next[4*i:])
-		dst[0], dst[1], dst[2], dst[3] = a00, a01, a02, a03
-		dst[4], dst[5], dst[6], dst[7] = a10, a11, a12, a13
-	}
-	for ; i <= hi; i++ {
-		var a00, a01, a02, a03 float64
-		for j := range prop[:min(order, hi-i)+1] {
-			q := &prop[j]
-			v := (*[4]float64)(xi[4*(i+j):])
-			s0 := 0.0
-			s0 += q[0] * v[0]
-			s0 += q[1] * v[1]
-			s0 += q[2] * v[2]
-			s0 += q[3] * v[3]
-			a00 += s0
-			s1 := 0.0
-			s1 += q[4] * v[0]
-			s1 += q[5] * v[1]
-			s1 += q[6] * v[2]
-			s1 += q[7] * v[3]
-			a01 += s1
-			s2 := 0.0
-			s2 += q[8] * v[0]
-			s2 += q[9] * v[1]
-			s2 += q[10] * v[2]
-			s2 += q[11] * v[3]
-			a02 += s2
-			s3 := 0.0
-			s3 += q[12] * v[0]
-			s3 += q[13] * v[1]
-			s3 += q[14] * v[2]
-			s3 += q[15] * v[3]
-			a03 += s3
-		}
-		dst := (*[4]float64)(next[4*i:])
-		dst[0], dst[1], dst[2], dst[3] = a00, a01, a02, a03
-	}
+	return Y, nil
 }
 
 // response runs the chain once per group of outputs sharing source shifts
@@ -1095,9 +563,14 @@ func (c *delayChain) response(ctx context.Context, Y *mat.Dense, rowOffset int, 
 		}
 		groups[key.String()] = append(groups[key.String()], r)
 	}
+	yRaw := Y.RawMatrix()
 	for _, key := range keys {
-		if err := c.simulate(ctx, sources[key], Y, rowOffset, groups[key]); err != nil {
+		out, err := c.simulate(ctx, sources[key])
+		if err != nil {
 			return err
+		}
+		for _, r := range groups[key] {
+			copy(yRaw.Data[(rowOffset+r)*yRaw.Stride:(rowOffset+r)*yRaw.Stride+c.steps], out.RawRowView(r))
 		}
 	}
 	return nil
@@ -1121,67 +594,44 @@ func inputShiftAt(sys *System, r, c int) float64 {
 	return s
 }
 
-func delayShiftCount(sys *System) int {
+// delayShifts returns the distinct source shifts of the outputs.
+func delayShifts(sys *System) []float64 {
 	_, m, p := sys.Dims()
-	seen := make(map[float64]bool)
+	var out []float64
 	for r := range p {
-		seen[outputDelayAt(sys, r)] = true
+		out = append(out, outputDelayAt(sys, r))
 		for c := range m {
-			seen[inputShiftAt(sys, r, c)] = true
+			out = append(out, inputShiftAt(sys, r, c))
 		}
 	}
-	return max(len(seen), 1)
+	slices.Sort(out)
+	return slices.Compact(out)
 }
 
-// delayChainStandardResponse samples the step or impulse response of a
-// continuous model with equal internal delays. When the exponential chain
-// is too large a step may still admit collocation.
-func delayChainStandardResponse(ctx context.Context, sys *System, t []float64, dt float64, kind standardInputResponse) (*mat.Dense, bool, error) {
-	explicit, tau, ok := delayChainModel(sys)
+// delayChainStandardResponse samples the step or impulse response of the
+// explicit continuous sys with one common internal delay exactly. ok is false
+// when the model is outside that class or too large for the chain.
+func delayChainStandardResponse(ctx context.Context, sys *System, steps int, dt float64, kind standardInputResponse) (*mat.Dense, bool, error) {
+	tau, ok := commonInternalDelay(sys)
 	if !ok {
 		return nil, false, nil
 	}
-	n, m, p := explicit.Dims()
-	if m == 0 || p == 0 {
-		return nil, false, nil
-	}
-	steps := len(t)
+	n, m, p := sys.Dims()
 	Y := mat.NewDense(p*m, steps, nil)
-	if kind == impulseResponse {
-		c, ok := responseChain(sys, explicit, tau, nil, dt, steps, nil, explicit.B)
-		if !ok {
-			return nil, false, nil
-		}
-		for in := range m {
-			if err := ctx.Err(); err != nil {
-				return nil, false, err
-			}
-			dir := make([]float64, n)
-			for s := range n {
-				dir[s] = explicit.B.At(s, in)
-			}
-			if err := c.response(ctx, Y, in*p, func(r int) []chainSource {
-				return []chainSource{{shift: inputShiftAt(sys, r, in), dir: dir, amp: []float64{1}}}
-			}); err != nil {
-				return nil, false, err
-			}
-		}
-		return Y, true, nil
-	}
+	var c *delayChain
 	for in := range m {
-		if err := ctx.Err(); err != nil {
-			return nil, false, err
+		var inputs []int
+		dir := make([]float64, n)
+		if kind == stepResponse {
+			inputs, dir = []int{in}, append(dir, 1)
+		} else if n > 0 {
+			mat.Col(dir, in, sys.B)
 		}
-		c, ok := responseChain(sys, explicit, tau, []int{in}, dt, steps, nil, nil)
-		if !ok && kind == stepResponse {
-			y, solved := delayCollocation(ctx, sys, explicit, tau, dt, steps, nil)
-			return y, solved, ctx.Err()
+		if c == nil || kind == stepResponse {
+			if c, ok = newDelayChain(sys, tau, inputs, dt, steps, delayShifts(sys), true); !ok {
+				return nil, false, nil
+			}
 		}
-		if !ok {
-			return nil, false, nil
-		}
-		dir := make([]float64, n+1)
-		dir[n] = 1
 		if err := c.response(ctx, Y, in*p, func(r int) []chainSource {
 			return []chainSource{{shift: inputShiftAt(sys, r, in), dir: dir, amp: []float64{1}}}
 		}); err != nil {
@@ -1192,73 +642,50 @@ func delayChainStandardResponse(ctx context.Context, sys *System, t []float64, d
 }
 
 // delayChainForcedResponse samples the response to x0 and the ZOH input u
-// (m×steps). Only the free response can use the collocation fallback.
-// Input delays do not act on x0.
+// (m×steps) exactly, either of them nil; input delays do not act on x0.
 func delayChainForcedResponse(ctx context.Context, sys *System, x0 *mat.VecDense, u *mat.Dense, dt float64, steps int) (*mat.Dense, bool, error) {
-	explicit, tau, ok := delayChainModel(sys)
+	tau, ok := commonInternalDelay(sys)
 	if !ok {
 		return nil, false, nil
 	}
-	n, m, p := explicit.Dims()
-	if p == 0 {
-		return nil, false, nil
-	}
-	if x0 != nil && x0.Len() != n {
-		return nil, false, fmt.Errorf("x0 length %d != state dimension %d: %w", x0.Len(), n, ErrDimensionMismatch)
-	}
+	n, m, p := sys.Dims()
 	var inputs []int
 	if u != nil {
-		inputs = make([]int, m)
-		for i := range inputs {
-			inputs[i] = i
-		}
+		inputs = rangeInts(m)
 	}
-	if err := ctx.Err(); err != nil {
-		return nil, false, err
-	}
-	c, ok := responseChain(sys, explicit, tau, inputs, dt, steps, x0, u)
-	if !ok && u == nil && x0 != nil {
-		y, solved := delayCollocation(ctx, sys, explicit, tau, dt, steps, x0)
-		return y, solved, ctx.Err()
-	}
+	c, ok := newDelayChain(sys, tau, inputs, dt, steps, delayShifts(sys), len(inputs) == 0)
 	if !ok {
 		return nil, false, nil
 	}
 	na := n + len(inputs)
-	var xDir []float64
-	if x0 != nil {
-		xDir = make([]float64, na)
-		for s := range n {
-			xDir[s] = x0.AtVec(s)
+	drive := make([]chainSource, len(inputs))
+	for in := range inputs {
+		drive[in] = chainSource{dir: make([]float64, na), amp: make([]float64, steps)}
+		drive[in].dir[n+in] = 1
+		prev := 0.0
+		for k := range steps {
+			drive[in].amp[k] = u.At(in, k) - prev
+			prev = u.At(in, k)
 		}
 	}
-	jumps := make([][]float64, len(inputs))
-	dirs := make([][]float64, len(inputs))
-	for in := range inputs {
-		jumps[in] = make([]float64, steps)
-		prev := 0.0
-		for k, v := range u.RawRowView(in)[:steps] {
-			if err := sampleContextErr(ctx, k); err != nil {
-				return nil, false, err
-			}
-			jumps[in][k] = v - prev
-			prev = v
+	var free []float64
+	if x0 != nil {
+		free = make([]float64, na)
+		for i := range n {
+			free[i] = x0.AtVec(i)
 		}
-		dirs[in] = make([]float64, na)
-		dirs[in][n+in] = 1
 	}
 	Y := mat.NewDense(p, steps, nil)
-	if err := c.response(ctx, Y, 0, func(r int) []chainSource {
-		var src []chainSource
-		if xDir != nil {
-			src = append(src, chainSource{shift: outputDelayAt(sys, r), dir: xDir, amp: []float64{1}})
+	err := c.response(ctx, Y, 0, func(r int) []chainSource {
+		src := make([]chainSource, 0, len(drive)+1)
+		if free != nil {
+			src = append(src, chainSource{shift: outputDelayAt(sys, r), dir: free, amp: []float64{1}})
 		}
-		for in := range inputs {
-			src = append(src, chainSource{shift: inputShiftAt(sys, r, in), dir: dirs[in], amp: jumps[in]})
+		for in, d := range drive {
+			d.shift = inputShiftAt(sys, r, in)
+			src = append(src, d)
 		}
 		return src
-	}); err != nil {
-		return nil, false, err
-	}
-	return Y, true, nil
+	})
+	return Y, err == nil, err
 }

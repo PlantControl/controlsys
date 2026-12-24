@@ -15,8 +15,7 @@ import (
 // measured on a validation grid distinct from the fitting grid. RMSRelativeError
 // divides RMS absolute error by RMS source magnitude; MaxRelativeError divides
 // maximum absolute error by maximum source magnitude. Both compare the
-// fitted model with the source, each evaluated on its state-space realization
-// (the pencil (sE−A)⁻¹ for a descriptor source sampled through it; see C2DFit).
+// fitted model with the source, each evaluated on its state-space realization.
 // Zero-source errors are zero. FitOrder is the order used. Stable reports the
 // fitted poles; unstable poles are never silently reflected.
 type LeastSquaresFit struct {
@@ -33,11 +32,7 @@ type LeastSquaresFit struct {
 // The least-squares method fits an ordinary proper SISO model up to Nyquist
 // (MATLAB c2d 'least-squares'; see
 // https://www.mathworks.com/help/control/ug/continuous-discrete-conversion-methods.html).
-// The source is sampled through its state-space realization; a descriptor
-// model whose LU fold E⁻¹A is inaccurate (ill-conditioned full-rank E) is
-// sampled through its pencil, (sE−A)⁻¹, for the fit and its quality; where
-// its stiff and slow modes cannot be separated reliably C2DFit returns an
-// error wrapping ErrSchurFailed.
+// The source is sampled through its state-space realization.
 // opts.FitOrder 0 ("auto", the MATLAB default) selects the source state order
 // (after eliminating the algebraic states of a singular-E descriptor model);
 // positive orders are accepted.
@@ -45,27 +40,12 @@ type LeastSquaresFit struct {
 // and up to 12 denominator-reweighted real least-squares iterations followed
 // by up to 8 response-error Gauss-Newton refinements. It selects
 // the iterate with smallest frequency-response error. Stability is not imposed.
-// Integrators, the poles at s = 0 of the minimal realization (null-space
-// staircase with singular values at most 1e-10·‖A‖₁, capped by the number
-// of poles componentwise rounding of A does not locate away from s = 0),
-// retain their multiplicity and leading low-frequency residue as exact
-// poles at z = 1;
+// Integrators, the poles at s = 0 of the minimal realization, retain their
+// multiplicity and leading low-frequency residue as exact poles at z = 1;
 // they require sufficient fit order and use an open midpoint frequency grid.
 // Integer external delays are preserved; fractional and internal delays and
 // improper descriptor models are rejected. A finite grid cannot certify intersample error
 // or capture arbitrarily narrow resonances. No exact inverse is promised.
-//
-// A fit of a descriptor sampled through its pencil is not certified: equal
-// counts of poles not stable (IsStable) of the fit and of the slow part of
-// its pencil split do not make them the same poles. C2DFit returns it, with
-// its quality, alongside an error wrapping ErrAccuracyUnverified, as C2D
-// does. As guidance: more poles not stable than the slow part means a
-// redundant pole of an order above the minimal one landed on or beyond
-// z = −1, and reducing FitOrder is the remedy; fewer means an order below
-// the minimal one dropped an unstable slow pole, and raising FitOrder is the
-// remedy unless that pole lies above Nyquist, where a smaller dt is. Any
-// other fit returns a nil error: its quality is that reported. Every other
-// error comes with a nil model.
 func (sys *System) C2DFit(dt float64, opts C2DOptions) (*System, LeastSquaresFit, error) {
 	if err := requireFiniteSystem("C2DFit", sys); err != nil {
 		return nil, LeastSquaresFit{}, err
@@ -77,29 +57,17 @@ func (sys *System) C2DFit(dt float64, opts C2DOptions) (*System, LeastSquaresFit
 	if err != nil {
 		return nil, LeastSquaresFit{}, fmt.Errorf("C2DFit: %w", err)
 	}
-	slow, err := leastSquaresPencilSplit(sys)
+	out, fit, err := sys.leastSquaresFit(dt, opts.FitOrder)
 	if err != nil {
 		return nil, LeastSquaresFit{}, fmt.Errorf("C2DFit: %w", err)
 	}
-	out, fit, err := sys.leastSquaresFit(dt, opts.FitOrder, slow)
-	if errors.Is(err, errPencilFitUncertified) {
-		return out, fit, fmt.Errorf("C2DFit: %v: %w", err, ErrAccuracyUnverified)
-	}
-	if err != nil {
-		return nil, LeastSquaresFit{}, fmt.Errorf("C2DFit: %w", err)
+	if err := illConditionedFold(sys); err != nil {
+		return out, fit, fmt.Errorf("C2DFit: %w", err)
 	}
 	return out, fit, nil
 }
 
-// errPencilFitUncertified is returned by leastSquaresFit, with the fit,
-// for a descriptor sampled through its pencil; C2DFit and C2D map it to
-// ErrAccuracyUnverified.
-var errPencilFitUncertified = errors.New("least-squares fit through the descriptor pencil not certified")
-
-// leastSquaresFit fits sys; slow is its leastSquaresPencilSlow, computed once
-// by the caller (newC2DPlan gates the descriptor reduction on it). With slow
-// non-nil a successful fit returns errPencilFitUncertified with the model.
-func (sys *System) leastSquaresFit(dt float64, fitOrder int, slow *System) (*System, LeastSquaresFit, error) {
+func (sys *System) leastSquaresFit(dt float64, fitOrder int) (*System, LeastSquaresFit, error) {
 	var none LeastSquaresFit
 	if sys.IsDiscrete() {
 		return nil, none, ErrWrongDomain
@@ -109,12 +77,6 @@ func (sys *System) leastSquaresFit(dt float64, fitOrder int, slow *System) (*Sys
 	}
 	if _, m, p := sys.Dims(); m != 1 || p != 1 {
 		return nil, none, fmt.Errorf("least squares: sys is %d×%d, want SISO: %w", p, m, ErrNotSISO)
-	}
-	var pencil *System
-	if slow != nil {
-		core := *sys
-		core.Delay, core.InputDelay, core.OutputDelay = nil, nil, nil
-		pencil = &core
 	}
 	sys, _, err := conversionStandardForm(sys, "descriptor reduction")
 	if err != nil {
@@ -133,15 +95,11 @@ func (sys *System) leastSquaresFit(dt float64, fitOrder int, slow *System) (*Sys
 
 	work := sys.Copy()
 	work.InputDelay, work.OutputDelay, work.Delay = nil, nil, nil
-	source, detect := work, work
-	if pencil != nil {
-		source, detect = pencil, slow
-	}
 	maxInt := int(^uint(0) >> 1)
 	if fitOrder > (maxInt-1)/32 {
 		return nil, none, ErrInvalidOrder
 	}
-	integrators, residue, err := leastSquaresIntegratorLimit(detect, pencil == nil, dt)
+	integrators, residue, err := leastSquaresIntegratorLimit(work)
 	if err != nil {
 		return nil, none, err
 	}
@@ -160,10 +118,10 @@ func (sys *System) leastSquaresFit(dt float64, fitOrder int, slow *System) (*Sys
 		}
 		return omega
 	}
-	target, err := leastSquaresSourceResponse(source, grid())
+	target, err := leastSquaresSourceResponse(work, grid())
 	if errors.Is(err, errLeastSquaresDCPole) && !open {
 		open = true
-		target, err = leastSquaresSourceResponse(source, grid())
+		target, err = leastSquaresSourceResponse(work, grid())
 	}
 	if err != nil {
 		return nil, none, err
@@ -190,7 +148,7 @@ func (sys *System) leastSquaresFit(dt float64, fitOrder int, slow *System) (*Sys
 		}
 		realized = result.Sys
 	}
-	rms, worst, err := leastSquaresFitQuality(source, realized, dt, samples)
+	rms, worst, err := leastSquaresFitQuality(work, realized, dt, samples)
 	if err != nil {
 		return nil, none, err
 	}
@@ -205,33 +163,7 @@ func (sys *System) leastSquaresFit(dt float64, fitOrder int, slow *System) (*Sys
 		return nil, none, err
 	}
 	fit := LeastSquaresFit{FitOrder: fitOrder, RMSRelativeError: rms, MaxRelativeError: worst, Stable: unstable == 0}
-	if slow != nil {
-		return out, fit, errPencilFitUncertified
-	}
 	return out, fit, nil
-}
-
-// leastSquaresPencilSplit is leastSquaresPencilSlow returning the error of
-// a split that is not certified, so the fit never falls to the fold.
-func leastSquaresPencilSplit(sys *System) (*System, error) {
-	if !sys.IsDescriptor() || sys.HasInternalDelay() {
-		return nil, nil
-	}
-	core := *sys
-	core.Delay, core.InputDelay, core.OutputDelay = nil, nil, nil
-	sp, ok := foldInaccurateParts(&core)
-	if !ok {
-		return nil, nil
-	}
-	if err := sp.within(1); err != nil {
-		return nil, err
-	}
-	return sp.parts[0], nil
-}
-
-func (sys *System) discretizeLeastSquares(dt float64, fitOrder int, slow *System) (*System, error) {
-	out, _, err := sys.leastSquaresFit(dt, fitOrder, slow)
-	return out, err
 }
 
 // fitDiscreteResponse fits target, sampled on the closed grid
@@ -305,14 +237,7 @@ type discreteFitGrid struct {
 // discreteFitTheta is θ_k of the closed grid πk/(samples−1), which samples
 // DC, or of the open grid π(k+½)/samples, which does not. The fit holding
 // integrators samples the open grid, as does a free fit whose source
-// response is nonfinite at DC. For an explicit source of order up to 16
-// that happens only at an exact pole at DC: FreqResponse(0) is DCGain's
-// value, or the stored model's exact one, not the pole limit's spurious ±Inf
-// beside a near pole the count resolves from zero (NDFJC6, fixed by
-// FKYKOG). It can still happen at an exact DC pole, and for sources of
-// order above 16 (DCGain's Inf, or a pole proven only on a small diagonal
-// block), descriptor sources and sources with internal delays, whose DC
-// response keeps the pole limit.
+// response is nonfinite at DC.
 func discreteFitTheta(k, samples int, open bool) float64 {
 	if open {
 		return math.Pi * (float64(k) + .5) / float64(samples)
@@ -398,107 +323,42 @@ func dotVec(x, y []float64) float64 {
 	return blas64.Dot(blas64.Vector{N: len(x), Inc: 1, Data: x}, blas64.Vector{N: len(y), Inc: 1, Data: y})
 }
 
-const leastSquaresIntegratorTol = 1e-10
-
 // leastSquaresIntegratorLimit returns the multiplicity k of the pole at s = 0
-// of the minimal realization of source and lim s^k G(s)
-// (integratorStaircaseLimit).
-func leastSquaresIntegratorLimit(source *System, stored bool, dt float64) (int, float64, error) {
+// and lim s^k G(s). Eigenvalues of a k-fold Jordan chain spread by roundoff to
+// eps^(1/k)·‖A‖, so the chain is found as a null-space staircase on the
+// balanced minimal realization instead: each step deflates a singular value
+// at the rounding of A with a Householder similarity, leaving
+// A = [N A12; 0 A22] with N strictly upper triangular and A22 nonsingular, so
+// lim s^k G(s) = C1 N^(k-1) (B1 - A12 A22⁻¹ B2).
+func leastSquaresIntegratorLimit(source *System) (int, float64, error) {
 	minimal, err := source.MinimalRealization()
 	if err != nil {
 		return 0, 0, err
 	}
-	return integratorStaircaseLimit(minimal.Sys, stored, dt)
-}
-
-// integratorStaircaseLimit returns the multiplicity k of the pole at s = 0
-// of the minimal SISO sys and lim s^k G(s). The staircase
-// (integratorStaircase) takes the poles within rounding of s = 0; the
-// coefficient of 1/s^q of G is then read for q from its step count down,
-// and k is the first q whose coefficient exceeds its own rounding bound
-// (integratorForm.coefficient). One within its bound is no integrator
-// coefficient: to the precision it is computed the pole is not driven to
-// the output, and its exact coefficient may be 0, as for a pole within
-// rounding of s = 0 that the data leave uncontrollable or unobservable, or
-// a slow pole of a stiff realization whose residue is cancellation of
-// terms of the stiff pole's size (NDFJC6). k only shapes the least-squares
-// fit, which holds the k poles at z = 1 and is judged by its own error, so a
-// dropped integrator leaves a free pole to the fit.
-func integratorStaircaseLimit(sys *System, stored bool, dt float64) (int, float64, error) {
-	form, err := integratorStaircase(sys, stored, dt)
-	if err != nil || form == nil {
-		return 0, 0, err
-	}
-	for q := form.k; q >= 1; q-- {
-		if limit, bound := form.coefficient(q); math.Abs(limit) > bound {
-			return q, limit, nil
-		}
-	}
-	return 0, 0, nil
-}
-
-// integratorForm is the staircase A = [N A12; 0 A22], b = [b1; b2],
-// c = [c1; c2] of a minimal SISO realization, N k×k strictly upper
-// triangular and A22 nonsingular, with y_j = A22^{-(j+1)}·b2 and the
-// Laurent coefficients x_0 = b1 − A12·y_0, x_j = −A12·y_j of
-// x(s) = b1 + A12(sI − A22)⁻¹b2 at s = 0, j < k.
-type integratorForm struct {
-	k, n                int
-	a                   *mat.Dense
-	b, c                *mat.VecDense
-	normA, normB, normC float64
-	lu                  mat.LU
-	invA22              float64
-	x, y                []*mat.VecDense
-}
-
-// integratorStaircase returns the staircase form of the minimal SISO sys
-// with k the multiplicity of its pole at s = 0, or nil when k = 0.
-// Eigenvalues of a k-fold Jordan chain spread by roundoff to eps^(1/k)·‖A‖,
-// so the chain is found as a null-space staircase instead: each step
-// deflates a singular value at most leastSquaresIntegratorTol·‖A‖₁ with a
-// Householder similarity. With stored set, A is the model's own realization
-// or its fold, and the staircase takes at most as many steps as A has poles
-// within rounding of s = 0 or of z = 1 at dt (originUnresolvedPoles): the
-// normwise tolerance is of the order of a stiff pole, so alone it takes a
-// slow pole of a stiff graded realization, located to ε of itself and
-// mapped well inside z = 1, for an integrator (KEEWB4). k so depends on
-// dt: a resolved pole counts once e^{λ·dt} is within the existing IsStable
-// band poleStabilityTolerance of z = 1. The slow part of a pencil split is
-// not stored: it is quasi-triangular, its diagonal fixed exactly at the
-// split's rounding, as a repeated integrator spread to ±1e-8 that
-// componentwise rounding of the triangle would not move. The deflated
-// singular values set to zero are not rounding: they are the move of the
-// poles to s = 0 that defines the integrators.
-func integratorStaircase(sys *System, stored bool, dt float64) (*integratorForm, error) {
-	n, _ := sys.A.Dims()
+	n := minimal.Order
 	if n == 0 {
-		return nil, nil
+		return 0, 0, nil
 	}
-	a := mat.DenseCopyOf(sys.A)
-	b := mat.VecDenseCopyOf(sys.B.ColView(0))
-	c := mat.VecDenseCopyOf(sys.C.RowView(0))
-	f := &integratorForm{n: n, a: a, b: b, c: c, normA: mat.Norm(a, 2), normB: mat.Norm(b, 2), normC: mat.Norm(c, 2)}
-	tol := leastSquaresIntegratorTol * mat.Norm(a, 1)
+	a := mat.DenseCopyOf(minimal.Sys.A)
+	b := mat.VecDenseCopyOf(minimal.Sys.B.ColView(0))
+	c := mat.VecDenseCopyOf(minimal.Sys.C.RowView(0))
 	raw := a.RawMatrix()
+	scale := make([]float64, n)
+	impl.Dgebal(lapack.Scale, n, raw.Data, raw.Stride, scale)
+	for i, s := range scale {
+		b.SetVec(i, b.AtVec(i)/s)
+		c.SetVec(i, c.AtVec(i)*s)
+	}
+	tol := 10 * float64(n) * eps() * mat.Norm(a, 1)
 	var svd mat.SVD
 	var v mat.Dense
-	k, unresolved := 0, -1
+	k := 0
 	for ; k < n; k++ {
 		m := n - k
 		if !svd.Factorize(a.Slice(k, n, k, n), mat.SVDFullV) {
-			return nil, ErrSingularEquation
+			return 0, 0, ErrSingularEquation
 		}
 		if svd.Values(nil)[m-1] > tol {
-			break
-		}
-		if stored && unresolved < 0 {
-			var ok bool
-			if unresolved, ok = originUnresolvedPoles(sys.A, n, dt); !ok {
-				return nil, ErrSingularEquation
-			}
-		}
-		if stored && k >= unresolved {
 			break
 		}
 		v.Reset()
@@ -534,273 +394,24 @@ func integratorStaircase(sys *System, stored bool, dt float64) (*integratorForm,
 		}
 	}
 	if k == 0 {
-		return nil, nil
+		return 0, 0, nil
 	}
-	f.k = k
-	f.x, f.y = make([]*mat.VecDense, k), make([]*mat.VecDense, k)
-	f.x[0] = mat.VecDenseCopyOf(b.SliceVec(0, k))
-	for j := 1; j < k; j++ {
-		f.x[j] = mat.NewVecDense(k, nil)
-	}
-	if k == n {
-		return f, nil
-	}
-	a22 := a.Slice(k, n, k, n)
-	f.lu.Factorize(a22)
-	f.invA22 = math.Sqrt(float64(n-k)) * f.lu.Cond() / mat.Norm(a22, 1)
-	a12 := a.Slice(0, k, k, n)
-	rhs := b.SliceVec(k, n)
-	for j := range k {
-		f.y[j] = mat.NewVecDense(n-k, nil)
-		if err := f.lu.SolveVecTo(f.y[j], false, rhs); err != nil {
-			return nil, err
-		}
-		rhs = f.y[j]
-		var shift mat.VecDense
-		shift.MulVec(a12, f.y[j])
-		f.x[j].SubVec(f.x[j], &shift)
-	}
-	return f, nil
-}
-
-// coefficient returns the coefficient of 1/s^q, 1 ≤ q ≤ k, of G at s = 0,
-// r_q = Σ_j c1ᵀN^(q−1+j)·x_j over j ≤ k−q, and its rounding bound: for
-// q = k, lim s^k G(s) = c1ᵀN^(k−1)·x_0, and for q < k the limit
-// lim s^q G(s) where the coefficients above q are zero.
-//
-// The bound is first order in the unit roundoff u. The k reflections
-// return Q(A+ΔA)Qᵀ, Q(b+Δb), Q(c+Δc) with ‖ΔA‖ ≤ kγ‖A‖, ‖Δb‖ ≤ kγ‖b‖,
-// ‖Δc‖ ≤ kγ‖c‖ (Higham, Lemma 19.3), and the LU solves and the products
-// forming y_j, x_j and N^i·x_j are backward stable with γ_n. r_q is linear
-// in b̃ as ℓ_qᵀb̃, ℓ_q = [u_0; −Σ_j A22^{-(j+1)T}A12ᵀu_j] with
-// u_j = N^{(q−1+j)T}c1, and in c̃ as c̃ᵀ[v_q; 0], v_q = Σ_j N^(q−1+j)x_j,
-// so Δb moves it by ‖ℓ_q‖‖Δb‖ and Δc by ‖Δc‖‖v_q‖. ΔA moves y_j by at most
-// ‖ΔA‖·Σ_{i≤j} ‖A22⁻¹‖^(i+1)‖y_{j−i}‖ and x_j by ‖ΔA‖‖y_j‖ plus ‖A12‖ times
-// that, and N^i by i‖ΔA‖‖N‖^(i−1). Summed with γ = γ_{(k+2)n} covering
-// the reflections and the solves:
-//
-//	|Δr_q| ≤ γ·(‖ℓ_q‖‖b‖ + ‖c‖‖v_q‖ + ‖A‖·Σ_j (‖u_j‖·(‖y_j‖ + ‖A12‖·Σ_{i≤j} ‖A22⁻¹‖^(i+1)‖y_{j−i}‖)
-//	          + (q−1+j)‖c1‖‖N‖^(q−2+j)‖x_j‖)),
-//
-// with ‖A22⁻¹‖₂ ≤ √(n−k)·‖A22⁻¹‖₁ from the LU condition estimate.
-func (f *integratorForm) coefficient(q int) (float64, float64) {
-	k, n := f.k, f.n
-	nBlock := f.a.Slice(0, k, 0, k)
-	c1 := f.c.SliceVec(0, k)
-	normN, normC1 := mat.Norm(nBlock, 2), mat.Norm(c1, 2)
-	last := k - q
-	power := func(dst *mat.VecDense, src mat.Vector, p int, trans bool) {
-		dst.CloneFromVec(src)
-		var tmp mat.VecDense
-		for range p {
-			if trans {
-				tmp.MulVec(nBlock.T(), dst)
-			} else {
-				tmp.MulVec(nBlock, dst)
-			}
-			dst.CloneFromVec(&tmp)
-		}
-	}
-	var acc, v mat.VecDense
-	acc.CloneFromVec(f.x[last])
-	for j := last - 1; j >= 0; j-- {
-		var tmp mat.VecDense
-		tmp.MulVec(nBlock, &acc)
-		acc.AddVec(f.x[j], &tmp)
-	}
-	power(&v, &acc, q-1, false)
-	limit := mat.Dot(c1, &v)
-
-	u := make([]*mat.VecDense, last+1)
-	u[0] = new(mat.VecDense)
-	power(u[0], c1, q-1, true)
-	for j := 1; j <= last; j++ {
-		u[j] = new(mat.VecDense)
-		u[j].MulVec(nBlock.T(), u[j-1])
-	}
-	normL := mat.Norm(u[0], 2)
-	terms := 0.0
-	for j := 0; j <= last; j++ {
-		if p := q - 1 + j; p > 0 {
-			terms += float64(p) * normC1 * math.Pow(normN, float64(p-1)) * mat.Norm(f.x[j], 2)
-		}
-	}
+	x := mat.VecDenseCopyOf(b.SliceVec(0, k))
 	if k < n {
-		a12 := f.a.Slice(0, k, k, n)
-		normA12 := mat.Norm(a12, 2)
-		var l2 mat.VecDense
-		for j := last; j >= 0; j-- {
-			var w mat.VecDense
-			w.MulVec(a12.T(), u[j])
-			if j < last {
-				w.AddVec(&w, &l2)
-			}
-			if err := f.lu.SolveVecTo(&l2, true, &w); err != nil {
-				return limit, math.Inf(1)
-			}
+		var y mat.VecDense
+		if err := y.SolveVec(a.Slice(k, n, k, n), b.SliceVec(k, n)); err != nil {
+			return 0, 0, err
 		}
-		normL = math.Hypot(normL, mat.Norm(&l2, 2))
-		for j := 0; j <= last; j++ {
-			moved := 0.0
-			for i := 0; i <= j; i++ {
-				moved += math.Pow(f.invA22, float64(i+1)) * mat.Norm(f.y[j-i], 2)
-			}
-			terms += mat.Norm(u[j], 2) * (mat.Norm(f.y[j], 2) + normA12*moved)
-		}
+		var shift mat.VecDense
+		shift.MulVec(a.Slice(0, k, k, n), &y)
+		x.SubVec(x, &shift)
 	}
-	g := float64((k+2)*n) * eps() / 2
-	bound := g / (1 - g) * (normL*f.normB + f.normC*mat.Norm(&v, 2) + f.normA*terms)
-	return limit, bound
-}
-
-// originUnresolvedPoles counts the eigenvalues λ of the n×n A that are
-// integrators to a fit at dt: those of originPoleCluster, and any zero or
-// with e^{λ·dt} within the IsStable boundary band poleStabilityTolerance
-// of z = 1, where the discrete fit cannot place a free pole apart from an
-// exact one. It reports false where the Schur factorization fails.
-func originUnresolvedPoles(A *mat.Dense, n int, dt float64) (int, bool) {
-	cluster, evals, ok := originPoleCluster(A, n)
-	if !ok {
-		return 0, false
+	next := mat.NewVecDense(k, nil)
+	for range k - 1 {
+		next.MulVec(a.Slice(0, k, 0, k), x)
+		x, next = next, x
 	}
-	count := cluster
-	for _, p := range evals[cluster:] {
-		re, im := real(p)*dt, imag(p)*dt
-		half := math.Sin(im / 2)
-		toOne := complex(math.Expm1(re)*math.Cos(im)-2*half*half, math.Exp(re)*math.Sin(im))
-		nearOne := !cmplx.IsInf(toOne) && cmplx.Abs(toOne) <= poleStabilityTolerance(1+toOne)
-		if p == 0 || nearOne {
-			count++
-		}
-	}
-	return count, true
-}
-
-// originPoleCluster returns the size of the largest cluster of the m
-// eigenvalues of the n×n A smallest in modulus that componentwise
-// rounding of A can carry to s = 0 together, with the eigenvalues of A
-// ordered by modulus where the reordering succeeded. Closeness to s = 0 on
-// the scale of ‖A‖ is not enough: a slow pole of a stiff graded
-// realization is located to ε of itself, and rounding of A does not move
-// it to s = 0 (KEEWB4, NDFJC6).
-//
-// With A = Z·T·Zᵀ in real Schur form ordered by modulus, the m leading
-// eigenvalues are those of T11, with invariant bases X = Z1 and
-// Y = Z1 + Z2·X12ᵀ, YᵀX = I, where T11·X12 − X12·T22 = T12. Rounding
-// |E| ≤ γ_n|A| of A, whose entries are n-term sums (a similarity, a
-// staircase or Reduce), moves them, to first order, to those of T11 + F,
-// F = YᵀEX, ‖F‖₂ ≤ δ = γ_n‖|Y|ᵀ|A||X|‖_F. If rounding carries them all to zero,
-// T11 + F is nilpotent, so every coefficient e_i of the characteristic
-// polynomial of T11, the i-th elementary symmetric function of its
-// eigenvalues, is within the first-order move of a sum of C(m,i) principal
-// minors of order i, |e_i| ≤ C(m,i)·i·δ·‖T11‖₂^(i−1); a cluster that fails
-// this is resolved from zero. For m = 1 it is the pole's own bound
-// γ_n·|y|ᵀ|A||x|/|yᵀx|; a k-fold chain, whose computed poles spread to
-// δ^{1/k}, passes as a cluster although each member exceeds its
-// first-order bound, while poles each resolved from zero do not pass
-// together. A cluster the Sylvester equation cannot separate from the
-// rest does not pass, nor does one past a block the reordering cannot
-// move. It reports false where the Schur factorization fails.
-func originPoleCluster(A *mat.Dense, n int) (int, []complex128, bool) {
-	return originPoleClusterScan(A, n, false)
-}
-
-func originPoleClusterScan(A *mat.Dense, n int, first bool) (int, []complex128, bool) {
-	t, z, ok := realSchur(A)
-	if !ok {
-		return 0, nil, false
-	}
-	work := make([]float64, n)
-	ordered := 0
-	for ordered < n {
-		evals := schurEigenvaluesRaw(t, n)
-		best := ordered
-		for i := ordered; i < n; i += schurBlockSize(t, n, i) {
-			if cmplx.Abs(evals[i]) < cmplx.Abs(evals[best]) {
-				best = i
-			}
-		}
-		if best != ordered {
-			if _, _, ok := impl.Dtrexc(lapack.UpdateSchur, n, t, n, z, n, best, ordered, work); !ok {
-				break
-			}
-		}
-		ordered += schurBlockSize(t, n, ordered)
-	}
-	evals := schurEigenvaluesRaw(t, n)
-	ar := A.RawMatrix()
-	absAX := make([]float64, n*n)
-	haveAX := 0
-	absY := make([]float64, n*n)
-	g := float64(n) * eps() / 2
-	coef := make([]complex128, n+1)
-	cluster := 0
-	for m := 1; m <= ordered; m++ {
-		if splitsSchurBlock(t, n, m) {
-			continue
-		}
-		var x []float64
-		if m < n {
-			var err error
-			if x, err = separateSchurBlocks(t, n, m, "integrator cluster"); err != nil {
-				continue
-			}
-		}
-		for ; haveAX < m; haveAX++ {
-			for i := range n {
-				s := 0.0
-				for l, v := range ar.Data[i*ar.Stride : i*ar.Stride+n] {
-					s += math.Abs(v) * math.Abs(z[l*n+haveAX])
-				}
-				absAX[haveAX*n+i] = s
-			}
-		}
-		for i := range m {
-			for l := range n {
-				y := z[l*n+i]
-				for q := range n - m {
-					y -= z[l*n+m+q] * x[i*(n-m)+q]
-				}
-				absY[i*n+l] = math.Abs(y)
-			}
-		}
-		yax := 0.0
-		for j := range m {
-			for i := range m {
-				s := 0.0
-				for l := range n {
-					s += absY[i*n+l] * absAX[j*n+l]
-				}
-				yax = math.Hypot(yax, s)
-			}
-		}
-		delta := g / (1 - g) * yax
-		normT := -1.0
-		clear(coef)
-		coef[0] = 1
-		for i, p := range evals[:m] {
-			for d := i + 1; d >= 1; d-- {
-				coef[d] -= p * coef[d-1]
-			}
-		}
-		pass, binom := true, 1.0
-		for i := 1; i <= m && pass; i++ {
-			binom = binom * float64(m-i+1) / float64(i)
-			if i == 2 {
-				var t11 mat.Dense
-				t11.CloneFrom(mat.NewDense(n, n, t).Slice(0, m, 0, m))
-				normT = mat.Norm(&t11, 2)
-			}
-			pass = cmplx.Abs(coef[i]) <= binom*float64(i)*delta*math.Pow(normT, float64(i-1))
-		}
-		if pass {
-			cluster = m
-			if first {
-				break
-			}
-		}
-	}
-	return cluster, evals, true
+	return k, mat.Dot(c.SliceVec(0, k), x), nil
 }
 
 func fitDiscreteIntegrators(target []complex128, order, integrators int, limit float64) ([]float64, []float64, error) {

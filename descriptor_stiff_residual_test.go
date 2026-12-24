@@ -4,87 +4,10 @@ import (
 	"errors"
 	"math"
 	"math/big"
-	"strings"
 	"testing"
 
 	"plantcontrol.org/v1/gonum/mat"
 )
-
-func TestStiffSplitNearDefectivePair(t *testing.T) {
-	for _, k := range bandMarginCases {
-		sys := k.sys(t)
-		sp, ok := stiffDescriptorParts(sys)
-		if !ok || len(sp.parts) < 2 || sp.within(1) != nil {
-			t.Errorf("%s split into %d parts, budget %g, err %v", k.name, len(sp.parts), sp.zeta, sp.within(1))
-		}
-	}
-}
-
-func TestStiffSplitRefusalReason(t *testing.T) {
-	var solve error
-	for _, k := range bandRefusedCases {
-		if k.name != "strad1m/69" {
-			continue
-		}
-		sp, ok := stiffDescriptorParts(k.sys(t))
-		if !ok {
-			t.Fatal(k.name)
-		}
-		solve = sp.within(1)
-	}
-	limit := (stiffSplit{zeta: math.Nextafter(stiffHoldZeta, 1)}).within(stiffHoldZeta)
-	for _, c := range []struct {
-		err  error
-		text string
-	}{{solve, "Sylvester"}, {limit, "budget"}} {
-		if !errors.Is(c.err, ErrSchurFailed) || !strings.Contains(c.err.Error(), c.text) {
-			t.Errorf("got %v, want a Schur failure mentioning %s", c.err, c.text)
-		}
-	}
-}
-
-func TestC2DScaledDelayNearDefectivePair(t *testing.T) {
-	for _, scale := range []float64{1, 0x1p-20} {
-		sys, err := NewDescriptor(mat.NewDense(5, 5, []float64{
-			-0.6582185609851878, -0.06215716082197448, 0.577907673590424, -0.7272488339786308, -0.3431784673444537,
-			0.08771957449696242, 0.27043022809447065, 0.7081418931730259, 0.11476453279640557, -0.732866910672813,
-			-0.34525899828671947, -0.9169345120829598, 0.27449371682641854, -0.050439704310437206, -0.41529918252682774,
-			-0.3135037894728398, -0.14792672877909888, -0.6019700782645739, 0.37233485222154894, -0.5383537227409493,
-			-0.009247486144801753, 1.6536348918668917, -1.4619733578663419, 0.3287683919708233, 0.18879046587160564,
-		}), mat.NewDense(5, 1, []float64{-0.14210891887479254, -0.6224480504791005, 0.6764045902162855, -1.0767388897162822, 1.1858695586534995}), mat.NewDense(1, 5, []float64{-0.8321106724614962, -0.9842221988210912, -0.0246321165408262, -0.38405311511491663, -0.38093400144513073}), mat.NewDense(1, 1, []float64{0}), mat.NewDense(5, 5, []float64{
-			0.4261001524881548, 0.14499620442933686, 0.0479323410540588, 0.34593693523926966, 0.5013715509328982,
-			0.08276832848505478, 0.12585573705761485, -0.09332258076264119, 0.06130187906682732, 0.12063998568816658,
-			0.21002884697400342, 0.2512788090552611, -0.16526588139952997, 0.15967130243037597, 0.2899340126100013,
-			0.28323517607832144, -0.05537339215997227, 0.1913112497128556, 0.23908571362891542, 0.29715847411316204,
-			0.11057486777532012, -0.6038075692411151, 0.6863460639597494, 0.12842688725764362, -0.02256685145459933,
-		}), 0)
-		if err != nil {
-			t.Fatal(err)
-		}
-		b, c, d := mat.NewDense(5, 1, []float64{-269269.644687947, -1530757.8729007647, 32621.573713659425, -309041.684139185, 2149009.9668189986}), mat.NewDense(1, 5, []float64{8.191019041416746e-08, -6.982262908405593e-07, -2.5163479545708943e-07, -9.483982274706506e-08, -2.0526949682137688e-07}), mat.NewDense(1, 1, []float64{300000})
-		b.Scale(scale, b)
-		c.Scale(1/scale, c)
-		d.Scale(scale, d)
-		if err := sys.SetInternalDelay([]float64{0.05}, b, c, d, mat.NewDense(1, 1, []float64{0}), mat.NewDense(1, 1, []float64{0})); err != nil {
-			t.Fatal(err)
-		}
-		for _, method := range []C2DMethod{C2DMethodZOH, C2DMethodFOH} {
-			model, err := sys.C2D(1, C2DOptions{Method: method})
-			if err != nil || model == nil {
-				t.Errorf("scale %g %s model %t err %v", scale, method, model != nil, err)
-				continue
-			}
-			gain, err := model.DCGain()
-			const want = 0.0028588453718291886
-			if err != nil || gain == nil {
-				t.Fatalf("scale %g %s DC gain err %v", scale, method, err)
-			}
-			if got := gain.At(0, 0); !(math.Abs(got-want) <= math.Sqrt(eps())*math.Abs(want)) {
-				t.Errorf("scale %g %s gain %.17g want %.17g", scale, method, got, want)
-			}
-		}
-	}
-}
 
 func TestStiffSplitResidualEnclosure(t *testing.T) {
 	for _, terms := range [][][2]float64{
@@ -165,44 +88,6 @@ func TestInitialStiffFeedbackResidualMargin(t *testing.T) {
 	got := y.Y.At(0, last)
 	if rel := math.Abs(got-want) / peak; !(rel <= 1e-8) {
 		t.Errorf("Initial at %.16g: got %.16g, want %.16g, error %.4g of peak, err %v", y.T[last], got, want, rel, err)
-	}
-}
-
-func TestC2DStiffDelayResidualMargin(t *testing.T) {
-	r := stiffLFTRow{
-		name: "strad1h/172", n: 5, m: 1, p: 1, tau: 0.05,
-		a:   []float64{-0.3124778132252536, 1.7402570942454518, 0.5466971137853254, 1.128034749042827, 0.012774811648818052, -0.5401479184720992, -0.8239663802999949, -0.28623180792119124, -0.6978087461289703, 0.07194228159345444, 0.4999816902978497, 0.38817389388010193, -0.29571997523078664, 1.0062291912077472, 0.4227804174414222, 0.47535804515784397, 0.8985434727127186, 0.5463646985366557, -0.13005308700391444, 0.2978801364794875, 0.18028188016864322, -0.37854567484187057, 0.14108961275025564, 0.034840525209145656, -1.0241272703496194},
-		b:   []float64{1.9144909124284437, 0.4189433182626918, 0.14525274089541962, 0.2335230734660534, 0.7861227954486302},
-		c:   []float64{0.23604325244381746, -0.6876885417844429, -0.7287379688409958, 0.824708662364741, 0.40858132118024154},
-		d:   []float64{0},
-		e:   []float64{0.13214140829620483, -0.4846823839808878, -0.13351134641373416, -0.6410396471112021, 0.1470299700036348, -0.06429500960809817, 0.23884352023105143, 0.06822376224096961, 0.3137233750665076, -0.06886498438662236, 0.0644506245502192, -0.17187403856596653, 0.004573928974904426, -0.27372756656034947, 0.12876701575641195, -0.06455085532677943, -0.24202654222741904, -0.45188667348234035, 0.024234233081770862, -0.4951249377553026, 0.08695909217321664, 0.1521841283741554, 0.42097959025210185, -0.13756208221767663, 0.5132971249083171},
-		b2:  []float64{-0.7248758134962703, 1.346447153367965, 0.8151041008259324, 0.10713194917264132, -1.9904465387541737},
-		c2:  []float64{0.38572280994408453, -0.07523874917476117, -0.09721356106158686, -0.47300440850611464, -0.4352645158106978},
-		d12: []float64{0.3},
-		d21: []float64{0},
-	}
-	const want = 2.3646667319727186
-	for _, scale := range []float64{1, 1e6, 1e-6} {
-		sys := r.system(t).Copy()
-		l := sys.LFT
-		l.B2.Scale(scale, l.B2)
-		l.D12.Scale(scale, l.D12)
-		l.C2.Scale(1/scale, l.C2)
-		for _, m := range []C2DMethod{C2DMethodZOH, C2DMethodFOH, C2DMethodTustin} {
-			opt := C2DOptions{Method: m}
-			v, err := sys.C2D(.01, opt)
-			if err != nil || v == nil {
-				t.Errorf("C2D %s scale %g: model %t, error %v", m, scale, v != nil, err)
-				continue
-			}
-			g, err := v.DCGain()
-			if err != nil || g == nil || !(math.Abs(g.At(0, 0)-want) <= 1e-9*math.Abs(want)) {
-				t.Errorf("%s scale %g: DC gain %v, want %.16g, error %v", m, scale, g, want, err)
-			}
-			if d, c, err := sys.C2DMap(.01, opt); d == nil || c == nil || err != nil {
-				t.Errorf("C2DMap %s scale %g: model %t, map %t, error %v", m, scale, d != nil, c != nil, err)
-			}
-		}
 	}
 }
 

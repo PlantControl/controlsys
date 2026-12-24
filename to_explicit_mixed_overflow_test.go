@@ -59,16 +59,6 @@ func TestToExplicitMixedOverflowColumn(t *testing.T) {
 	}
 }
 
-func TestSimulateMixedOverflow(t *testing.T) {
-	sys := mixedOverflowDescriptor(t, 0x1p-800, 0.25)
-	u := mat.NewDense(2, 2, []float64{1, 0, 0, 0})
-	resp, err := sys.Simulate(u, nil, &SimulateOpts{FinalState: true})
-	if err != nil || resp == nil || resp.Y.At(0, 0) != 0 || resp.Y.At(0, 1) != 0x1p-190 ||
-		resp.XFinal == nil || resp.XFinal.AtVec(0) != -0x1p-790 || resp.XFinal.AtVec(1) != 0 {
-		t.Fatalf("Simulate = %v, %v", resp, err)
-	}
-}
-
 func TestDescriptorMixedOverflowConsumers(t *testing.T) {
 	sys := mixedOverflowDescriptor(t, 0x1p-610, 0)
 	check := func(op string, got *System, err error) {

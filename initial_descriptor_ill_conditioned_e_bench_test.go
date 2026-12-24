@@ -1,7 +1,6 @@
 package controlsys
 
 import (
-	"math"
 	"testing"
 
 	"plantcontrol.org/v1/gonum/mat"
@@ -13,38 +12,6 @@ import (
 // tolerance, so their rank decision flips with the BLAS backend.
 func illConditionedEBenchModel(tb testing.TB) (*System, *mat.VecDense) {
 	return largeX0StiffDescriptor(tb)
-}
-
-// The benchmark fixture must take the routed full-rank path on every
-// backend: E is rank full with margin, the LU condition estimate reaches
-// foldAccurateECond, and Initial, Lsim with x0 and delayed C2D return values.
-func TestIllConditionedEBenchModelFullRankOnEveryBackend(t *testing.T) {
-	sys, x0 := illConditionedEBenchModel(t)
-	n, _ := sys.E.Dims()
-	var svd mat.SVD
-	if !svd.Factorize(sys.E, mat.SVDNone) {
-		t.Fatal("SVD of E failed")
-	}
-	sv := svd.Values(nil)
-	tol := float64(n) * (math.Nextafter(sv[0], math.Inf(1)) - sv[0])
-	if margin := sv[n-1] / tol; margin < 1e6 {
-		t.Fatalf("σ_min(E) only %.3g x the rank tolerance", margin)
-	}
-	if _, ok := foldInaccurateParts(sys); !ok {
-		t.Fatal("fixture not routed at foldAccurateECond")
-	}
-	if _, err := Initial(sys, x0, 5); err != nil {
-		t.Fatalf("Initial: %v", err)
-	}
-	tv := makeTimeVector(51, 0.1)
-	if _, err := Lsim(sys, mat.NewDense(len(tv), 1, nil), tv, x0); err != nil {
-		t.Fatalf("Lsim: %v", err)
-	}
-	d := sys.Copy()
-	d.InputDelay = []float64{0.2}
-	if _, err := d.C2D(0.1, C2DOptions{}); err != nil {
-		t.Fatalf("C2D: %v", err)
-	}
 }
 
 func BenchmarkInitialIllConditionedE(b *testing.B) {

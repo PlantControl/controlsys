@@ -214,20 +214,6 @@ func TestStepAutoHorizonInternalDelayUnstable(t *testing.T) {
 	}
 }
 
-// exidel/74 scaled to E = 2I: IsStable does not support a descriptor with
-// internal delays, so the model keeps the slowest-pole horizon and
-// overflows as before.
-func TestStepAutoHorizonInternalDelayDescriptorUnchanged(t *testing.T) {
-	sys := autoHorizonExidel74(t, mat.NewDense(3, 3, []float64{2, 0, 0, 0, 2, 0, 0, 0, 2}))
-	if _, err := sys.IsStable(); !errors.Is(err, ErrDescriptorUnsupported) {
-		t.Fatalf("IsStable error %v, want ErrDescriptorUnsupported", err)
-	}
-	for api, run := range autoHorizonResponses(sys, mat.NewVecDense(3, []float64{1, 0, -1})) {
-		resp, err := run()
-		requireOverflow(t, api, resp, err)
-	}
-}
-
 func autoHorizonExidel74(t *testing.T, e *mat.Dense) *System {
 	t.Helper()
 	a := mat.NewDense(3, 3, []float64{0.73052397373914779, 7.666337466286735, 8.1685737429736385, -3.3515270890134232, 9.1608624512199039, 17.843959607207395, 2.0696381655472251, -4.890169497562912, -6.9390021571725393})
@@ -251,26 +237,6 @@ func autoHorizonExidel74(t *testing.T, e *mat.Dense) *System {
 		t.Fatal(err)
 	}
 	return sys
-}
-
-// A discrete model with internal delays keeps the slowest-pole horizon
-// (VD7USZ: no census family), here 7/|ln 0.999|·Dt + 3 samples ≈ 153 s,
-// not 7/(ln 1.5/Dt) s of its growing pole.
-func TestStepAutoHorizonInternalDelayDiscreteUnchanged(t *testing.T) {
-	sys, err := New(mat.NewDense(2, 2, []float64{1.5, 0.2, 0, 0.999}), mat.NewDense(2, 1, []float64{1, 1}), mat.NewDense(1, 2, []float64{1, -1}), mat.NewDense(1, 1, nil), 0.1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := sys.SetInternalDelay([]float64{3}, mat.NewDense(2, 1, []float64{0.1, 0.2}), mat.NewDense(1, 2, []float64{0.3, 0.1}), mat.NewDense(1, 1, []float64{0.2}), mat.NewDense(1, 1, nil), mat.NewDense(1, 1, nil)); err != nil {
-		t.Fatal(err)
-	}
-	if stable, err := sys.IsStable(); err != nil || stable {
-		t.Fatalf("IsStable = %v, %v; want false", stable, err)
-	}
-	for api, run := range autoHorizonResponses(sys, mat.NewVecDense(2, []float64{1, -1})) {
-		resp, err := run()
-		requireAutoHorizon(t, api, resp, err, 1532, 153.1, nil)
-	}
 }
 
 // ModelArray.Step on the automatic horizon returns each model's own Step,

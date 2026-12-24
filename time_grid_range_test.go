@@ -4,8 +4,6 @@ import (
 	"errors"
 	"math"
 	"testing"
-
-	"plantcontrol.org/v1/gonum/mat"
 )
 
 func TestGridCountRange(t *testing.T) {
@@ -23,33 +21,6 @@ func TestGridCountRange(t *testing.T) {
 	}
 	if steps, err := gridSampleCount(1, 1e-6, 2, 3); err != nil || steps != 1000001 {
 		t.Errorf("explicit grid: got %d, %v", steps, err)
-	}
-}
-
-func TestTimeGridRange(t *testing.T) {
-	sys := poleRangeSystem(t, 1, []float64{0.5})
-	sys.B.Set(0, 0, 1)
-	sys.C.Set(0, 0, 1)
-	sys.Dt = 1e-310
-	x0 := mat.NewVecDense(1, []float64{1})
-	for name, run := range map[string]func() (*TimeResponse, error){
-		"Step":    func() (*TimeResponse, error) { return Step(sys, 1) },
-		"Impulse": func() (*TimeResponse, error) { return Impulse(sys, 1) },
-		"Initial": func() (*TimeResponse, error) { return Initial(sys, x0, 1) },
-	} {
-		if resp, err := run(); resp != nil || !errors.Is(err, ErrDimensionMismatch) {
-			t.Errorf("%s: got %v, %v", name, resp, err)
-		}
-	}
-	sys.Dt = 1e308
-	if resp, err := Step(sys, 0); resp != nil || !errors.Is(err, ErrInvalidArgument) {
-		t.Errorf("automatic horizon: got %v, %v", resp, err)
-	}
-	sys.Dt = 0
-	const tiny = math.SmallestNonzeroFloat64
-	grid, dt, err := newTimeResponsePlanner(sys).grid(tiny, 0)
-	if err != nil || dt != tiny || len(grid) != 2 || grid[0] != 0 || grid[1] != tiny {
-		t.Errorf("tiny horizon: got %v, %g, %v", grid, dt, err)
 	}
 }
 

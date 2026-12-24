@@ -2516,7 +2516,7 @@ func wideZeroDelayProduct(d, h, k, b *mat.Dense) {
 	sum.SetPrec(prec)
 	for j := range dr.Cols {
 		for i := range x {
-			x[i].SetPrec(replayBits).SetInt64(0)
+			x[i].SetPrec(2*(1024+1074) + 64).SetInt64(0)
 			for q, v := range k.RawRowView(i) {
 				if r := br.Data[q*br.Stride+j]; v != 0 && r != 0 {
 					term.Mul(left.SetFloat64(v), right.SetFloat64(r))

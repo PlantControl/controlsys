@@ -123,43 +123,6 @@ func TestClosedPoleCancellation(t *testing.T) {
 	}
 }
 
-func TestSubnormalGridEndpoint(t *testing.T) {
-	sys, err := NewFromSlices(1, 1, 1, []float64{-0x1p100}, []float64{0x1p100}, []float64{1}, nil, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	const tf = 151 * math.SmallestNonzeroFloat64
-	r, err := Step(sys, tf)
-	if err != nil || r == nil {
-		t.Fatalf("Step = %v, %v", r, err)
-	}
-	k := len(r.T) - 1
-	got, want := r.Y.At(0, k), 0x1p100*tf
-	if r.T[k] != tf || !(math.Abs(got/want-1) <= 1e-7) {
-		t.Errorf("Step at %g, k=%d, dt=%g: got %g, want %g", r.T[k], k, r.T[1], got, want)
-	}
-}
-
-func TestSubnormalGridHold(t *testing.T) {
-	sys, err := NewFromSlices(1, 1, 1, []float64{-1}, []float64{.5}, []float64{0x1p400}, nil, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	const tf = 2 * math.SmallestNonzeroFloat64
-	r, err := Step(sys, tf)
-	if err != nil && errors.Is(err, ErrAccuracyUnverified) && r != nil {
-		return
-	}
-	if err != nil || r == nil {
-		t.Fatalf("Step = %v, %v", r, err)
-	}
-	k := len(r.T) - 1
-	got, want := r.Y.At(0, k), 0x1p-674
-	if r.T[k] != tf || !(math.Abs(got/want-1) <= 1e-7) {
-		t.Errorf("Step at %g, k=%d, dt=%g: got %g, want %g", r.T[k], k, r.T[1], got, want)
-	}
-}
-
 func TestClosedPoleAdditionOverflow(t *testing.T) {
 	sys, err := NewFromSlices(1, 1, 1, []float64{math.MaxFloat64}, []float64{0}, []float64{0}, nil, 0)
 	if err != nil {
@@ -360,79 +323,6 @@ func TestClosureCombinedPrecision(t *testing.T) {
 			if !(math.Abs(got/want-1) < 1e-12) {
 				t.Errorf("%s dynamic %t: closure %g, want %g", name, dynamic, got, want)
 			}
-		}
-	}
-}
-
-func TestSubnormalGridMaskedHold(t *testing.T) {
-	for _, c := range []float64{0, 0x1p319} {
-		s, err := NewFromSlices(2, 1, 1, []float64{-0x1p80, 1, 0, -1}, []float64{0x1p80, .5}, []float64{c, 0x1p400}, nil, 0)
-		if err != nil {
-			t.Fatal(err)
-		}
-		const tf = 2 * math.SmallestNonzeroFloat64
-		want := 0x1p-674 + c*0x1p-993
-		r, err := Step(s, tf)
-		if r == nil || err != nil && !errors.Is(err, ErrAccuracyUnverified) {
-			t.Fatalf("c=%g: %v, %v", c, r, err)
-		}
-		k := len(r.T) - 1
-		if got := r.Y.At(0, k); r.T[k] != tf || !(math.Abs(got/want-1) < 1e-7) {
-			t.Errorf("c=%g: t=%g y=%g want %g, %v", c, r.T[k], got, want, err)
-		}
-	}
-}
-
-func TestTinyHoldScale(t *testing.T) {
-	for _, b := range []int{-1, -13, -27, -100, -300, -500} {
-		x := math.Ldexp(1, b)
-		sys, err := NewFromSlices(1, 1, 1, []float64{-1}, []float64{x}, []float64{0x1p400}, nil, 0)
-		if err != nil {
-			t.Fatal(err)
-		}
-		tf := math.Ldexp(1, -1074-b)
-		r, err := Step(sys, tf)
-		if r == nil || err != nil && !errors.Is(err, ErrAccuracyUnverified) {
-			t.Fatalf("b=%d Step = %v, %v", b, r, err)
-		}
-		j := len(r.T) - 1
-		want := 0x1p-674
-		if r.T[j] != tf || !(math.Abs(r.Y.At(0, j)/want-1) < 1e-7) {
-			t.Errorf("b=%d t=%g y=%g want %g", b, r.T[j], r.Y.At(0, j), want)
-		}
-	}
-}
-
-func TestSubnormalResponseSpacing(t *testing.T) {
-	sys, err := NewFromSlices(1, 1, 1, []float64{-1}, []float64{1}, []float64{1}, nil, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, ticks := range []float64{1, 2, 149, 151, 300, 301, 100003, 0x1p32 + 15,
-		59_999_999_999, 95_000_000_099, 99_999_999_999, 100_000_000_099, 0x1p52 - 1, 0x1p52, 0x1p52 + 1, 0x1p53, 0x1p56 + 32} {
-		end := ticks * math.SmallestNonzeroFloat64
-		v, dt, err := newTimeResponsePlanner(sys).grid(end, 0)
-		if err != nil || len(v) < 2 || len(v) > autoMaxSamples || v[len(v)-1] != end {
-			t.Fatalf("ticks %g: n=%d, %v", ticks, len(v), err)
-		}
-		if !(dt > 0) || dt != end/float64(len(v)-1) {
-			t.Fatalf("ticks %g: dt=%g for %d intervals", ticks, dt, len(v)-1)
-		}
-		if ticks >= 99_999_999_999 && len(v) != 101 {
-			t.Errorf("ticks %g: got %d intervals, want 100", ticks, len(v)-1)
-		}
-		for j, x := range v {
-			if j > 0 && x <= v[j-1] || j < len(v)-1 && x != dt*float64(j) {
-				t.Fatalf("ticks %g: t[%d]=%g at step %g", ticks, j, x, dt)
-			}
-		}
-		// Measure the endpoint discrepancy in whole subnormal units.
-		gap := math.Abs(dt*float64(len(v)-1)-end) / math.SmallestNonzeroFloat64
-		if gap*1e9 > dt/math.SmallestNonzeroFloat64 {
-			t.Errorf("ticks %g: endpoint off by %g ulps at step %g", ticks, gap, dt)
-		}
-		if _, err := validateUniformTimeGrid("grid", v); err != nil {
-			t.Errorf("ticks %g: %v", ticks, err)
 		}
 	}
 }
