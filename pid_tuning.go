@@ -1,6 +1,7 @@
 package controlsys
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -213,6 +214,10 @@ func TunePID(ctx context.Context, plant *System, family PidtuneType, opts PIDTun
 		return nil, fmt.Errorf("TunePID: %w", err)
 	}
 	t.grid = newPIDPlantGrid(plant, screen.model, eval, wc)
+	if len(t.grid.w) < 2 {
+		eval.at(wc)
+		return nil, fmt.Errorf("TunePID: %w", cmp.Or(eval.err, ErrSingularTransform))
+	}
 	t.lo, t.hi = t.grid.w[0], t.grid.w[len(t.grid.w)-1]
 	t.limit = screen.returnSensitivity
 	t.screen = func(wc float64) (func(*PID2) (bool, error), PIDStabilityEvidence, error) {
