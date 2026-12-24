@@ -226,7 +226,9 @@ func (t *pidTuner) phaseCrossovers(wc0 float64) (list []float64) {
 // zeroGain reports a plant zero, up to rounding, at wc.
 func (t *pidTuner) zeroGain(wc float64) bool {
 	g := cmplx.Abs(t.grid.at(wc))
-	near := math.Max(cmplx.Abs(t.grid.at(wc/2)), cmplx.Abs(t.grid.at(2*wc)))
+	// Not 2·wc: a default wc is half a pole's frequency, and G is infinite at
+	// an undamped one.
+	near := math.Max(cmplx.Abs(t.grid.at(wc/3)), cmplx.Abs(t.grid.at(3*wc)))
 	return !finitePID(g) || g == 0 || g < 1e-15*near
 }
 

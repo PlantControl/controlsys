@@ -10,7 +10,8 @@ import (
 )
 
 // A default PI design needing lead at the plant crossover moves the
-// crossover to where PI lag can meet the margin. Stability is checked by
+// crossover to where PI lag can meet the margin; an integrating plant's
+// default leaves PI room as it is. Stability is checked by
 // Routh-Hurwitz on the closed-form characteristic polynomial, margins by
 // direct evaluation of L(jω) on a dense sweep.
 func TestTunePIDPIMovedCrossover(t *testing.T) {
@@ -55,8 +56,8 @@ func TestTunePIDPIMovedCrossover(t *testing.T) {
 			for _, w := range r.Evidence.Warnings {
 				moved = moved || strings.Contains(w, "moved to")
 			}
-			if !moved {
-				t.Fatalf("no moved-crossover warning: %q", r.Evidence.Warnings)
+			if integrating := len(c.den) == 3; moved == integrating {
+				t.Fatalf("moved %v, want %v: %q", moved, !integrating, r.Evidence.Warnings)
 			}
 			plant := g(c.num, c.den)
 			loop := func(w float64) complex128 {

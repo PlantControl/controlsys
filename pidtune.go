@@ -43,8 +43,9 @@ const (
 //
 // An explicit wc gives that design whenever the closed loop is stable; its
 // margins at other crossovers are the caller's to check, as with AllMargin.
-// wc = 0 takes the plant's gain crossover, else its bandwidth, else half its
-// slowest pole, capped by the loop delay. A design there must also keep
+// wc = 0 picks the crossover from the plant's dynamics: half the slowest pole
+// of an integrating plant; of another its gain crossover, else its bandwidth,
+// else half its slowest pole; all capped by the loop delay. A design there must also keep
 // PM − 1.5° at every gain crossover and |S| <= 4; when it does not, the
 // crossover is lowered and then raised.
 //
@@ -466,10 +467,12 @@ func pidtuneZeroAtIntegrator(plant *System) bool {
 	return pidtuneClusterSize(zeros, at, scale) > pidtuneClusterSize(poles, at, scale)
 }
 
-// autoCrossover infers a design crossover: the plant's first gain crossover
-// below the Nyquist frequency, else its bandwidth, else half its slowest
-// pole. A total loop delay τ caps it at (180°−pm)/(2τ), so the delay lag
-// spends at most half the phase left after the margin.
+// autoCrossover infers a design crossover. An integrating plant without
+// unstable poles takes pidtuneIntegratingCrossover, whatever its gain; another,
+// or one with nothing but integrators, its first gain crossover below the
+// Nyquist frequency, else its bandwidth, else half its slowest pole. A total
+// loop delay τ caps it at (180°−pm)/(2τ), so the delay lag spends at most
+// half the phase left after the margin.
 func autoCrossover(plant *System, pm float64) (float64, error) {
 	all, err := allMargin(plant)
 	if err != nil {
@@ -480,7 +483,12 @@ func autoCrossover(plant *System, pm float64) (float64, error) {
 		lo, hi = lo/plant.Dt, math.Pi/plant.Dt
 	}
 	wc := 0.0
-	if k := slices.IndexFunc(all.GainCrossFreqs, func(w float64) bool { return w > lo && w < hi }); k >= 0 {
+	if pidtuneIntegrating(plant) {
+		wc, _ = pidtuneIntegratingCrossover(plant)
+	}
+	if wc > 0 {
+		// Taken from the poles or zeros.
+	} else if k := slices.IndexFunc(all.GainCrossFreqs, func(w float64) bool { return w > lo && w < hi }); k >= 0 {
 		wc = all.GainCrossFreqs[k]
 	} else if wc, err = noGainCrossover(plant); err != nil {
 		return 0, err
@@ -492,6 +500,48 @@ func autoCrossover(plant *System, pm float64) (float64, error) {
 		wc = math.Min(wc, (180-pm)*math.Pi/180/(2*tau))
 	}
 	return wc, nil
+}
+
+// pidtuneIntegrating returns whether plant has more poles than zeros within
+// pidtuneIntegratorReach of s = 0 (z = 1) and every other pole is stable.
+func pidtuneIntegrating(plant *System) bool {
+	model, err := finiteDimensionalModel(plant, "Pidtune")
+	if err != nil {
+		return false
+	}
+	poles, err := model.storedPencilPoles()
+	if err != nil {
+		return false
+	}
+	zeros, err := model.zerosValue()
+	if err != nil {
+		return false
+	}
+	at, tol := pidtuneIntegratorReach(plant, poles)
+	near := 0
+	for _, p := range poles {
+		if cmplx.Abs(p-at) <= tol {
+			near++
+		} else if poleOutsideStabilityBoundary(p, plant.IsContinuous(), poleStabilityTolerance(p)) {
+			return false
+		}
+	}
+	for _, z := range zeros {
+		if cmplx.Abs(z-at) <= tol {
+			near--
+		}
+	}
+	return near > 0
+}
+
+// pidtuneIntegratorReach returns the integrator location and the distance
+// within which a pole counts as one: rounding moves the pole of an
+// integrator, most beside other slow poles, and the distance it moved must
+// not pass for the plant's slowest pole.
+func pidtuneIntegratorReach(plant *System, poles []complex128) (complex128, float64) {
+	at, tol := pidtuneIntegratorTol(plant, poles, 0)
+	_, cluster := pidtuneIntegratorCluster(plant, poles)
+	return at, max(tol, cluster)
 }
 
 // noGainCrossover is autoCrossover for a plant without a gain crossover.
@@ -539,8 +589,8 @@ func noGainCrossover(plant *System) (float64, error) {
 	return 0, fmt.Errorf("no gain crossover, bandwidth or nonzero pole to infer a crossover from; pass wc > 0: %w", ErrInvalidArgument)
 }
 
-// pidtuneIntegratingCrossover picks the crossover of an integrating plant
-// with no gain crossover, whose bandwidth is undefined: half the slowest
+// pidtuneIntegratingCrossover picks the crossover of an integrating plant,
+// whose bandwidth is undefined: half the slowest
 // natural frequency of a pole, else of a zero, away from s = 0 (z = 1),
 // capped for discrete plants a decade below Nyquist, which is also the pick
 // when there is neither.
@@ -553,7 +603,7 @@ func pidtuneIntegratingCrossover(plant *System) (float64, error) {
 	if err != nil {
 		return 0, err
 	}
-	at, tol := pidtuneIntegratorCluster(plant, poles)
+	at, tol := pidtuneIntegratorReach(plant, poles)
 	w := pidtuneSlowestRoot(plant, poles, at, tol)
 	if math.IsInf(w, 1) {
 		zeros, err := model.zerosValue()
