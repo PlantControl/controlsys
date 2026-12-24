@@ -748,7 +748,7 @@ func evalFrLFTInto(ws *lftWorkspace, sys *System, pt frequencyPoint, N, p, m int
 
 // lftCancelLimit is the ratio of the magnitudes summed into an entry of the
 // LFT to the entry above which the double sum is not used.
-const lftCancelLimit = 16
+const lftCancelLimit = 1e3
 
 func (ws *lftWorkspace) evalInto(sys *System, pt frequencyPoint, N, p, m int) bool {
 	s := pt.value()

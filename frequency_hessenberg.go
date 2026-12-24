@@ -146,6 +146,8 @@ type balancedDense struct {
 	r      []complex128   // row-major n×m, refine's residual
 	pt     frequencyPoint // the point evalInto last factored, for refine
 	tol    float64
+	// decoupled is decoupledPairs, on first use.
+	decoupled []bool
 	// nonFinite marks a NaN or Inf realization entry.
 	nonFinite bool
 }
@@ -330,7 +332,10 @@ func (bd *balancedDense) evalInto(pt frequencyPoint, dst []complex128) error {
 			x[i*m+j] = (x[i*m+j] - complex(re, im)) * inv[i]
 		}
 	}
-	if (refine || bd.readsSmallStates()) && !bd.refine() {
+	refine = refine || bd.stateSpread() > 1e5
+	// A correction carries the same normwise error as the solve, so states too
+	// far below the largest do not converge by refinement.
+	if refine && (!bd.refine() || bd.stateSpread()*refineCondition*eps() > 1) {
 		if bd.ddLoopResponseInto(pt, nil, dst) {
 			return nil
 		}
@@ -360,11 +365,12 @@ func (bd *balancedDense) evalInto(pt frequencyPoint, dst []complex128) error {
 	return finiteResponse(dst)
 }
 
-// readsSmallStates reports whether a response entry reads only states at
-// least refineCondition below the largest of its column, which the normwise
-// error of GEPP may have swamped.
-func (bd *balancedDense) readsSmallStates() bool {
+// stateSpread is the largest ratio, over the response entries, of the largest
+// state of the column to those the entry reads, which the normwise error of
+// GEPP may have swamped.
+func (bd *balancedDense) stateSpread() float64 {
 	n, m, x := bd.n, bd.m, bd.x
+	spread := 0.0
 	for j := range m {
 		xMax := 0.0
 		for k := range n {
@@ -376,12 +382,20 @@ func (bd *balancedDense) readsSmallStates() bool {
 				w += math.Abs(c) * cabs1(x[k*m+j])
 				cMax = max(cMax, math.Abs(c))
 			}
-			if w*refineCondition < cMax*xMax {
-				return true
+			switch {
+			case w > 0:
+				spread = max(spread, cMax*xMax/w)
+			case cMax*xMax > 0:
+				if bd.decoupled == nil {
+					bd.decoupled = bd.decoupledPairs()
+				}
+				if !bd.decoupled[i*m+j] {
+					return math.Inf(1)
+				}
 			}
 		}
 	}
-	return false
+	return spread
 }
 
 // refine improves bd.x against the exact pencil at pt, M = (pÊ + qÂ)/κ with
@@ -403,7 +417,7 @@ func (bd *balancedDense) refine() bool {
 			r[i] *= ik
 		}
 		cLUSolve(bd.pencil, bd.piv, r, n, m)
-		done := outputConverged(bd.c, bd.c, r, x, n, m, bd.p, m, 1, refineCondition*eps())
+		done := outputConverged(bd.c, bd.c, r, x, nil, n, m, bd.p, m, 1, refineCondition*eps())
 		for i, v := range r {
 			x[i] += v
 		}
@@ -418,10 +432,14 @@ func (bd *balancedDense) refine() bool {
 // every response entry, weighted by the output rows: Σₖ|cdᵢₖ||dₖⱼ| ≤
 // tol·Σₖ|cxᵢₖ||xₖⱼ|. A normwise test would pass a correction that is tiny
 // against ‖x‖ but not against the few states an output reads. cd and cx are
-// row-major p×n; entry (k, j) of d and x is at k·ks + j·js.
-func outputConverged(cd, cx []float64, d, x []complex128, n, m, p, ks, js int, tol float64) bool {
+// row-major p×n; entry (k, j) of d and x is at k·ks + j·js. Entries that skip
+// marks at i*m+j are not tested.
+func outputConverged(cd, cx []float64, d, x []complex128, skip []bool, n, m, p, ks, js int, tol float64) bool {
 	for j := range m {
 		for i := range p {
+			if skip != nil && skip[i*m+j] {
+				continue
+			}
 			rd, rx := cd[i*n:(i+1)*n], cx[i*n:(i+1)*n]
 			var wd, wx float64
 			for k := range n {
@@ -461,6 +479,9 @@ type hessenbergSweep struct {
 	y       []complex128 // column-major n×m, Hessenberg coordinates
 	x       []complex128 // column-major n×m, balanced coordinates
 	r       []complex128 // column-major n×m
+	// decoupled marks at i*m+j an output i that reads no state input j drives.
+	// Q mixes such exact zeros with the rest.
+	decoupled []bool
 	// nonFinite marks a NaN or Inf realization entry.
 	nonFinite bool
 	dense     *balancedDense // the retry of unconverged points, built on first use
@@ -513,7 +534,45 @@ func newHessenbergSweep(sys *System, n, m, p int) *hessenbergSweep {
 			hs.ctw[i*n+k] = math.Abs(v) + w
 		}
 	}
+	hs.decoupled = hs.decoupledPairs()
 	return hs
+}
+
+// decoupledPairs reports at i*m+j whether no path leads from input j through
+// the states to output i.
+func (br *balancedRealization) decoupledPairs() []bool {
+	n, m, p := br.n, br.m, br.p
+	out := make([]bool, p*m)
+	driven, queue := make([]bool, n), make([]int, 0, n)
+	for j := range m {
+		clear(driven)
+		queue = queue[:0]
+		for i := range n {
+			if br.b[i*m+j] != 0 {
+				driven[i] = true
+				queue = append(queue, i)
+			}
+		}
+		for len(queue) > 0 {
+			k := queue[0]
+			queue = queue[1:]
+			for i := range n {
+				if !driven[i] && (br.a[i*n+k] != 0 || br.e != nil && br.e[i*n+k] != 0) {
+					driven[i] = true
+					queue = append(queue, i)
+				}
+			}
+		}
+		for i := range p {
+			out[i*m+j] = true
+			for k, c := range br.c[i*n : (i+1)*n] {
+				if c != 0 && driven[k] {
+					out[i*m+j] = false
+				}
+			}
+		}
+	}
+	return out
 }
 
 // reduce forms H = QᵀÂQ, QᵀB̂, ĈQ and the explicit Q used by refinement,
@@ -764,7 +823,7 @@ func (hs *hessenbergSweep) evalInto(pt frequencyPoint, dst []complex128) error {
 		}
 		qTMulCols(y, r, hs.q, n, m)
 		hs.solve(y)
-		if converged = outputConverged(hs.ctw, hs.c, y, x, n, m, p, 1, n, refineCondition*eps()); converged {
+		if converged = outputConverged(hs.ctw, hs.c, y, x, hs.decoupled, n, m, p, 1, n, refineCondition*eps()); converged {
 			break
 		}
 	}
@@ -782,11 +841,13 @@ func (hs *hessenbergSweep) evalInto(pt frequencyPoint, dst []complex128) error {
 		for j := range out {
 			xj, dj := x[j*n:(j+1)*n], y[j*n:(j+1)*n]
 			var re, im, dre, dim float64
-			for k, c := range cr {
-				re += c * real(xj[k])
-				im += c * imag(xj[k])
-				dre += ct[k] * real(dj[k])
-				dim += ct[k] * imag(dj[k])
+			if !hs.decoupled[row*m+j] {
+				for k, c := range cr {
+					re += c * real(xj[k])
+					im += c * imag(xj[k])
+					dre += ct[k] * real(dj[k])
+					dim += ct[k] * imag(dj[k])
+				}
 			}
 			if hs.d != nil {
 				re += hs.d[row*hs.dStride+j]
@@ -808,6 +869,9 @@ func pencilResidual(r, x []complex128, inc int, a, e []float64, ld int, b []floa
 	for i := range n {
 		var axr, axi compensatedSum
 		for k, av := range a[i*ld : i*ld+n] {
+			if av == 0 {
+				continue
+			}
 			v := x[k*inc]
 			axr.addProd(av, real(v))
 			axi.addProd(av, imag(v))
@@ -828,6 +892,9 @@ func pencilResidual(r, x []complex128, inc int, a, e []float64, ld int, b []floa
 		} else {
 			var exr, exi compensatedSum
 			for k, ev := range e[i*ld : i*ld+n] {
+				if ev == 0 {
+					continue
+				}
 				v := x[k*inc]
 				exr.addProd(ev, real(v))
 				exi.addProd(ev, imag(v))

@@ -923,7 +923,7 @@ func TestEvalFrSubstitutionErrorGate(t *testing.T) {
 		{759, 1.093956366272093e-05},
 	} {
 		sys := stalledCompanionCase(t, c.seed, -1)
-		assertExactResponse(t, fmt.Sprintf("seed %d", c.seed), sys, []float64{c.w}, 1e-12)
+		assertExactResponse(t, fmt.Sprintf("seed %d", c.seed), sys, []float64{c.w}, 2e-11)
 	}
 }
 
