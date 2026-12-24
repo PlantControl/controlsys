@@ -267,7 +267,7 @@ func (r *pidtuneRun) pipeline(sign float64) (*PID, error) {
 // first of modes otherwise.
 func (r *pidtuneRun) searchedAll(sign float64, modes []pidtunePDMode) (*PID, error) {
 	if !r.auto {
-		r.setPD(modes[0])
+		r.pd = modes[0]
 		return r.backedOff(sign)
 	}
 	return r.searched(sign, modes)
@@ -277,30 +277,20 @@ func (r *pidtuneRun) searchedAll(sign float64, modes []pidtunePDMode) (*PID, err
 func (r *pidtuneRun) searched(sign float64, modes []pidtunePDMode) (*PID, error) {
 	var err error
 	for _, mode := range modes {
-		r.setPD(mode)
+		r.pd = mode
 		var pid *PID
 		pid, err = r.backedOff(sign)
 		if err == nil || !errors.Is(err, ErrPIDTuningTargetUnattainable) {
 			return pid, err
 		}
-		if r.capErr != nil {
-			err = r.capErr
-		}
 	}
 	for _, mode := range modes {
-		r.setPD(mode)
+		r.pd = mode
 		if pid, ok := r.raised(sign); ok {
 			return pid, nil
 		}
 	}
 	return nil, err
-}
-
-// setPD selects the PD design, clearing what levelCapped kept from another.
-func (r *pidtuneRun) setPD(mode pidtunePDMode) {
-	if mode != r.pd {
-		r.pd, r.first, r.firstSet, r.capErr = mode, PID2{}, false, nil
-	}
 }
 
 // backedOff designs at r.wc and, for an automatic crossover, down to
@@ -455,15 +445,9 @@ type pidtuneRun struct {
 	// signed one fails.
 	mirror bool
 	rule   pidtuneSignRule
-	gate   *pidtuneGate
+	grid   *pidLoopGrid
 	// stable caches openStable: 0 unknown, 1 stable, −1 not.
 	stable int
-	// first holds the gains pidtuneGains first gave at r.wc, when firstSet,
-	// for levelCapped.
-	first    PID2
-	firstSet bool
-	// capErr is levelCapped's first rejection.
-	capErr error
 }
 
 // design designs pidType at wc for sign·G, then for −sign·G when r.mirror
@@ -594,13 +578,9 @@ func (r *pidtuneRun) checked(wc, sign float64, gated, stableFilter, lagFloor boo
 	pd := r.pd
 	pid, err := pidtuneGains(r.plant, &r.at, r.pidType, wc, r.pm, sign, stableFilter, lagFloor, pd, pidtunePIDFIterate)
 	if err == nil {
-		r.keepFirst(pid, wc)
 		err = r.check(pid, wc, gated)
 		if err != nil && pd == pidtunePDPlaced && r.pidType == PidtunePD && errors.Is(err, ErrPIDTuningTargetUnattainable) {
 			alt, altErr := pidtuneGains(r.plant, &r.at, r.pidType, wc, r.pm, sign, stableFilter, lagFloor, pidtunePDLegacyTd, pidtunePIDFIterate)
-			if altErr == nil {
-				r.keepFirst(alt, wc)
-			}
 			if altErr == nil && alt.Kd/alt.Kp > pid.Kd/pid.Kp && r.check(alt, wc, gated) == nil {
 				return alt, nil
 			}
@@ -612,9 +592,6 @@ func (r *pidtuneRun) checked(wc, sign float64, gated, stableFilter, lagFloor boo
 	}
 	for _, mode := range []pidtunePIDFMode{pidtunePIDFDefaultTf, pidtunePIDFKeep} {
 		alt, altErr := pidtuneGains(r.plant, &r.at, r.pidType, wc, r.pm, sign, stableFilter, lagFloor, pd, mode)
-		if altErr == nil {
-			r.keepFirst(alt, wc)
-		}
 		if altErr == nil && r.check(alt, wc, gated || r.auto) == nil {
 			return alt, nil
 		}
@@ -622,35 +599,30 @@ func (r *pidtuneRun) checked(wc, sign float64, gated, stableFilter, lagFloor boo
 	return nil, err
 }
 
-// check screens pid; the gate, cheaper than a Nyquist test of a continuous
-// delay, runs before it there and after the pole test otherwise. There the
-// gate counts signed margins 180° + ∠L, as the loop is not yet certified;
-// when it fails only on reflected crossings, whose classical margin
-// 180° − |∠L| holds, and |S| passes, the design passes if the Nyquist test
-// certifies it stable, and keeps the signed failure when no test applies.
+// check rejects pid when its closed loop is unstable or, for a gated design,
+// when |S| exceeds pidTuningMaxSensitivity or a gain crossover keeps less than
+// pm less pidtuneAcceptSlack. The gate runs first, being cheaper than a
+// Nyquist test.
 func (r *pidtuneRun) check(pid *PID, wc float64, gated bool) error {
 	if r.explicit {
 		if err := checkPidtuneMargin(r.plant, pid, wc, r.pm); err != nil {
 			return err
 		}
 	}
-	gateFirst := r.plant.Dt == 0 && r.plant.HasDelay()
-	if gated && gateFirst {
-		err := r.gated(pid, wc, false)
-		if err != nil && !errors.Is(err, errPidtuneReflected) {
-			return err
+	if gated {
+		if r.grid == nil {
+			r.grid = newPIDPlantGrid(r.plant, r.screen.model, r.eval, r.wc)
 		}
-		if err != nil && !r.screened(wc) {
-			return err
+		c := pidtuneGateController(pid)
+		m := r.grid.margins(&c)
+		if m.peak > pidTuningMaxSensitivity {
+			return fmt.Errorf("%s design at wc=%g has sensitivity peak %.3g: %w", r.pidType, wc, m.peak, ErrPIDTuningTargetUnattainable)
+		}
+		if pm := m.least(r.screened(wc)); !(pm >= r.pm-pidtuneAcceptSlack) || len(m.margins) == 0 {
+			return fmt.Errorf("%s design at wc=%g has phase margin %.3g° at a gain crossover: %w", r.pidType, wc, pm, ErrPIDTuningTargetUnattainable)
 		}
 	}
-	if err := checkPidtuneStability(r.screen, pid, r.pidType, wc); err != nil {
-		return err
-	}
-	if gated && !gateFirst {
-		return r.gated(pid, wc, r.screened(wc))
-	}
-	return nil
+	return checkPidtuneStability(r.screen, pid, r.pidType, wc)
 }
 
 // openStable returns whether the plant is stable, computed once.
@@ -672,69 +644,6 @@ func (r *pidtuneRun) backoffFloor() float64 {
 		}
 	}
 	return r.floor
-}
-
-func (r *pidtuneRun) gated(pid *PID, wc float64, certified bool) error {
-	err := r.gateOf().check(pid, r.pidType, wc, r.pm, certified)
-	if err == nil && certified && wc != r.wc && r.plant.Dt == 0 {
-		err = r.levelCapped(pid, wc)
-	}
-	return err
-}
-
-// pidtuneLevelCap and pidtuneLevelGrowth bound |L(j∞)| of a back-off design
-// by max(pidtuneLevelCap, pidtuneLevelGrowth·L0), L0 that of the first
-// design: a back-off step raises the gain, and a loop leveling off far above
-// 0 dB keeps |S| small and its margins without shaping the response.
-const (
-	pidtuneLevelCap    = 10
-	pidtuneLevelGrowth = 100
-)
-
-// keepFirst records the first gains designed at r.wc.
-func (r *pidtuneRun) keepFirst(pid *PID, wc float64) {
-	if wc == r.wc && !r.firstSet {
-		r.first, r.firstSet = pidtuneGateController(pid), true
-	}
-}
-
-// levelCapped rejects a continuous back-off design whose loop levels off at
-// |L(j∞)| above its cap, an ideal derivative on a biproper plant's
-// unbounded one included, remembering the first rejection for Pidtune. L0 is
-// |D|/|G(j r.wc)| when no first gains exist or their level is unbounded, an
-// ideal derivative on a biproper plant.
-func (r *pidtuneRun) levelCapped(pid *PID, wc float64) error {
-	g := r.gateOf()
-	c := pidtuneGateController(pid)
-	lim := math.Inf(1)
-	if !(c.Kd != 0 && !(c.Tf > 0) && r.plant.D.At(0, 0) != 0) {
-		_, _, lim = g.beyondLevel(&c)
-	}
-	if math.IsNaN(lim) {
-		return nil
-	}
-	l0 := math.Abs(r.plant.D.At(0, 0)) / cmplx.Abs(g.at(r.wc))
-	if r.firstSet {
-		if v, _, ok := g.asymptote(&r.first); ok {
-			l0 = math.Abs(v)
-		}
-	}
-	limit := max(pidtuneLevelCap, pidtuneLevelGrowth*l0)
-	if !(math.Abs(lim) > limit) {
-		return nil
-	}
-	err := fmt.Errorf("%s back-off design at wc=%g levels off at |L(j∞)| = %.3g, above %.3g; specify wc: %w", r.pidType, wc, math.Abs(lim), limit, ErrPIDTuningTargetUnattainable)
-	if r.capErr == nil {
-		r.capErr = err
-	}
-	return err
-}
-
-func (r *pidtuneRun) gateOf() *pidtuneGate {
-	if r.gate == nil {
-		r.gate = newPidtuneGate(r.plant, r.screen.model, r.eval, r.wc, r.backoffFloor())
-	}
-	return r.gate
 }
 
 // pidtuneSignRule says how pidtuneGainSign chose its sign, and so whether
@@ -903,506 +812,8 @@ func pidtuneZeroDC(plant *System) bool {
 	return err == nil && (dc.At(0, 0) == 0 || pidtuneZeroAtIntegrator(plant))
 }
 
-// pidtuneGate checks a backed-off design over the whole back-off band with
-// TunePID's sampling: |S| ≤ pidTuningMaxSensitivity, and the phase margin
-// at every gain crossover, close pairs at a resonance or a near-miss of
-// 0 dB included. The plant response and the discrete controller terms on
-// both grids are computed once.
-type pidtuneGate struct {
-	p     pidTuningPlant
-	sens  pidtuneGrid
-	cross pidtuneGrid
-	// onSens[k] is the index of cross.w[k] in sens.w, or −1.
-	onSens []int
-	// loopC's L on sens.w, filled through loopN by loop.
-	loopC PID2
-	loopK func(int) complex128
-	loopL []complex128
-	loopN int
-	at    func(float64) complex128
-	// tail bounds |L| above the band (pidTuningLoopTail), built on first use.
-	plant    *System
-	tail     func(*PID2, float64) float64
-	markov   *pidMarkovTail
-	tailDone bool
-	// tailW, tailG and tailTop are tailPeak's grid, plant samples and
-	// whether the scan's band ends at each; tailHigh is the band's end.
-	tailW    []float64
-	tailG    []complex128
-	tailTop  []bool
-	tailHigh float64
-}
-
-// pidtuneGrid caches, at each frequency w, the plant response g and, for
-// discrete loops, each formula's integrator and its inverse, so a design is
-// checked without trigonometry or plant evaluations at the grid points.
-type pidtuneGrid struct {
-	w        []float64
-	g        []complex128
-	dt       float64
-	integral map[PIDFormula][]complex128
-	inverse  map[PIDFormula][]complex128
-}
-
-// feedback returns i ↦ pidTuningFeedback(c, w[i]), bit for bit.
-func (q *pidtuneGrid) feedback(c PID2) func(int) complex128 {
-	if q.dt == 0 {
-		return func(i int) complex128 { return pidTuningFeedback(c, q.w[i]) }
-	}
-	integral := q.integrator(c.IFormula)
-	q.integrator(c.DFormula)
-	inverse := q.inverse[c.DFormula]
-	return func(i int) complex128 { return pidTuningDiscreteFeedback(c, integral[i], inverse[i]) }
-}
-
-func (q *pidtuneGrid) integrator(f PIDFormula) []complex128 {
-	if v, ok := q.integral[f]; ok {
-		return v
-	}
-	v, inv := make([]complex128, len(q.w)), make([]complex128, len(q.w))
-	for i, w := range q.w {
-		v[i] = pidtuneIntegrator(f, w, q.dt)
-		inv[i] = 1 / v[i]
-	}
-	if q.integral == nil {
-		q.integral, q.inverse = map[PIDFormula][]complex128{}, map[PIDFormula][]complex128{}
-	}
-	q.integral[f], q.inverse[f] = v, inv
-	return v
-}
-
-const pidtuneGatePerDecade = 100
-
-func newPidtuneGate(plant, model *System, eval *sisoEval, wc, floor float64) *pidtuneGate {
-	lo, hi := floor*1e-3, wc*1e3
-	if plant.Dt > 0 {
-		hi = math.Pi / plant.Dt
-	}
-	tau := sisoLoopDelay(plant)
-	if plant.Dt > 0 {
-		tau *= plant.Dt
-	}
-	// at leaves eval.err as it was, so a failed sample cannot fail the
-	// stability screens that share eval. A failed sample takes the response
-	// as FreqResponse resolves it (eval.resolve), else reads NaN: eval's
-	// double solve is singular to working precision over decades beside a
-	// pole cluster at z = 1 that FreqResponse resolves, and NaN margins and
-	// |S| there failed every back-off step, leaving the retry gated only
-	// on those NaN samples to return the first design (PM 34° for P). A
-	// non-finite sample takes a finite resolved response too: beside such a
-	// cluster eval snaps ω well off any pole to +Inf, and the scan paired
-	// that spike with a crossover of NaN margin (1.9e-5 rad/s for P at
-	// wc 6.1e-6, |G| 0.32 there).
-	at := func(w float64) complex128 {
-		saved := eval.err
-		eval.err = nil
-		g := eval.at(w)
-		if eval.err != nil {
-			g = cmplx.NaN()
-		}
-		if !pidFiniteComplex(g) {
-			if h, ok := eval.resolve(w); ok && (pidFiniteComplex(h) || cmplx.IsNaN(g)) {
-				g = h
-			}
-		}
-		eval.err = saved
-		return g
-	}
-	memo := map[float64]complex128{}
-	p := pidTuningPlant{
-		dt: plant.Dt, low: lo, high: hi, tau: tau,
-		maxSensitivity: pidTuningMaxSensitivity, modes: pidTuningModes(model),
-		hasCrossFloor: true, crossLow: lo, crossHigh: hi,
-		at: func(w float64) complex128 {
-			g, ok := memo[w]
-			if !ok {
-				g = at(w)
-				memo[w] = g
-			}
-			return g
-		},
-	}
-	gate := &pidtuneGate{p: p, at: at, plant: plant}
-	gate.sens.dt = plant.Dt
-	if !pidSensitivityBand(lo, hi, tau) {
-		return gate
-	}
-	for w := lo; ; {
-		gate.sens.w = append(gate.sens.w, w)
-		gate.sens.g = append(gate.sens.g, at(w))
-		if w >= hi {
-			break
-		}
-		step := .01 * w
-		if tau > 0 {
-			step = math.Min(step, math.Pi/16/tau)
-		}
-		for _, m := range p.modes {
-			step = math.Min(step, math.Max(math.Max(math.Abs(real(m)), math.Abs(w-imag(m))), 1e-6*w)/4)
-		}
-		if len(gate.sens.w) >= pidSensitivityLimit || !(w+step > w) {
-			gate.sens = pidtuneGrid{dt: plant.Dt}
-			return gate
-		}
-		w = math.Min(w+step, hi)
-	}
-	gate.cross = pidtuneGrid{w: pidTuningCrossGrid(p, gate.sens.w), dt: plant.Dt}
-	return gate
-}
-
-// check rejects pid when |S| exceeds the bound or a gain crossover keeps
-// less than pm; on a loop certified stable, every crossover, wc included,
-// counts its classical margin 180° − |∠L|, the distance from −1 either way
-// round the circle, which is |m| for the wrapped margin m. wc counts only
-// when |L(wc)| = 1: a design clamped short of the gain there must cross
-// elsewhere.
-func (g *pidtuneGate) check(pid *PID, pidType PidtuneType, wc, pm float64, certified bool) error {
-	margins, err := g.crossing(pid, pidType, wc)
-	if err != nil {
-		return err
-	}
-	floor := pm - pidtuneAcceptSlack
-	short := math.NaN()
-	for _, m := range margins {
-		if certified {
-			m = math.Abs(m)
-		}
-		if !(m >= floor) {
-			if math.IsNaN(short) {
-				short = m
-			}
-			if !(m <= -floor) {
-				return fmt.Errorf("%s design at wc=%g has phase margin %.3g° at a gain crossover: %w", pidType, wc, m, ErrPIDTuningTargetUnattainable)
-			}
-		}
-	}
-	if !math.IsNaN(short) {
-		return fmt.Errorf("%s design at wc=%g has phase margin %.3g° at a gain crossover: %w", pidType, wc, short, errPidtuneReflected)
-	}
-	return nil
-}
-
-// crossing rejects pid as sensitive does, or when its loop has no gain
-// crossover, and returns the signed margins at its crossovers.
-func (g *pidtuneGate) crossing(pid *PID, pidType PidtuneType, wc float64) ([]float64, error) {
-	if err := g.sensitive(pid, pidType, wc); err != nil {
-		return nil, err
-	}
-	c := pidtuneGateController(pid)
-	_, margins := pidTuningCrossingsOn(g.p, c, g.cross.w, wc, g.crossExcess(c))
-	// A back-off wc lies between grid points, where the scan cannot see a
-	// crossover paired with it; pidTuningCrossingsOn seeks one when wc is on
-	// the grid.
-	if i, ok := slices.BinarySearch(g.cross.w, wc); !ok && i > 0 && i < len(g.cross.w) {
-		_, m := pidTuningCrossingsOn(g.p, c, []float64{g.cross.w[i-1], wc, g.cross.w[i]}, wc, nil)
-		margins = append(margins, m[1:]...)
-	}
-	if above, _ := g.beyond(&c); above != nil {
-		_, m := pidTuningCrossingsOn(g.p, c, above, wc, nil)
-		margins = append(margins, m[1:]...)
-	}
-	if math.Abs(cmplx.Abs(g.p.at(wc)*pidTuningFeedback(c, wc))-1) > 1e-6 {
-		margins = margins[1:]
-		if len(margins) == 0 {
-			return nil, fmt.Errorf("%s design at wc=%g has no gain crossover: %w", pidType, wc, ErrPIDTuningTargetUnattainable)
-		}
-	}
-	return margins, nil
-}
-
-// errPidtuneReflected marks a gate failure at reflected crossings only,
-// whose signed margin 180° + ∠L is at most −(pm − pidtuneAcceptSlack): their classical
-// margin 180° − |∠L| holds.
-var errPidtuneReflected = fmt.Errorf("classical margin met at every gain crossover: %w", ErrPIDTuningTargetUnattainable)
-
-// sensitive rejects pid when |S| exceeds the bound, on the band, above it
-// as far as beyond reaches, or as ω → ∞ on a loop whose gain levels off.
-func (g *pidtuneGate) sensitive(pid *PID, pidType PidtuneType, wc float64) error {
-	if len(g.sens.w) == 0 {
-		return fmt.Errorf("%s design at wc=%g has an unresolved sensitivity grid: %w", pidType, wc, ErrAccuracyUnverified)
-	}
-	c := pidtuneGateController(pid)
-	above, level := g.beyond(&c)
-	ms := max(g.sensitivityOver(c, g.p.maxSensitivity), level)
-	if above != nil && ms <= g.p.maxSensitivity {
-		ms = max(ms, g.tailPeak(c, above[len(above)-1]))
-	}
-	if ms > g.p.maxSensitivity {
-		return fmt.Errorf("%s design at wc=%g has sensitivity peak %.3g: %w", pidType, wc, ms, ErrPIDTuningTargetUnattainable)
-	}
-	return nil
-}
-
-// tailPeak is pidTuningSensitivityPeak from the band's top with the tail
-// bound, stopping by reach instead of pidTuningTailReach times the top (bit
-// for bit when both stop by the bound), sampling the plant on its grid once
-// for all designs: the grid does not depend on c, only where the scan stops.
-// A delay needs linear steps and keeps the sample cap. Without one the
-// logarithmic grid can follow the bound even across widely separated modes.
-func (g *pidtuneGate) tailPeak(c PID2, reach float64) float64 {
-	s := func(gw complex128, w float64) float64 { return 1 / cmplx.Abs(1+gw*pidTuningFeedback(c, w)) }
-	refine := func(w float64) float64 { return s(g.at(w), w) }
-	bound := 1 - 1/g.p.maxSensitivity
-	peak := 0.
-	var w0, v0, w1, v1 float64
-	for k := 0; ; k++ {
-		g.tailGrid(k)
-		w := g.tailW[k]
-		if k > 0 && !(w > w1) {
-			return math.Inf(1)
-		}
-		v := s(g.tailG[k], w)
-		if k >= 2 && v1 >= v0 && v1 >= v && v1 >= .8*math.Max(peak, v) {
-			_, r := pidTuningGoldenMax(refine, w0, w)
-			peak = math.Max(peak, r)
-		}
-		peak = math.Max(peak, v)
-		w0, v0, w1, v1 = w1, v1, w, v
-		if g.p.tau > 0 && k >= pidTuningTailPoints {
-			return peak
-		}
-		if g.tailTop[k] && (w >= reach || g.tail(&c, w) <= bound) {
-			return peak
-		}
-	}
-}
-
-// tailGrid extends tailPeak's grid through index k.
-func (g *pidtuneGate) tailGrid(k int) {
-	p := g.p
-	for n := len(g.tailW); n <= k; n++ {
-		w := p.high
-		if n == 0 {
-			g.tailHigh = p.high
-		} else {
-			w = g.tailW[n-1]
-			if g.tailTop[n-1] {
-				g.tailHigh = math.Min(2*w, math.MaxFloat64)
-			}
-			step := .01 * w
-			if p.tau > 0 {
-				step = math.Min(step, math.Pi/16/p.tau)
-			}
-			for _, m := range p.modes {
-				step = math.Min(step, math.Max(math.Max(math.Abs(real(m)), math.Abs(w-imag(m))), 1e-6*w)/4)
-			}
-			w = math.Min(w+step, g.tailHigh)
-		}
-		g.tailW, g.tailG = append(g.tailW, w), append(g.tailG, g.at(w))
-		g.tailTop = append(g.tailTop, w >= g.tailHigh)
-	}
-}
-
-// pidtuneGateReach caps the scans on delayed loops at the first doubling
-// past 1e12 times the band's top, matching tailGrid's octave endpoints.
-const pidtuneGateReach = 1 << 40
-
-// beyond returns a log grid from the top of a continuous gate's band up to
-// where no crossover or |S| excess lies further up, and, for a loop whose
-// gain levels off at L(j∞) ≠ 0, the limit of sup |S| as ω → ∞. A loop
-// rolling off ends where pidTuningLoopTail bounds |L| by 1 − 1/maxSensitivity,
-// however far a large Kp, or Kd/Tf, at a crossover backed off below the band
-// pushes it; one leveling off ends where asymptote keeps L within half the
-// distance its limit leaves to |L| = 1 and to |1+L| = 1/maxSensitivity. The
-// grid is nil when the top already ends it, the bound is unknown (discrete
-// bands reach π/Dt, ideal derivatives), or no finite endpoint is found
-// within the scan limit. Only delayed loops have a fixed reach.
-func (g *pidtuneGate) beyond(c *PID2) (grid []float64, level float64) {
-	grid, level, _ = g.beyondLevel(c)
-	return grid, level
-}
-
-// beyondLevel is beyond that also returns L(j∞) when the loop above the band
-// levels off at it per asymptote, else NaN.
-func (g *pidtuneGate) beyondLevel(c *PID2) (grid []float64, level, lim float64) {
-	if !g.tailDone {
-		g.tailDone = true
-		if g.plant.Dt == 0 {
-			g.tail = pidTuningLoopTail(g.plant)
-		}
-	}
-	lim = math.NaN()
-	top, bound := g.p.high, 1-1/g.p.maxSensitivity
-	if g.tail == nil || !(top > 0) || !finitePID(top) || g.tail(c, top) <= bound {
-		return nil, 0, lim
-	}
-	end, reach := top, math.MaxFloat64
-	if g.p.tau > 0 {
-		reach = min(reach, top*pidtuneGateReach)
-	}
-	if g.tail(c, math.Inf(1)) <= bound {
-		for end < reach && !(g.tail(c, end) <= bound) {
-			end = min(2*end, reach)
-		}
-		if !(g.tail(c, end) <= bound) {
-			return nil, 0, lim
-		}
-	} else {
-		l, dev, ok := g.asymptote(c)
-		if !ok {
-			return nil, 0, lim
-		}
-		lim = l
-		// Delay turns L(j∞) round the circle of radius |L(j∞)|.
-		dist := 1 - math.Abs(lim)
-		gap := dist - 1/g.p.maxSensitivity
-		if g.p.tau == 0 {
-			dist = math.Abs(1 + lim)
-			gap = min(math.Abs(math.Abs(lim)-1), dist-1/g.p.maxSensitivity)
-		}
-		level = math.Inf(1)
-		if dist > 0 {
-			level = 1 / dist
-		}
-		if dev == nil || !(gap > 0) {
-			return nil, level, lim
-		}
-		for end < reach && !(dev(end) <= gap/2) {
-			end = min(2*end, reach)
-		}
-		if !(dev(end) <= gap/2) {
-			return nil, level, lim
-		}
-		if end == top {
-			return nil, level, lim
-		}
-	}
-	if math.IsInf(end/top, 1) {
-		lo, hi := math.Log10(top), math.Log10(end)
-		grid = logspace(lo, hi, int(math.Ceil((hi-lo)*pidtuneGatePerDecade))+1)
-		grid[0], grid[len(grid)-1] = top, end
-		return grid, level, lim
-	}
-	n := int(math.Ceil(math.Log10(end/top)*pidtuneGatePerDecade)) + 1
-	grid = make([]float64, n)
-	for i := range grid {
-		grid[i] = math.Min(top*math.Pow(10, float64(i)/pidtuneGatePerDecade), end)
-	}
-	return grid, level, lim
-}
-
-// asymptote returns L(j∞) of a continuous loop with c leveling off, and
-// dev(ω) bounding |L(jω′) − L(j∞)| over ω′ ≥ ω: with C∞ = Kp + Kd/Tf and
-// r = (|Ki| + |Kd|/Tf²)/ω bounding |C − C∞|, |L − L∞| ≤ (|C∞| + r)·|G − D|
-// + r·|D|, |G − D| bounded by pidMarkovTail. An ideal derivative on a
-// strictly proper plant levels off at Kd·CB, with dev nil; ok is false for
-// one on a biproper plant, unbounded, or a descriptor plant.
-func (g *pidtuneGate) asymptote(c *PID2) (lim float64, dev func(float64) float64, ok bool) {
-	if g.plant.E != nil {
-		return 0, nil, false
-	}
-	if c.Kd != 0 && !(c.Tf > 0) {
-		if g.plant.D.At(0, 0) != 0 {
-			return 0, nil, false
-		}
-		n, _ := g.plant.A.Dims()
-		cb := 0.0
-		for i := range n {
-			cb += g.plant.C.At(0, i) * g.plant.B.At(i, 0)
-		}
-		return c.Kd * cb, nil, true
-	}
-	if g.markov == nil {
-		g.markov = newPIDMarkovTail(g.plant)
-	}
-	d, k, kr := g.plant.D.At(0, 0), c.Kp, math.Abs(c.Ki)
-	if c.Kd != 0 {
-		k += c.Kd / c.Tf
-		kr += math.Abs(c.Kd) / (c.Tf * c.Tf)
-	}
-	return k * d, func(w float64) float64 {
-		r := kr / w
-		return (math.Abs(k)+r)*g.markov.at(w, 0) + r*math.Abs(d)
-	}, true
-}
-
 func pidtuneGateController(pid *PID) PID2 {
 	return PID2{Kp: pid.Kp, Ki: pid.Ki, Kd: pid.Kd, Tf: pid.Tf, Dt: pid.Dt, IFormula: pid.IFormula, DFormula: pid.DFormula}
-}
-
-// crossExcess returns k ↦ |L(cross.w[k])|−1. The crossover grid is the
-// |S| grid plus mode points, sampled on the first call.
-func (g *pidtuneGate) crossExcess(c PID2) func(int) float64 {
-	if g.cross.g == nil {
-		g.cross.g = make([]complex128, len(g.cross.w))
-		g.onSens = make([]int, len(g.cross.w))
-		j := 0
-		for i, w := range g.cross.w {
-			for j < len(g.sens.w) && g.sens.w[j] < w {
-				j++
-			}
-			g.onSens[i] = -1
-			if j < len(g.sens.w) && g.sens.w[j] == w {
-				g.cross.g[i], g.onSens[i] = g.sens.g[j], j
-			} else {
-				g.cross.g[i] = g.p.at(w)
-			}
-		}
-	}
-	k := g.cross.feedback(c)
-	g.setLoop(c)
-	return func(i int) float64 {
-		if j := g.onSens[i]; j >= 0 {
-			return cmplx.Abs(g.loopAt(j)) - 1
-		}
-		return cmplx.Abs(g.cross.g[i]*k(i)) - 1
-	}
-}
-
-// setLoop makes c the design loopAt evaluates, keeping its samples when
-// c is unchanged.
-func (g *pidtuneGate) setLoop(c PID2) {
-	if g.loopK == nil || g.loopC != c {
-		g.loopC, g.loopK, g.loopN = c, g.sens.feedback(c), 0
-		if g.loopL == nil {
-			g.loopL = make([]complex128, len(g.sens.w))
-		}
-	}
-}
-
-// loopAt returns L(sens.w[i]) for the setLoop design, computed once.
-func (g *pidtuneGate) loopAt(i int) complex128 {
-	if i >= g.loopN {
-		g.fillLoop(i)
-	}
-	return g.loopL[i]
-}
-
-func (g *pidtuneGate) fillLoop(i int) {
-	end := min(max(i+1, g.loopN+64), len(g.loopL))
-	for k := g.loopN; k < end; k++ {
-		g.loopL[k] = g.sens.g[k] * g.loopK(k)
-	}
-	g.loopN = end
-}
-
-// sensitivityOver returns a sampled |S| above bound, or the largest sampled
-// |S| when none is; as pidTuningSensitivityPeak, grid maxima above half the
-// bound are refined by golden section. Unevaluable samples are skipped.
-func (g *pidtuneGate) sensitivityOver(c PID2, bound float64) float64 {
-	refine := func(w float64) float64 { return 1 / cmplx.Abs(1+g.at(w)*pidTuningFeedback(c, w)) }
-	g.setLoop(c)
-	peak := 0.0
-	var v0, v1 float64
-	for i, w := range g.sens.w {
-		v := 1 / cmplx.Abs(1+g.loopAt(i))
-		if math.IsNaN(v) {
-			v0, v1 = 0, 0
-			continue
-		}
-		if i >= 2 && v1 >= v0 && v1 >= v && v1 > bound/2 {
-			_, r := pidTuningGoldenMax(refine, g.sens.w[i-2], w)
-			if r > bound {
-				return r
-			}
-		}
-		if v > bound {
-			return v
-		}
-		peak = math.Max(peak, v)
-		v0, v1 = v1, v
-	}
-	return peak
 }
 
 func pidtuneControllerAt(pid *PID, w, dt float64) complex128 {

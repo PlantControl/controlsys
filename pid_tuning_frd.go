@@ -10,69 +10,19 @@ import (
 	"sort"
 )
 
-// TunePIDFRD tunes directly against finite measured SISO frequency data. It
-// interpolates complex responses in log frequency and never extrapolates or
-// invents a time-domain realization. Pole knowledge is recorded, not treated as
-// sufficient evidence for global stability outside the measured frequency band.
-// A sample at ω = 0, whose response must be real, gives the DC gain.
-// Unless UnstablePoles is positive, the design is first searched for among
-// loops a strict sampled Nyquist count finds stable, as MATLAB's default
-// of no unstable poles has it; that count needs the data's low end to show
-// a DC gain or an integrating or differentiating asymptote and the loop's
-// end above the band to be known. It certifies a design only when both
-// ends are anchored: the DC gain is sampled, and the band's low end shows
-// it, and the data reach Nyquist (discrete) or an asymptote above the
-// band (continuous); a design it finds stable on extrapolated ends carries
-// a warning that its stability is not certified. When it finds none, the
-// design is searched for again, with an evaluation budget of its own,
-// under the looser count (pidTuningFRDNyquist without the strict plant),
-// which accepts every loop on data without a flat DC end, and carries
-// that warning; one the strict count finds unstable fails with
-// ErrPIDTuningTargetUnattainable instead, whether or not the data reach
-// the end above the band it took.
-// That search follows the strict count along the chords between samples;
-// a design it passes that a resonance the samples may not resolve leaves
-// uncertain (pidTuningFRDUnresolved) carries the uncertified warning, as
-// no search on the same samples can rule that resonance out; so does one
-// whose loop, along a fit across such a step, reaches |L| = 1 or |S| > 4,
-// or stays below |L| = 1 where a lighter pair in the step could lift it
-// through. The returned design's margins count its crossings along the
-// data's resonance fits and the cubic across smooth steps too
-// (pidTuningFRDFitMargins); a design with a crossing those leave
-// unresolved, in a step the chord and the polynomials through its
-// neighbours read apart, carries the uncertified warning, nor are its
-// margins certified. A certified design whose
-// |S| the data leave above 4 where the sampled scan reads none (along a
-// fit between samples, between DC and the band, or past its top;
-// pidTuningFRDUnsampledPeak) is returned unchanged with a warning that
-// its sensitivity peak is not certified.
-// A design whose sampled |S| peak
-// exceeds 4 is searched for again under that bound at its crossover; at
-// the default crossover, failing that, at crossovers lowered and then
-// raised by half octaves within the band, and failing those the call
-// returns ErrPIDTuningTargetUnattainable, as the true peak is at least the
-// sampled one. An explicit crossover keeps such a design with a warning
-// that the sampled peak is a lower bound on the true peak.
+// TunePIDFRD is TunePID on measured SISO frequency data, interpolated in log
+// frequency and never extrapolated for the margins. A zero CrossoverFrequency
+// starts at the geometric mean of the band. A sample at ω = 0, whose response
+// must be real, gives the DC gain.
 //
-// A nil error means the strict count certified the design, its margins and
-// its sensitivity peak. A design carrying any of the warnings above that
-// its stability, margins or sensitivity peak is not certified is returned
-// in full with an error wrapping ErrAccuracyUnverified that names which;
-// MATLAB pidtune returns it without one. So is every design under a
-// positive UnstablePoles, which the strict count does not take: only the
-// looser count checks its stability. The warning that finite coverage
-// cannot certify global stability, which every design carries, does not
-// make the error. Other errors follow TunePID and come with a nil result.
+// Samples cannot prove a closed loop stable, so every design comes with an
+// error wrapping ErrAccuracyUnverified, where MATLAB pidtune returns it
+// without one. Unless UnstablePoles is positive, candidates must pass a
+// Nyquist count on the samples that takes the plant for stable, as MATLAB
+// does; when none passes, or the low end of the data shows no DC gain or
+// asymptote to count from, a looser count is used and Evidence.Warnings says
+// so. Other errors follow TunePID and come with a nil result.
 func TunePIDFRD(ctx context.Context, frd *FRD, family PidtuneType, o PIDTuningOptions) (*PIDTuningResult, error) {
-	res, err := tunePIDFRDData(ctx, frd, family, o)
-	var u pidTuningUnverified
-	if err == nil {
-		u = res.unverified
-	}
-	return pidTuningVerdict("TunePIDFRD", res, err, u)
-}
-
-func tunePIDFRDData(ctx context.Context, frd *FRD, family PidtuneType, o PIDTuningOptions) (*PIDTuningResult, error) {
 	if ctx == nil {
 		return nil, fmt.Errorf("TunePIDFRD: nil context: %w", ErrInvalidArgument)
 	}
@@ -112,12 +62,8 @@ func tunePIDFRDData(ctx context.Context, frd *FRD, family PidtuneType, o PIDTuni
 	}
 	// Own the sampled snapshot while evaluating; callers may reuse their source.
 	data := frd.Copy()
-	explicit := o.CrossoverFrequency != 0
 	pos, _, _ := pidTuningFRDSplitDC(data)
-	if !explicit {
-		low, high := pos.Omega[0], pos.Omega[len(pos.Omega)-1]
-		o.CrossoverFrequency = math.Exp((math.Log(low) + math.Log(high)) / 2)
-	}
+	wc := geoMean(pos.Omega[0], pos.Omega[len(pos.Omega)-1])
 	warnings := []string{"Finite measured frequency coverage cannot certify global closed-loop stability or provide time responses."}
 	if o.UnstablePoles == nil {
 		warnings = append(warnings, "Unstable open-loop pole count is unknown.")
@@ -130,215 +76,60 @@ func tunePIDFRDData(ctx context.Context, frd *FRD, family PidtuneType, o PIDTuni
 			break
 		}
 	}
-	base := pidTuningFRDPlant(data, o.UnstablePoles)
-	base.warnings = warnings
 	strict, certify := pidTuningFRDStrictPlant(data, o.UnstablePoles)
-	strict.warnings = warnings
-	return pidTuningFRDDesign(ctx, base, strict, certify, family, o, explicit)
-}
-
-// pidTuningFRDDesign is TunePIDFRD's search on the looser plant base and,
-// when certify, first on the strict plant: each design passes
-// pidTuningFRDGate, the strict one first; at the default crossover, when
-// neither does, pidTuningFRDMove lowers and raises it on the strict plant
-// and then on base, as where the samples leave the strict count unknown
-// for every loop near some crossover. A design of base carries the
-// uncertified warning and the margins of its crossings along the strict
-// plant's fitted arcs (pidTuningFRDArcCrossings), or fails when the
-// strict count finds it unstable, at either end; a strict one whose ends
-// are not anchored carries a warning too. Over the |S| bound, an
-// explicit crossover keeps the strict design or else base's with a
-// warning, and the default one fails. Evidence counts every search.
-func pidTuningFRDDesign(ctx context.Context, base, strict pidTuningPlant, certify bool, family PidtuneType, o PIDTuningOptions, explicit bool) (*PIDTuningResult, error) {
-	used := 0
-	pass := func(p pidTuningPlant) (*PIDTuningResult, bool, error) {
-		r, err := tunePID(ctx, "TunePIDFRD", p, family, o)
-		if err != nil {
-			if te, ok := errors.AsType[*PIDTuningError](err); ok {
-				used += te.Evidence.Evaluations
-			}
-			return nil, false, err
-		}
-		r, ok := pidTuningFRDGate(ctx, p, family, o, r)
-		used += r.Evidence.Evaluations
-		return r, ok, nil
-	}
-	counted := o.UnstablePoles == nil || *o.UnstablePoles == 0
-	finish := func(r *PIDTuningResult, p pidTuningPlant) (*PIDTuningResult, error) {
-		r.Evidence.Evaluations = used
-		r.unverified.stability = true
-		warn := ""
-		switch {
-		case !counted:
-			return r, nil
-		case p.nyquistCount:
-			warn = "The strict sampled Nyquist count passed this design, but the data cannot rule out a resonance between samples or above the band, so its closed-loop stability is not certified."
-		case certify:
-			if stable, known := pidTuningFRDNyquistCount(*r.Controller, strict); !stable && known {
-				ev := r.Evidence
-				ev.Warnings = append(slices.Clone(ev.Warnings), "The looser count's design is one the strict sampled Nyquist count finds unstable, and the strict count passed none, so no design is returned.")
-				return nil, &PIDTuningError{Op: "TunePIDFRD", Evidence: ev, unstable: true}
-			}
-			warn = "The strict sampled Nyquist count passed no design; this one passed only the looser count, which can accept unstable loops, so its closed-loop stability is not certified."
-		default:
-			warn = "The data's low end fixes neither a DC gain nor an integrating or differentiating asymptote the strict sampled Nyquist count can anchor on, so this design passed only the looser count and its closed-loop stability is not certified."
-		}
-		r.Evidence.Warnings = append(r.Evidence.Warnings, warn)
-		return r, nil
-	}
-	fail := func(err error) error {
-		if te, ok := errors.AsType[*PIDTuningError](err); ok {
-			te.Evidence.Evaluations = used
-		}
-		return err
-	}
-	var over *PIDTuningResult
-	var overPlant pidTuningPlant
-	if certify {
-		r, ok, err := pass(strict)
-		if err != nil && !errors.As(err, new(*PIDTuningError)) {
+	run := func(p pidFRDPlant, note string) (*PIDTuningResult, error) {
+		t := &pidTuner{op: "TunePIDFRD", lo: p.low, hi: p.high, warnings: warnings, grid: newPIDDataGrid(p)}
+		if err := t.setOptions(family, o); err != nil {
 			return nil, err
 		}
-		if ok {
-			return finish(r, strict)
+		t.screen = func(float64) (func(*PID2) (bool, error), PIDStabilityEvidence, error) {
+			return func(c *PID2) (bool, error) {
+				return pidTuningDCAdmissible(*c, p.dcGain, p.high, p.highGain) && pidTuningFRDNyquist(*c, p), nil
+			}, PIDStabilitySampledOnly, nil
 		}
-		over, overPlant = r, strict
-	}
-	r, ok, err := pass(base)
-	if err != nil && !errors.As(err, new(*PIDTuningError)) {
-		return nil, err
-	}
-	if ok {
-		return finish(r, base)
-	}
-	if over == nil && r != nil {
-		over, overPlant = r, base
-	}
-	if !explicit && certify {
-		m, e := pidTuningFRDMove(ctx, strict, family, o, &used)
-		if e != nil {
-			return nil, e
+		res, err := t.tune(ctx, wc)
+		if err != nil {
+			return nil, err
 		}
-		if m != nil {
-			return finish(m, strict)
-		}
-		if m, e = pidTuningFRDMove(ctx, base, family, o, &used); e != nil {
-			return nil, e
-		}
-		if m != nil {
-			return finish(m, base)
+		res.Evidence.Warnings = append(res.Evidence.Warnings, note)
+		return res, fmt.Errorf("TunePIDFRD: stability not certified: %w", ErrAccuracyUnverified)
+	}
+	if certify {
+		res, err := run(strict, "The design passed a Nyquist count on the samples, which cannot rule out a resonance between them or above the band.")
+		if !errors.Is(err, ErrPIDTuningTargetUnattainable) {
+			return res, err
 		}
 	}
-	if over == nil {
-		return nil, fail(err)
-	}
-	q := overPlant
-	q.maxSensitivity, q.crossLow, q.crossHigh = pidTuningMaxSensitivity, q.low, q.high
-	peak := pidTuningSensitivityPeak(q, *over.Controller)
-	if explicit {
-		over.Evidence.Warnings = append(over.Evidence.Warnings, fmt.Sprintf("Sampled sensitivity peak %.4g exceeds %d, and the true peak is at least the sampled one. No design within that bound was found at the target or with the margin as a floor, and an explicit crossover does not bound it.", peak, pidTuningMaxSensitivity))
-		return finish(over, overPlant)
-	}
-	ev := PIDTuningEvidence{RequestedCrossover: o.CrossoverFrequency, RequestedPhaseMargin: o.PhaseMargin, Evaluations: used, Termination: over.Evidence.Termination, Stability: over.Evidence.Stability}
-	ev.Warnings = append(slices.Clone(over.Evidence.Warnings), fmt.Sprintf("Designs at the default crossover %.4g rad/s have sampled sensitivity peak %.4g, above %d, and none within that bound was found there or at crossovers lowered and raised by half octaves within the band; the true peak is at least the sampled one.", o.CrossoverFrequency, peak, pidTuningMaxSensitivity))
-	return nil, &PIDTuningError{Op: "TunePIDFRD", Evidence: ev, excess: peak - pidTuningMaxSensitivity}
+	return run(pidTuningFRDPlant(data, o.UnstablePoles), "The samples do not fix the Nyquist count, so the closed loop may be unstable.")
 }
 
-// pidTuningFRDGate returns res and true when its sampled |S| peak is within
-// pidTuningMaxSensitivity, or else the design of a search under that bound,
-// first at the target band and then with the margin as a floor, as
-// TunePID's, sharing res's budget, and true; failing both, res and false,
-// its evaluations counting those searches. The floor's crossing band is the
-// measured one, as the data have no model beyond it. On the looser plant
-// without a DC gain, whose count checks nothing, no search is made, as one
-// would trade a stable design over the bound for any loop within it.
-func pidTuningFRDGate(ctx context.Context, p pidTuningPlant, family PidtuneType, o PIDTuningOptions, res *PIDTuningResult) (*PIDTuningResult, bool) {
-	p.maxSensitivity = pidTuningMaxSensitivity
-	p.crossLow, p.crossHigh = p.low, p.high
-	if !(pidTuningSensitivityPeak(p, *res.Controller) > pidTuningMaxSensitivity) {
-		return res, true
-	}
-	budget := o.MaxEvaluations
-	if budget == 0 {
-		budget = 4096
-	}
-	used := res.Evidence.Evaluations
-	for _, tune := range []func(context.Context, string, pidTuningPlant, PidtuneType, PIDTuningOptions) (*PIDTuningResult, error){tunePID, tunePIDFloor} {
-		if used >= budget || !p.nyquistCount && p.dcGain == 0 {
-			break
-		}
-		q := o
-		q.MaxEvaluations = budget - used
-		r, err := tune(ctx, "TunePIDFRD", p, family, q)
-		if err == nil {
-			r.Evidence.Evaluations += used
-			return r, true
-		}
-		te, ok := errors.AsType[*PIDTuningError](err)
-		if !ok {
-			break
-		}
-		used += te.Evidence.Evaluations
-	}
-	res.Evidence.Evaluations = used
-	return res, false
+func newPIDDataGrid(p pidFRDPlant) *pidLoopGrid {
+	q := newPIDLoopGrid(p.dt, p.low, p.high, 0, nil, p.at)
+	w := slices.Concat(q.w, p.samples)
+	q.w, q.g = nil, nil
+	q.sample(w)
+	return q
 }
 
-// pidTuningFRDMove lowers the default crossover o.CrossoverFrequency by half
-// octaves, at most 20, down to the band's lowest sample, then raises it up
-// to its top, as Pidtune backs off and raises a failed one, and returns the
-// first, shallowest, design within the |S| bound, or nil. Each direction
-// tries every depth, shallowest first, for PM±3° and then again with the
-// margin as a floor, whose search costs several times more, sharing one
-// budget; used counts every search. A crossover where the data's gain is
-// zero by zeroGain, which tunePID rejects as an invalid argument
-// the caller never gave, is skipped. A margin left 0 is 60° there, as a
-// moved one-gain crossover targets MATLAB's 60° rather than the plant's
-// own margin.
-func pidTuningFRDMove(ctx context.Context, p pidTuningPlant, family PidtuneType, o PIDTuningOptions, used *int) (*PIDTuningResult, error) {
-	wc0 := o.CrossoverFrequency
-	budget := o.MaxEvaluations
-	if budget == 0 {
-		budget = 4096
-	}
-	p.maxSensitivity = pidTuningMaxSensitivity
-	p.crossLow, p.crossHigh = p.low, p.high
-	for _, dir := range []float64{-1, 1} {
-		spent := 0
-		for _, tune := range []func(context.Context, string, pidTuningPlant, PidtuneType, PIDTuningOptions) (*PIDTuningResult, error){tunePID, tunePIDFloor} {
-			for j := 1; j <= 20 && spent < budget; j++ {
-				wc := wc0 * math.Pow(2, dir*float64(j)/2)
-				if wc < p.low || wc > p.high {
-					break
-				}
-				if p.zeroGain(p.at(wc), wc) {
-					continue
-				}
-				q := o
-				q.CrossoverFrequency, q.MaxEvaluations = wc, budget-spent
-				if q.PhaseMargin == 0 {
-					q.PhaseMargin = 60
-				}
-				r, err := tune(ctx, "TunePIDFRD", p, family, q)
-				if err == nil {
-					*used += r.Evidence.Evaluations
-					verb := "lowered"
-					if dir > 0 {
-						verb = "raised"
-					}
-					r.Evidence.Warnings = append(r.Evidence.Warnings, fmt.Sprintf("Default crossover %.4g %s to %.4g rad/s, where the design keeps sampled |S| <= %d.", wc0, verb, wc, pidTuningMaxSensitivity))
-					return r, nil
-				}
-				te, ok := errors.AsType[*PIDTuningError](err)
-				if !ok {
-					return nil, err
-				}
-				spent += te.Evidence.Evaluations
-				*used += te.Evidence.Evaluations
-			}
-		}
-	}
-	return nil, nil
+// pidFRDPlant is measured data with what its ends show of the plant beyond
+// the band.
+type pidFRDPlant struct {
+	dt, low, high float64
+	at            func(float64) complex128
+	samples       []float64
+	// dcGain, if nonzero, is the DC gain of a plant assumed stable and
+	// highGain its response at high.
+	dcGain   float64
+	highGain complex128
+	// nyquistCount marks the strict count (pidTuningFRDStrictPlant). When
+	// dcGain is 0, lowAnchor marks a low end G ≈ K·(jω)^lowOrder that anchors
+	// it instead.
+	nyquistCount bool
+	lowAnchor    bool
+	lowOrder     int
+	// markov, if nonzero, is lim sG(s) that continuous data show at their
+	// top, and markovSpread its change over the top half decade.
+	markov, markovSpread float64
 }
 
 // pidTuningFRDSplitDC returns data without a sample at ω = 0, and that
@@ -371,11 +162,11 @@ func pidTuningFRDSampledDC(data *FRD) (float64, bool) {
 // looser count: its DC gain, when unstable poles are not given, is that of
 // a sample at ω = 0, or else pidTuningFRDDCGain's. Its band starts at the
 // lowest sample above DC.
-func pidTuningFRDPlant(data *FRD, unstablePoles *int) pidTuningPlant {
+func pidTuningFRDPlant(data *FRD, unstablePoles *int) pidFRDPlant {
 	full := data
 	data, _, _ = pidTuningFRDSplitDC(data)
 	low, high := data.Omega[0], data.Omega[len(data.Omega)-1]
-	p := pidTuningPlant{dt: data.Dt, low: low, high: high, samples: data.Omega, stability: PIDStabilitySampledOnly, at: func(w float64) complex128 {
+	p := pidFRDPlant{dt: data.Dt, low: low, high: high, samples: data.Omega, at: func(w float64) complex128 {
 		// Core-generated endpoints may differ by a few ulps after exp(log(endpoint)).
 		if w <= low {
 			return data.Response[0][0][0]
@@ -396,7 +187,6 @@ func pidTuningFRDPlant(data *FRD, unstablePoles *int) pidTuningPlant {
 			dc = pidTuningFRDDCGain(data, p.at)
 		}
 		p.dcGain, p.highGain = dc, p.at(high)
-		p.dcEdge = complex(p.dcGain, 0)
 	}
 	return p
 }
@@ -412,7 +202,7 @@ func pidTuningFRDPlant(data *FRD, unstablePoles *int) pidTuningPlant {
 // pidTuningFRDTopOrder takes. certify reports that the count can run: no
 // unstable poles are given and a DC gain or low-end order anchors it,
 // sampled or extrapolated.
-func pidTuningFRDStrictPlant(data *FRD, unstablePoles *int) (p pidTuningPlant, certify bool) {
+func pidTuningFRDStrictPlant(data *FRD, unstablePoles *int) (p pidFRDPlant, certify bool) {
 	p = pidTuningFRDPlant(data, unstablePoles)
 	if unstablePoles != nil && *unstablePoles != 0 {
 		return p, false
@@ -426,7 +216,6 @@ func pidTuningFRDStrictPlant(data *FRD, unstablePoles *int) (p pidTuningPlant, c
 	} else {
 		p.dcGain = pidTuningFRDStrictDCGain(data, p.at)
 	}
-	p.dcEdge = complex(p.dcGain, 0)
 	if p.dcGain == 0 {
 		p.lowOrder, p.lowAnchor = pidTuningFRDLowOrder(data, p.at)
 	}
@@ -665,7 +454,7 @@ func pidTuningFRDStrictDCGain(data *FRD, at func(float64) complex128) float64 {
 // pidTuningFRDTopBounded keeps |L| below 1 past the band (below ½ when
 // |L| < 1 rises at the top sample), needing |L| < 2 there, and short of
 // 10% of Nyquist or with |L| < 1 at the top sample.
-func pidTuningFRDNyquist(c PID2, p pidTuningPlant) bool {
+func pidTuningFRDNyquist(c PID2, p pidFRDPlant) bool {
 	stable, known := pidTuningFRDNyquistCount(c, p)
 	return stable && known || !p.nyquistCount && p.dcGain == 0
 }
@@ -712,7 +501,7 @@ func pidTuningFRDTopBoundedSlope(c PID2, high float64, gHigh complex128, slope, 
 // pidTuningFRDNyquistCount is the count without the strict plant's
 // anchoring, with top reporting whether the end above the band it took is
 // one the data reach.
-func pidTuningFRDNyquistCount(c PID2, p pidTuningPlant) (stable, known bool) {
+func pidTuningFRDNyquistCount(c PID2, p pidFRDPlant) (stable, known bool) {
 	if p.dcGain == 0 && !p.lowAnchor {
 		return true, false
 	}
