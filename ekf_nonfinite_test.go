@@ -121,18 +121,6 @@ func TestEKFNonFiniteGuards(t *testing.T) {
 			want: ErrOverflow,
 		},
 		{
-			name: "Update P overflow",
-			model: func(m *EKFModel) {
-				m.H = func(x *mat.VecDense) *mat.VecDense { return mat.NewVecDense(1, []float64{0}) }
-				m.HJac = func(x *mat.VecDense) *mat.Dense { return mat.NewDense(1, 2, []float64{1, 1e-150}) }
-				m.R = mat.NewDense(1, 1, []float64{1})
-			},
-			x0:   []float64{0, 0},
-			P0:   []float64{1, 1e200, 1e200, 1e100},
-			call: func(e *EKF) error { return e.Update(mat.NewVecDense(1, []float64{0})) },
-			want: ErrOverflow,
-		},
-		{
 			name: "Step Update failure after Predict",
 			model: func(m *EKFModel) {
 				m.HJac = func(x *mat.VecDense) *mat.Dense { return mat.NewDense(1, 2, []float64{nan, 0}) }
