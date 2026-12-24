@@ -10,7 +10,7 @@ func TestMarginDDZeroState(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		h, _, _, ok := ddSISOSolve(sys, pointAt(0), true)
+		h, ok := ddSISOResponse(sys, pointAt(0))
 		if !ok || h != 1 {
 			t.Errorf("B %v got %v, %v want 1", b, h, ok)
 		}
@@ -22,7 +22,7 @@ func TestMarginDDNyquistCancellation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h, _, _, ok := ddSISOSolve(sys, frequencyPoint{p: 1i, q: 1i}, true)
+	h, ok := ddSISOResponse(sys, frequencyPoint{p: 1i, q: 1i})
 	if !ok || h != 1 {
 		t.Errorf("got %v, %v want 1", h, ok)
 	}

@@ -1247,15 +1247,6 @@ func TestSigmaMatchesFRDForCoupledMIMOResponse(t *testing.T) {
 	}
 }
 
-func TestSigmaClampsGramEigenvalueRelativeToScale(t *testing.T) {
-	if got := nonnegativeGramEigenvalue(-1e3, 1e16); got != 0 {
-		t.Fatalf("relative tiny negative eigenvalue = %g, want 0", got)
-	}
-	if got := nonnegativeGramEigenvalue(-1e3, 1); got != -1e3 {
-		t.Fatalf("large negative eigenvalue = %g, want preserved negative", got)
-	}
-}
-
 func TestSigma_MatchesHinfNorm(t *testing.T) {
 	sys, err := NewFromSlices(2, 2, 2,
 		[]float64{-1, 0.3, -0.5, -2},
@@ -2065,21 +2056,5 @@ func TestFreqResponseDiscreteInternalDelayLightlyDamped(t *testing.T) {
 				t.Errorf("descriptor=%v ω=%v (ωT=%.4g): max entry error %.3g relative to max |G|", descriptor, w, w*dt, e)
 			}
 		}
-	}
-}
-
-// The absorbed fallback is bounded: a long delay is not absorbed.
-func TestLFTAbsorbedSolverStateCap(t *testing.T) {
-	sys := makeSISO(0.5, 1, 1, 0)
-	sys.Dt = 0.1
-	sys.LFT = &LFTDelay{Tau: []float64{maxAbsorbedStates},
-		B2: mat.NewDense(1, 1, []float64{0}), C2: mat.NewDense(1, 1, []float64{0}),
-		D12: mat.NewDense(1, 1, []float64{1}), D21: mat.NewDense(1, 1, []float64{1}), D22: mat.NewDense(1, 1, []float64{0.5})}
-	if newLFTWorkspace(sys, 1, 1, 1, 1).absorbedSolver(sys) != nil {
-		t.Errorf("absorbed %d+1 states, cap %d", maxAbsorbedStates, maxAbsorbedStates)
-	}
-	sys.LFT.Tau[0] = maxAbsorbedStates - 1
-	if newLFTWorkspace(sys, 1, 1, 1, 1).absorbedSolver(sys) == nil {
-		t.Errorf("did not absorb %d states", maxAbsorbedStates)
 	}
 }

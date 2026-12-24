@@ -322,116 +322,16 @@ func (sys *System) poleModel(op string) (*System, int, error) {
 	return sys, n, nil
 }
 
-// Check the whole loop before dropping channels outside the requested
-// paths. Forming the gain can overflow even when the loop is well posed.
+// checkZeroDelayLoop reports an algebraic loop, I − D22 singular.
 func checkZeroDelayLoop(op string, d22 *mat.Dense) error {
-	a := d22.RawMatrix()
-	for _, b := range tarjanBlocks(a, a.Rows) {
-		singular, known := staticPoleBlock(d22, b)
-		condition := math.Inf(1)
-		if !known {
-			k := len(b)
-			loop := eyeDense(k)
-			data := loop.RawMatrix().Data
-			for i, row := range b {
-				for j, col := range b {
-					data[i*k+j] -= a.Data[row*a.Stride+col]
-				}
-			}
-			var lu mat.LU
-			lu.Factorize(loop)
-			condition = lu.Cond()
-			if nearSingularCondition(condition) && !staticLoopFullRank(d22, b, modPPrime) && !staticLoopFullRank(d22, b, krylovPrime(0)) {
-				// A nonzero determinant may be divisible by both primes.
-				if k+1 > zeroDelayExactEntries/k {
-					return fmt.Errorf("%s: delay loop rank unresolved: %w", op, ErrNotConverged)
-				}
-				for i, row := range b {
-					for j, col := range b {
-						data[i*k+j] = a.Data[row*a.Stride+col]
-					}
-				}
-				_, _, zero, ok := exactSolveAtSpend(loop, mat.NewDense(k, 1, nil), 1, newExactBudget().spend)
-				if !ok && !zero {
-					return fmt.Errorf("%s: delay loop rank unresolved: %w", op, ErrNotConverged)
-				}
-				singular = zero
-			}
-		}
-		if singular {
-			loop := eyeDense(a.Rows)
-			loop.Sub(loop, d22)
-			return directFeedthroughSolveError(op, "is singular", ErrAlgebraicLoop, loop, d22, condition)
-		}
+	N, _ := d22.Dims()
+	loop := &System{A: d22, B: newDense(N, 0), C: newDense(0, N), D: &mat.Dense{}}
+	if ddResponseInto(loop, pointAt(1), nil) {
+		return nil
 	}
-	return nil
-}
-
-func staticPoleBlock(d22 *mat.Dense, b []int) (singular, known bool) {
-	a := d22.RawMatrix()
-	if len(b) == 1 {
-		return a.Data[b[0]*a.Stride+b[0]] == 1, true
-	}
-	if len(b) <= exactDetMaxOrder {
-		return exactBlockSingularAt(a, b, 1), true
-	}
-	// A strongly connected block with one off-diagonal per row is a
-	// single cycle. Its determinant is the difference of two products.
-	one := newDyadic(1)
-	diag, edges := one, one
-	for _, i := range b {
-		edge := 0.0
-		for _, j := range b {
-			v := a.Data[i*a.Stride+j]
-			if v == 0 {
-				continue
-			}
-			switch {
-			case i == j:
-				diag = diag.mul(one.sub(newDyadic(v)))
-			case edge != 0:
-				return false, false
-			default:
-				edge = v
-			}
-		}
-		if edge != 1 {
-			edges = edges.mul(newDyadic(edge))
-		}
-	}
-	return diag.sub(edges).m.Sign() == 0, true
-}
-
-// Full rank modulo p proves invertibility even if forming I−D22 rounded
-// away the deciding entry. Scale each row by 2^(1074+53) before reduction.
-func staticLoopFullRank(d22 *mat.Dense, b []int, p uint64) bool {
-	a := d22.RawMatrix()
-	n := len(b)
-	w := krylovModP{n: n, v: make([]uint64, n), basis: make([]uint64, n*n)}
-	one := powModP(2, 1074+53, p)
-	for i, row := range b {
-		for j, col := range b {
-			f, e := math.Frexp(a.Data[row*a.Stride+col])
-			m := int64(math.Ldexp(f, 53)) % int64(p)
-			w.v[j] = uint64(int64(p)-m) % p * powModP(2, uint64(e+1074), p) % p
-		}
-		w.v[i] = (w.v[i] + one) % p
-		if !w.insert(p) {
-			return false
-		}
-	}
-	return true
-}
-
-// timeResponsePoles is Poles with the eigenvalues of an explicit A taken
-// from mat.Eigen, and those of a pencil from QZ, as stored, not balanced
-// first as Poles does for a graded A or pencil. Time responses size their
-// explicit-model horizon and grid from it,
-// and TunePID's DC and integrator signs and Pidtune's zero-at-integrator test
-// and integrating-plant crossover read it, so their results do not depend
-// on the balance-first path.
-func (sys *System) timeResponsePoles() ([]complex128, error) {
-	return sys.polesFrom(polesLegacy)
+	diff := eyeDense(N)
+	diff.Sub(diff, d22)
+	return directFeedthroughSolveError(op, "is singular", ErrAlgebraicLoop, diff, d22, math.Inf(1))
 }
 
 // IsStable reports whether every pole lies in the open left half-plane
@@ -474,7 +374,7 @@ func (sys *System) IsStable() (bool, error) {
 }
 
 // isStable is IsStable on the poles src selects. TunePID's DC sign and
-// Pidtune's zero-at-integrator test use polesLegacy (see timeResponsePoles),
+// Pidtune's zero-at-integrator test use polesStoredPencil (see timeResponsePoles),
 // the other internal callers polesStoredPencil (see storedPencilPoles).
 func (sys *System) isStable(src poleSource) (bool, error) {
 	if err := requireFiniteSystem("IsStable", sys); err != nil {

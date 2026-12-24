@@ -104,7 +104,7 @@ func (s *pidStabilityScreen) closedLoopPoles(c *PID2) (bool, error) {
 		if err != nil {
 			return false, nil
 		}
-		poles, err := loop.timeResponsePoles()
+		poles, err := loop.storedPencilPoles()
 		if err != nil {
 			return false, nil
 		}

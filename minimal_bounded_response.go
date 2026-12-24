@@ -191,8 +191,8 @@ func boundedResponseKeep(rz balancedRealization, pts []complex128, keep bool) bo
 				v[i*p+j] = complex(br.c[j*n+i], 0)
 			}
 		}
-		cgeppSolve(ev.x, n, ev.piv, u, m)
-		cgeppSolveT(ev.x, n, ev.piv, v, p)
+		cLUSolve(ev.x, ev.piv, u, n, m)
+		cLUSolveT(ev.x, ev.piv, v, n, p)
 		ev.absProducts(u, absU, au, m)
 		sr, si, as := real(s), imag(s), math.Sqrt2*cmplx.Abs(s)
 		for i := range n {
@@ -249,7 +249,7 @@ func (ev *responseEvaluator) factor(s complex128) bool {
 	for i := range ev.n {
 		x[i*ev.n+i] += s
 	}
-	return cgeppFactor(x, ev.n, ev.piv)
+	return cLUFactor(x, ev.piv, ev.n)
 }
 
 // absProducts sets absU = |u| and au = |Â||u| for the n×m u.

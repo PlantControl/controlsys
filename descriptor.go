@@ -63,10 +63,6 @@ const (
 	// polesStoredPencil is polesBalanced with a pencil's QZ poles taken in
 	// the stored scaling (storedGeneralizedPoles).
 	polesStoredPencil
-	// polesLegacy takes an explicit A's eigenvalues from mat.Eigen and a
-	// pencil's from QZ, both as stored, as the time responses do (see
-	// timeResponsePoles).
-	polesLegacy
 )
 
 // polesEigen is poles with the eigenvalues taken as src selects.
@@ -91,13 +87,6 @@ func (p descriptorPolicy) polesEigen(op string, A *mat.Dense, n int, src poleSou
 		}
 		return poles, nil
 	}
-	if src == polesLegacy {
-		var eig mat.Eigen
-		if !eig.Factorize(A, mat.EigenNone) {
-			return nil, fmt.Errorf("%s: eigenvalue decomposition failed to converge: %w", op, ErrSchurFailed)
-		}
-		return eig.Values(nil), nil
-	}
 	var eig storedEigen
 	var poles []complex128
 	var err error
@@ -112,10 +101,11 @@ func (p descriptorPolicy) polesEigen(op string, A *mat.Dense, n int, src poleSou
 	default:
 		poles = gradedPoleEstimates(A)
 		if poles == nil || !allFiniteComplex(poles) {
-			poles, err = p.polesEigen(op, A, n, polesLegacy)
-			if err != nil {
-				return nil, err
+			var raw mat.Eigen
+			if !raw.Factorize(A, mat.EigenNone) {
+				return nil, fmt.Errorf("%s: eigenvalue decomposition failed to converge: %w", op, ErrSchurFailed)
 			}
+			poles = raw.Values(nil)
 		}
 		err = fmt.Errorf("%s: A exceeds the eigensolver's range after balancing: %w", op, ErrAccuracyUnverified)
 	}

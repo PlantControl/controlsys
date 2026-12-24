@@ -2,9 +2,7 @@ package controlsys
 
 import (
 	"math"
-	"math/big"
 	"math/bits"
-	"sync"
 
 	"plantcontrol.org/v1/gonum/mat"
 )
@@ -72,86 +70,6 @@ func (d dyadicImage) modP(p uint64, pow2, dst []uint64) {
 		}
 		dst[k] = v
 	}
-}
-
-func powModP(b, e, p uint64) uint64 {
-	r := uint64(1)
-	b %= p
-	for ; e > 0; e >>= 1 {
-		if e&1 != 0 {
-			r = r * b % p
-		}
-		b = b * b % p
-	}
-	return r
-}
-
-// krylovModP is a row echelon basis modulo a prime of vectors of length n.
-type krylovModP struct {
-	n        int
-	v, basis []uint64
-	pivots   []int
-}
-
-// insert reduces w.v against the stored basis and appends it, normalized,
-// when a nonzero remainder is left.
-func (w *krylovModP) insert(p uint64) bool {
-	n := w.n
-	v := w.v
-	for r, piv := range w.pivots {
-		c := v[piv]
-		if c == 0 {
-			continue
-		}
-		row := w.basis[r*n : r*n+n]
-		for i := range n {
-			if row[i] != 0 {
-				v[i] = (v[i] + (p-c)*row[i]) % p
-			}
-		}
-	}
-	piv := -1
-	for i, x := range v {
-		if x != 0 {
-			piv = i
-			break
-		}
-	}
-	if piv < 0 {
-		return false
-	}
-	inv := powModP(v[piv], p-2, p)
-	r := len(w.pivots)
-	row := w.basis[r*n : r*n+n]
-	for i := range n {
-		row[i] = v[i] * inv % p
-	}
-	w.pivots = append(w.pivots, piv)
-	return true
-}
-
-var krylovPrimeCache struct {
-	sync.Mutex
-	primes []uint64
-}
-
-// krylovPrime returns the i-th prime below modPPrime in decreasing order.
-// ProbablyPrime is exact below 2⁶⁴.
-func krylovPrime(i int) uint64 {
-	c := &krylovPrimeCache
-	c.Lock()
-	defer c.Unlock()
-	x := uint64(modPPrime)
-	if len(c.primes) > 0 {
-		x = c.primes[len(c.primes)-1]
-	}
-	for len(c.primes) <= i {
-		x -= 2
-		if new(big.Int).SetUint64(x).ProbablyPrime(0) {
-			c.primes = append(c.primes, x)
-		}
-	}
-	return c.primes[i]
 }
 
 // modPPrime is the largest prime below 2³², so a product of two residues

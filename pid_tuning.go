@@ -124,7 +124,7 @@ type PIDTuningResult struct {
 // |G| within three decades of wc. integratingDCGain, unlike DCGain, takes an
 // integrator that rounding moved inside the stability region for one.
 func pidTuningDCSign(plant *System, try func(float64) (complex128, bool), wc float64) float64 {
-	if stable, err := plant.isStable(polesLegacy); err != nil || !stable {
+	if stable, err := plant.isStable(polesStoredPencil); err != nil || !stable {
 		return 0
 	}
 	g, err := plant.integratingDCGain()
@@ -381,7 +381,7 @@ func pidTuningSolveWeights(c *PID2, o *PIDTuningWeights, omega []float64, plant 
 // none.
 func pidTuningDynamicsSpan(plant *System) (lo, hi float64) {
 	lo = math.Inf(1)
-	poles, err := plant.timeResponsePoles()
+	poles, err := plant.storedPencilPoles()
 	if err != nil {
 		return lo, 0
 	}
@@ -412,7 +412,7 @@ func pidTuningDynamicsSpan(plant *System) (lo, hi float64) {
 // Better damped modes never cut its 1% step.
 func pidTuningModes(plant *System) []complex128 {
 	var modes []complex128
-	poles, err := plant.timeResponsePoles()
+	poles, err := plant.storedPencilPoles()
 	if err != nil {
 		return nil
 	}

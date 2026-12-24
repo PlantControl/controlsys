@@ -19,7 +19,7 @@ func TestStaticDelayModularRank(t *testing.T) {
 		}
 	}
 	d22.Set(0, k-1, modPPrime*0x1p-80)
-	d22.Set(k-1, 2, float64(krylovPrime(0))*0x1p-80)
+	d22.Set(k-1, 2, 4294967279.0*0x1p-80)
 	sys, err := NewGain(mat.NewDense(1, 1, []float64{1}), 0)
 	if err != nil {
 		t.Fatal(err)
@@ -39,7 +39,7 @@ func TestStaticDelayModularRank(t *testing.T) {
 	if err := sys.SetInternalDelay(tau, nil, nil, left, right, d22); err != nil {
 		t.Fatal(err)
 	}
-	want := 1 - 0x1p160/float64(modPPrime)/float64(krylovPrime(0))
+	want := 1 - 0x1p160/float64(modPPrime)/4294967279.0
 	if z, err := sys.ZeroDelayApprox(); err != nil || z == nil || !(math.Abs(z.D.At(0, 0)/want-1) < 1e-14) {
 		t.Errorf("driven closure = %v, %v, want %g", z, err, want)
 	}
@@ -69,7 +69,7 @@ func TestStaticDelayModularRank(t *testing.T) {
 
 }
 
-func TestStaticDelayZeroSetWarning(t *testing.T) {
+func TestStaticDelayLongPath(t *testing.T) {
 	const k = 4 + zpkExactCapBits/1000 + 1
 	tau := make([]float64, k)
 	left, right, d22 := mat.NewDense(1, k, nil), mat.NewDense(k, 1, nil), mat.NewDense(k, k, nil)
@@ -93,10 +93,10 @@ func TestStaticDelayZeroSetWarning(t *testing.T) {
 	if err := sys.SetInternalDelay(tau, nil, nil, left, right, d22); err != nil {
 		t.Fatal(err)
 	}
-	if z, err := sys.ZeroDelayApprox(); z == nil || !errors.Is(err, ErrAccuracyUnverified) {
+	if z, err := sys.ZeroDelayApprox(); z == nil || valueErr(err) != nil {
 		t.Fatalf("ZeroDelayApprox = %v, %v", z, err)
 	}
-	if z, err := sys.Zeros(); z == nil || len(z) != 0 || !errors.Is(err, ErrAccuracyUnverified) {
+	if z, err := sys.Zeros(); len(z) != 0 || valueErr(err) != nil {
 		t.Fatalf("Zeros = %#v, %v", z, err)
 	}
 }

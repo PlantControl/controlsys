@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"math"
 	"math/big"
-	"math/bits"
 	"slices"
 
 	"plantcontrol.org/v1/gonum/blas/blas64"
@@ -2256,56 +2255,36 @@ func (sys *System) zeroDelayModel(polesOnly bool) (*System, error) {
 		l = &LFTDelay{Tau: l.Tau, B2: l.B2, C2: l.C2, D22: l.D22}
 		sys = &System{A: sys.A, E: sys.E, Dt: sys.Dt, LFT: l}
 	}
+	// The closure [A B; C D] + [B2; D12]·(I−D22)⁻¹·[C2 D21] is the response
+	// of (D22, [C2 D21], [B2; D12], [A B; C D]) at s = 1.
+	n, m, p := sys.Dims()
 	N := len(l.Tau)
-	loop := eyeDense(N)
-	loop.Sub(loop, l.D22)
-	var lu mat.LU
-	lu.Factorize(loop)
-	condition := lu.Cond()
-	var inv mat.Dense
-	var result *System
-	var err error
-	identity := eyeDense(N)
-	const line = 0.25e-7
-	bound := float64(N+5) * eps() * condition
-	if nearSingularCondition(condition) || lu.SolveTo(&inv, false, identity) != nil {
-		result, err = sys.recoverZeroDelay(loop, condition, nil, false)
-	} else {
-		// Also check K = I+D22 K. Lost paths in K are invisible downstream.
-		if !allZeroDense(l.D22) {
-			bound *= zeroDelayAmplification(&inv, identity, l.D22, &inv)
+	core := &System{A: l.D22, B: newDense(N, n+m), C: newDense(n+p, N), D: newDense(n+p, n+m)}
+	setBlock(core.B, 0, 0, l.C2)
+	setBlock(core.B, 0, n, l.D21)
+	setBlock(core.C, 0, 0, l.B2)
+	setBlock(core.C, n, 0, l.D12)
+	setBlock(core.D, 0, 0, sys.A)
+	setBlock(core.D, 0, n, sys.B)
+	setBlock(core.D, n, 0, sys.C)
+	setBlock(core.D, n, n, sys.D)
+	g := make([]complex128, (n+p)*(n+m))
+	if !ddResponseInto(core, pointAt(1), g) {
+		if err := checkZeroDelayLoop("ZeroDelayApprox", l.D22); err != nil {
+			return nil, err
 		}
-		if unsafe := !(bound <= line); unsafe || zeroDelayProductRisk(&inv, l) {
-			result, err = sys.recoverZeroDelay(loop, condition, &inv, unsafe)
-		} else {
-			n, m, p := sys.Dims()
-			ed := mulDims(N, m, &inv, l.D21)
-			d := addMulDims(p, m, sys.D, l.D12, ed)
-			rightD := bound * zeroDelayAmplification(ed, nil, &inv, l.D21)
-			risk := rightD * zeroDelayAmplification(d, sys.D, l.D12, ed)
-			if n == 0 {
-				result, err = newGain(d, sys.Dt)
-			} else {
-				ec := mulDims(N, n, &inv, l.C2)
-				a := addMulDims(n, n, sys.A, l.B2, ec)
-				b := addMulDims(n, m, sys.B, l.B2, ed)
-				c := addMulDims(p, n, sys.C, l.D12, ec)
-				result, err = newNoCopy(a, b, c, d, sys.Dt)
-				rightC := bound * zeroDelayAmplification(ec, nil, &inv, l.C2)
-				risk = max(risk, rightC*zeroDelayAmplification(a, sys.A, l.B2, ec),
-					rightD*zeroDelayAmplification(b, sys.B, l.B2, ed),
-					rightC*zeroDelayAmplification(c, sys.C, l.D12, ec))
-			}
-			if result != nil && !(risk <= line) {
-				result, err = sys.recoverZeroDelay(loop, condition, &inv, true)
-			}
+		return nil, fmt.Errorf("ZeroDelayApprox: %w", ErrOverflow)
+	}
+	closed := newDense(n+p, n+m)
+	for i := range n + p {
+		for j := range n + m {
+			closed.Set(i, j, real(g[i*(n+m)+j]))
 		}
 	}
-	if result == nil {
+	result, err := newNoCopy(extractBlock(closed, 0, 0, n, n), extractBlock(closed, 0, n, n, m),
+		extractBlock(closed, n, 0, p, n), extractBlock(closed, n, n, p, m), sys.Dt)
+	if err != nil {
 		return nil, err
-	}
-	if e := finiteSystemMatrices("ZeroDelayApprox", result, ErrOverflow); e != nil {
-		return nil, e
 	}
 	result.E = copyDescriptorE(sys.E)
 	result.Delay = copyDelayOrNil(sys.Delay)
@@ -2318,222 +2297,5 @@ func (sys *System) zeroDelayModel(polesOnly bool) (*System, error) {
 		copy(result.OutputDelay, sys.OutputDelay)
 	}
 	propagateNames(result, sys)
-	return result, err
-}
-
-// Rounding I−D22 or its inverse can erase a term in x + left·right.
-// Check both products and the final addition before accepting the closure.
-func zeroDelayAmplification(y, x, left, right *mat.Dense) float64 {
-	if y == nil || y.IsEmpty() || left == nil || right == nil || left.IsEmpty() || right.IsEmpty() {
-		return 1
-	}
-	v, d, a, b := y.RawMatrix(), rawOrEmpty(x), left.RawMatrix(), right.RawMatrix()
-	amp := 1.
-	mag := make([]float64, v.Cols)
-	for i := range v.Rows {
-		clear(mag)
-		if d.Rows != 0 {
-			for j, z := range d.Data[i*d.Stride:][:d.Cols] {
-				mag[j] = math.Abs(z)
-			}
-		}
-		for k, q := range a.Data[i*a.Stride:][:a.Cols] {
-			if q == 0 {
-				continue
-			}
-			for j, w := range b.Data[k*b.Stride:][:b.Cols] {
-				mag[j] += math.Abs(q * w)
-			}
-		}
-		for j, z := range v.Data[i*v.Stride:][:v.Cols] {
-			if mag[j] != 0 {
-				amp = max(amp, mag[j]/math.Abs(z))
-			}
-		}
-	}
-	return amp
-}
-
-// Recover [A B; C D] + [B2; D12] (I−D22)⁻¹ [C2 D21] as a single
-// gain. The diagonal shift and the final addition are part of the solve.
-func (sys *System) recoverZeroDelay(loop *mat.Dense, condition float64, inv *mat.Dense, cancel bool) (*System, error) {
-	n, m, p := sys.Dims()
-	l := sys.LFT
-	N := len(l.Tau)
-	r, c := max(1, n+p), max(1, n+m)
-	b, h, d := mat.NewDense(N, c, nil), mat.NewDense(r, N, nil), mat.NewDense(r, c, nil)
-	setBlock(b, 0, 0, l.C2)
-	setBlock(b, 0, n, l.D21)
-	setBlock(h, 0, 0, l.B2)
-	setBlock(h, n, 0, l.D12)
-	setBlock(d, 0, 0, sys.A)
-	setBlock(d, 0, n, sys.B)
-	setBlock(d, n, 0, sys.C)
-	setBlock(d, n, n, sys.D)
-
-	core := &System{A: l.D22, B: b, C: h, D: d}
-	if N > exactDetMaxOrder {
-		if keep := structuralStates(core, true, true); len(keep) <= exactDetMaxOrder {
-			if err := checkZeroDelayLoop("ZeroDelayApprox", l.D22); err != nil {
-				return nil, err
-			}
-			N = len(keep)
-			core.A, core.B, core.C = structuralSubsystem(core, keep)
-		}
-	}
-	var g *mat.Dense
-	var ok bool
-	var warning error
-	switch {
-	case N == 0:
-		g, ok = d, true
-	case N <= exactDetMaxOrder:
-		g, _, ok = exactDCGainAtNonsingular(nil, core.A, core.B, core.C, d, 1)
-		if !ok {
-			condition = math.Inf(1)
-		}
-	default:
-		if !cancel {
-			g, ok = core.dcGainBalancedCertified(1)
-			if ok {
-				break
-			}
-		}
-		if (inv != nil && !allFiniteDense(inv)) || !allFiniteDense(b) || !allFiniteDense(h) || !allFiniteDense(d) {
-			return nil, fmt.Errorf("zero delay approximation: %w", ErrOverflow)
-		}
-		strict, singular := exactZeroDelayGain(core)
-		if singular {
-			condition = math.Inf(1)
-			break
-		}
-		if strict != nil {
-			g, ok = strict, true
-			break
-		}
-		if inv == nil {
-			if err := checkZeroDelayLoop("ZeroDelayApprox", l.D22); err != nil {
-				return nil, err
-			}
-			return nil, fmt.Errorf("zero delay approximation: unresolved feedback solve: %w", ErrNotConverged)
-		}
-		warning = fmt.Errorf("zero delay approximation: feedback precision unresolved: %w", ErrAccuracyUnverified)
-		wideZeroDelayProduct(d, h, inv, b)
-		g, ok = d, true
-	}
-	if !ok {
-		return nil, fmt.Errorf("zero delay approximation: %w", newAlgebraicLoopError(loop, l.D22, condition))
-	}
-	if !allFiniteDense(g) {
-		return nil, fmt.Errorf("zero delay approximation: %w", ErrOverflow)
-	}
-	out, err := newNoCopy(extractBlock(g, 0, 0, n, n), extractBlock(g, 0, n, n, m),
-		extractBlock(g, n, 0, p, n), extractBlock(g, n, n, p, m), sys.Dt)
-	if err != nil {
-		return nil, err
-	}
-	return out, warning
-}
-
-// Each left or right factor is common to two of A, B, C and D. Include
-// the intermediate product: its last bit can be visible after the next.
-func zeroDelayProductRisk(inv *mat.Dense, l *LFTDelay) bool {
-	lo, hi := foldExponents(inv)
-	if zeroDelayInverseRisk(l.D22, lo, hi) {
-		return true
-	}
-	rlo, rhi := foldExponents(l.C2, l.D21)
-	if rlo == math.MaxInt {
-		return false
-	}
-	sumBits := bits.Len(uint(len(l.Tau) - 1))
-	low, high := lo+rlo, hi+rhi+2+sumBits
-	if low < -1022 || high >= 1024 {
-		return true
-	}
-	llo, lhi := foldExponents(l.B2, l.D12)
-	return llo != math.MaxInt && (low+llo < -1022 || high+lhi+1+sumBits >= 1024)
-}
-
-// The exponent check on K B cannot see a zero in K rounded from a
-// product of D22 and another inverse entry.
-func zeroDelayInverseRisk(d22 *mat.Dense, lo, hi int) bool {
-	if lo == math.MaxInt || hi > 1023 || lo < -1022 {
-		return true
-	}
-	a, _ := foldExponents(d22)
-	return a != math.MaxInt && a+lo < -1022
-}
-
-const zeroDelayExactEntries = 1 << 16
-
-// The inverse itself may have lost a path. Solve for the driven columns
-// directly and round only after including the feedthrough. Limit the
-// rational workspace before the solver's arithmetic budget takes over.
-func exactZeroDelayGain(core *System) (g *mat.Dense, singular bool) {
-	n, m, p := core.Dims()
-	if n == 0 || n+m > zeroDelayExactEntries/n || p > zeroDelayExactEntries/n {
-		return nil, false
-	}
-	budget := newExactBudget()
-	x, _, singular, ok := exactSolveAtSpend(core.A, core.B, 1, budget.spend)
-	if !ok {
-		return nil, singular
-	}
-	g = mat.NewDense(p, m, nil)
-	dr, gr := core.D.RawMatrix(), g.RawMatrix()
-	words := func(v *big.Rat) int64 { return int64(v.Num().BitLen()+v.Denom().BitLen())/64 + 1 }
-	var h, term, sum big.Rat
-	for i := range p {
-		for j := range m {
-			sum.SetFloat64(dr.Data[i*dr.Stride+j])
-			for q, v := range core.C.RawRowView(i) {
-				z := x[q*m+j].re
-				if v == 0 || z.Sign() == 0 {
-					continue
-				}
-				h.SetFloat64(v)
-				if !budget.spend(ratSubCost(words(&h), words(z), words(&sum))) {
-					return nil, false
-				}
-				sum.Add(&sum, term.Mul(&h, z))
-			}
-			gr.Data[i*gr.Stride+j], _ = sum.Float64()
-		}
-	}
-	return g, false
-}
-
-// With a usable inverse K, accumulate D + H K B without rounding the
-// intermediate vector. Triple products span 3·(1024+1074) bits, with
-// room for two sums of up to maxInt terms.
-func wideZeroDelayProduct(d, h, k, b *mat.Dense) {
-	dr, br := d.RawMatrix(), b.RawMatrix()
-	x := make([]big.Float, br.Rows)
-	var left, right, term, sum big.Float
-	const prec = 3*(1024+1074) + 128
-	term.SetPrec(prec)
-	sum.SetPrec(prec)
-	for j := range dr.Cols {
-		for i := range x {
-			x[i].SetPrec(2*(1024+1074) + 64).SetInt64(0)
-			for q, v := range k.RawRowView(i) {
-				if r := br.Data[q*br.Stride+j]; v != 0 && r != 0 {
-					term.Mul(left.SetFloat64(v), right.SetFloat64(r))
-					x[i].Add(&x[i], &term)
-				}
-			}
-		}
-		for i := range dr.Rows {
-			at := i*dr.Stride + j
-			sum.SetFloat64(dr.Data[at])
-			for q, v := range h.RawRowView(i) {
-				if v != 0 && x[q].Sign() != 0 {
-					term.Mul(left.SetFloat64(v), &x[q])
-					sum.Add(&sum, &term)
-				}
-			}
-			dr.Data[at], _ = sum.Float64()
-		}
-	}
+	return result, nil
 }

@@ -5,44 +5,23 @@ import (
 	"math"
 	"math/cmplx"
 	"slices"
-
-	"plantcontrol.org/v1/gonum/blas"
-	"plantcontrol.org/v1/gonum/lapack"
 )
 
 type complexSVDWorkspace struct {
-	block  []float64
-	eig    []float64
-	work   []float64
 	bidiag []complex128
 	diag   []float64
 	super  []float64
 	qwork  []float64
 	scale  float64
-	gramN  int
-	blockN int
-	useCol bool
 }
 
 func newComplexSVDWorkspace(p, m int) *complexSVDWorkspace {
-	gramN := min(p, m)
-	blockN := 2 * gramN
-	block := make([]float64, blockN*blockN)
-	eig := make([]float64, blockN)
-	workQuery := make([]float64, 1)
-	impl.Dsyev(lapack.EVNone, blas.Upper, blockN, block, blockN, eig, workQuery, -1)
-	work := make([]float64, int(workQuery[0]))
+	k := min(p, m)
 	return &complexSVDWorkspace{
-		block:  block,
-		eig:    eig,
-		work:   work,
 		bidiag: make([]complex128, p*m),
-		diag:   make([]float64, gramN),
-		super:  make([]float64, gramN),
-		qwork:  make([]float64, 4*gramN),
-		gramN:  gramN,
-		blockN: blockN,
-		useCol: m <= p,
+		diag:   make([]float64, k),
+		super:  make([]float64, k),
+		qwork:  make([]float64, 4*k),
 	}
 }
 
@@ -173,50 +152,6 @@ func householderRow(a []complex128, rows, cols, k int) float64 {
 	return math.Abs(real(beta))
 }
 
-func (ws *complexSVDWorkspace) fillBlock(at func(i, j int) complex128, p, m int) {
-	n := ws.gramN
-	stride := ws.blockN
-	clear(ws.block)
-	ws.scale = 0
-	for i := range p {
-		for j := range m {
-			magnitude := cmplx.Abs(at(i, j))
-			if math.IsNaN(magnitude) || magnitude > ws.scale {
-				ws.scale = magnitude
-			}
-		}
-	}
-	if ws.scale == 0 {
-		return
-	}
-	invScale := complex(1/ws.scale, 0)
-
-	for a := range n {
-		for b := range n {
-			var g complex128
-			if ws.useCol {
-				for row := range p {
-					left := at(row, a) * invScale
-					right := at(row, b) * invScale
-					g += cmplx.Conj(left) * right
-				}
-			} else {
-				for col := range m {
-					left := at(a, col) * invScale
-					right := at(b, col) * invScale
-					g += left * cmplx.Conj(right)
-				}
-			}
-
-			re, im := real(g), imag(g)
-			ws.block[a*stride+b] = re
-			ws.block[a*stride+n+b] = -im
-			ws.block[(n+a)*stride+b] = im
-			ws.block[(n+a)*stride+n+b] = re
-		}
-	}
-}
-
 // singularValues writes the len(dst) largest singular values. A block with
 // an infinite entry, a response at a pole, has σ₁ = +Inf, but σ₂, … depend on
 // the pole's residue and are not determined by the sampled response, so
@@ -265,22 +200,9 @@ func (ws *complexSVDWorkspace) maximumFromFlat(data []complex128, base, p, m int
 	if p == 2 && m == 2 {
 		return maximumComplex2x2SingularValue(values), nil
 	}
-	ws.fillBlock(func(i, j int) complex128 {
-		return data[base+i*m+j]
-	}, p, m)
-	if !ws.factorize() {
-		return 0, fmt.Errorf("maximum singular value: eigenvalue iteration did not converge: %w", ErrSchurFailed)
-	}
-	scale := 1.0
-	for _, lambda := range ws.eig {
-		scale = max(scale, math.Abs(lambda))
-	}
-	lambda := nonnegativeGramEigenvalue(ws.eig[ws.blockN-1], scale)
-	return ws.scale * math.Sqrt(lambda), nil
-}
-
-func (ws *complexSVDWorkspace) factorize() bool {
-	return impl.Dsyev(lapack.EVNone, blas.Upper, ws.blockN, ws.block, ws.blockN, ws.eig, ws.work, len(ws.work))
+	var top [1]float64
+	err := ws.singularValuesFromFlat(top[:], data, base, p, m)
+	return top[0], err
 }
 
 func maximumComplex2x2SingularValue(data []complex128) float64 {
@@ -305,14 +227,4 @@ func maximumComplex2x2SingularValue(data []complex128) float64 {
 
 func complexMagnitudeSquared(value complex128) float64 {
 	return real(value)*real(value) + imag(value)*imag(value)
-}
-
-func nonnegativeGramEigenvalue(lambda, scale float64) float64 {
-	if lambda >= 0 {
-		return lambda
-	}
-	if lambda > -1e-12*max(1, scale) {
-		return 0
-	}
-	return lambda
 }

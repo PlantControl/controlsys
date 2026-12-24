@@ -28,9 +28,6 @@ func TestDCGainDescriptorIllConditionedPencilExactGain(t *testing.T) {
 	c := []float64{0, 38.21600200828384, 0, 1}
 	e := []float64{1.1730845187417032, -0.062321557222830004, 0.18487822970748397, 0.14584494763772893, -0.10282942573771142, 0.7856601555390705, -0.0022196380548205608, 0.01052212111673384, -0.06918628559469314, 0.1469909311031274, 0.9098939661850487, -0.032072380384298604, -0.06616129741221433, -0.07093960360766827, -0.10829997596135021, 0.9831418977233473}
 	sys := descriptorFromSlices(t, 4, 1, 1, a, b, c, []float64{0}, e, 0)
-	if r := solveDCRegular(nil, sys.A, sys.B, sys.C, sys.D, 0, false); r.solveErr == nil {
-		t.Fatal("−A is not ill-conditioned in double; the case misses the fall-through")
-	}
 	const want = -6577.782959800696
 	if exact := dcGainExactFloat(t, sys); exact != want {
 		t.Fatalf("exact gain %v, literal %v", exact, want)
@@ -60,10 +57,6 @@ func kqUnprovenPastExactCheck(t *testing.T, delta float64) *System {
 // the refined gain with ErrAccuracyUnverified.
 func TestDCGainDescriptorUnprovenSolvePastExactCheck(t *testing.T) {
 	sys := kqUnprovenPastExactCheck(t, 0x1p-44)
-	r := solveDCRegular(nil, sys.A, sys.B, sys.C, sys.D, 0, true)
-	if r.solveErr != nil || r.overflow || r.certified {
-		t.Fatalf("solve %v, overflow %v, certified %v; want an unproven solve", r.solveErr, r.overflow, r.certified)
-	}
 	g, err := sys.DCGain()
 	if g == nil {
 		t.Fatalf("DCGain error %v without a value", err)

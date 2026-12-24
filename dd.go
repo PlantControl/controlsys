@@ -2,7 +2,6 @@ package controlsys
 
 import (
 	"math"
-	"math/cmplx"
 	"slices"
 
 	"plantcontrol.org/v1/gonum/blas"
@@ -82,231 +81,216 @@ func (x ddComplex) div(y ddComplex) ddComplex {
 
 func (x ddComplex) abs1() float64 { return math.Abs(x.re.hi) + math.Abs(x.im.hi) }
 
-func (x ddComplex) abs() float64 { return math.Hypot(x.re.hi, x.im.hi) }
-
 func (x ddComplex) complex128() complex128 { return complex(x.re.hi+x.re.lo, x.im.hi+x.im.lo) }
 
-const (
-	// ddOpErr bounds the relative error of one double-double operation,
-	// ~16× above its 2⁻¹⁰⁴.
-	ddOpErr = 0x1p-100
-	// ddPivotMargin is the pivot-to-error ratio a pivot below the
-	// normwise floor needs: 2⁹⁰, the relative accuracy solve assumes.
-	ddPivotMargin = 0x1p90
-)
+// ddPivotTol is the pivot, relative to the magnitudes it was formed from,
+// below which double-double elimination leaves only cancellation noise.
+const ddPivotTol = 0x1p-100
 
-// ddSISOResponse evaluates the SISO response C(sE−A)⁻¹B + D of sys at pt in
-// double-double arithmetic, as (sE−A)⁻¹ = −q·(pE+qA)⁻¹, whose entries are
-// formed from the double p and q without rounding. It is the fallback where
-// the double solve is singular to working precision but the model is not,
-// as next to a pole cluster k/(z+1)ⁿ split by coefficient rounding, where
-// |L| still crosses 1. ok is false at a pivot below 2⁻¹⁰⁰ of the scale
-// unless it exceeds 2⁹⁰ times its running forward-error bound: beside an
-// integrator triple with sub-1e-6 real poles, det(sI−A) ~ 1e-31 at s = 1e-6j
-// is far below the floor yet exact to ~2⁻¹⁰⁰, while at a pole to dd
-// precision the pivot is within its bound.
-func ddSISOResponse(sys *System, pt frequencyPoint) (h complex128, ok bool) {
-	h, _, _, ok = ddSISOSolve(sys, pt, false)
-	return h, ok
+// ddResponseInto sets dst to the p×m response of sys at pt without its I/O
+// delays by GEPP in double-double, for the points next to a pole or in a
+// graded model that double precision does not resolve. It reports false,
+// leaving dst unchanged, where the pencil is singular even so.
+func ddResponseInto(sys *System, pt frequencyPoint, dst []complex128) bool {
+	n, m, p := sys.Dims()
+	if N := sys.internalDelayCount(); N > 0 {
+		br := newLoopRealization(sys)
+		return br.ddLoopResponseInto(pt, loopDelays(sys, pt), dst)
+	}
+	br := newBalancedRealization(sys, n, m, p)
+	return br.ddLoopResponseInto(pt, nil, dst)
 }
 
-func ddSISOSolve(sys *System, pt frequencyPoint, withNoise bool) (h complex128, solve, coeffs float64, ok bool) {
-	return ddSISOSolveNoise(sys, pt, withNoise, false)
-}
-
-func ddSISOSolveNoise(sys *System, pt frequencyPoint, withNoise, scaledNorms bool) (h complex128, solve, coeffs float64, ok bool) {
-	n, _ := sys.A.Dims()
-	d := sys.D.At(0, 0)
-	if n == 0 {
-		return complex(d, 0), 0x1p-90 * math.Abs(d), eps() * math.Abs(d), true
-	}
-	ar, br, cr := sys.A.RawMatrix(), sys.B.RawMatrix(), sys.C.RawMatrix()
-	pr, pi, qr, qi := real(pt.p), imag(pt.p), real(pt.q), imag(pt.q)
-	m := make([]ddComplex, n*n)
-	mErr := make([]float64, n*n)
-	x := make([]ddComplex, n)
-	var mScale float64
-	for i := range n {
-		for j := range n {
-			a := ar.Data[i*ar.Stride+j]
-			var e float64
-			if sys.E != nil {
-				e = sys.E.At(i, j)
-			} else if i == j {
-				e = 1
+// loopDelays returns the factors of the internal delays at pt, those of a
+// discrete model to double-double.
+func loopDelays(sys *System, pt frequencyPoint) []ddComplex {
+	out := make([]ddComplex, len(sys.LFT.Tau))
+	for i, tau := range sys.LFT.Tau {
+		k := math.Round(tau)
+		if sys.IsContinuous() || !(k < 1<<40) {
+			f := pt.delayFactor(tau)
+			if sys.IsContinuous() {
+				f = delayFactor(pt.value(), tau)
 			}
-			m[i*n+j] = ddComplex{ddProd(pr, e).add(ddProd(qr, a)), ddProd(pi, e).add(ddProd(qi, a))}
-			mScale = max(mScale, m[i*n+j].abs1())
-			ae, aa := math.Abs(e), math.Abs(a)
-			mErr[i*n+j] = ddOpErr * ((math.Abs(pr)+math.Abs(pi))*ae + (math.Abs(qr)+math.Abs(qi))*aa)
-		}
-		x[i] = ddComplex{re: dd{br.Data[i*br.Stride], 0}}
-	}
-	var mt []complex128
-	if withNoise {
-		mt = make([]complex128, n*n)
-		for i := range n {
-			for j := range n {
-				mt[j*n+i] = m[i*n+j].complex128()
-			}
-		}
-	}
-	tol := float64(n) * mScale * 0x1p-100
-	for k := range n {
-		piv, best := k, m[k*n+k].abs1()
-		for i := k + 1; i < n; i++ {
-			if v := m[i*n+k].abs1(); v > best {
-				piv, best = i, v
-			}
-		}
-		if !(best > tol || best > ddPivotMargin*mErr[piv*n+k]) {
-			return 0, 0, 0, false
-		}
-		if piv != k {
-			for j := range n {
-				m[k*n+j], m[piv*n+j] = m[piv*n+j], m[k*n+j]
-				mErr[k*n+j], mErr[piv*n+j] = mErr[piv*n+j], mErr[k*n+j]
-			}
-			x[k], x[piv] = x[piv], x[k]
-		}
-		pivMod := m[k*n+k].abs()
-		for i := k + 1; i < n; i++ {
-			mik, eik := m[i*n+k].abs(), mErr[i*n+k]
-			if mik == 0 && eik == 0 {
-				continue
-			}
-			fa := mik / pivMod
-			fErr := (eik+fa*mErr[k*n+k])/pivMod + ddOpErr*fa
-			for j := k + 1; j < n; j++ {
-				mkj := m[k*n+j].abs1()
-				mErr[i*n+j] += fa*mErr[k*n+j] + fErr*mkj + ddOpErr*(m[i*n+j].abs1()+fa*mkj)
-			}
-			if mik == 0 {
-				continue
-			}
-			f := m[i*n+k].div(m[k*n+k])
-			for j := k + 1; j < n; j++ {
-				m[i*n+j] = m[i*n+j].sub(f.mul(m[k*n+j]))
-			}
-			x[i] = x[i].sub(f.mul(x[k]))
-		}
-	}
-	var tiny bool
-	var y ddComplex
-	for i := n - 1; i >= 0; i-- {
-		s := x[i]
-		for j := i + 1; j < n; j++ {
-			s = s.sub(m[i*n+j].mul(x[j]))
-		}
-		x[i] = s.div(m[i*n+i])
-		if max(math.Abs(x[i].re.hi), math.Abs(x[i].im.hi)) < 0x1p-1022 {
-			tiny = true
-		}
-		y = y.add(ddComplex{re: dd{cr.Data[i], 0}}.mul(x[i]))
-	}
-	if tiny && ddSISOStateLost(sys, pt, x) {
-		if bal := sisoBalancedIO(sys); bal != sys {
-			return ddSISOSolveNoise(bal, pt, withNoise, scaledNorms)
-		}
-		return 0, 0, 0, false
-	}
-	q := ddComplex{dd{-qr, 0}, dd{-qi, 0}}
-	h = y.mul(q).add(ddComplex{re: dd{d, 0}}).complex128()
-	ap, aq := cmplx.Abs(pt.p), cmplx.Abs(pt.q)
-	if scaledNorms {
-		cv, xv := make([]float64, n), make([]float64, 2*n)
-		for i := range n {
-			xi := x[i].complex128()
-			cv[i] = cr.Data[i]
-			xv[2*i], xv[2*i+1] = real(xi), imag(xi)
-		}
-		solve = 0x1p-90*aq*blas64.Nrm2(blas64.Vector{N: n, Inc: 1, Data: cv})*blas64.Nrm2(blas64.Vector{N: 2 * n, Inc: 1, Data: xv}) + 0x1p-90*math.Abs(d)
-	} else {
-		var cNorm, xNorm float64
-		for i := range n {
-			xi := x[i].complex128()
-			cNorm += cr.Data[i] * cr.Data[i]
-			xNorm += real(xi)*real(xi) + imag(xi)*imag(xi)
-		}
-		solve = 0x1p-90 * (aq*math.Sqrt(cNorm*xNorm) + math.Abs(d))
-	}
-	coeffs = math.NaN()
-	piv := make([]int, n)
-	if withNoise && cLUFactor(mt, piv, n) {
-		yt := make([]complex128, n)
-		for i := range n {
-			yt[i] = complex(cr.Data[i], 0)
-		}
-		cLUSolve(mt, piv, yt, n, 1)
-		var sum float64
-		for i := range n {
-			yi := eps() * cmplx.Abs(yt[i])
-			sum += eps()*math.Abs(cr.Data[i])*cmplx.Abs(x[i].complex128()) + yi*math.Abs(br.Data[i*br.Stride])
-			for j := range n {
-				var e float64
-				if sys.E != nil {
-					e = sys.E.At(i, j)
-				} else if i == j {
-					e = 1
-				}
-				sum += yi * (ap*math.Abs(e) + aq*math.Abs(ar.Data[i*ar.Stride+j])) * cmplx.Abs(x[j].complex128())
-			}
-		}
-		coeffs = aq*sum + eps()*math.Abs(d)
-	}
-	if math.IsNaN(real(h)) || math.IsInf(real(h), 0) || math.IsNaN(imag(h)) || math.IsInf(imag(h), 0) || math.IsNaN(solve) {
-		return 0, 0, 0, false
-	}
-	return h, solve, coeffs, true
-}
-
-// A lost state may feed another state even when its own C entry is zero.
-func ddSISOStateLost(sys *System, pt frequencyPoint, x []ddComplex) bool {
-	n := len(x)
-	br := newRealizationCopy(sys, n, 1, 1)
-	v := make([]complex128, n)
-	for i, z := range x {
-		v[i] = z.complex128()
-	}
-	sc := ddScaled{br: &br, pr: real(pt.p), pi: imag(pt.p), qr: real(pt.q), qi: imag(pt.q), sigma: 1, bExp: []int{0}, x: v}
-	for i, z := range v {
-		if max(math.Abs(real(z)), math.Abs(imag(z))) >= 0x1p-1022 || z == 0 && !br.drives(v, i, 0, 1, 1) {
+			out[i] = ddComplex{dd{real(f), 0}, dd{imag(f), 0}}
 			continue
 		}
-		if sc.columnFails(i, 0) {
-			return true
+		v := ddComplex{re: dd{1, 0}}
+		zinv := ddOfComplex(-pt.q).div(ddOfComplex(pt.p))
+		for e := uint64(k); e > 0; e >>= 1 {
+			if e&1 != 0 {
+				v = v.mul(zinv)
+			}
+			zinv = zinv.mul(zinv)
 		}
+		out[i] = v
 	}
-	return false
+	return out
 }
 
-// blockTriangularSystem is sys with its states permuted, exactly, so that
-// the pattern of A and E is block upper triangular (Tarjan blocks in
-// reverse topological order).
-func blockTriangularSystem(sys *System) *System {
-	n, m, p := sys.Dims()
-	pat := blas64.General{Rows: n, Cols: n, Stride: n, Data: make([]float64, n*n)}
+func ddOfComplex(z complex128) ddComplex { return ddComplex{dd{real(z), 0}, dd{imag(z), 0}} }
+
+// ddLoopResponseInto is ddResponseInto of br, whose last len(delta) inputs
+// and outputs are closed by diag(delta). It solves for the states x and the
+// loop outputs w,
+//
+//	(pE+qA)·x + q·B2·Δ·w = −q·B1·u,  −C2·x + (I − D22·Δ)·w = D21·u,
+//
+// which stays regular at the poles of the open loop that the loop moves.
+func (br *balancedRealization) ddLoopResponseInto(pt frequencyPoint, delta []ddComplex, dst []complex128) bool {
+	n, nd := br.n, len(delta)
+	N, m, p := n+nd, br.m-nd, br.p-nd
+	real1 := func(v float64) ddComplex { return ddComplex{re: dd{v, 0}} }
+	d := func(i, j int) ddComplex {
+		if br.d == nil {
+			return ddComplex{}
+		}
+		return real1(br.d[i*br.dStride+j])
+	}
+	pp, q := ddOfComplex(pt.p), ddOfComplex(pt.q)
+	mq := ddOfComplex(-pt.q)
+	a, mag := make([]ddComplex, N*N), make([]float64, N*N)
+	x := make([]ddComplex, N*m)
 	for i := range n {
 		for j := range n {
-			if sys.A.At(i, j) != 0 || sys.E != nil && sys.E.At(i, j) != 0 {
-				pat.Data[i*n+j] = 1
+			t := q.mul(real1(br.a[i*n+j]))
+			a[i*N+j], mag[i*N+j] = t, t.abs1()
+			if br.e != nil || i == j {
+				e := pp
+				if br.e != nil {
+					e = pp.mul(real1(br.e[i*n+j]))
+				}
+				a[i*N+j] = t.add(e)
+				mag[i*N+j] += e.abs1()
+			}
+		}
+		for k, f := range delta {
+			t := q.mul(real1(br.b[i*br.m+m+k])).mul(f)
+			a[i*N+n+k], mag[i*N+n+k] = t, t.abs1()
+		}
+		for j := range m {
+			x[i*m+j] = mq.mul(real1(br.b[i*br.m+j]))
+		}
+	}
+	for i := range nd {
+		row := (n + i) * N
+		for j := range n {
+			a[row+j], mag[row+j] = real1(-br.c[(p+i)*n+j]), math.Abs(br.c[(p+i)*n+j])
+		}
+		for k, f := range delta {
+			t := d(p+i, m+k).mul(f)
+			a[row+n+k], mag[row+n+k] = ddComplex{t.re.neg(), t.im.neg()}, t.abs1()
+			if i == k {
+				a[row+n+k] = a[row+n+k].add(real1(1))
+				mag[row+n+k]++
+			}
+		}
+		for j := range m {
+			x[(n+i)*m+j] = d(p+i, j)
+		}
+	}
+	if !ddSolve(a, mag, x, N, m) {
+		return false
+	}
+	g := make([]complex128, p*m)
+	for i := range p {
+		for j := range m {
+			y := d(i, j)
+			for k, c := range br.c[i*n : (i+1)*n] {
+				y = y.add(real1(c).mul(x[k*m+j]))
+			}
+			for k, f := range delta {
+				y = y.add(d(i, m+k).mul(f).mul(x[(n+k)*m+j]))
+			}
+			if g[i*m+j] = y.complex128(); !finiteComplex(g[i*m+j]) {
+				return false
 			}
 		}
 	}
-	blocks := tarjanBlocks(pat, n)
-	perm := make([]int, 0, n)
-	for _, block := range slices.Backward(blocks) {
-		perm = append(perm, block...)
+	copy(dst, g)
+	return true
+}
+
+// ddSolve overwrites the row-major n×m x with a⁻¹x by GEPP and refinement in
+// double-double, mag holding the magnitudes the entries of a were formed
+// from. It reports false where a pivot is rounding noise.
+func ddSolve(a []ddComplex, mag []float64, x []ddComplex, n, m int) bool {
+	lu, perm, rhs := slices.Clone(a), make([]int, n), slices.Clone(x)
+	for k := range n {
+		piv := k
+		for i := k + 1; i < n; i++ {
+			if lu[i*n+k].abs1() > lu[piv*n+k].abs1() {
+				piv = i
+			}
+		}
+		if !(lu[piv*n+k].abs1() > float64(n)*ddPivotTol*mag[piv*n+k]) {
+			return false
+		}
+		perm[k] = piv
+		if piv != k {
+			for j := range n {
+				lu[k*n+j], lu[piv*n+j] = lu[piv*n+j], lu[k*n+j]
+				mag[k*n+j], mag[piv*n+j] = mag[piv*n+j], mag[k*n+j]
+			}
+		}
+		for i := k + 1; i < n; i++ {
+			if lu[i*n+k].abs1() == 0 {
+				continue
+			}
+			f := lu[i*n+k].div(lu[k*n+k])
+			lu[i*n+k] = f
+			for j := k + 1; j < n; j++ {
+				lu[i*n+j] = lu[i*n+j].sub(f.mul(lu[k*n+j]))
+				mag[i*n+j] += f.abs1() * mag[k*n+j]
+			}
+		}
 	}
-	ps := &System{A: mat.NewDense(n, n, nil), B: mat.NewDense(n, m, nil), C: mat.NewDense(p, n, nil), D: sys.D, Dt: sys.Dt}
-	permuteSquare(ps.A, sys.A, perm)
-	permuteRows(ps.B, sys.B, perm)
-	permuteCols(ps.C, sys.C, perm)
-	if sys.E != nil {
-		ps.E = mat.NewDense(n, n, nil)
-		permuteSquare(ps.E, sys.E, perm)
+	ddLUSolve(lu, perm, x, n, m)
+	r := slices.Clone(rhs)
+	for i := range n {
+		for k, v := range a[i*n : (i+1)*n] {
+			if v.abs1() != 0 {
+				for j := range m {
+					r[i*m+j] = r[i*m+j].sub(v.mul(x[k*m+j]))
+				}
+			}
+		}
 	}
-	return ps
+	ddLUSolve(lu, perm, r, n, m)
+	for i, v := range r {
+		x[i] = x[i].add(v)
+	}
+	return true
+}
+
+// ddLUSolve overwrites the row-major n×m x with the solution of the system
+// with GEPP factors lu, unit L below the diagonal, and row interchanges perm.
+func ddLUSolve(lu []ddComplex, perm []int, x []ddComplex, n, m int) {
+	for k, p := range perm {
+		if p != k {
+			for j := range m {
+				x[k*m+j], x[p*m+j] = x[p*m+j], x[k*m+j]
+			}
+		}
+	}
+	for i := range n {
+		for k, f := range lu[i*n : i*n+i] {
+			if f.abs1() != 0 {
+				for j := range m {
+					x[i*m+j] = x[i*m+j].sub(f.mul(x[k*m+j]))
+				}
+			}
+		}
+	}
+	for i := n - 1; i >= 0; i-- {
+		for j := range m {
+			v := x[i*m+j]
+			for k := i + 1; k < n; k++ {
+				v = v.sub(lu[i*n+k].mul(x[k*m+j]))
+			}
+			x[i*m+j] = v.div(lu[i*n+i])
+		}
+	}
 }
 
 // ddMatrix is a double-double matrix hi + lo.

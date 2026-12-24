@@ -58,7 +58,7 @@ func newPencilBoundedResponse(sys *System, pts []complex128) pencilBoundedResp {
 				k++
 			}
 		}
-		gam[i] = float64(24*k+8) * ddOpErr
+		gam[i] = float64(24*k+8) * 0x1p-100
 	}
 	safety, gn := 1+2*float64(n+4)*eps(), gammaN(n+1)
 	// point evaluates point k at s from the data a, e, b, c, whose response
@@ -68,7 +68,7 @@ func newPencilBoundedResponse(sys *System, pts []complex128) pencilBoundedResp {
 		for i := range n * n {
 			x[i] = s*complex(e[i], 0) - complex(a[i], 0)
 		}
-		if !cgeppFactor(x, n, piv) {
+		if !cLUFactor(x, piv, n) {
 			return false
 		}
 		for i, bv := range b {
@@ -79,13 +79,13 @@ func newPencilBoundedResponse(sys *System, pts []complex128) pencilBoundedResp {
 				v[i*p+j] = complex(c[j*n+i], 0)
 			}
 		}
-		cgeppSolve(x, n, piv, u, m)
-		cgeppSolveT(x, n, piv, v, p)
+		cLUSolve(x, piv, u, n, m)
+		cLUSolveT(x, piv, v, n, p)
 		clear(rinv)
 		for i := range n {
 			rinv[i*n+i] = 1
 		}
-		cgeppSolve(x, n, piv, rinv, n)
+		cLUSolve(x, piv, rinv, n, n)
 		for i, z := range rinv {
 			absR[i] = cabs(z)
 		}
@@ -99,7 +99,7 @@ func newPencilBoundedResponse(sys *System, pts []complex128) pencilBoundedResp {
 		clear(lo)
 		for range pencilRefineSteps {
 			pencilResidualDD(a, e, b, s, u, lo, n, m, res)
-			cgeppSolve(x, n, piv, res, m)
+			cLUSolve(x, piv, res, n, m)
 			for i := range lo {
 				lo[i] += res[i]
 			}

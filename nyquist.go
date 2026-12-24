@@ -13,6 +13,10 @@ import (
 	"plantcontrol.org/v1/gonum/mat"
 )
 
+// maxAbsorbedStates bounds the order of a model whose discrete internal
+// delays are absorbed as states.
+const maxAbsorbedStates = 256
+
 // NyquistResult is the Nyquist response and stability count of a SISO loop;
 // see (*System).Nyquist.
 type NyquistResult struct {

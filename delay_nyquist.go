@@ -1820,7 +1820,7 @@ func (l *delayLoop) sampleValue(w float64) (complex128, bool) {
 // atComplex evaluates L(s) at a point off the axis without recording a
 // failure. With dd, where the double solve is singular, as within ~1e-3 of
 // an integrator triple with sub-1e-6 real poles, it falls back to
-// ddSISOResponse without the delayLoop.trusted gate: that guards the uniform
+// ddResponseInto without the delayLoop.trusted gate: that guards the uniform
 // axis walk, while verifyCluster bisects the circle to clusterStep and
 // checks the winding and the axis agreement itself.
 func (e *sisoEval) atComplex(s complex128, dd bool) (complex128, bool) {
@@ -1829,11 +1829,9 @@ func (e *sisoEval) atComplex(s complex128, dd bool) (complex128, bool) {
 		if !dd || e.sys.internalDelayCount() > 0 {
 			return 0, false
 		}
-		h, ok := ddSISOResponse(e.sys, pt)
-		if !ok {
+		if !ddResponseInto(e.sys, pt, e.dst) {
 			return 0, false
 		}
-		e.dst[0] = h
 	}
 	if e.delay != nil && applyIODelayMatrixAtS(e.sys, pt, e.dst, 1, 1, e.delay) != nil {
 		return 0, false
@@ -1850,11 +1848,9 @@ func (e *delayLFT) minusOneAt(s complex128, dd bool) (complex128, bool) {
 			if !dd || len(e.hbuf) != 1 {
 				return 0, false
 			}
-			h, ok := ddSISOResponse(e.h22sys, pointAt(s))
-			if !ok {
+			if !ddResponseInto(e.h22sys, pointAt(s), e.hbuf) {
 				return 0, false
 			}
-			e.hbuf[0] = h
 		}
 	} else {
 		copy(e.hbuf, e.d22Complex())
