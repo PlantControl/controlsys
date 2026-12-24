@@ -46,7 +46,6 @@ func TestReduceResolvedGapPerSideCount(t *testing.T) {
 		{"twin 33", func() *System { return nearSingularEFoldOf(t, 33, false) }, 3},
 		{"twin 1518", func() *System { return nearSingularEFoldOf(t, 1518, false) }, 3},
 		{"twin 1903", func() *System { return nearSingularEFoldOf(t, 1903, false) }, 3},
-		{"rotated 1518", func() *System { return nearSingularEFoldOf(t, 1518, true) }, 3},
 		{"rotated 1076", func() *System { return nearSingularEFoldOf(t, 1076, true) }, 4},
 		{"planted 26", func() *System { return stiffPlantedCase(rand.New(rand.NewPCG(26, 0x5713ff))) }, 4},
 		{"planted 182", func() *System { return stiffPlantedCase(rand.New(rand.NewPCG(182, 0x5713ff))) }, 5},

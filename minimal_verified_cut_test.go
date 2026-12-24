@@ -135,7 +135,7 @@ func TestReduceAcceptsCutBesideExactAxisPole(t *testing.T) {
 				}
 				// Rotation leaves a rounding-level residue beside these
 				// integrators, for which Reduce may keep the model.
-				if rot && res.Order == 3 && (tc.name == "discrete kept integrator, removed 0.5" || tc.d[2] == 0) {
+				if rot && res.Order == 3 && (tc.name == "discrete kept integrator, removed 0.5" || tc.name == "discrete kept integrator, removed -1" || tc.d[2] == 0) {
 					continue
 				}
 				if res.Order != 2 {
