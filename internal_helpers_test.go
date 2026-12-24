@@ -948,3 +948,6 @@ func primitive(p []*big.Int) []*big.Int {
 	}
 	return p
 }
+
+// decouplingSepTol is the SepTol default of MATLAB stabsep.
+const decouplingSepTol = 10

@@ -16,35 +16,56 @@ import (
 )
 
 // decomposeByEigenvalues splits sys additively, G = G1 + G2, where G1 holds the
-// modes selected by isGroup1 and the feedthrough D goes to G1 when
-// feedthroughInGroup1 is set, else to G2. Nonsingular-E descriptors are made
-// explicit first so the split follows the generalized eigenvalues of (A, E);
-// ill-conditioned E (descriptorFoldInaccurate) is not.
-// The ordered real Schur form is block-diagonalized with a Sylvester solve
-// whose rounding decouplingCertificate bounds: the split is returned only when
-// G1 + G2 is certified within SepTol = 10 times the normwise rounding
-// accuracy of the model's response, else ErrSchurFailed. Singular-E (and
-// ill-conditioned-E) descriptors are split with the ordered generalized
-// Schur form instead, certified by descriptorBudget against the descriptor
-// bar; infinite eigenvalues are never selected, so the improper/nondynamic
-// part always stays in G2.
-// op names the exported caller for errors; non-finite models are rejected
-// before the Schur work.
+// finite eigenvalues that isGroup1 accepts and G2 the rest with the infinite
+// ones. feedthroughInGroup1 puts D in G1 instead of G2. A sum that does not
+// match the response of sys comes with ErrAccuracyUnverified, where MATLAB
+// warns. op names the exported caller for errors.
 func decomposeByEigenvalues(op string, sys *System, isGroup1 func(complex128) bool, feedthroughInGroup1 bool) (group1, group2 *System, err error) {
 	if err := requireFiniteSystem(op, sys); err != nil {
 		return nil, nil, err
 	}
-	group1, group2, err = decomposeModesCertified(sys, isGroup1, true, nil)
+	group1, group2, err = decomposeModes(sys, isGroup1)
 	if err != nil {
-		err = fmt.Errorf("%s: %w", op, err)
-		if group1 == nil || group2 == nil {
-			return nil, nil, err
-		}
+		return nil, nil, fmt.Errorf("%s: %w", op, err)
+	}
+	if !sys.splitMatchesResponse(group1, group2) {
+		err = fmt.Errorf("%s: the parts do not add up to the model's response: %w", op, ErrAccuracyUnverified)
 	}
 	if feedthroughInGroup1 {
 		group1.D, group2.D = group2.D, group1.D
 	}
 	return group1, group2, err
+}
+
+func (sys *System) splitMatchesResponse(parts ...*System) bool {
+	var poles []complex128
+	evals := make([]frequencyEvaluator, len(parts))
+	for k, part := range parts {
+		p, err := part.Poles()
+		if err != nil && !errors.Is(err, ErrAccuracyUnverified) {
+			return false
+		}
+		poles, evals[k] = append(poles, p...), newFrequencyEvaluator(part)
+	}
+	return formMatchesResponse(sys, func(s complex128) [][]complex128 {
+		var sum [][]complex128
+		for _, e := range evals {
+			g, err := e.eval(s)
+			if err != nil {
+				return nil
+			}
+			if sum == nil {
+				sum = g
+				continue
+			}
+			for i, row := range g {
+				for j, v := range row {
+					sum[i][j] += v
+				}
+			}
+		}
+		return sum
+	}, poles, poles)
 }
 
 func modesAllInGroup2(policy realizationTransformPolicy, sys *System) (group1, group2 *System, err error) {
@@ -63,47 +84,39 @@ func modesAllInGroup1(policy realizationTransformPolicy, group1 *System) (*Syste
 	return group1, group2, nil
 }
 
+// keepsPoles reports whether the parts have n finite poles, each in its part.
+func keepsPoles(n int, group1, group2 *System, isGroup1 func(complex128) bool) bool {
+	p1, err1 := group1.Poles()
+	p2, err2 := group2.Poles()
+	for _, err := range []error{err1, err2} {
+		if err != nil && !errors.Is(err, ErrAccuracyUnverified) {
+			return false
+		}
+	}
+	return len(p1)+len(p2) == n && !slices.ContainsFunc(p2, isGroup1)
+}
+
+// decomposeModes is decomposeByEigenvalues with D in G2 and the sum unchecked:
+// by the ordered Schur form of the explicit form, or by the generalized one when
+// E is singular or its fold inaccurate.
 func decomposeModes(sys *System, isGroup1 func(complex128) bool) (group1, group2 *System, err error) {
-	return decomposeModesCertified(sys, isGroup1, false, nil)
-}
-
-// stiffInnerSplit carries splitStiffFullRank's outer bar, E block T11 =
-// t[:k,:k] (stride ldt) and budget into the inner explicit split of rest.
-type stiffInnerSplit struct {
-	bar    descriptorBar
-	t      []float64
-	ldt    int
-	budget *descriptorBudget
-}
-
-// decomposeModesCertified is decomposeModes; certify applies
-// decouplingCertificate to the explicit (or E⁻¹-folded) route, and inner,
-// when set, adds that route's split to splitStiffFullRank's budget
-// (descriptorBudget.addStiffInner) instead. Descriptors split by the
-// generalized Schur form are always certified (decomposeGeneralized).
-func decomposeModesCertified(sys *System, isGroup1 func(complex128) bool, certify bool, inner *stiffInnerSplit) (group1, group2 *System, err error) {
 	if sys.HasDelay() {
 		return nil, nil, fmt.Errorf("delayed model; use Pade or AbsorbDelay first: %w", ErrDelayUnsupported)
 	}
-	if sys.IsDescriptor() && descriptorFoldInaccurate(sys.E) {
-		return decomposeGeneralized(sys, isGroup1)
-	}
-	var explicit *System
-	if certify && sys.IsDescriptor() {
-		explicit, err = sys.modalFold()
-		if explicit != nil && errors.Is(err, ErrAccuracyUnverified) {
-			return unresolvedModalFold(sys, explicit, isGroup1, err)
+	if sys.IsDescriptor() {
+		if descriptorERankDeficient(sys.E) && sys.recoveredPencil() == nil {
+			return decomposeGeneralized(sys, isGroup1)
 		}
-	} else {
-		explicit, err = sys.storedExplicit()
+		if descriptorFoldInaccurate(sys.E) {
+			group1, group2, err = decomposeGeneralized(sys, isGroup1)
+			if err == nil && keepsPoles(sys.n(), group1, group2, isGroup1) && sys.splitMatchesResponse(group1, group2) {
+				return group1, group2, nil
+			}
+		}
+		if sys, err = sys.nonsingularFold(); sys == nil {
+			return nil, nil, err
+		}
 	}
-	if errors.Is(err, ErrDescriptorSingular) {
-		return decomposeGeneralized(sys, isGroup1)
-	}
-	if err != nil {
-		return nil, nil, err
-	}
-	sys = explicit
 	policy := newRealizationTransformPolicy(sys)
 	n, m, p := sys.Dims()
 	if n == 0 {
@@ -131,14 +144,7 @@ func decomposeModesCertified(sys *System, isGroup1 func(complex128) bool, certif
 	}
 	n2 := n - n1
 	bt, ct := modalInputOutput(sys, z, n, m, p)
-	if inner != nil {
-		inner.budget.addStiffInner(inner.bar, inner.t, inner.ldt, n, sys, t, z, n1, x, bt, ct)
-	}
 	xGen := blas64.General{Rows: n1, Cols: n2, Stride: n2, Data: x}
-	var cert decouplingCertificate
-	if certify {
-		cert = newDecouplingCertificate(sys, t, x, bt, ct, n1)
-	}
 
 	B1 := extractModalBlock(bt, m, 0, n1, 0, m)
 	B2 := extractModalBlock(bt, m, n1, n, 0, m)
@@ -151,13 +157,6 @@ func decomposeModesCertified(sys *System, isGroup1 func(complex128) bool, certif
 	if p > 0 {
 		blas64.Gemm(blas.NoTrans, blas.NoTrans, 1, C1.RawMatrix(), xGen, 1, C2.RawMatrix())
 	}
-	if certify && !cert.accept(B1.RawMatrix().Data, C2.RawMatrix().Data) {
-		return nil, nil, fmt.Errorf("decomposition: retained and discarded modes cannot be separated reliably: %w", ErrSchurFailed)
-	}
-	if inner != nil {
-		inner.budget.require(allFinite(B1.RawMatrix().Data) && allFinite(C2.RawMatrix().Data))
-	}
-
 	sys1, err := policy.resultWithZeroFeedthrough(extractModalBlock(t, n, 0, n1, 0, n1), B1, C1)
 	if err != nil {
 		return nil, nil, err
@@ -167,78 +166,6 @@ func decomposeModesCertified(sys *System, isGroup1 func(complex128) bool, certif
 		return nil, nil, err
 	}
 	return sys1, sys2, nil
-}
-
-func (sys *System) modalFold() (*System, error) {
-	out, k, err := sys.checkedExplicit()
-	if k < 0 && out != nil && errors.Is(err, ErrAccuracyUnverified) {
-		// A change of state is harmless here when the overflow retry
-		// verified every input row and the state matrix needs no boost.
-		floor, hi := foldSolveFloor(sys.E)
-		if foldBoost(floor, hi, sys.A, nil, out.A, nil) == 0 {
-			out, _, err = sys.storedFold("ToExplicit", true, nil)
-		}
-	}
-	return out, err
-}
-
-// Keep the original descriptor when the entire pencil belongs to one
-// part. Otherwise prefer a split of the pencil to a rounded input fold.
-func unresolvedModalFold(sys, explicit *System, first func(complex128) bool, warn error) (*System, *System, error) {
-	if poles, err := sys.Poles(); err == nil && len(poles) == sys.n() {
-		count := 0
-		for _, p := range poles {
-			if first(p) {
-				count++
-			}
-		}
-		policy := newRealizationTransformPolicy(sys)
-		if count == 0 {
-			return modesAllInGroup2(policy, sys)
-		}
-		if count == len(poles) {
-			return modesAllInGroup1(policy, policy.copyWithZeroFeedthrough())
-		}
-		if fold := sys.balancedModalFold(); fold != nil {
-			a, b, e := decomposeModesCertified(fold, first, true, nil)
-			if e == nil && a.n() == count && b.n() == len(poles)-count {
-				return a, b, warn
-			}
-		}
-	}
-	if a, b, err := decomposeGeneralized(sys, first); err == nil {
-		return a, b, warn
-	}
-	a, b, err := decomposeModesCertified(explicit, first, true, nil)
-	if err != nil {
-		if old, e := sys.storedExplicit(); e == nil {
-			a, b, err = decomposeModesCertified(old, first, true, nil)
-		}
-		if err != nil {
-			return nil, nil, err
-		}
-	}
-	return a, b, warn
-}
-
-// A common input scale can erase an independent state. Try an exact
-// similarity that leaves the pencil and its pole classification unchanged.
-func (sys *System) balancedModalFold() *System {
-	n, m, p := sys.Dims()
-	if m == 0 || p == 0 || sys.LFT != nil {
-		return nil
-	}
-	br := newBalancedRealization(sys, n, m, p)
-	if !br.finite() || !mat.Equal(sys.A, mat.NewDense(n, n, br.a)) || !mat.Equal(sys.E, mat.NewDense(n, n, br.e)) {
-		return nil
-	}
-	alt := *sys
-	alt.B, alt.C = mat.NewDense(n, m, br.b), mat.NewDense(p, n, br.c)
-	fold, err := alt.modalFold()
-	if err != nil {
-		return nil
-	}
-	return fold
 }
 
 // descriptorFoldInaccurate reports whether E has a 1-norm condition
@@ -262,21 +189,7 @@ func descriptorFoldInaccurate(E *mat.Dense) bool {
 // When the rank decisions are ambiguous or blurred, or E has a stiff singular value
 // and the pencil index ≥ 2 (the staircase then deflates the null space of E
 // only), the whole pencil goes to QZ instead (decomposeGeneralizedQZ).
-// A mode with |β| ≤ 10⁻³·ε·|α|·‖E‖_F/‖A‖_F is never selected: no finite
-// pole of a nonsingular block is that large (|λ| ≤ ‖A‖/σ_min(E)), but QZ
-// zeroes β of a stiff mode of a full-rank E within ε·‖E‖ and a reorder
-// swap leaves it at ~ε²; folded into the explicit G1 that pole (~1e31)
-// wrecks G1 + G2, so it stays in G2, whose E keeps it. When E has full
-// MATLAB rank that mode is finite: Poles takes its value λ from E⁻¹A
-// (fullRankPoles), and for a single real one splitStiffFullRank sets
-// its β to α/λ, a change of order ε·‖E‖, and puts it as an explicit
-// state in the part λ selects, so G1 and G2 (then both explicit)
-// together have exactly the poles of Poles. A stiff mode whose β is tiny but
-// nonzero is selected by its value; when the descriptor G2 that keeps it
-// fails MATLAB rank although E does not, Poles(G2) would drop it, so it too
-// goes through splitStiffFullRank at its value α/β (stiffTinyBetaPole).
-// Every split is certified (descriptorBudget); an uncertified one returns
-// ErrSchurFailed.
+// A mode with |β| ≤ 10⁻³·ε·|α|·‖E‖_F/‖A‖_F is never selected.
 func decomposeGeneralized(sys *System, isGroup1 func(complex128) bool) (group1, group2 *System, err error) {
 	a, e, qd, zd, nf, stiff, _, blur, _, ok := deflateInfinite(sys.A, sys.E, true)
 	ok = ok && blur == 1
@@ -292,10 +205,8 @@ func decomposeGeneralized(sys *System, isGroup1 func(complex128) bool) (group1, 
 	}
 	normA, normE := mat.Norm(sys.A, 2), mat.Norm(sys.E, 2)
 	infTol := qzInfiniteTol(1e-3*eps(), normA, normE)
-	sawInfinite := false
 	selct := func(ar, ai, b float64) bool {
 		if b == 0 || qzInfinite(ar, ai, b, infTol) {
-			sawInfinite = true
 			return false
 		}
 		return isGroup1(complex(ar/b, ai/b))
@@ -304,40 +215,10 @@ func decomposeGeneralized(sys *System, isGroup1 func(complex128) bool) (group1, 
 	if err != nil {
 		return nil, nil, err
 	}
-	if sawInfinite && nf == a.RawMatrix().Rows {
-		if lambda, ok := stiffFullRankPole(sys.A, sys.E); ok && (n1 > 0 || isGroup1(lambda)) {
-			s, t, q, z, recip := s, t, q, z, recip
-			if n1 == 0 {
-				s, t, q, z, _, recip, err = deflatedSchur(a, e, qd, zd, nf, selct, true)
-			}
-			if err == nil {
-				stiffTol := qzInfiniteTol(16*float64(nf)*eps(), normA, normE)
-				g1, g2, ok, err := splitStiffFullRank(policy, sys, s, t, q, z, recip, stiffTol, real(lambda), isGroup1)
-				if err != nil {
-					return nil, nil, err
-				}
-				if ok {
-					return g1, g2, nil
-				}
-			}
-		}
-	}
 	if n1 == 0 {
 		return modesAllInGroup2(policy, sys)
 	}
-	if n := nf; !sawInfinite && n == a.RawMatrix().Rows && n1 < n &&
-		descriptorERankDeficient(extractModalBlock(t, n, n1, n, n1, n)) && !descriptorERankDeficient(sys.E) {
-		if lambda, tol, ok := stiffTinyBetaPole(sys.A, sys.E); ok {
-			g1, g2, ok, err := splitStiffFullRank(policy, sys, s, t, q, z, recip, tol, real(lambda), isGroup1)
-			if err != nil {
-				return nil, nil, err
-			}
-			if ok && (g2.E == nil || !descriptorERankDeficient(g2.E)) {
-				return g1, g2, nil
-			}
-		}
-	}
-	return splitGeneralizedSchurCertified(policy, sys, s, t, q, z, n1, recip)
+	return splitGeneralizedSchur(policy, sys, s, t, q, z, n1, recip)
 }
 
 // descriptorERankDeficient reports whether E fails MATLAB rank
@@ -346,172 +227,6 @@ func descriptorERankDeficient(E *mat.Dense) bool {
 	var lu mat.LU
 	lu.Factorize(E)
 	return eRankDeficient(E, &lu)
-}
-
-// stiffTinyBetaPole returns the pole α/β that Poles reports for the QZ
-// eigenvalue of (A, E) of least |β|/|α| when no β is zero, it is real, and
-// stiffRatioGap separates its ratio from the next; tol is the geometric mean
-// of the two ratios, which finds its block in another Schur form of (A, E).
-func stiffTinyBetaPole(A, E *mat.Dense) (lambda complex128, tol float64, ok bool) {
-	n := A.RawMatrix().Rows
-	aRaw, eRaw := A.RawMatrix(), E.RawMatrix()
-	alphar, alphai, beta, ok := qzEigenvalues(n, aRaw.Data, aRaw.Stride, eRaw.Data, eRaw.Stride)
-	if !ok || n < 2 {
-		return 0, 0, false
-	}
-	at, least, next := -1, math.Inf(1), math.Inf(1)
-	for i, b := range beta {
-		if b == 0 {
-			return 0, 0, false
-		}
-		r := math.Abs(b) / math.Hypot(alphar[i], alphai[i])
-		switch {
-		case r < least:
-			at, least, next = i, r, least
-		case r < next:
-			next = r
-		}
-	}
-	if at < 0 || alphai[at] != 0 || !(next > stiffRatioGap*least) {
-		return 0, 0, false
-	}
-	l := alphar[at] / beta[at]
-	if l == 0 || math.IsInf(l, 0) || math.IsNaN(l) {
-		return 0, 0, false
-	}
-	return complex(l, 0), math.Sqrt(least * next), true
-}
-
-// stiffFullRankPole returns the stiff pole that Poles reports for an E of
-// full MATLAB rank (fullRankPoles) when QZ gives exactly one β = 0 and its
-// value from E⁻¹A is real and finite.
-func stiffFullRankPole(A, E *mat.Dense) (complex128, bool) {
-	n := A.RawMatrix().Rows
-	aRaw, eRaw := A.RawMatrix(), E.RawMatrix()
-	alphar, alphai, beta, ok := qzEigenvalues(n, aRaw.Data, aRaw.Stride, eRaw.Data, eRaw.Stride)
-	if !ok {
-		return 0, false
-	}
-	poles := fullRankPoles(A, E, alphar, alphai, beta)
-	if len(poles) != n || len(finitePoles(alphar, alphai, beta, 0)) != n-1 {
-		return 0, false
-	}
-	lambda := poles[n-1]
-	if imag(lambda) != 0 || real(lambda) == 0 || math.IsInf(real(lambda), 0) || math.IsNaN(real(lambda)) {
-		return 0, false
-	}
-	return lambda, true
-}
-
-// splitStiffFullRank splits the generalized Schur form (s, t) of a
-// full-rank E with a single stiff mode (value λ from stiffFullRankPole),
-// the one 1×1 block with |β| ≤ stiffTol·|α|. That block is moved to the
-// trailing position (a swap perturbs its β by ~ε·‖E‖, so it is found by
-// stiffTol, not by the β = 0 test of the ordering), its β set to α/λ,
-// decoupled from the rest, and returned as the explicit state (λ, b/β,
-// c): kept as a descriptor row it leaves E an entry ~ε·‖E‖ that Poles
-// ranks deficient once its part has another mode, and folded to explicit
-// while still coupled it costs G1 + G2 up to 1e-2. The rest, with a
-// well-conditioned T11, is split by decomposeModes, and the stiff state
-// joins the part isGroup1(λ) picks. It reports false, leaving the
-// caller's form untouched, when there is not exactly one such block or
-// the blocks cannot be separated. The outer split, the β edit (through the
-// measured form residual) and the inner split are certified together
-// against the bar of sys (descriptorBudget); when they are not,
-// ErrSchurFailed is returned instead of falling through.
-func splitStiffFullRank(policy realizationTransformPolicy, sys *System, s, t, q, z []float64, recip bool, stiffTol, lambda float64, isGroup1 func(complex128) bool) (group1, group2 *System, ok bool, err error) {
-	n, m, p := sys.Dims()
-	if n < 2 {
-		return nil, nil, false, nil
-	}
-	at := -1
-	for i := range n {
-		sii, tii := s[i*n+i], t[i*n+i]
-		if sii == 0 || !(math.Abs(tii) <= stiffTol*math.Abs(sii)) {
-			continue
-		}
-		if at >= 0 {
-			return nil, nil, false, nil
-		}
-		at = i
-	}
-	if at < 0 {
-		return nil, nil, false, nil
-	}
-	s, t, q, z = slices.Clone(s), slices.Clone(t), slices.Clone(q), slices.Clone(z)
-	k := n - 1
-	if at != k {
-		qzA, qzB := s, t
-		if recip {
-			qzA, qzB = t, s
-		}
-		work := make([]float64, 4*n+16)
-		if _, last, ok := impl.Dtgexc(true, true, n, qzA, n, qzB, n, q, n, z, n, at, k, work, len(work)); !ok || last != k {
-			return nil, nil, false, nil
-		}
-	}
-	if s[k*n+k-1] != 0 || t[k*n+k-1] != 0 || s[k*n+k] == 0 {
-		return nil, nil, false, nil
-	}
-	t[k*n+k] = s[k*n+k] / lambda
-	bar := newDescriptorBar(sys)
-	var budget descriptorBudget
-	rest, stiff, err := splitGeneralizedSchur(policy, sys, s, t, q, z, k, recip, &budget)
-	if err != nil {
-		return nil, nil, false, nil
-	}
-	beta := stiff.E.At(0, 0)
-	r1, r2, err := decomposeModesCertified(rest, isGroup1, false, &stiffInnerSplit{bar: bar, t: t, ldt: n, budget: &budget})
-	if err != nil {
-		return nil, nil, false, nil
-	}
-	if !budget.accepted() {
-		return nil, nil, false, errModesInseparable()
-	}
-	r2.D = denseCopy(sys.D)
-	b := make([]float64, m)
-	for j := range b {
-		b[j] = stiff.B.At(0, j) / beta
-	}
-	c := make([]float64, p)
-	for i := range c {
-		c[i] = stiff.C.At(i, 0)
-	}
-	if isGroup1(complex(lambda, 0)) {
-		r1, err = appendExplicitState(policy, r1, lambda, b, c)
-	} else {
-		r2, err = appendExplicitState(policy, r2, lambda, b, c)
-	}
-	if err != nil {
-		return nil, nil, false, nil
-	}
-	return r1, r2, true, nil
-}
-
-// appendExplicitState returns the explicit g with one more state x' = a·x
-// + b·u, y += c·x, keeping g's D.
-func appendExplicitState(policy realizationTransformPolicy, g *System, a float64, b, c []float64) (*System, error) {
-	n, m, p := g.Dims()
-	A := mat.NewDense(n+1, n+1, nil)
-	B := mat.NewDense(n+1, m, nil)
-	C := mat.NewDense(p, n+1, nil)
-	if n > 0 {
-		A.Slice(0, n, 0, n).(*mat.Dense).Copy(g.A)
-		if m > 0 {
-			B.Slice(0, n, 0, m).(*mat.Dense).Copy(g.B)
-		}
-		if p > 0 {
-			C.Slice(0, p, 0, n).(*mat.Dense).Copy(g.C)
-		}
-	}
-	A.Set(n, n, a)
-	for j, v := range b {
-		B.Set(n, j, v)
-	}
-	for i, v := range c {
-		C.Set(i, n, v)
-	}
-	return policy.result(A, B, C, denseCopy(g.D))
 }
 
 // deflatedSchur completes the deflation Qdᵀ(A, E)Zd = (a, e) of
@@ -998,7 +713,7 @@ func decomposeGeneralizedQZ(sys *System, isGroup1 func(complex128) bool) (group1
 	if n1 == 0 {
 		return modesAllInGroup2(policy, sys)
 	}
-	return splitGeneralizedSchurCertified(policy, sys, s, t, q, z, n1, recip)
+	return splitGeneralizedSchur(policy, sys, s, t, q, z, n1, recip)
 }
 
 // splitGeneralizedSchur decouples the n1 leading modes of the generalized
@@ -1006,9 +721,8 @@ func decomposeGeneralizedQZ(sys *System, isGroup1 func(complex128) bool) (group1
 // rest; see decomposeGeneralized. A cut inside a 2×2 block (S or T
 // nonzero at (n1, n1−1), as Dgges leaves for a near-defective real pair it
 // reports as two real eigenvalues, reference LAPACK alike) returns
-// ErrSchurFailed for every caller. budget, when set, receives the split's
-// certificate terms (descriptorBudget.addGeneralizedSplit).
-func splitGeneralizedSchur(policy realizationTransformPolicy, sys *System, s, t, q, z []float64, n1 int, recip bool, budget *descriptorBudget) (group1, group2 *System, err error) {
+// ErrSchurFailed for every caller.
+func splitGeneralizedSchur(policy realizationTransformPolicy, sys *System, s, t, q, z []float64, n1 int, recip bool) (group1, group2 *System, err error) {
 	n, m, p := sys.Dims()
 	n2 := n - n1
 	if splitsQZBlock(s, t, n, n1) {
@@ -1029,10 +743,6 @@ func splitGeneralizedSchur(policy realizationTransformPolicy, sys *System, s, t,
 			0, blas64.General{Rows: p, Cols: n, Stride: n, Data: cz})
 	}
 
-	var bq0, cz0 []float64
-	if budget != nil {
-		bq0, cz0 = slices.Clone(bq), slices.Clone(cz)
-	}
 	var r, l []float64
 	if n2 > 0 {
 		r = make([]float64, n1*n2)
@@ -1083,9 +793,6 @@ func splitGeneralizedSchur(policy realizationTransformPolicy, sys *System, s, t,
 			blas64.Trsm(blas.Left, blas.NoTrans, 1, t11, B1.RawMatrix())
 		}
 	}
-	if budget != nil {
-		budget.addGeneralizedSplit(newDescriptorBar(sys), sys, s, t, q, z, n1, r, l, bq0, cz0, bq, cz, A1, B1)
-	}
 	group1, err = policy.resultWithZeroFeedthrough(A1, B1, extractModalBlock(cz, n, 0, p, 0, n1))
 	if err != nil {
 		return nil, nil, err
@@ -1099,20 +806,6 @@ func splitGeneralizedSchur(policy realizationTransformPolicy, sys *System, s, t,
 		return nil, nil, err
 	}
 	group2.E = extractModalBlock(t, n, n1, n, n1, n)
-	return group1, group2, nil
-}
-
-// splitGeneralizedSchurCertified is splitGeneralizedSchur returning the
-// parts only when descriptorBudget certifies them.
-func splitGeneralizedSchurCertified(policy realizationTransformPolicy, sys *System, s, t, q, z []float64, n1 int, recip bool) (group1, group2 *System, err error) {
-	var budget descriptorBudget
-	group1, group2, err = splitGeneralizedSchur(policy, sys, s, t, q, z, n1, recip, &budget)
-	if err != nil {
-		return nil, nil, err
-	}
-	if !budget.accepted() {
-		return nil, nil, errModesInseparable()
-	}
 	return group1, group2, nil
 }
 

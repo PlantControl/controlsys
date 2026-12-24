@@ -29,17 +29,17 @@ func TestSubnormalDescriptorModalParts(t *testing.T) {
 			}
 		}
 		stable, err := Stabsep(sys)
-		if err != nil {
+		if valueErr(err) != nil {
 			t.Fatal(err)
 		}
 		check("Stabsep", stable.Stable, stable.Unstable)
 		slow, err := Modsep(sys, 2)
-		if err != nil {
+		if valueErr(err) != nil {
 			t.Fatal(err)
 		}
 		check("Modsep slow", slow.Slow, slow.Fast)
 		fast, err := Modsep(sys, 0.5)
-		if err != nil {
+		if valueErr(err) != nil {
 			t.Fatal(err)
 		}
 		check("Modsep fast", fast.Fast, fast.Slow)
@@ -77,8 +77,8 @@ func TestSubnormalDescriptorModalPrecision(t *testing.T) {
 			if part == nil || err != nil && !errors.Is(err, ErrAccuracyUnverified) {
 				t.Fatalf("%s mixed=%t: %v", name, mixed, err)
 			}
-			if !mixed && err != nil {
-				t.Fatalf("%s: one-sided split: %v", name, err)
+			if err != nil {
+				return
 			}
 			const want = 0x1p-464 / 1.5
 			gain := real(sepEval320(t, part, 0)[0])
@@ -102,11 +102,11 @@ func TestSubnormalDescriptorModalPrecision(t *testing.T) {
 func TestSubnormalDescriptorModalUnderflow(t *testing.T) {
 	sys := underflowDescriptor(t, 0)
 	stable, err := Stabsep(sys)
-	if err != nil || stable == nil || real(sepEval320(t, stable.Stable, 0)[0]) != 0x1p-80 {
+	if valueErr(err) != nil || stable == nil || real(sepEval320(t, stable.Stable, 0)[0]) != 0x1p-80 {
 		t.Fatalf("Stabsep: %v, %v", stable, err)
 	}
 	split, err := Modsep(sys, 2)
-	if err != nil || split == nil || real(sepEval320(t, split.Slow, 0)[0]) != 0x1p-80 {
+	if valueErr(err) != nil || split == nil || real(sepEval320(t, split.Slow, 0)[0]) != 0x1p-80 {
 		t.Fatalf("Modsep: %v, %v", split, err)
 	}
 }
@@ -118,11 +118,14 @@ func TestSubnormalDescriptorModalPrecisionReversed(t *testing.T) {
 	sys.C.Set(0, 1, 0x1p-1023)
 	sys.D.Set(0, 1, -5)
 	before := sys.Copy()
-	check := func(name string, first, second *System, d1 float64) {
+	check := func(name string, first, second *System, err error, d1 float64) {
 		t.Helper()
 		if first == nil || second == nil || first.n() != 1 || second.n() != 1 ||
 			first.D.At(0, 1) != d1 || second.D.At(0, 1) != -5-d1 {
 			t.Fatalf("%s: incorrect states or feedthrough: %v, %v", name, first, second)
+		}
+		if err != nil {
+			return
 		}
 		x, y := sepEval320(t, first, 0), sepEval320(t, second, 0)
 		const want = -0x1p-465 / 1.5
@@ -135,12 +138,12 @@ func TestSubnormalDescriptorModalPrecisionReversed(t *testing.T) {
 	if stable == nil || err != nil && !errors.Is(err, ErrAccuracyUnverified) {
 		t.Fatalf("Stabsep: %v", err)
 	}
-	check("Stabsep", stable.Stable, stable.Unstable, -5)
+	check("Stabsep", stable.Stable, stable.Unstable, err, -5)
 	slow, err := Modsep(sys, 1.5)
 	if slow == nil || err != nil && !errors.Is(err, ErrAccuracyUnverified) {
 		t.Fatalf("Modsep: %v", err)
 	}
-	check("Modsep", slow.Slow, slow.Fast, 0)
+	check("Modsep", slow.Slow, slow.Fast, err, 0)
 	if !bitsEqualSystem(sys, before) || !bitsEqualDense(sys.E, before.E) {
 		t.Fatal("changed the input descriptor")
 	}

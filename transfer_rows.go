@@ -42,7 +42,7 @@ func (sys *System) channelRows(opts *TransferFuncOpts) ([]rationalRow, []*mat.De
 		return rows, poly, err
 	}
 	explicit, err := sys.nonsingularFold()
-	if err != nil {
+	if explicit == nil {
 		return nil, nil, err
 	}
 	rows, err := explicit.rationalRows(opts, sys)
@@ -68,7 +68,7 @@ func (sys *System) trimFeedthrough(proper *System) {
 }
 
 // nonsingularFold is the explicit form of a descriptor with a nonsingular E:
-// the LU fold, or schurFold when E stays ill-conditioned after equilibration.
+// ToExplicit, or schurFold when E stays ill-conditioned after equilibration.
 func (sys *System) nonsingularFold() (*System, error) {
 	if descriptorFoldInaccurate(sys.E) {
 		if eq := equilibrateDescriptor(sys); descriptorFoldInaccurate(eq.E) {
@@ -77,7 +77,7 @@ func (sys *System) nonsingularFold() (*System, error) {
 			}
 		}
 	}
-	return sys.storedExplicit()
+	return sys.ToExplicit()
 }
 
 // schurFold is E⁻¹ applied in generalized Schur coordinates with the fastest

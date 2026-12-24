@@ -23,14 +23,6 @@ func (sys *System) recoveredPencil() *balancedPencil {
 	return bp
 }
 
-// model carries the input and output maps through Dl·(sE−A)·Dr.
-// Reject even a partially rounded subnormal.
-func (bp *balancedPencil) model(sys *System) (*System, bool) {
-	out := sys.Copy()
-	out.A, out.E = bp.a, bp.e
-	return out, scalePencilIO(out, bp.lk, bp.rk)
-}
-
 func scalePencilIO(sys *System, l, r []int) bool {
 	if !scalePencilBlock(sys.B, l, nil) || !scalePencilBlock(sys.C, nil, r) {
 		return false

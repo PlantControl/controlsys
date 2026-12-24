@@ -169,8 +169,14 @@ func checkERankAgreement(t *testing.T, label string, sys, oracle *System) {
 		t.Errorf("%s: TransferFunction off the pencil by %.3g", label, rel)
 	}
 	sep, err := Stabsep(sys)
-	if sep == nil || sep.Stable == nil || sep.Unstable == nil || err != nil && !(recovered && errors.Is(err, ErrAccuracyUnverified)) {
+	if errors.Is(err, ErrSchurFailed) {
+		return
+	}
+	if sep == nil || sep.Stable == nil || sep.Unstable == nil || valueErr(err) != nil {
 		t.Errorf("%s: Stabsep: %v", label, err)
+		return
+	}
+	if err != nil {
 		return
 	}
 	if rel := maxPencilRel(t, oracle, pts[1:3], func(s complex128) [][]complex128 {
