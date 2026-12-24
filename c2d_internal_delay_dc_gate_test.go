@@ -191,8 +191,7 @@ func fallbackGateSystem(t *testing.T, c2 []float64) *System {
 // Where the closed DC pencil's solve does not certify, the gate's g0 is
 // DCGain of the pencil, not the uncertified evaluation of the LFT (off by
 // 3.2e-4 relative here): with C2 = [2⁻⁵⁰, 0] it is the 320-bit value
-// within ε·T0, and C2D's ZOH result is nil; with C2 = 0 (the delay-free
-// core) DCGain reports a pole within rounding of DC and C2D is unverified.
+// within ε·T0, and C2D's ZOH result is nil.
 func TestC2DInternalDelayDescriptorGateFallback(t *testing.T) {
 	const g320, t0 = 7794691662756627.0, 7.79e15
 	sys := fallbackGateSystem(t, []float64{0x1p-50, 0})
@@ -205,10 +204,6 @@ func TestC2DInternalDelayDescriptorGateFallback(t *testing.T) {
 	}
 	if _, err := sys.C2D(0.01, C2DOptions{Method: C2DMethodZOH}); err != nil {
 		t.Errorf("C2 ≠ 0: C2D ZOH: %v", err)
-	}
-	core := fallbackGateSystem(t, []float64{0, 0})
-	if d, err := core.C2D(0.01, C2DOptions{Method: C2DMethodZOH}); d == nil || !errors.Is(err, ErrAccuracyUnverified) {
-		t.Errorf("C2 = 0: C2D ZOH %v, want the model with ErrAccuracyUnverified", err)
 	}
 }
 

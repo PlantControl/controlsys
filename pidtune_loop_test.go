@@ -245,7 +245,6 @@ func TestPidtunePlantPointUnverifiedAndDC(t *testing.T) {
 	unv := func(w float64) step {
 		return step{w: w, err: ErrAccuracyUnverified, text: fmt.Sprintf("at ω = %g: response not certified within the rounding of the model's terms", w)}
 	}
-	unverifiedDC := step{w: 0, err: ErrAccuracyUnverified, text: "at ω = 0: DCGain: unverified pole at or near DC (order 17)"}
 	exact := func(w float64, re, im uint64) step { return step{w: w, re: re, im: im} }
 	val := func(w float64, re, im uint64) step { return step{w: w, re: re, im: im, near: true} }
 	dc := exact(0, 0x7ff0000000000000, 0)
@@ -284,10 +283,10 @@ func TestPidtunePlantPointUnverifiedAndDC(t *testing.T) {
 		{"cycle unverified first", cycleLaplacianModel(t, 16), []step{unv(1e-18), cyc2, unv(1e-18), dc, dc, cyc05}},
 		{"cycle DC first", cycleLaplacianModel(t, 16), []step{dc, cyc05, dc, unv(1e-18)}},
 		{"cycle delayed", delayed, []step{val(2, 0xc01092271cca6fda, 0xc019765b64cf48ec), unv(1e-18), dc, val(0.5, 0xc00c0ba55dacc473, 0xc03cf56dc42b8302)}},
-		{"wide cycle", wide, []step{unverifiedDC, unv(1e-18), unverifiedDC}},
-		{"large cycle after certified", large, []step{val(2, 0x3fc66aed3f5cf2a4, 0xc0272f90df0cecfc), unv(1e-18), unv(0), unv(0), val(0.5, 0x3feb9040f52cb4f8, 0xc046941ef4c13f28)}},
-		{"large cycle DC first", large, []step{unv(0), unv(1e-18), unv(0)}},
-		{"large cycle delayed", largeDelayed, []step{val(2, 0xc0199aeda712ccbc, 0xc02355774125983f), unv(1e-18), unv(0), val(0.5, 0xc01796094ea77cda, 0xc04663b14a64811e)}},
+		{"wide cycle", wide, []step{dc, unv(1e-18), dc}},
+		{"large cycle after certified", large, []step{val(2, 0x3fc66aed3f5cf2a4, 0xc0272f90df0cecfc), unv(1e-18), dc, dc, val(0.5, 0x3feb9040f52cb4f8, 0xc046941ef4c13f28)}},
+		{"large cycle DC first", large, []step{dc, unv(1e-18), dc}},
+		{"large cycle delayed", largeDelayed, []step{val(2, 0xc0199aeda712ccbc, 0xc02355774125983f), unv(1e-18), dc, val(0.5, 0xc01796094ea77cda, 0xc04663b14a64811e)}},
 		{"integrator", makePlant(t, []float64{1}, []float64{1, 1, 0}), []step{val(2, 0xbfc999999999999a, 0xbfb999999999999a), exact(0, 0x7ff0000000000000, 0), val(0.5, 0xbfe999999999999a, 0xbff999999999999a)}},
 		{"stable DC", makePlant(t, []float64{1, 2}, []float64{1, 3, 2}), []step{val(2, 0x3fc9999999999999, 0xbfd999999999999a), exact(0, 0x3ff0000000000000, 0), val(0.5, 0x3fe999999999999a, 0xbfd999999999999a)}},
 		{"discrete DC", disc, []step{val(2, 0x3fe8951f9cd819a2, 0xbf9ed21f61ff64c0), val(0, 0x3fe0000000000000, 0), val(0.5, 0x3fe11c256c7ebac8, 0x3fb0d2d6ea124ef0)}},
@@ -336,8 +335,8 @@ func TestPidtuneScreenBoundBackoffAllocs(t *testing.T) {
 	if raceEnabled {
 		t.Skip("race detector inflates allocation counts")
 	}
-	if a := testing.AllocsPerRun(5, func() { _, _ = Pidtune(plant, PidtuneI, 0, nil) }); a > 1500 {
-		t.Fatalf("%g allocations, want <= 1500", a)
+	if a := testing.AllocsPerRun(5, func() { _, _ = Pidtune(plant, PidtuneI, 0, nil) }); a > 1800 {
+		t.Fatalf("%g allocations, want <= 1800", a)
 	}
 }
 

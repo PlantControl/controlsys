@@ -271,15 +271,15 @@ func fzDLDetPoly(F []*big.Rat, size, n int) []*big.Rat {
 // (nd×m), D22 (nd×nd). class/mult give the commensurate classes
 // τ_i = mult_i·h_class (dim classes).
 type fzDLModel struct {
-	s                  *fzSpec
-	nd                 int
-	tau                []float64
-	class, mult        []int
-	dim                int
-	B2, C2, D12, D21   []float64
-	D22                []float64
-	d22                float64
-	commensurate, diag bool
+	s                *fzSpec
+	nd               int
+	tau              []float64
+	class, mult      []int
+	dim              int
+	B2, C2, D12, D21 []float64
+	D22              []float64
+	d22              float64
+	commensurate     bool
 }
 
 // fzDLTrunc keeps the leading bits of x's mantissa.

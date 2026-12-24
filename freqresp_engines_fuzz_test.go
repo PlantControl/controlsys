@@ -126,7 +126,6 @@ func FuzzFreqResponseInternalDelay(f *testing.F) {
 		fzAddSeed(f, s)
 	}
 	fzFuzz(f, func(t *testing.T, s *fzSpec) {
-		const eps = 0x1p-52
 		if s.N == 0 || s.Tau == 0 {
 			fzSkip(t, "no internal delay")
 		}

@@ -1,7 +1,6 @@
 package controlsys
 
 import (
-	"math"
 	"math/big"
 
 	"plantcontrol.org/v1/gonum/mat"
@@ -181,15 +180,6 @@ func exactSolveAtSpend(A, B *mat.Dense, s complex128, spend func(int64) bool) (x
 func gammaDD(k int) float64 {
 	ku := float64(k) * ddOpErr
 	return ku / (1 - ku)
-}
-
-// frexpExp is the exponent math.Frexp returns for the finite x > 0.
-func frexpExp(x float64) int {
-	if be := int(math.Float64bits(x) >> 52 & 0x7ff); be != 0 {
-		return be - 1022
-	}
-	_, e := math.Frexp(x)
-	return e
 }
 
 // exactBudget bounds the rational arithmetic of one exact solve, in units of

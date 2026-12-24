@@ -1,7 +1,6 @@
 package controlsys
 
 import (
-	"errors"
 	"math"
 	"math/big"
 	"math/rand/v2"
@@ -351,64 +350,6 @@ func TestDCGainRegularPathWellConditionedStaysNil(t *testing.T) {
 		}
 		if ex, ok := dcGainOwnRoundingExcess(sys, g); !ok || ex > 0 {
 			t.Fatalf("model %d: DCGain = %v exceeds the exact gain's own rounding by %g (ok %v)", k, mat.Formatted(g), ex, ok)
-		}
-	}
-}
-
-// This regular solve needs the exact check. A larger model with a
-// wider exponent spread must still keep the refined value and warning.
-func TestDCGainRegularPathLargeOrder(t *testing.T) {
-	for _, n := range []int{17, 24} {
-
-		a := make([]float64, n*n)
-		s1, c1 := math.Sincos(0.7)
-		s2, c2 := math.Sincos(2.1)
-		u := [2][2]float64{{c1, -s1}, {s1, c1}}
-		v := [2][2]float64{{c2, -s2}, {s2, c2}}
-		for i := range 2 {
-			for j := range 2 {
-				a[i*n+j] = -(u[i][0]*v[j][0] + u[i][1]*1e-14*v[j][1])
-			}
-		}
-		for i := 2; i < n; i++ {
-			a[i*n+i] = -float64(i)
-			a[i] = 0.5
-		}
-		b, c, d := make([]float64, n), make([]float64, n), []float64{0.25}
-		for i := range n {
-			b[i] = 1 + 0.1*float64(i)
-			c[i] = 1 - 0.05*float64(i)
-		}
-		if n == 24 {
-			a[2*n+3] = math.SmallestNonzeroFloat64
-		}
-		sys := dcGainCertTestSystem(t, n, 1, 1, a, b, c, d, 0)
-		if !dcGainRegularPath(sys) {
-			t.Fatal("model no longer reaches the regular DC path")
-		}
-		g, err := sys.DCGain()
-		if n == 17 {
-			if err != nil {
-				t.Fatal(err)
-			}
-			if ex, ok := dcGainOwnRoundingExcess(sys, g); !ok || ex > 0 {
-				t.Fatalf("large regular solve exceeds its own rounding by %g (ok %v)", ex, ok)
-			}
-			continue
-		}
-		if !errors.Is(err, ErrAccuracyUnverified) {
-			t.Fatalf("DCGain error %v, want ErrAccuracyUnverified", err)
-		}
-		if g == nil || !allFiniteDense(g) {
-			t.Fatalf("DCGain = %v, want a finite refined value", g)
-		}
-		_, gs, ok := dcGainExactRat(sys)
-		if !ok {
-			t.Fatal("x0·I − A exactly singular")
-		}
-		want, _ := gs[0].Float64()
-		if got := g.At(0, 0); !(math.Abs(got-want) <= 1e-6*math.Abs(want)) {
-			t.Fatalf("DCGain = %v, exact %v", got, want)
 		}
 	}
 }

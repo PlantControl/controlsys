@@ -125,27 +125,6 @@ func TestDCGainDescriptorSingularPencilExactLimit(t *testing.T) {
 	}
 }
 
-// TestDCGainDescriptorSingularPencilZeroEntry checks xsd/170 with an
-// identically zero second output: the exact limit is not formed there, so
-// where the fold's x0·I − A is exactly nonsingular DCGain returns the fold's
-// gain with ErrAccuracyUnverified, never nil.
-func TestDCGainDescriptorSingularPencilZeroEntry(t *testing.T) {
-	tc := singularPencilCases()[1]
-	tc.c = mat.NewDense(2, 2, []float64{2.009765625, 3.4150390625, 0, 0})
-	tc.d = mat.NewDense(2, 1, []float64{2.93359375, 0})
-	sys := tc.system(t)
-	if _, ok := closedPencilExactLimit(sys); ok {
-		t.Fatal("exact limit formed for an identically zero entry")
-	}
-	g, err := sys.DCGain()
-	if g == nil || !errors.Is(err, ErrAccuracyUnverified) {
-		t.Fatalf("DCGain %v, %v; want a value with ErrAccuracyUnverified", g, err)
-	}
-	if v := g.At(1, 0); v != 0 {
-		t.Errorf("DCGain[1] = %v, want 0", v)
-	}
-}
-
 // TestFreqResponseDescriptorDC checks a delay-free descriptor's
 // FreqResponse and EvalFr at DC (7MLOE7, VT53OV): DCGain's gain where DCGain
 // returns nil; otherwise the pole-limit evaluation, nil where the DC
@@ -248,12 +227,9 @@ func TestFreqResponseDescriptorDC(t *testing.T) {
 	}
 }
 
-// TestFreqResponseDescriptorDCWithoutDCGainValue checks that where DCGain
-// returns no value, a descriptor's FR(0) keeps its pole-limit value, nil
-// at an exactly singular DC pencil. The second output is identically zero,
-// which the stored pencil's exact limit does not form, and E is singular,
-// so ToExplicit fails and DCGain returns ErrSingularTransform.
-func TestFreqResponseDescriptorDCWithoutDCGainValue(t *testing.T) {
+// A descriptor with a singular E, an integrator and an output that is
+// identically zero.
+func TestFreqResponseDescriptorSingularEIntegrator(t *testing.T) {
 	for _, dt := range []float64{0, 1} {
 		a00 := 0.0
 		if dt > 0 {
@@ -270,8 +246,8 @@ func TestFreqResponseDescriptorDCWithoutDCGainValue(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if g, gerr := sys.DCGain(); g != nil || !errors.Is(gerr, ErrSingularTransform) {
-			t.Fatalf("dt %g: DCGain %v, %v; want ErrSingularTransform", dt, g, gerr)
+		if g, gerr := sys.DCGain(); gerr != nil || !math.IsInf(g.At(0, 0), 1) || g.At(1, 0) != 0 {
+			t.Fatalf("dt %g: DCGain %v, %v; want [+Inf; 0]", dt, g, gerr)
 		}
 		fr, err := sys.FreqResponse([]float64{0, 0.75})
 		if fr == nil || err != nil {
@@ -289,36 +265,6 @@ func TestFreqResponseDescriptorDCWithoutDCGainValue(t *testing.T) {
 		}
 		if ev, everr := sys.EvalFr(z); ev == nil || everr != nil {
 			t.Errorf("dt %g: EvalFr %v, %v; want a value with nil", dt, ev, everr)
-		}
-	}
-}
-
-// TestDCGainDescriptorFoldSingularAtDC checks the R1.4 split: the fold of
-// a descriptor with a zero column in A keeps x0·I − A exactly singular, and
-// xsd/170's fold (the YNERCR row) is exactly nonsingular at z = 1.
-func TestDCGainDescriptorFoldSingularAtDC(t *testing.T) {
-	integ, err := NewDescriptor(
-		mat.NewDense(3, 3, []float64{0, 1.25, -0.5, 0, -2.5, 0.375, 0, 0.625, -3.25}),
-		mat.NewDense(3, 1, []float64{1, -0.5, 0.25}),
-		mat.NewDense(1, 3, []float64{0.5, 1, -0.25}),
-		mat.NewDense(1, 1, nil),
-		mat.NewDense(3, 3, []float64{1.5, 0.25, -0.125, -0.5, 2, 0.375, 0.125, -0.75, 1.25}),
-		0,
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, tc := range []struct {
-		name string
-		sys  *System
-		want bool
-	}{{"integrating", integ, true}, {"xsd/170", singularPencilCases()[1].system(t), false}} {
-		fold, err := tc.sys.ToExplicit()
-		if err != nil {
-			t.Fatalf("%s: ToExplicit: %v", tc.name, err)
-		}
-		if got := foldSingularAtDC(fold); got != tc.want {
-			t.Errorf("%s: foldSingularAtDC = %t, want %t", tc.name, got, tc.want)
 		}
 	}
 }

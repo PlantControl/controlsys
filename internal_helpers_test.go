@@ -919,3 +919,58 @@ func tfShape(tf *TransferFunc) (roots, poles []complex128, nf, polyDeg int, ok b
 	}
 	return roots, poles, nf, polyDeg, true
 }
+
+func exactCharPolySign(A *mat.Dense, s float64) int {
+	raw := A.RawMatrix()
+	n := raw.Rows
+	M := make([][]*big.Rat, n)
+	for i := range n {
+		M[i] = make([]*big.Rat, n)
+		for j := range n {
+			M[i][j] = new(big.Rat).SetFloat64(-raw.Data[i*raw.Stride+j])
+		}
+		M[i][i].Add(M[i][i], new(big.Rat).SetFloat64(s))
+	}
+	return ratDet(M).Sign()
+}
+
+func ratDet(M [][]*big.Rat) *big.Rat {
+	n := len(M)
+	det := big.NewRat(1, 1)
+	t := new(big.Rat)
+	for k := range n {
+		piv := -1
+		for r := k; r < n; r++ {
+			if M[r][k].Sign() != 0 {
+				piv = r
+				break
+			}
+		}
+		if piv < 0 {
+			return new(big.Rat)
+		}
+		if piv != k {
+			M[k], M[piv] = M[piv], M[k]
+			det.Neg(det)
+		}
+		det.Mul(det, M[k][k])
+		for r := k + 1; r < n; r++ {
+			if M[r][k].Sign() == 0 {
+				continue
+			}
+			f := new(big.Rat).Quo(M[r][k], M[k][k])
+			for c := k + 1; c < n; c++ {
+				M[r][c].Sub(M[r][c], t.Mul(f, M[k][c]))
+			}
+		}
+	}
+	return det
+}
+
+func frexpExp(x float64) int {
+	if be := int(math.Float64bits(x) >> 52 & 0x7ff); be != 0 {
+		return be - 1022
+	}
+	_, e := math.Frexp(x)
+	return e
+}

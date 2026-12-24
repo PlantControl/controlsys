@@ -5,7 +5,6 @@ import (
 	"math"
 	"math/cmplx"
 	"slices"
-	"strconv"
 	"testing"
 )
 
@@ -231,8 +230,6 @@ func fzBinomAbs(n int, a float64) []float64 {
 	}
 	return c
 }
-
-func fzG(x float64) string { return strconv.FormatFloat(x, 'g', 3, 64) }
 
 // fzSSToTFSeeds adds external and internal delays to the conversion seeds.
 func fzSSToTFSeeds() []fzSeed {

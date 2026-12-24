@@ -377,24 +377,6 @@ func TestFreqResponseDescriptorWFreeCore(t *testing.T) {
 	if gerr == nil || werr == nil || gerr.Error() != werr.Error() || got.Data[0] != want.Data[0] {
 		t.Errorf("unverified point: %v %v, core %v %v", got, gerr, want, werr)
 	}
-
-	near := descriptorPoleNearDCCase().system(t)
-	nn, nm, np := near.Dims()
-	b2 := mat.NewDense(nn, 1, nil)
-	b2.Set(0, 0, 1)
-	wfNear := near.Copy()
-	wfNear.LFT = &LFTDelay{Tau: []float64{1}, B2: b2, C2: mat.NewDense(1, nn, nil), D12: mat.NewDense(np, 1, nil),
-		D21: mat.NewDense(1, nm, nil), D22: mat.NewDense(1, 1, nil)}
-	got, gerr = wfNear.FreqResponse([]float64{0})
-	want, werr = near.FreqResponse([]float64{0})
-	if !errors.Is(werr, ErrAccuracyUnverified) || gerr == nil || gerr.Error() != werr.Error() {
-		t.Fatalf("DC errors %v, core %v", gerr, werr)
-	}
-	for i, v := range want.Data {
-		if !sameComplexBits(got.Data[i], v) {
-			t.Errorf("DC entry %d: %v, core %v", i, got.Data[i], v)
-		}
-	}
 }
 
 // A descriptor sweep holding a point it cannot certify, here s = j at

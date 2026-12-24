@@ -1959,31 +1959,16 @@ func (r *rationalLoop) diskScan(cs *crossingScan, s0, s int) (float64, bool) {
 	return c, ok
 }
 
-// certifiedDC is |L| at DC as DCGain certifies it (nil error), finite:
-// solveDCRegular's certified solve or, up to exactDetMaxOrder, the exact
-// one, computed once per loop. Where DCGain keeps a convention instead, as
-// the signed Inf of a pole within rounding of DC whose exact limit is
-// finite, an explicit delay-free loop of order up to exactDetMaxOrder with
-// dc·I − A exactly nonsingular takes the stored model's exact G(dc)
-// (poleSchurData.exactDC), the certified value CORE-CONFLICT ruling (A)
-// sets above any convention.
+// certifiedDC is |L| at DC where DCGain gives it with a nil error, finite.
 func (r *rationalLoop) certifiedDC() (float64, bool) {
 	if !r.dcDone {
 		r.dcDone = true
 		sys := r.eval.sys
 		if sys.internalDelayCount() == 0 && !newDescriptorPolicy(sys).isDescriptor() {
-			g, err := sys.DCGain()
-			if err == nil && !math.IsInf(g.At(0, 0), 0) {
-				r.dcGain, r.dcOK = math.Abs(g.At(0, 0)), true
-			} else if ex := r.exactCoreOr(sys); ex != nil && ex.n() <= marginDCMaxOrder {
-				if l, overflow := exactDCGainLimitChecked(ex.A, ex.B, ex.C, ex.D, real(dcPoint(sys))); !overflow {
-					v := math.Abs(l.At(0, 0))
-					r.dcGain, r.dcOK, r.dcInf = v, !math.IsInf(v, 0), math.IsInf(v, 0)
-				}
-			} else if ps, ok := cachedPoleSchur(sys); ok && ps.n <= exactDetMaxOrder {
-				if g, overflow, singular := ps.exactDC(dcPoint(sys)); !singular && !overflow {
-					r.dcGain, r.dcOK = math.Abs(g.At(0, 0)), true
-				}
+			if g, err := sys.DCGain(); err == nil {
+				r.dcGain = math.Abs(g.At(0, 0))
+				r.dcInf = math.IsInf(r.dcGain, 0)
+				r.dcOK = !r.dcInf
 			}
 		}
 	}
