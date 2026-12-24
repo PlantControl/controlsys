@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"math/cmplx"
 
 	"plantcontrol.org/v1/gonum/blas"
 	"plantcontrol.org/v1/gonum/blas/blas64"
@@ -23,7 +24,7 @@ type LyapunovWorkspace struct {
 	blocks     []int
 	blockStart []int
 	buf        []float64
-	cmp        []float64
+	refine     []float64
 }
 
 // LyapunovOpts configures Lyap and DLyap; a nil *LyapunovOpts allocates
@@ -76,6 +77,21 @@ func NewLyapunovWorkspace(n int) *LyapunovWorkspace {
 	}
 }
 
+// lyapunovTau is the relative accuracy of a Lyap or DLyap result returned
+// with a nil error.
+const lyapunovTau = 1e-10
+
+// lyapunovEasyTau is the estimated error below which a solution is accepted
+// without refinement. It is well under lyapunovTau because the estimate can
+// be low by two digits on an ill-conditioned equation.
+const lyapunovEasyTau = 1e-12
+
+// lyapunovSingularCorrection is the relative correction of X from which the
+// rounding of A alone decides the solution.
+const lyapunovSingularCorrection = 0.1
+
+var errLyapunovSingular = fmt.Errorf("equation singular to rounding: %w", ErrSingularEquation)
+
 // Lyap solves the continuous Lyapunov equation
 //
 //	A*X + X*A' + Q = 0
@@ -83,90 +99,189 @@ func NewLyapunovWorkspace(n int) *LyapunovWorkspace {
 // A is n×n, Q is n×n symmetric. Returns X (n×n symmetric). An Inf or NaN
 // entry of A or Q returns ErrInvalidArgument, of X ErrOverflow.
 //
-// A nil error certifies X as the unique solution to relative accuracy
-// 1e-10. As MATLAB lyap errors when the solution does not exist or is not
-// unique, Lyap returns ErrSingularEquation when the operator X ↦ A·X + X·Aᵀ
-// is singular or within K·ε·2‖A‖_F of singular (K = 4(n+5)), the rounding
-// of the stored A, both in the stored scaling and in its diagonally
-// balanced form D⁻¹·A·D (power-of-two D; the balanced equation is tried
-// only when the stored one fails and balancing shrinks ‖A‖_F by 4 or
-// more, or the stored certificate failed with eigenvalue pairs apart beyond
-// the band in the balanced units): its eigenvalues λᵢ + λⱼ = 0 for some
-// pair, or nearly so in a sense rounding can reach. A nonsingular but
-// ill-conditioned equation is refined from double-double residuals; when
-// refinement stalls above 1e-10, Lyap returns its best X with
-// ErrAccuracyUnverified.
+// X is refined with residuals in twice the working precision, to a relative
+// accuracy of 1e-10. As MATLAB lyap errors when the solution does not exist
+// or is not unique, Lyap returns ErrSingularEquation when two eigenvalues of
+// A sum to zero, or so nearly that rounding decides X. When refinement stalls
+// above 1e-10, X is returned with ErrAccuracyUnverified.
 func Lyap(A, Q *mat.Dense, opts *LyapunovOpts) (*mat.Dense, error) {
-	return lyapunovExported("Lyap", A, Q, opts, false)
+	return lyapunovRefined("Lyap", A, Q, opts, false)
 }
 
-// lyapunovExported is Lyap or DLyap: lyapunovChecked plus the result check.
-func lyapunovExported(op string, A, Q *mat.Dense, opts *LyapunovOpts, discrete bool) (*mat.Dense, error) {
-	X, err := lyapunovChecked(op, A, Q, opts, discrete)
-	if X == nil {
-		return nil, err
-	}
-	if ferr := finiteDense(op, "X", X, ErrOverflow); ferr != nil {
-		return nil, ferr
-	}
-	return X, err
-}
-
-// lyapunovChecked validates A and Q and returns the certified X (see Lyap),
-// with an error that is nil, wraps ErrAccuracyUnverified (X non-nil) or any
-// other (X nil). It skips the finiteness check of X, for Covar, whose
-// continuous feedthrough entries are infinite whatever X holds.
-func lyapunovChecked(op string, A, Q *mat.Dense, opts *LyapunovOpts, discrete bool) (*mat.Dense, error) {
+// lyapunovRefined is Lyap or DLyap. An equation that cannot be solved in the
+// units of its states is tried in balanced ones.
+func lyapunovRefined(op string, A, Q *mat.Dense, opts *LyapunovOpts, discrete bool) (*mat.Dense, error) {
 	if err := requireFiniteDense(op, "A", A); err != nil {
 		return nil, err
 	}
 	if err := requireFiniteDense(op, "Q", Q); err != nil {
 		return nil, err
 	}
+	X, err := solveRefined(op, A, Q, opts, discrete)
+	if !errors.Is(err, ErrSingularEquation) && !errors.Is(err, ErrAccuracyUnverified) {
+		return X, err
+	}
+	Ab, d := balancedStates(A)
+	if d == nil {
+		return X, err
+	}
+	scale := func(M *mat.Dense, inverse bool) *mat.Dense {
+		out := mat.DenseCopyOf(M)
+		for i, di := range d {
+			row := out.RawRowView(i)
+			for j, dj := range d {
+				if inverse {
+					row[j] = row[j] / di / dj
+				} else {
+					row[j] *= di * dj
+				}
+			}
+		}
+		return out
+	}
+	Xb, errb := solveRefined(op, Ab, scale(Q, true), nil, discrete)
+	if Xb == nil || errb != nil && X != nil {
+		return X, err
+	}
+	Xb = scale(Xb, false)
+	if err := finiteDense(op, "X", Xb, ErrOverflow); err != nil {
+		return nil, err
+	}
+	return Xb, errb
+}
+
+func solveRefined(op string, A, Q *mat.Dense, opts *LyapunovOpts, discrete bool) (*mat.Dense, error) {
 	X, s, err := solveLyapunov(op, A, Q, opts, discrete)
-	var rawT []float64
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", op, err)
+	}
+	if err := finiteDense(op, "X", X, ErrOverflow); err != nil {
+		return nil, err
+	}
+	if s.singular() {
+		return nil, fmt.Errorf("%s: %w", op, errLyapunovSingular)
+	}
+	qRaw := Q.RawMatrix()
+	x := X.RawMatrix().Data
+	if s.estimate(A, qRaw.Data, qRaw.Stride, x) <= lyapunovEasyTau {
+		return X, nil
+	}
+	corr := s.refine(A, qRaw.Data, qRaw.Stride, x)
 	switch {
-	case err == nil && lyapunovUncertifiedBaseline:
-		return X, nil
-	case err == nil:
-		if err = certifyLyapunov(&s, A, Q, X.RawMatrix().Data, nil); err == nil {
-			return X, nil
-		}
-		rawT = s.t
-	case !errors.Is(err, ErrSingularEquation) || lyapunovUncertifiedBaseline:
-		return nil, fmt.Errorf("%s: %w", op, err)
+	case !(corr < lyapunovSingularCorrection):
+		return nil, fmt.Errorf("%s: %w", op, errLyapunovSingular)
+	case corr > lyapunovTau:
+		return X, fmt.Errorf("%s: X accurate to %.2g only: %w", op, corr, ErrAccuracyUnverified)
 	}
-	unv := errors.Is(err, ErrAccuracyUnverified)
-	if !unv && !errors.Is(err, ErrSingularEquation) {
-		return nil, fmt.Errorf("%s: %w", op, err)
-	}
-	if Xb, errb, ok := balancedLyapunov(A, Q, discrete, rawT); ok {
-		if errb == nil || (!unv && errors.Is(errb, ErrAccuracyUnverified)) {
-			X, err, unv = Xb, errb, errb != nil
-		}
-	}
-	if err == nil {
-		return X, nil
-	}
-	if unv {
-		return X, fmt.Errorf("%s: %w", op, err)
-	}
-	return nil, fmt.Errorf("%s: %w", op, err)
+	return X, nil
 }
 
-// lyapChecked is Lyap without the result check (see lyapunovChecked).
-func lyapChecked(A, Q *mat.Dense, opts *LyapunovOpts) (*mat.Dense, error) {
-	return lyapunovChecked("Lyap", A, Q, opts, false)
+// singular reports whether two eigenvalues of A sum to zero (discrete:
+// multiply to one) to rounding, so that X is not unique whatever Q is.
+func (s *schurLyapunov) singular() bool {
+	tol := 4 * float64(s.n+5) * eps()
+	for i := range s.n {
+		a := complex(s.wr[i], s.wi[i])
+		for j := i; j < s.n; j++ {
+			b := complex(s.wr[j], s.wi[j])
+			if s.discrete {
+				if cmplx.Abs(a*b-1) <= tol {
+					return true
+				}
+			} else if cmplx.Abs(a+b) <= tol*(cmplx.Abs(a)+cmplx.Abs(b)) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
-// lyap is the uncertified Lyap solve, for callers that verify X themselves.
+// refine corrects x until a correction is within lyapunovTau of it or the
+// corrections stop halving, and returns the last one relative to x.
+func (s *schurLyapunov) refine(A *mat.Dense, q []float64, ldq int, x []float64) float64 {
+	prev := 1.0
+	for range 8 {
+		corr := s.correct(A, q, ldq, x)
+		if corr <= lyapunovTau || !(corr <= prev/2) {
+			return corr
+		}
+		prev = corr
+	}
+	return prev
+}
+
+// estimate returns the size relative to x of the correction for the residual
+// of x in working precision. Its rounding is that of a Schur solve, so it
+// bounds the error of x in practice, but is no use as a correction.
+func (s *schurLyapunov) estimate(A *mat.Dense, q []float64, ldq int, x []float64) float64 {
+	n, tmp := s.n, s.tmp
+	r, d, _ := s.refinement()
+	xg, rg := blas64.General{Rows: n, Cols: n, Stride: n, Data: x}, blas64.General{Rows: n, Cols: n, Stride: n, Data: r}
+	if !s.discrete {
+		blas64.Gemm(blas.NoTrans, blas.NoTrans, 1, A.RawMatrix(), xg, 0, rg)
+		for i := range n {
+			for j := i; j < n; j++ {
+				v := r[i*n+j] + r[j*n+i] + q[i*ldq+j]
+				r[i*n+j], r[j*n+i] = v, v
+			}
+		}
+	} else {
+		tg := blas64.General{Rows: n, Cols: n, Stride: n, Data: tmp}
+		blas64.Gemm(blas.NoTrans, blas.NoTrans, 1, A.RawMatrix(), xg, 0, tg)
+		blas64.Gemm(blas.NoTrans, blas.Trans, 1, tg, A.RawMatrix(), 0, rg)
+		for i := range n {
+			for j := range n {
+				r[i*n+j] += q[i*ldq+j] - x[i*n+j]
+			}
+		}
+		symmetrize(r, n, n)
+	}
+	return s.solveCorrection(r, d, x)
+}
+
+// correct adds to the solution x (n×n, stride n) of the equation of A and q
+// the solution d for its residual in twice the working precision, and
+// returns ‖d‖/‖x‖, +Inf when there is none.
+func (s *schurLyapunov) correct(A *mat.Dense, q []float64, ldq int, x []float64) float64 {
+	nn := s.n * s.n
+	r, d, scratch := s.refinement()
+	lyapunovResidual(A, x, q, ldq, s.discrete, scratch[:nn], scratch[nn:], r)
+	corr := s.solveCorrection(r, d, x)
+	if corr > 0 && !math.IsInf(corr, 0) {
+		for i, v := range d {
+			x[i] += v
+		}
+	}
+	return corr
+}
+
+func (s *schurLyapunov) refinement() (r, d, scratch []float64) {
+	ws, nn := s.ws, s.n*s.n
+	buf := reuseSlice(&ws, 4*nn, func(w *LyapunovWorkspace) *[]float64 { return &w.refine })
+	return buf[:nn], buf[nn : 2*nn], buf[2*nn:]
+}
+
+// solveCorrection solves for the correction d of the residual r and returns
+// its size relative to x.
+func (s *schurLyapunov) solveCorrection(r, d, x []float64) float64 {
+	if s.solve(r, s.n, d) != nil {
+		return math.Inf(1)
+	}
+	dn := scaledNorm2(d)
+	if dn == 0 {
+		return 0
+	}
+	return dn / scaledNorm2(x[:s.n*s.n])
+}
+
+// lyap is the unrefined Lyap solve, for callers that verify X themselves.
 func lyap(A, Q *mat.Dense, opts *LyapunovOpts) (*mat.Dense, error) {
 	X, _, err := solveLyapunov("Lyap", A, Q, opts, false)
 	return X, err
 }
 
 // solveLyapunov solves A·X + X·Aᵀ + Q = 0 (discrete: A·X·Aᵀ − X + Q = 0) on
-// the real Schur form of A, which it returns for the certificate; its only
+// the real Schur form of A, which it returns for refinement; its only
 // singularity tests are those on the Schur diagonal.
 func solveLyapunov(op string, A, Q *mat.Dense, opts *LyapunovOpts, discrete bool) (*mat.Dense, schurLyapunov, error) {
 	problem, err := newLyapunovProblem(A, Q, opts)
@@ -197,6 +312,7 @@ type schurLyapunov struct {
 	n        int
 	discrete bool
 	t, u     []float64
+	wr, wi   []float64
 	tmp      []float64
 	ws       *LyapunovWorkspace
 }
@@ -223,7 +339,7 @@ func newSchurLyapunov(A *mat.Dense, n int, discrete bool, ws *LyapunovWorkspace)
 		return schurLyapunov{}, fmt.Errorf("real Schur form of A did not converge: %w", ErrSchurFailed)
 	}
 	tmp := reuseSlice(&ws, nn, func(w *LyapunovWorkspace) *[]float64 { return &w.tmp })
-	return schurLyapunov{n: n, discrete: discrete, t: aData, u: vs, tmp: tmp, ws: ws}, nil
+	return schurLyapunov{n: n, discrete: discrete, t: aData, u: vs, wr: wr, wi: wi, tmp: tmp, ws: ws}, nil
 }
 
 // solve writes into w (n×n, stride n) the symmetric X of A·X + X·Aᵀ + Q = 0
@@ -282,20 +398,13 @@ func (s *schurLyapunov) solve(q []float64, ldq int, w []float64) error {
 // A is n×n, Q is n×n symmetric. Returns X (n×n symmetric). An Inf or NaN
 // entry of A or Q returns ErrInvalidArgument, of X ErrOverflow.
 //
-// The certificate and errors are those of Lyap, for the Stein operator
-// X ↦ A·X·Aᵀ − X (singular when λᵢ·λⱼ = 1 for some eigenvalue pair) and
-// the scale ‖A‖_F² + 1 in place of 2‖A‖_F, as MATLAB dlyap errors when the
-// solution does not exist or is not unique.
+// Accuracy and errors are those of Lyap; the equation is singular when
+// λᵢ·λⱼ = 1 for two eigenvalues of A.
 func DLyap(A, Q *mat.Dense, opts *LyapunovOpts) (*mat.Dense, error) {
-	return lyapunovExported("DLyap", A, Q, opts, true)
+	return lyapunovRefined("DLyap", A, Q, opts, true)
 }
 
-// dlyapChecked is DLyap without the result check (see lyapunovChecked).
-func dlyapChecked(A, Q *mat.Dense, opts *LyapunovOpts) (*mat.Dense, error) {
-	return lyapunovChecked("DLyap", A, Q, opts, true)
-}
-
-// dlyap is the uncertified DLyap solve, for callers that verify X themselves.
+// dlyap is the unrefined DLyap solve, for callers that verify X themselves.
 func dlyap(A, Q *mat.Dense, opts *LyapunovOpts) (*mat.Dense, error) {
 	X, _, err := solveLyapunov("DLyap", A, Q, opts, true)
 	return X, err
@@ -636,4 +745,102 @@ func newLyapunovProblem(A, Q *mat.Dense, opts *LyapunovOpts) (lyapunovProblem, e
 		ws = opts.Workspace
 	}
 	return lyapunovProblem{A: A, Q: Q, ws: ws, n: n}, nil
+}
+
+// lyapunovResidual writes into r the residual A·X + X·Aᵀ + Q (continuous) or
+// A·X·Aᵀ − X + Q (discrete) for the symmetric x and the symmetric part of q,
+// as compensated dot products (Ogita–Rump–Oishi Dot2) accurate as if computed
+// in twice the working precision. The float64 conversions keep products from
+// fusing. axHi and axLo are n×n scratch of the discrete case.
+func lyapunovResidual(A *mat.Dense, x, q []float64, ldq int, discrete bool, axHi, axLo, r []float64) {
+	n, _ := A.Dims()
+	aRaw := A.RawMatrix()
+	a, lda := aRaw.Data, aRaw.Stride
+	if discrete {
+		for i := range n {
+			ai := a[i*lda : i*lda+n]
+			for j := range n {
+				var p, e float64
+				for l, av := range ai {
+					xv := x[l*n+j]
+					h := float64(av * xv)
+					lo := twoProductLo(av, xv, h)
+					s := p + h
+					bb := s - p
+					e += ((p - (s - bb)) + (h - bb)) + lo
+					p = s
+				}
+				axHi[i*n+j], axLo[i*n+j] = p, e
+			}
+		}
+		for i := range n {
+			hi, lo := axHi[i*n:i*n+n], axLo[i*n:i*n+n]
+			for j := i; j < n; j++ {
+				aj := a[j*lda : j*lda+n]
+				var p, e float64
+				for l, y := range hi {
+					av := aj[l]
+					h := float64(y * av)
+					pe := twoProductLo(y, av, h)
+					s := p + h
+					bb := s - p
+					e += ((p - (s - bb)) + (h - bb)) + pe + lo[l]*av
+					p = s
+				}
+				{
+					h := -x[i*n+j]
+					s := p + h
+					bb := s - p
+					e += (p - (s - bb)) + (h - bb)
+					p = s
+				}
+				p, e = lyapConstTerm(p, e, q, ldq, i, j)
+				v := p + e
+				r[i*n+j] = v
+				r[j*n+i] = v
+			}
+		}
+		return
+	}
+	for i := range n {
+		ai := a[i*lda : i*lda+n]
+		xi := x[i*n : i*n+n]
+		for j := i; j < n; j++ {
+			aj := a[j*lda : j*lda+n]
+			xj := x[j*n : j*n+n]
+			var p, e float64
+			for l, av := range ai {
+				xv := xj[l]
+				h := float64(av * xv)
+				lo := twoProductLo(av, xv, h)
+				s := p + h
+				bb := s - p
+				e += ((p - (s - bb)) + (h - bb)) + lo
+				p = s
+				av, xv = aj[l], xi[l]
+				h = float64(av * xv)
+				lo = twoProductLo(av, xv, h)
+				s = p + h
+				bb = s - p
+				e += ((p - (s - bb)) + (h - bb)) + lo
+				p = s
+			}
+			p, e = lyapConstTerm(p, e, q, ldq, i, j)
+			v := p + e
+			r[i*n+j] = v
+			r[j*n+i] = v
+		}
+	}
+}
+
+// lyapConstTerm adds the (i,j) entry of the symmetric part of q to the
+// compensated sum p + e.
+func lyapConstTerm(p, e float64, q []float64, ldq, i, j int) (float64, float64) {
+	for _, h := range [2]float64{0.5 * q[i*ldq+j], 0.5 * q[j*ldq+i]} {
+		s := p + h
+		bb := s - p
+		e += (p - (s - bb)) + (h - bb)
+		p = s
+	}
+	return p, e
 }

@@ -2,9 +2,7 @@ package controlsys
 
 import (
 	"fmt"
-	"math"
 
-	"plantcontrol.org/v1/gonum/blas"
 	"plantcontrol.org/v1/gonum/mat"
 )
 
@@ -39,15 +37,16 @@ const (
 // The factor types return an upper triangular R with W = Rᵀ·R; a semidefinite
 // gramian (uncontrollable or unobservable model) still has such a factor.
 //
-// An unknown type returns ErrInvalidArgument, an unstable model (IsStable
-// false, within its rounding of the band) ErrUnstableGramian and a model without states ErrDimensionMismatch. Like
+// The factor is computed directly, by Hammarling's method, and keeps the
+// small eigenvalues of W that a factorization of W itself would lose.
+//
+// An unknown type returns ErrInvalidArgument, an unstable model
+// ErrUnstableGramian and a model without states ErrDimensionMismatch. Like
 // MATLAB gram, models with internal delays (either domain) return
-// ErrInternalDelayUnsupported; absorb or approximate the delays first. A
-// gramian (or factor) entry beyond float64 range returns ErrOverflow; the
-// factor types can succeed where the gramian itself overflows. The gramian
-// carries Lyap's (DLyap's) certificate: an equation within its singular
-// band returns ErrSingularEquation, an uncertified gramian (or factor) is
-// returned with ErrAccuracyUnverified.
+// ErrInternalDelayUnsupported; absorb or approximate the delays first. An
+// entry beyond float64 range returns ErrOverflow. A gramian so sensitive to
+// the rounding of A that it is not accurate to 1e-6 is returned with
+// ErrAccuracyUnverified.
 // See https://www.mathworks.com/help/control/ref/statespacemodel.gram.html.
 func Gram(sys *System, typ GramType) (*mat.Dense, error) {
 	if err := requireFiniteSystem("Gram", sys); err != nil {
@@ -78,72 +77,24 @@ func Gram(sys *System, typ GramType) (*mat.Dense, error) {
 	if err := policy.requireStable(ErrUnstableGramian); err != nil {
 		return nil, fmt.Errorf("Gram: %w", err)
 	}
-	X, e, err := policy.scaledGramian(base)
-	err, unv := unverifiedLyapunov(err)
-	if err != nil {
-		return nil, fmt.Errorf("Gram: %w", err)
+	solve := controllabilityGramian
+	if base == GramObservability {
+		solve = observabilityGramian
 	}
-	if unv != nil {
-		unv = fmt.Errorf("Gram: %w", unv)
+	g, unverified := solve("Gram", sys)
+	if g == nil {
+		return nil, unverified
 	}
+	name, X := "factor", g.factor()
 	if typ == base {
-		ldexpDense(X, 2*e)
-		if err := finiteDense("Gram", "gramian", X, ErrOverflow); err != nil {
-			return nil, err
+		name, X = "gramian", mat.NewDense(n, n, g.x)
+		if g.xCorr <= lyapunovTau {
+			unverified = nil
 		}
-		return X, unv
+		ldexpDense(X, 2*g.e)
 	}
-	R, err := gramFactor(X, n)
-	if err != nil {
-		return nil, fmt.Errorf("Gram: %w", err)
-	}
-	ldexpDense(R, e)
-	if err := finiteDense("Gram", "factor", R, ErrOverflow); err != nil {
+	if err := finiteDense("Gram", name, X, ErrOverflow); err != nil {
 		return nil, err
 	}
-	return R, unv
-}
-
-// gramFactor returns an upper triangular R with X = Rᵀ·R for a symmetric
-// positive semidefinite X: the Cholesky factor when X is definite, otherwise
-// the R of a QR factorization of Λ^½·Vᵀ from X = V·Λ·Vᵀ.
-func gramFactor(X *mat.Dense, n int) (*mat.Dense, error) {
-	xRaw := X.RawMatrix()
-	r := make([]float64, n*n)
-	copyStrided(r, n, xRaw.Data, xRaw.Stride, n, n)
-	if impl.Dpotrf(blas.Upper, n, r, n) {
-		for i := range n {
-			clear(r[i*n : i*n+i])
-		}
-		return mat.NewDense(n, n, r), nil
-	}
-	var eig mat.EigenSym
-	if !eig.Factorize(mat.NewSymDense(n, symmetricData(X, n)), true) {
-		return nil, fmt.Errorf("gramian factor: eigenvalue iteration did not converge: %w", ErrSchurFailed)
-	}
-	vals := eig.Values(nil)
-	var V mat.Dense
-	eig.VectorsTo(&V)
-	M := mat.NewDense(n, n, nil)
-	for i, lambda := range vals {
-		s := math.Sqrt(max(lambda, 0))
-		for j := range n {
-			M.Set(i, j, s*V.At(j, i))
-		}
-	}
-	var qr mat.QR
-	qr.Factorize(M)
-	R := mat.NewDense(n, n, nil)
-	qr.RTo(R)
-	return R, nil
-}
-
-func symmetricData(X *mat.Dense, n int) []float64 {
-	data := make([]float64, n*n)
-	for i := range n {
-		for j := range n {
-			data[i*n+j] = (X.At(i, j) + X.At(j, i)) / 2
-		}
-	}
-	return data
+	return X, unverified
 }

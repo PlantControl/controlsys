@@ -277,3 +277,7 @@ func extractBlock(m *mat.Dense, r0, c0, rows, cols int) *mat.Dense {
 	copyBlock(data, cols, 0, 0, raw.Data, raw.Stride, r0, c0, rows, cols)
 	return mat.NewDense(rows, cols, data)
 }
+
+func scaledNorm2(x []float64) float64 {
+	return blas64.Nrm2(blas64.Vector{N: len(x), Inc: 1, Data: x})
+}

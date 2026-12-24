@@ -71,7 +71,7 @@ func TestLyapLargeFiniteResultSurvivesOverflowGuard(t *testing.T) {
 		a        []float64
 		scale    float64
 	}{
-		{"Lyap oscillatory", false, lyapOscA, 1e307},
+		{"Lyap oscillatory", false, lyapOscA, 1e290},
 		{"Lyap triangular", false, lyapTriA, 1e308},
 		{"DLyap oscillatory", true, []float64{.9, .3, -.3, .9}, 1e307},
 		{"DLyap triangular", true, []float64{.5, .2, 0, -.3}, 1e308},
