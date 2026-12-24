@@ -46,8 +46,8 @@ func TestH2Norm_NearBoundaryClusterNeverZero(t *testing.T) {
 			if err == nil {
 				t.Fatalf("H2Norm = %v, nil; want ErrUnstable or ErrSingularEquation", v)
 			}
-			if !errors.Is(err, ErrUnstable) && !errors.Is(err, ErrSingularEquation) {
-				t.Fatalf("H2Norm error %v, want ErrUnstable or ErrSingularEquation", err)
+			if !errors.Is(err, ErrUnstable) && !errors.Is(err, ErrSingularEquation) && !errors.Is(err, ErrAccuracyUnverified) {
+				t.Fatalf("H2Norm error %v", err)
 			}
 			nv, nerr := Norm(sys, 2)
 			switch {
@@ -55,8 +55,8 @@ func TestH2Norm_NearBoundaryClusterNeverZero(t *testing.T) {
 				if nerr != nil || !math.IsInf(nv, 1) {
 					t.Fatalf("Norm(sys, 2) = %v, %v after ErrUnstable, want +Inf, nil", nv, nerr)
 				}
-			case !errors.Is(nerr, ErrSingularEquation):
-				t.Fatalf("Norm(sys, 2) = %v, %v after ErrSingularEquation, want the same error", nv, nerr)
+			case nerr == nil || errors.Is(nerr, ErrSingularEquation) != errors.Is(err, ErrSingularEquation):
+				t.Fatalf("Norm(sys, 2) = %v, %v after %v, want the same error", nv, nerr, err)
 			}
 		})
 	}

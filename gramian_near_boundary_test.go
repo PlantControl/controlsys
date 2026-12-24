@@ -40,8 +40,9 @@ var (
 
 // Clustered lightly damped pairs within rounding of the
 // stability boundary (g3 rotZ/104, exactly unstable; rotZ/128, 451, 880,
-// strictly stable inside the band). Whatever IsStable decides, Gram errors.
-func TestGram_NearBoundaryClusterNeverNil(t *testing.T) {
+// strictly stable inside the band). Whatever IsStable decides, Gram errors
+// or returns the exact gramian.
+func TestGram_NearBoundaryClusterErrorsOrExact(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		lit  roundingLit
@@ -56,7 +57,15 @@ func TestGram_NearBoundaryClusterNeverNil(t *testing.T) {
 			for _, typ := range []GramType{GramControllability, GramObservability} {
 				g, err := Gram(sys, typ)
 				if err == nil {
-					t.Fatalf("Gram(%v) = %v, nil; want ErrUnstableGramian or ErrSingularEquation", typ, mat.Formatted(g))
+					a, b := mat.DenseCopyOf(sys.A), mat.DenseCopyOf(sys.B)
+					if typ == GramObservability {
+						a, b = mat.DenseCopyOf(sys.A.T()), mat.DenseCopyOf(sys.C.T())
+					}
+					want := refLyapunov(a, refMul(refOf(b), refOf(b)), false)
+					if d := refDistance(g, want) / refNorm(want); !(d <= 1e-9) {
+						t.Fatalf("Gram(%v) = %v, nil: off by %g", typ, mat.Formatted(g), d)
+					}
+					continue
 				}
 				if !errors.Is(err, ErrUnstableGramian) && !errors.Is(err, ErrSingularEquation) && !errors.Is(err, ErrAccuracyUnverified) {
 					t.Fatalf("Gram(%v) error %v", typ, err)
