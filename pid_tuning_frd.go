@@ -77,7 +77,7 @@ func TunePIDFRD(ctx context.Context, frd *FRD, family PidtuneType, o PIDTuningOp
 	}
 	p, certify := newPIDFRDPlant(data, o.UnstablePoles)
 	t := &pidTuner{op: "TunePIDFRD", lo: p.low, hi: p.high, warnings: warnings, grid: newPIDDataGrid(p)}
-	if err := t.setOptions(family, o); err != nil {
+	if err := t.setOptions(p.dt, family, o); err != nil {
 		return nil, err
 	}
 	t.screen = func(float64) (func(*PID2) (bool, error), PIDStabilityEvidence, error) {

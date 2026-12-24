@@ -48,7 +48,7 @@ func (t *pidTuner) invalid(format string, args ...any) error {
 	return fmt.Errorf("%s: %s: %w", t.op, fmt.Sprintf(format, args...), ErrInvalidArgument)
 }
 
-func (t *pidTuner) setOptions(family PidtuneType, o PIDTuningOptions) error {
+func (t *pidTuner) setOptions(dt float64, family PidtuneType, o PIDTuningOptions) error {
 	t.family, t.opts = PidtuneType(strings.ToUpper(string(family))), o
 	if _, _, _, _, ok := pidTuningTerms(t.family); !ok {
 		return t.invalid("unsupported family %q", family)
@@ -63,6 +63,9 @@ func (t *pidTuner) setOptions(family PidtuneType, o PIDTuningOptions) error {
 	}
 	if o.IFormula < ForwardEuler || o.IFormula > Trapezoidal || o.DFormula < ForwardEuler || o.DFormula > Trapezoidal {
 		return t.invalid("unknown discrete formula")
+	}
+	if dt > 0 && o.DFormula == ForwardEuler && pidTuningIdealDerivative(t.family) {
+		t.opts.DFormula = BackwardEuler
 	}
 	if w := o.Weights; w != nil {
 		for _, v := range []*float64{w.FixedB, w.FixedC} {

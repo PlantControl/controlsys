@@ -208,7 +208,7 @@ func TunePID(ctx context.Context, plant *System, family PidtuneType, opts PIDTun
 		return nil, fmt.Errorf("TunePID: UnstablePoles applies only to TunePIDFRD: %w", ErrOptionUnsupported)
 	}
 	t := &pidTuner{op: "TunePID", certified: true}
-	if err := t.setOptions(family, opts); err != nil {
+	if err := t.setOptions(plant.Dt, family, opts); err != nil {
 		return nil, err
 	}
 	plant = pidTuningExplicitPlant(plant)
@@ -219,7 +219,7 @@ func TunePID(ctx context.Context, plant *System, family PidtuneType, opts PIDTun
 			pm = 60
 		}
 		var err error
-		if wc, _, err = autoCrossover(plant, pm); err != nil {
+		if wc, err = autoCrossover(plant, pm); err != nil {
 			return nil, fmt.Errorf("TunePID: %w", err)
 		}
 	}
@@ -418,17 +418,11 @@ func pidTuningDynamicsSpan(plant *System) (lo, hi float64) {
 	return lo, hi
 }
 
-// A near-zero band width must not force arbitrarily fine spacing
-// outside it. 65536 samples cover the float64 range at 100 per decade.
-const pidExtensionLimit = 1 << 16
-
 // pidTuningModes returns the plant poles and zeros σ+jω₀ with |σ| < 0.05·ω₀,
 // discrete ones mapped by s = ln(z)/dt, for the |S| grid; nil when unknown.
 // Better damped modes never cut its 1% step.
 func pidTuningModes(plant *System) []complex128 {
-	// Scaling a graded A into the eigensolver's range can erase the
-	// smaller coupling of a resonant pair before balancing.
-		var modes []complex128
+	var modes []complex128
 	poles, err := plant.timeResponsePoles()
 	if err != nil {
 		return nil

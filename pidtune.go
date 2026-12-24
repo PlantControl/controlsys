@@ -7,7 +7,6 @@ import (
 	"math"
 	"math/cmplx"
 	"slices"
-	"strconv"
 	"strings"
 )
 
@@ -37,357 +36,237 @@ const (
 // Pidtune tunes a PID of family pidType for the SISO plant at crossover wc,
 // as MATLAB pidtune(sys,type,wc,opts)
 // (https://www.mathworks.com/help/control/ref/dynamicsystem.pidtune.html).
-// wc = 0 picks the crossover from the plant, capped at (180°−PM)/(2τ) for a
-// loop delay τ so the delay lag leaves room for the margin. A plant gain
-// crossover above math.MaxFloat64, at or above the Nyquist frequency π/Ts,
-// or whose design has no finite float64 realisation is not a crossover to
-// design at; with none left Pidtune falls back as for a plant without one.
-// A negative or
-// non-finite wc, or a phase margin outside (0, 180), returns
-// ErrInvalidArgument, as does a plant whose frequency response is
-// numerically singular where Pidtune evaluates it (the error also wraps
-// ErrSingularTransform), as for a high-order discrete realization with
-// poles clustered near z = 1 that rounding scatters. The loop crossover and phase margin are placed using
-// the realized controller response: discrete plants use the discrete PID
-// terms, a discrete PID without filter uses a backward-Euler derivative to
-// stay causal, and a discrete derivative whose forward-Euler filter pole
-// 1−Dt/Tf would leave the unit circle (Tf ≤ Dt/2) uses backward Euler unless
-// only the forward-Euler design gives a stable loop that keeps the margin at
-// every gain crossover and |S| ≤ 4, for any wc, as its controller is
-// unstable. An explicitly
-// requested phase margin the family cannot reach at wc returns
-// ErrPIDTuningTargetUnattainable instead of a controller with a different
-// margin; without one, a PDF needing phase lag at wc takes its least lead,
-// a small Kd, as MATLAB does. A PIDF takes Tf = Td/10 unless that filter's
-// lag keeps the margin from being reached at wc; it then takes Tf = 0.1/wc,
-// else the off-target Td/10 design, whichever first gives a stable loop
-// that, with wc = 0, keeps the margin at every gain crossover and |S| ≤ 4.
-// Every gain takes one sign: that of the DC
-// gain for a stable plant, and for an integrating or unstable plant the
-// sign stabilization forces, else that of the numerator term largest at wc
-// (see pidtuneGainSign), so Pidtune(−G) mirrors Pidtune(G); where the force
-// lapses or there is none, as for an ideal derivative large enough to flip
-// the closed-loop polynomial's leading coefficient or a stable plant with
-// zero DC gain, the other sign is tried when the first one fails; one
-// against a force that holds there, 1 + L(∞) > 0 on a strictly proper
-// plant, is rejected as unstable (a real closed-loop root in [0, ∞), z ≥ 1,
-// which a Nyquist test can miss far below wc). A
-// design whose closed loop is unstable by its poles (delay absorbed for
-// discrete plants) or by a Nyquist test (continuous delays) is rejected;
-// loops outside both tests are not screened. With wc = 0 a design must
-// also pass the back-off gate: keep pm − 1.5° at every gain
-// crossover, those above the band the first wc sets included up to where
-// the loop's Markov bound keeps |L| ≤ 3/4 (continuous plants without
-// internal delays), and keep |S| ≤ 4. A first design failing it is retried
-// at crossovers lowered up to three decades, or to a hundredth of the
-// slowest non-integrating pole's natural frequency when that is lower, six
-// decades at most (six when wc came from a pole because G has no gain
-// crossover or bandwidth, or because its -3 dB bandwidth lies beyond ten
-// times every pole and zero natural frequency with |G| peaking over 1e3
-// times its value there, set by zeros near the integrator of a stable plant
-// without a continuous delay, when wc is the first such step below ten
-// times that frequency; not for an integrating or unstable plant with a
-// continuous delay), accepting the first that passes. When none passes, on
-// a plant that is not stable or has zero DC gain, and without a continuous
-// delay, the crossover is raised the same
-// way up to three decades, below the Nyquist frequency, as PM grows with ω
-// there (P on 1/(s−1) keeps 60° at Kp = 2, ω = √3, above wc ≈ 1), else the
-// result is ErrPIDTuningTargetUnattainable. The gate accepts
-// pm − 1.5° at every gain crossover, 58.5° for the default margin, an
-// explicit margin also holding to 0.5° at wc. On a loop the pole test
-// certifies stable, the margin at each
-// gain crossover, wc included (TunePID excludes wc), is the classical
-// 180° − |∠L|. A continuous delay is gated before its Nyquist test on the
-// signed 180° + ∠L; a design failing only at reflected crossings, signed
-// margin at most −(pm − 1.5°), with |S| ≤ 4 passes on the classical margin when the
-// Nyquist test then certifies it stable, and keeps the signed failure where
-// that test does not apply (as for an ideal derivative on a relative-degree-1
-// plant, or internal delays). A PD is MATLAB's ideal Kp + Kd·s (Tf = 0,
-// backward-Euler derivative when discrete; PID.System gives MATLAB's
-// descriptor model for a continuous one), whose lead, clamped to
-// [0.05 rad, π/2 − 0.05], is placed with |L(wc)| = 1; a back-off design
-// with an ideal derivative on a biproper plant, |L(j∞)| = ∞, fails the
-// level cap. When the whole search, or the design at an explicit wc, fails
-// with it, the result is that of the filtered PD: placed on its Td/10
-// filtered response, |L(wc)| = 1 as MATLAB, whose lead the filter caps at
-// 56.4°, falling back per step to the legacy Td; with wc = 0, when no step
-// passes, the whole search reruns with the legacy PD, which places phase
-// and gain on the ideal derivative (|L(wc)| ≠ 1). Otherwise the result is
-// ErrPIDTuningTargetUnattainable.
-// An explicit wc is honoured as in MATLAB: the design at wc is returned
-// whenever its closed loop passes the stability test (an unstable
-// forward-Euler filter aside), with |L(wc)| = 1 (a filtered PD places its
-// phase on its Td/10 filtered response, clamped to [0.05 rad, its most
-// lead], else, when the most lead gives an unstable loop, keeps the Td of
-// the automatic design, which clamps phase on the ideal derivative), without back-off and
-// without checking the margin at other gain crossovers or |S| (the
-// achieved margins are the caller's to check, as with AllMargin); only an
-// unstable design, or an explicit phase margin unreachable at wc, returns
-// ErrPIDTuningTargetUnattainable.
-// A family with an integral term on a plant with a zero at the integrator
-// (s = 0, z = 1, up to rounding) leaves a closed-loop pole there at any
-// gain and also returns ErrPIDTuningTargetUnattainable. On delay-free
-// explicit plants of order below 16 a nonzero DC gain can resolve a
-// zero near the integrator. A gain within the regular solve's rounding
-// bound still counts as zero. The design must also pass the exact
-// closed-loop stability test.
-// A zero strictly inside the stability region can leave a pole within
-// the stability screen's tolerance of the boundary. TunePID offers bounded search with
-// achieved-target evidence.
-// A design that passes on computed descriptor poles outside the exact
-// stability check's limits is returned with ErrAccuracyUnverified.
-// Within E's numerical rank tolerance the stability check accepts a
-// stable singular witness, even if the stored E produces a fast unstable
-// pole. A continuous ideal derivative outside the descriptor polynomial
-// limits returns ErrDescriptorUnsupported. All other errors come with no controller.
-// The design reads the eigenvalues of A as stored, which xGEEV computes
-// wrongly where A's entries span beyond its unscaled range (2⁴⁵⁹), as on a
-// graded realization. Where that design fails, a plant whose power-of-two
-// balancing (DGEBAL) is exact in every entry is designed again on the
-// balanced realization, the same transfer function; its design is
-// returned if it passes, else the first error, unless that was the
-// zero-at-integrator refusal the balanced realization does not repeat,
-// whose error is then the balanced attempt's.
+// The gains place |L(wc)| = 1 and the phase margin with the controller's own
+// response, a discrete one's included. PD is the ideal Kp + Kd·s; PIDF takes
+// Tf = Td/10 and PDF Tf = 0.1/wc. A discrete derivative uses backward Euler
+// for PD and PID and where a forward-Euler filter would be unstable.
+//
+// An explicit wc gives that design whenever the closed loop is stable; its
+// margins at other crossovers are the caller's to check, as with AllMargin.
+// wc = 0 takes the plant's gain crossover, else its bandwidth, else half its
+// slowest pole, capped by the loop delay. A design there must also keep
+// PM − 1.5° at every gain crossover and |S| <= 4; when it does not, the
+// crossover is lowered and then raised.
+//
+// Without a requested margin a family that cannot reach 60° takes the nearest
+// phase it can. The gains share one sign, that of a stable plant's DC gain.
+// The result is ErrPIDTuningTargetUnattainable when no design is stable or a
+// requested margin cannot be reached, and ErrInvalidArgument for a negative or
+// non-finite wc or a phase margin outside (0, 180).
 func Pidtune(plant *System, pidType PidtuneType, wc float64, opts *PidtuneOptions) (*PID, error) {
-	pid, err := pidtune(plant, pidType, wc, opts)
-	if errors.Is(err, ErrSingularTransform) && !errors.Is(err, ErrInvalidArgument) {
-		return nil, fmt.Errorf("%w: plant realization too ill-conditioned to evaluate: %w", err, ErrInvalidArgument)
-	}
-	return pid, err
-}
-
-func pidtune(plant *System, pidType PidtuneType, wc float64, opts *PidtuneOptions) (*PID, error) {
 	if err := requireFiniteSystem("Pidtune", plant); err != nil {
 		return nil, err
 	}
 	if _, err := newSISOLoopModel(plant, "Pidtune"); err != nil {
 		return nil, err
 	}
-	plant = pidTuningExplicitPlant(plant)
 	if !finitePID(wc) || wc < 0 {
 		return nil, fmt.Errorf("Pidtune: wc %g must be finite and nonnegative (0 = automatic): %w", wc, ErrInvalidArgument)
 	}
-	pm, explicit := 60.0, false
+	r := &pidtuneRun{plant: pidTuningExplicitPlant(plant), family: PidtuneType(strings.ToUpper(string(pidType))), pm: 60}
 	if opts != nil && opts.PhaseMargin != 0 {
-		pm, explicit = opts.PhaseMargin, true
+		r.pm, r.explicit = opts.PhaseMargin, true
 	}
-	if !finitePID(pm) || pm <= 0 || pm >= 180 {
-		return nil, fmt.Errorf("Pidtune: phase margin %g must be in (0, 180) degrees: %w", pm, ErrInvalidArgument)
+	if !finitePID(r.pm) || r.pm <= 0 || r.pm >= 180 {
+		return nil, fmt.Errorf("Pidtune: phase margin %g must be in (0, 180) degrees: %w", r.pm, ErrInvalidArgument)
 	}
-
-	pidType = PidtuneType(strings.ToUpper(string(pidType)))
-	switch pidType {
-	case PidtuneP, PidtuneI, PidtunePI, PidtunePD, PidtunePDF, PidtunePID, PidtunePIDF:
-	default:
+	if _, _, _, _, ok := pidTuningTerms(r.family); !ok {
 		return nil, fmt.Errorf("Pidtune: unsupported type %q: %w", pidType, ErrInvalidArgument)
 	}
-	if bal := sisoBalancedIO(plant); bal != plant {
-		if pid, err := pidtuneExplicit(bal, pidType, wc, pm, explicit); err == nil {
-			return pid, nil
-		}
+	pid, err := r.tune(wc)
+	if errors.Is(err, ErrSingularTransform) && !errors.Is(err, ErrInvalidArgument) {
+		return nil, fmt.Errorf("Pidtune: plant realization too ill-conditioned to evaluate: %w: %w", err, ErrInvalidArgument)
 	}
-	pid, err := pidtuneExplicit(plant, pidType, wc, pm, explicit)
-	if err == nil {
-		return pid, nil
-	}
-	if bal := pidTuningBalancedPlant(plant); bal != plant {
-		p, e := pidtuneExplicit(bal, pidType, wc, pm, explicit)
-		if e == nil {
-			return p, nil
-		}
-		if errors.As(err, new(pidtuneIntegratorZeroError)) && !errors.As(e, new(pidtuneIntegratorZeroError)) {
-			return p, e
-		}
-	}
-	return pid, err
-}
-
-// pidtuneIntegratorZeroError marks Pidtune's refusal of an integral term
-// on a plant with a zero at the integrator, which the balanced attempt
-// overrides where its own zeros show none.
-type pidtuneIntegratorZeroError struct{}
-
-func (pidtuneIntegratorZeroError) Error() string { return ErrPIDTuningTargetUnattainable.Error() }
-func (pidtuneIntegratorZeroError) Unwrap() error { return ErrPIDTuningTargetUnattainable }
-
-// pidtuneExplicit is Pidtune's design on the explicit plant with validated
-// wc, phase margin pm (explicit when set by the options) and pidType.
-func pidtuneExplicit(plant *System, pidType PidtuneType, wc, pm float64, explicit bool) (*PID, error) {
-	_, hasI, _, _, _ := pidTuningTerms(pidType)
-	if hasI && pidtuneZeroAtIntegrator(plant) {
-		return nil, fmt.Errorf("Pidtune: %s: a plant zero at the integrator cancels the integral term, leaving a closed-loop pole on the stability boundary: %w", pidType, pidtuneIntegratorZeroError{})
-	}
-	auto := wc == 0
-	src := pidtuneCrossGain
-	if auto {
-		var err error
-		if wc, src, err = autoCrossover(plant, pm); err != nil {
-			return nil, fmt.Errorf("Pidtune: %w", err)
-		}
-	}
-
-	eval, err := newSISOEval(plant)
-	if err != nil {
-		return nil, fmt.Errorf("Pidtune: %w", err)
-	}
-	sign, rule := pidtuneGainSign(plant, eval.resolve, wc, hasI)
-	if eval.err != nil {
-		return nil, fmt.Errorf("Pidtune: %w", eval.err)
-	}
-	screen, err := newPIDStabilityScreen(plant, eval, 1)
-	if err != nil {
-		return nil, fmt.Errorf("Pidtune: %w", err)
-	}
-	run := &pidtuneRun{plant: plant, screen: screen, eval: eval, pidType: pidType, pm: pm, explicit: explicit, auto: auto, wc: wc, src: src, fromPole: src != pidtuneCrossGain, mirror: rule != pidtuneSignFixed, rule: rule, pd: pidtunePDPlaced}
-
-	pid, err := run.pipeline(sign)
 	if err != nil {
 		return nil, fmt.Errorf("Pidtune: %w", err)
 	}
 	return pid, nil
 }
 
-// pipeline designs at r.wc, backing an automatic crossover off as
-// pidtuneBackoffPerDecade describes, then, when every step is
-// unattainable, raising it. A PD first runs this with MATLAB's ideal PD
-// Kp + Kd·s; when that fails, it returns the filtered pipeline's result:
-// placedPD, |L(wc)| = 1 as MATLAB places the crossover, then the legacy
-// design, whose gate keeps the designs placedPD cannot give.
-func (r *pidtuneRun) pipeline(sign float64) (*PID, error) {
-	if r.pidType == PidtunePD {
-		if pid, err := r.searchedAll(sign, []pidtunePDMode{pidtunePDIdeal}); err == nil {
-			return pid, nil
+type pidtuneRun struct {
+	plant    *System
+	eval     *sisoEval
+	screen   *pidStabilityScreen
+	grid     *pidLoopGrid
+	family   PidtuneType
+	pm       float64
+	explicit bool
+	signs    []float64
+}
+
+const (
+	pidtuneStepsPerDecade = 20
+	pidtuneMoveDecades    = 3
+	// pidtuneAcceptSlack is how far, in degrees, a margin at a default
+	// crossover may fall short of the target.
+	pidtuneAcceptSlack = 1.5
+	pidtuneMarginTol   = 0.5
+)
+
+func (r *pidtuneRun) tune(wc float64) (*PID, error) {
+	auto := wc == 0
+	if auto {
+		var err error
+		if wc, err = autoCrossover(r.plant, r.pm); err != nil {
+			return nil, err
 		}
-		return r.searchedAll(sign, []pidtunePDMode{pidtunePDPlaced, pidtunePDLegacy})
 	}
-	return r.searchedAll(sign, []pidtunePDMode{r.pd})
-}
-
-// searchedAll is searched for an automatic crossover and backedOff at the
-// first of modes otherwise.
-func (r *pidtuneRun) searchedAll(sign float64, modes []pidtunePDMode) (*PID, error) {
-	if !r.auto {
-		r.pd = modes[0]
-		return r.backedOff(sign)
-	}
-	return r.searched(sign, modes)
-}
-
-// searched runs backedOff for each of modes, then raised for each.
-func (r *pidtuneRun) searched(sign float64, modes []pidtunePDMode) (*PID, error) {
 	var err error
-	for _, mode := range modes {
-		r.pd = mode
-		var pid *PID
-		pid, err = r.backedOff(sign)
-		if err == nil || !errors.Is(err, ErrPIDTuningTargetUnattainable) {
-			return pid, err
+	if r.eval, err = newSISOEval(r.plant); err != nil {
+		return nil, err
+	}
+	if r.screen, err = newPIDStabilityScreen(r.plant, r.eval, 1); err != nil {
+		return nil, err
+	}
+	_, hasI, _, _, _ := pidTuningTerms(r.family)
+	sign, rule := pidtuneGainSign(r.plant, r.eval.resolve, wc, hasI)
+	if r.signs = []float64{sign}; rule != pidtuneSignFixed {
+		r.signs = append(r.signs, -sign)
+	}
+	if !auto {
+		return r.at(wc, false, r.variants()...)
+	}
+	lowest := wc * math.Pow(10, -pidtuneMoveDecades)
+	if slow, _ := pidTuningDynamicsSpan(r.screen.model); slow > 0 {
+		lowest = max(min(lowest, slow/100), wc*1e-6)
+	}
+	highest := wc * math.Pow(10, pidtuneMoveDecades)
+	if r.plant.Dt > 0 {
+		highest = min(highest, .99*math.Pi/r.plant.Dt)
+	}
+	list := []float64{wc}
+	for _, dir := range []float64{-1, 1} {
+		for k := 1; ; k++ {
+			w := wc * math.Pow(10, dir*float64(k)/pidtuneStepsPerDecade)
+			if !(w >= lowest && w <= highest) {
+				break
+			}
+			list = append(list, w)
 		}
 	}
-	for _, mode := range modes {
-		r.pd = mode
-		if pid, ok := r.raised(sign); ok {
-			return pid, nil
-		}
-	}
-	return nil, err
-}
-
-// backedOff designs at r.wc and, for an automatic crossover, down to
-// backoffFloor, returning the first design's error when every step is
-// unattainable.
-func (r *pidtuneRun) backedOff(sign float64) (*PID, error) {
-	pid, first := r.design(r.wc, sign, r.auto)
-	if first == nil || !r.auto || !errors.Is(first, ErrPIDTuningTargetUnattainable) {
-		return pid, first
-	}
-	steps := int(math.Ceil(pidtuneBackoffPerDecade*math.Log10(r.wc/r.backoffFloor()) - 1e-9))
-	for k := 1; k <= steps; k++ {
-		pid, err := r.design(r.wc*math.Pow(10, -float64(k)/pidtuneBackoffPerDecade), sign, true)
-		if err == nil {
-			return pid, nil
-		}
-		if !errors.Is(err, ErrPIDTuningTargetUnattainable) {
-			break
+	var first error
+	for _, v := range r.variants() {
+		for _, w := range list {
+			pid, err := r.at(w, true, v)
+			if err == nil || !errors.Is(err, ErrPIDTuningTargetUnattainable) {
+				return pid, err
+			}
+			first = cmp.Or(first, err)
 		}
 	}
 	return nil, first
 }
 
-// raised designs, gated, at automatic crossovers raised geometrically from
-// r.wc, pidtuneBackoffPerDecade steps a decade, up to pidtuneRaiseDecades
-// above it and below the Nyquist frequency, returning the first that
-// passes. It runs for a plant that is not stable or has zero DC gain:
-// PM = atan ω for P on 1/(s−1), 60° at Kp = 2, ω = √3, above wc ≈ 1 where
-// back-off loses phase; a P on k·sᵐ/D(s) crosses near its |G| peak above
-// the pole wc, or above a low-frequency gain crossover on the k·sᵐ rise,
-// with the most margin. Not for a continuous delay, whose lag grows with ω.
-func (r *pidtuneRun) raised(sign float64) (*PID, bool) {
-	if r.plant.Dt == 0 && r.plant.HasDelay() || r.openStable() && r.src != pidtuneCrossZeroDC && !pidtuneZeroDC(r.plant) {
-		return nil, false
+// variants lists the ways to choose a PIDF's filter: Tf = Td/10, or 0.1/wc.
+func (r *pidtuneRun) variants() []int {
+	if r.family == PidtunePIDF {
+		return []int{0, 1}
 	}
-	steps := pidtuneBackoffPerDecade * pidtuneRaiseDecades
-	for k := 1; k <= steps; k++ {
-		w := r.wc * math.Pow(10, float64(k)/pidtuneBackoffPerDecade)
-		if r.plant.Dt > 0 && !(w < math.Pi/r.plant.Dt) {
-			break
-		}
-		pid, err := r.design(w, sign, true)
-		if err == nil {
-			return pid, true
-		}
-		if !errors.Is(err, ErrPIDTuningTargetUnattainable) {
-			break
-		}
-	}
-	return nil, false
+	return []int{0}
 }
 
-// An automatic crossover whose design fails is lowered geometrically,
-// pidtuneBackoffPerDecade steps a decade, down to pidtuneBackoffFloor, then
-// raised pidtuneRaiseDecades (see raised), until the design is stable,
-// keeps pm − pidtuneAcceptSlack at every gain crossover of the loop and
-// keeps |S| ≤ pidTuningMaxSensitivity.
-const (
-	pidtuneBackoffPerDecade = 20
-	pidtuneBackoffDecades   = 3
-	pidtuneBackoffMaxDecade = 6
-	pidtuneSlowPoleBackoff  = 100
-	pidtuneRaiseDecades     = 3
-)
-
-// pidtuneBackoffFloor returns the lowest back-off crossover for an automatic
-// crossover wc: pidtuneBackoffDecades below it, or lower, by at most
-// pidtuneBackoffMaxDecade decades, to 1/pidtuneSlowPoleBackoff of the
-// slowest non-integrating pole, whose phase lag can make every crossover
-// above it unattainable for a family without lead.
-func pidtuneBackoffFloor(plant *System, wc float64) float64 {
-	floor := wc * math.Pow(10, -pidtuneBackoffDecades)
-	slow := pidtuneSlowestPole(plant, wc)
-	if slow > 0 {
-		floor = math.Max(math.Min(floor, slow/pidtuneSlowPoleBackoff), wc*math.Pow(10, -pidtuneBackoffMaxDecade))
+// at returns the first design at wc that passes check.
+func (r *pidtuneRun) at(wc float64, auto bool, variants ...int) (*PID, error) {
+	h, err := r.plant.FreqResponse([]float64{wc})
+	if err != nil {
+		return nil, err
 	}
-	return floor
+	if r.plant.Dt > 0 && wc >= math.Pi/r.plant.Dt {
+		return nil, fmt.Errorf("crossover %g must be below the Nyquist frequency %g: %w", wc, math.Pi/r.plant.Dt, ErrInvalidArgument)
+	}
+	g := h.At(0, 0, 0)
+	if mag := cmplx.Abs(g); !finitePID(mag) || mag == 0 {
+		return nil, fmt.Errorf("plant has zero or infinite gain at wc=%g: %w", wc, ErrPIDTuningTargetUnattainable)
+	}
+	var first error
+	for _, sign := range r.signs {
+		list := r.designs(wc, g*complex(sign, 0))
+		for _, v := range variants {
+			if v >= len(list) {
+				continue
+			}
+			pid := list[v]
+			pid.Kp, pid.Ki, pid.Kd = sign*pid.Kp, sign*pid.Ki, sign*pid.Kd
+			err := r.check(pid, wc, g, auto)
+			if err == nil {
+				return pid, nil
+			}
+			if !errors.Is(err, ErrPIDTuningTargetUnattainable) {
+				return nil, err
+			}
+			first = cmp.Or(first, err)
+		}
+	}
+	return nil, cmp.Or(first, fmt.Errorf("%s cannot give the loop its phase at wc=%g: %w", r.family, wc, ErrPIDTuningTargetUnattainable))
 }
 
-// pidtuneSlowestPole returns the smallest natural frequency of a plant pole
-// (|ln z|/Dt for discrete plants) outside pidtuneNearIntegrator's tolerance
-// of the integrator, or 0 when there is none.
-func pidtuneSlowestPole(plant *System, wc float64) float64 {
-	model, err := finiteDimensionalModel(plant, "Pidtune")
-	if err != nil {
-		return 0
+// check rejects a design whose requested margin was clamped, whose closed
+// loop is unstable or, at a default crossover, that is not robust there.
+func (r *pidtuneRun) check(pid *PID, wc float64, g complex128, auto bool) error {
+	c := *pidFeedback2(pid)
+	stable, _, err := r.screen.at(wc, r.family)
+	if err != nil && !errors.Is(err, ErrContinuousInternalDelay) {
+		return err
 	}
-	poles, err := model.timeResponsePoles()
-	if err != nil {
-		return 0
+	if r.explicit {
+		pm := math.Remainder(180+cmplx.Phase(g*pidTuningFeedback(c, wc))*180/math.Pi, 360)
+		if math.Abs(pm-r.pm) > pidtuneMarginTol {
+			return fmt.Errorf("phase margin %g° unreachable by %s at wc=%g (achievable %.3g°): %w", r.pm, r.family, wc, pm, ErrPIDTuningTargetUnattainable)
+		}
 	}
-	at, tol := pidtuneIntegratorTol(plant, poles, wc)
-	slow := pidtuneSlowestRoot(plant, poles, at, tol)
-	if math.IsInf(slow, 1) {
-		return 0
+	if auto {
+		if r.grid == nil {
+			r.grid = newPIDPlantGrid(r.plant, r.screen.model, r.eval, wc)
+		}
+		m := r.grid.margins(&c)
+		if m.peak > pidTuningMaxSensitivity {
+			return fmt.Errorf("%s design at wc=%g has sensitivity peak %.3g: %w", r.family, wc, m.peak, ErrPIDTuningTargetUnattainable)
+		}
+		if pm := m.least(stable != nil); !(pm >= r.pm-pidtuneAcceptSlack) {
+			return fmt.Errorf("%s design at wc=%g has phase margin %.3g° at a gain crossover: %w", r.family, wc, pm, ErrPIDTuningTargetUnattainable)
+		}
 	}
-	return slow
+	if stable == nil {
+		return nil
+	}
+	ok, err := stable(&c)
+	if err := cmp.Or(err, r.eval.err); err != nil {
+		return err
+	}
+	if !ok {
+		return fmt.Errorf("%s design at wc=%g gives an unstable closed loop: %w", r.family, wc, ErrPIDTuningTargetUnattainable)
+	}
+	return nil
+}
+
+func pidFeedback2(p *PID) *PID2 {
+	return &PID2{Kp: p.Kp, Ki: p.Ki, Kd: p.Kd, Tf: p.Tf, Dt: p.Dt, IFormula: p.IFormula, DFormula: p.DFormula}
+}
+
+// designs returns the family's designs with positive gains for the plant
+// response g at wc, best first.
+func (r *pidtuneRun) designs(wc float64, g complex128) []*PID {
+	phase := math.Remainder(-180+r.pm-cmplx.Phase(g)*180/math.Pi, 360) * math.Pi / 180
+	t := pidtuneTerms{wc: wc, dt: r.plant.Dt, mag: cmplx.Abs(g)}
+	if r.family == PidtunePD || r.family == PidtunePID {
+		t.dFormula = BackwardEuler
+	}
+	list := t.family(r.family, phase)
+	if r.plant.Dt > 0 && t.dFormula == ForwardEuler {
+		for i, pid := range list {
+			if pid.Kd != 0 && pid.Tf <= r.plant.Dt/2 {
+				t.dFormula = BackwardEuler
+				if alt := t.family(r.family, phase); i < len(alt) {
+					list[i] = alt[i]
+				}
+				t.dFormula = ForwardEuler
+			}
+		}
+	}
+	for _, pid := range list {
+		pid.Dt = r.plant.Dt
+	}
+	return list
 }
 
 // pidtuneSlowestRoot returns the smallest natural frequency (|ln z|/Dt for
@@ -421,229 +300,6 @@ func pidtuneIntegratorTol(plant *System, poles []complex128, wc float64) (comple
 		tol = max(tol, 1e-8*cmplx.Abs(p))
 	}
 	return 0, tol
-}
-
-// pidtuneRun holds what Pidtune's designs at successive crossovers share.
-type pidtuneRun struct {
-	plant   *System
-	screen  *pidStabilityScreen
-	at      pidtunePlantPoint
-	eval    *sisoEval
-	pidType PidtuneType
-	pm, wc  float64
-	src     pidtuneCrossover
-	// floor caches backoffFloor.
-	floor float64
-	// fromPole: wc is plantCrossoverFreq's pole fallback.
-	fromPole bool
-	explicit bool
-	auto     bool
-	// pd is the PD design: ideal, placedPD, or the legacy one on
-	// pipeline's rerun.
-	pd pidtunePDMode
-	// mirror tries the design against the chosen gain sign after the
-	// signed one fails.
-	mirror bool
-	rule   pidtuneSignRule
-	grid   *pidLoopGrid
-	// stable caches openStable: 0 unknown, 1 stable, −1 not.
-	stable int
-}
-
-// design designs pidType at wc for sign·G, then for −sign·G when r.mirror
-// is set and the screen has a stability test there, and screens each; gated
-// designs must also pass the back-off gate. A discrete derivative moved to
-// backward Euler for its filter pole falls back to the forward-Euler design
-// when only that one passes, or the backward-Euler gains are unattainable;
-// the fallback must always pass the back-off gate.
-// Without an explicit margin, a PDF needing phase lag falls back to its
-// least lead, gated under an automatic crossover since its margin exceeds
-// the requested one.
-func (r *pidtuneRun) design(wc, sign float64, gated bool) (*PID, error) {
-	pid, lag, err := r.mirrored(wc, sign, gated, false)
-	if err != nil && !r.explicit && lag {
-		if alt, _, altErr := r.mirrored(wc, sign, gated || r.auto, true); altErr == nil {
-			return alt, nil
-		}
-	}
-	return pid, err
-}
-
-// mirrored designs for sign·G, then for −sign·G as design describes; with
-// lagFloor a PDF needing phase lag gets the least lead instead. lag reports
-// that the signed PDF needed phase lag, or under pidtuneSignStable either
-// one: elsewhere the mirrored sign opposes the one stabilization favours,
-// and its least lead can leave a closed-loop root the pole test misses.
-func (r *pidtuneRun) mirrored(wc, sign float64, gated, lagFloor bool) (pid *PID, lag bool, err error) {
-	pid, err = r.signed(wc, sign, gated, lagFloor)
-	lag = errors.Is(err, errPidtunePDFLag)
-	if r.mirror && errors.Is(err, ErrPIDTuningTargetUnattainable) && r.screened(wc) {
-		alt, altErr := r.signed(wc, -sign, gated, lagFloor)
-		if altErr == nil && r.mirrorUnstable(alt) {
-			altErr = &pidtuneUnstableError{pidType: r.pidType, wc: wc}
-		}
-		if altErr == nil {
-			return alt, false, nil
-		}
-		lag = lag || r.rule == pidtuneSignStable && errors.Is(altErr, errPidtunePDFLag)
-	}
-	return pid, lag, err
-}
-
-// mirrorUnstable returns whether pid, designed against a forced sign, is
-// certainly unstable. On a strictly proper plant without internal delays
-// the closed-loop characteristic P keeps the sign of a as s → +∞ (z → +∞)
-// when 1 + L(∞) > 0: always under a delay e^{−sτ}, a discrete loop or a
-// filtered derivative, and for a continuous delay-free ideal derivative when
-// 1 + Kd·CB > 0. When P(0)/a < 0 (Ki·N(0)/a, else (D(0) + Kp·N(0))/a, up
-// to a positive factor; z = 1 likewise), P has a real root in [0, ∞)
-// (z ≥ 1), delays e^{−sτ}, z^{−k} positive there; the Nyquist test can miss
-// one far below wc, as at a slow plant zero 5e-8 under a PI crossing at
-// 0.83. D(0) is used as computed, not as the forced sign's rounding test
-// saw it: Kp > 0 stabilizes G = (0.83s − 4.2e-8)/(s² + 4.6e-14) below
-// 1.1e-6, where Kp·N(0) cannot outweigh D(0).
-func (r *pidtuneRun) mirrorUnstable(pid *PID) bool {
-	p := r.plant
-	if r.rule != pidtuneSignForced || p.E != nil || p.HasInternalDelay() || p.D.At(0, 0) != 0 {
-		return false
-	}
-	if pid.Kd != 0 && pid.Tf == 0 && p.Dt == 0 && !p.HasDelay() {
-		n, _ := p.A.Dims()
-		cb := 0.0
-		for i := range n {
-			cb += p.C.At(0, i) * p.B.At(i, 0)
-		}
-		if !(1+pid.Kd*cb > 0) {
-			return false
-		}
-	}
-	res, err := p.rationalTransferFunction(nil)
-	if err != nil {
-		return false
-	}
-	num, den := res.TF.Num[0][0], res.TF.Den[0]
-	if len(num) == 0 || len(den) == 0 || den[0] == 0 {
-		return false
-	}
-	origin := func(q []float64) float64 {
-		if p.Dt == 0 {
-			return q[len(q)-1]
-		}
-		v := 0.0
-		for _, c := range q {
-			v += c
-		}
-		return v
-	}
-	n0, d0 := origin(num), origin(den)
-	p0, scale := pid.Ki*n0, math.Abs(pid.Ki*n0)
-	if pid.Ki == 0 {
-		p0, scale = d0+pid.Kp*n0, math.Abs(d0)+math.Abs(pid.Kp*n0)
-	}
-	p0 *= math.Copysign(1, den[0])
-	return finitePID(p0) && -p0 > 1e3*0x1p-52*scale
-}
-
-// screened returns whether checkPidtuneStability tests designs at wc: an
-// unscreened design against the unforced sign may be certainly unstable.
-func (r *pidtuneRun) screened(wc float64) bool {
-	stable, _, err := r.screen.at(wc, r.pidType)
-	return err == nil && stable != nil
-}
-
-func (r *pidtuneRun) signed(wc, sign float64, gated, lagFloor bool) (*PID, error) {
-	pid, err := r.checked(wc, sign, gated, true, lagFloor)
-	if err == nil || pid != nil && pid.DFormula != BackwardEuler {
-		return pid, err
-	}
-	if r.plant.Dt == 0 || !errors.Is(err, ErrPIDTuningTargetUnattainable) {
-		return nil, err
-	}
-	fe, feErr := r.checked(wc, sign, true, false, lagFloor)
-	if feErr != nil || fe.DFormula != ForwardEuler {
-		return nil, err
-	}
-	return fe, nil
-}
-
-// checked designs and checks one candidate, returning the design with its
-// check error so signed can see its derivative formula. A PIDF whose
-// Td/10 filter misses the target phase is replaced by its design at the
-// default filter, else by the missed design itself, whichever first passes
-// check, gated for wc = 0: a missed design can cross over elsewhere with
-// almost no margin. A placed PD at its most lead failing check is
-// replaced by its legacy-Td design (pidtunePDLegacyTd), whose larger Td sits
-// on the ideal-derivative clamp, when that one passes.
-func (r *pidtuneRun) checked(wc, sign float64, gated, stableFilter, lagFloor bool) (*PID, error) {
-	pd := r.pd
-	pid, err := pidtuneGains(r.plant, &r.at, r.pidType, wc, r.pm, sign, stableFilter, lagFloor, pd, pidtunePIDFIterate)
-	if err == nil {
-		err = r.check(pid, wc, gated)
-		if err != nil && pd == pidtunePDPlaced && r.pidType == PidtunePD && errors.Is(err, ErrPIDTuningTargetUnattainable) {
-			alt, altErr := pidtuneGains(r.plant, &r.at, r.pidType, wc, r.pm, sign, stableFilter, lagFloor, pidtunePDLegacyTd, pidtunePIDFIterate)
-			if altErr == nil && alt.Kd/alt.Kp > pid.Kd/pid.Kp && r.check(alt, wc, gated) == nil {
-				return alt, nil
-			}
-		}
-		return pid, err
-	}
-	if !errors.Is(err, errPidtunePIDFMiss) {
-		return nil, err
-	}
-	for _, mode := range []pidtunePIDFMode{pidtunePIDFDefaultTf, pidtunePIDFKeep} {
-		alt, altErr := pidtuneGains(r.plant, &r.at, r.pidType, wc, r.pm, sign, stableFilter, lagFloor, pd, mode)
-		if altErr == nil && r.check(alt, wc, gated || r.auto) == nil {
-			return alt, nil
-		}
-	}
-	return nil, err
-}
-
-// check rejects pid when its closed loop is unstable or, for a gated design,
-// when |S| exceeds pidTuningMaxSensitivity or a gain crossover keeps less than
-// pm less pidtuneAcceptSlack. The gate runs first, being cheaper than a
-// Nyquist test.
-func (r *pidtuneRun) check(pid *PID, wc float64, gated bool) error {
-	if r.explicit {
-		if err := checkPidtuneMargin(r.plant, pid, wc, r.pm); err != nil {
-			return err
-		}
-	}
-	if gated {
-		if r.grid == nil {
-			r.grid = newPIDPlantGrid(r.plant, r.screen.model, r.eval, r.wc)
-		}
-		c := pidtuneGateController(pid)
-		m := r.grid.margins(&c)
-		if m.peak > pidTuningMaxSensitivity {
-			return fmt.Errorf("%s design at wc=%g has sensitivity peak %.3g: %w", r.pidType, wc, m.peak, ErrPIDTuningTargetUnattainable)
-		}
-		if pm := m.least(r.screened(wc)); !(pm >= r.pm-pidtuneAcceptSlack) || len(m.margins) == 0 {
-			return fmt.Errorf("%s design at wc=%g has phase margin %.3g° at a gain crossover: %w", r.pidType, wc, pm, ErrPIDTuningTargetUnattainable)
-		}
-	}
-	return checkPidtuneStability(r.screen, pid, r.pidType, wc)
-}
-
-// openStable returns whether the plant is stable, computed once.
-func (r *pidtuneRun) openStable() bool {
-	if r.stable == 0 {
-		r.stable = -1
-		if ok, err := r.plant.isStable(polesLegacy); err == nil && ok {
-			r.stable = 1
-		}
-	}
-	return r.stable > 0
-}
-
-func (r *pidtuneRun) backoffFloor() float64 {
-	if r.floor == 0 {
-		r.floor = pidtuneBackoffFloor(r.plant, r.wc)
-		if r.fromPole {
-			r.floor = r.wc * math.Pow(10, -pidtuneBackoffMaxDecade)
-		}
-	}
-	return r.floor
 }
 
 // pidtuneSignRule says how pidtuneGainSign chose its sign, and so whether
@@ -804,118 +460,24 @@ func pidtuneZeroAtIntegrator(plant *System) bool {
 	return pidtuneClusterSize(zeros, at, scale) > pidtuneClusterSize(poles, at, scale)
 }
 
-// pidtuneZeroDC reports whether plant has zero DC gain: exactly, or by a
-// zero at the integrator up to rounding, as plantCrossoverSource tells a
-// zero-DC plant.
-func pidtuneZeroDC(plant *System) bool {
-	dc, err := plant.integratingDCGain()
-	return err == nil && (dc.At(0, 0) == 0 || pidtuneZeroAtIntegrator(plant))
-}
-
-func pidtuneGateController(pid *PID) PID2 {
-	return PID2{Kp: pid.Kp, Ki: pid.Ki, Kd: pid.Kd, Tf: pid.Tf, Dt: pid.Dt, IFormula: pid.IFormula, DFormula: pid.DFormula}
-}
-
-func pidtuneControllerAt(pid *PID, w, dt float64) complex128 {
-	terms := pidtuneTerms{wc: w, dt: dt, dFormula: pid.DFormula}
-	c := complex(pid.Kp, 0) + complex(pid.Ki, 0)*terms.integral()
-	if pid.Kd != 0 {
-		c += complex(pid.Kd, 0) * terms.derivative(pid.Tf)
-	}
-	return c
-}
-
-// checkPidtuneStability rejects a design whose closed loop is unstable; loops
-// outside the screen's scope pass unchecked.
-func checkPidtuneStability(screen *pidStabilityScreen, pid *PID, pidType PidtuneType, wc float64) error {
-	stable, _, err := screen.at(wc, pidType)
-	if errors.Is(err, ErrContinuousInternalDelay) {
-		return nil
-	}
-	if err != nil || stable == nil {
-		return err
-	}
-	c := pidtuneGateController(pid)
-	ok, err := stable(&c)
-	if err := cmp.Or(err, screen.eval.err); err != nil {
-		return err
-	}
-	if !ok {
-		return &pidtuneUnstableError{pidType: pidType, wc: wc}
-	}
-	return nil
-}
-
-// pidtuneUnstableError reports an unstable closed loop; most are dropped
-// by the back-off, so the message is formatted only when read.
-type pidtuneUnstableError struct {
-	pidType PidtuneType
-	wc      float64
-}
-
-func (e *pidtuneUnstableError) Error() string {
-	return string(e.pidType) + " design at wc=" + strconv.FormatFloat(e.wc, 'g', -1, 64) + " gives an unstable closed loop: " + ErrPIDTuningTargetUnattainable.Error()
-}
-
-func (e *pidtuneUnstableError) Unwrap() error { return ErrPIDTuningTargetUnattainable }
-
-const pidtuneMarginTol = 0.5
-
-// pidtuneAcceptSlack sets the margin the back-off gate accepts at every
-// gain crossover to pm − 1.5°, 58.5° for the default 60°: the design aims
-// at pm, and pidtuneMarginTol is that aim's convergence tolerance.
-const pidtuneAcceptSlack = 1.5
-
-// checkPidtuneMargin rejects a design whose phase margin at wc differs from
-// the requested one, which happens when the family's phase range had to be
-// clamped.
-func checkPidtuneMargin(plant *System, pid *PID, wc, pm float64) error {
-	h, err := evalPlantAt(plant, wc)
-	if err != nil {
-		return err
-	}
-	achieved := 180 + cmplx.Phase(h*pidtuneControllerAt(pid, wc, plant.Dt))*180/math.Pi
-	if achieved > 180 {
-		achieved -= 360
-	}
-	if math.Abs(achieved-pm) > pidtuneMarginTol {
-		return fmt.Errorf("phase margin %g° unreachable by this family at wc=%g (achievable %.3g°): %w", pm, wc, achieved, ErrPIDTuningTargetUnattainable)
-	}
-	return nil
-}
-
-// pidtuneCrossover names where autoCrossover took its crossover from.
-type pidtuneCrossover int
-
-const (
-	// pidtuneCrossGain: a gain crossover, the bandwidth, an integrating
-	// plant's pick, or an explicit wc.
-	pidtuneCrossGain pidtuneCrossover = iota
-	// pidtuneCrossPole: half the slowest pole of a plant without bandwidth.
-	pidtuneCrossPole
-	// pidtuneCrossZeroDC: half the slowest pole of a plant with zero DC
-	// gain, a k·sᵐ high-pass plant.
-	pidtuneCrossZeroDC
-)
-
 // autoCrossover infers a design crossover: the plant's first gain crossover
 // below the Nyquist frequency, else its bandwidth, else half its slowest
 // pole. A total loop delay τ caps it at (180°−pm)/(2τ), so the delay lag
 // spends at most half the phase left after the margin.
-func autoCrossover(plant *System, pm float64) (float64, pidtuneCrossover, error) {
+func autoCrossover(plant *System, pm float64) (float64, error) {
 	all, err := allMargin(plant)
 	if err != nil {
-		return 0, pidtuneCrossGain, err
+		return 0, err
 	}
 	lo, hi := poleStabilityTolerance(1), math.Inf(1)
 	if plant.Dt > 0 {
 		lo, hi = lo/plant.Dt, math.Pi/plant.Dt
 	}
-	wc, src := 0.0, pidtuneCrossGain
+	wc := 0.0
 	if k := slices.IndexFunc(all.GainCrossFreqs, func(w float64) bool { return w > lo && w < hi }); k >= 0 {
 		wc = all.GainCrossFreqs[k]
-	} else if wc, src, err = noGainCrossover(plant); err != nil {
-		return 0, src, err
+	} else if wc, err = noGainCrossover(plant); err != nil {
+		return 0, err
 	}
 	if tau := sisoLoopDelay(plant); tau > 0 {
 		if plant.Dt > 0 {
@@ -923,31 +485,29 @@ func autoCrossover(plant *System, pm float64) (float64, pidtuneCrossover, error)
 		}
 		wc = math.Min(wc, (180-pm)*math.Pi/180/(2*tau))
 	}
-	return wc, src, nil
+	return wc, nil
 }
 
 // noGainCrossover is autoCrossover for a plant without a gain crossover.
-func noGainCrossover(plant *System) (float64, pidtuneCrossover, error) {
+func noGainCrossover(plant *System) (float64, error) {
 	dc, err := plant.integratingDCGain()
 	if err == nil && math.IsInf(dc.At(0, 0), 0) {
 		wc, err := pidtuneIntegratingCrossover(plant)
-		return wc, pidtuneCrossGain, err
+		return wc, err
 	}
-	pole := pidtuneCrossZeroDC
 	if err != nil || dc.At(0, 0) != 0 && !pidtuneZeroAtIntegrator(plant) {
-		pole = pidtuneCrossPole
 		bw, err := Bandwidth(plant, -3)
 		if err != nil {
-			return 0, pidtuneCrossGain, err
+			return 0, err
 		}
 		if bw > 0 && !math.IsInf(bw, 0) {
-			return bw, pidtuneCrossGain, nil
+			return bw, nil
 		}
 	}
 
 	poles, err := plant.timeResponsePoles()
 	if err != nil {
-		return 0, pidtuneCrossGain, err
+		return 0, err
 	}
 	at, tol := pidtuneIntegratorCluster(plant, poles)
 	if w := pidtuneSlowestRoot(plant, poles, at, tol); !math.IsInf(w, 1) {
@@ -955,14 +515,14 @@ func noGainCrossover(plant *System) (float64, pidtuneCrossover, error) {
 		if plant.Dt > 0 {
 			w = math.Min(w, 0.1*math.Pi/plant.Dt)
 		}
-		return w, pole, nil
+		return w, nil
 	}
 	if tol > 0 {
 		wc, err := pidtuneIntegratingCrossover(plant)
-		return wc, pidtuneCrossGain, err
+		return wc, err
 	}
 
-	return 0, pidtuneCrossGain, fmt.Errorf("no gain crossover, bandwidth or nonzero pole to infer a crossover from; pass wc > 0: %w", ErrInvalidArgument)
+	return 0, fmt.Errorf("no gain crossover, bandwidth or nonzero pole to infer a crossover from; pass wc > 0: %w", ErrInvalidArgument)
 }
 
 // pidtuneIntegratingCrossover picks the crossover of an integrating plant
@@ -1053,105 +613,12 @@ func pidtuneClusterRadius(m int, scale float64) float64 {
 	return min(100*math.Pow(0x1p-52, 1/float64(m)), 1e-2) * scale
 }
 
-// pidtunePlantPoint evaluates evalPlantAt(plant, w) bit for bit: it
-// remembers the last frequency and, from the second frequency on, for a
-// valid standard SISO model without internal delays, keeps FreqResponse's
-// single-point evaluation (sweepPoint over pointSolver(1)), whose
-// workspaces each point overwrites. A nil pidtunePlantPoint calls
-// evalPlantAt.
-type pidtunePlantPoint struct {
-	point   *sweepPoint
-	dst     [1]complex128
-	lastW   float64
-	lastH   complex128
-	lastErr error
-	calls   int
-}
-
-func (p *pidtunePlantPoint) at(plant *System, w float64) (complex128, error) {
-	if p == nil {
-		return evalPlantAt(plant, w)
-	}
-	if p.calls > 0 && math.Float64bits(w) == math.Float64bits(p.lastW) {
-		return p.lastH, p.lastErr
-	}
-	if p.calls == 1 && !plant.HasInternalDelay() && !plant.IsDescriptor() {
-		if fe, err := validFrequencyEvaluator(plant, "FreqResponse"); err == nil && fe.m == 1 && fe.p == 1 {
-			sp := fe.sweepPoint(1)
-			p.point = &sp
-		}
-	}
-	p.calls++
-	var h complex128
-	var err error
-	if p.point == nil {
-		h, err = evalPlantAt(plant, w)
-	} else if err = p.point.into(w, p.dst[:]); err == nil {
-		h = p.dst[0]
-	}
-	p.lastW, p.lastH, p.lastErr = w, h, err
-	return h, err
-}
-
-// evalPlantAt is plant's response at w. A response FreqResponse leaves
-// unverified is returned as its error with no value, so a design step that
-// evaluates through it fails rather than placing gains on an uncertified
-// point.
-func evalPlantAt(plant *System, w float64) (complex128, error) {
-	resp, err := plant.FreqResponse([]float64{w})
-	if err != nil {
-		return 0, err
-	}
-	return resp.At(0, 0, 0), nil
-}
-
-// pidtuneTerms evaluates the realized controller terms at the crossover so
-// discrete designs match pidDiscrete rather than the continuous prototype.
+// pidtuneTerms are the controller's integral and derivative responses at wc,
+// for a plant gain mag there.
 type pidtuneTerms struct {
-	wc, dt   float64
-	dFormula PIDFormula
-	// lagFloor raises a PDF phase below the family's range to its floor.
-	lagFloor bool
-	pd       pidtunePDMode
-	pidf     pidtunePIDFMode
+	wc, dt, mag float64
+	dFormula    PIDFormula
 }
-
-// pidtunePDMode selects computePD's design.
-type pidtunePDMode int
-
-const (
-	// pidtunePDLegacy: phase and gain placed on the ideal derivative, the
-	// Td/10 filter then added, so |L(wc)| ≠ 1; the automatic filtered PD's
-	// fallback when every placed step fails.
-	pidtunePDLegacy pidtunePDMode = iota
-	// pidtunePDPlaced: phase and gain placed on the realized Td/10 response
-	// (placedPD).
-	pidtunePDPlaced
-	// pidtunePDLegacyTd: the legacy Td, with Kp for |L(wc)| = 1 on the
-	// realized response.
-	pidtunePDLegacyTd
-	// pidtunePDIdeal: MATLAB's PD, Kp + Kd·s (Tf = 0, backward-Euler
-	// derivative when discrete), |L(wc)| = 1; Pidtune's first PD design,
-	// the filtered ones its fallback.
-	pidtunePDIdeal
-)
-
-// pidtunePIDFMode selects computePIDF's design.
-type pidtunePIDFMode int
-
-const (
-	// pidtunePIDFIterate: Tf = Td/10, errPidtunePIDFMiss when the
-	// iteration misses the target phase.
-	pidtunePIDFIterate pidtunePIDFMode = iota
-	// pidtunePIDFKeep: Tf = Td/10, returning a missed design.
-	pidtunePIDFKeep
-	// pidtunePIDFDefaultTf: Tf = 0.1/wc as PDF and TunePID, solved exactly.
-	pidtunePIDFDefaultTf
-)
-
-// errPidtunePIDFMiss reports that the Td/10 filter iteration missed the
-// target phase.
-var errPidtunePIDFMiss = fmt.Errorf("PIDF with Tf = Td/10 misses the target phase: %w", ErrPIDTuningTargetUnattainable)
 
 func pidtuneIntegrator(f PIDFormula, w, dt float64) complex128 {
 	if dt == 0 {
@@ -1167,238 +634,89 @@ func (t pidtuneTerms) derivative(tf float64) complex128 {
 	return 1 / (complex(tf, 0) + pidtuneIntegrator(t.dFormula, t.wc, t.dt))
 }
 
-// pidtuneGains is computePIDGains, lagFloor, pd and pidf aside,
-// evaluating the plant with at.
-func pidtuneGains(plant *System, at *pidtunePlantPoint, pidType PidtuneType, wc, pmDeg, sign float64, stableFilter, lagFloor bool, pd pidtunePDMode, pidf pidtunePIDFMode) (*PID, error) {
-	pid, err := computePIDGainsPositive(plant, at, pidType, wc, pmDeg, sign, stableFilter, lagFloor, pd, pidf)
-	if err != nil {
-		return nil, err
-	}
-	pid.Dt = plant.Dt
-	pid.Kp *= sign
-	pid.Ki *= sign
-	pid.Kd *= sign
-	return pid, nil
-}
+// pidtuneLeastPhase keeps a design this far, in radians, inside the phases
+// its family can give.
+const pidtuneLeastPhase = 0.05
 
-func computePIDGainsPositive(plant *System, at *pidtunePlantPoint, pidType PidtuneType, wc, pmDeg, sign float64, stableFilter, lagFloor bool, pd pidtunePDMode, pidf pidtunePIDFMode) (*PID, error) {
-	if plant.Dt > 0 && wc >= math.Pi/plant.Dt {
-		return nil, fmt.Errorf("crossover %g must be below the Nyquist frequency %g: %w", wc, math.Pi/plant.Dt, ErrInvalidArgument)
+// family returns the family's designs of response 1/mag at the given phase,
+// clamped to what it can give.
+func (t pidtuneTerms) family(f PidtuneType, phase float64) []*PID {
+	pid := &PID{DFormula: t.dFormula}
+	within := func(lo, hi float64) float64 {
+		return min(max(phase, lo+pidtuneLeastPhase), hi-pidtuneLeastPhase)
 	}
-	h, err := at.at(plant, wc)
-	if err != nil {
-		return nil, err
-	}
-	h *= complex(sign, 0)
-	magP := cmplx.Abs(h)
-	phaseP := cmplx.Phase(h) * 180 / math.Pi
-
-	if !finitePID(magP) || magP == 0 {
-		return nil, fmt.Errorf("plant has zero or infinite gain at wc=%g: %w", wc, ErrPIDTuningTargetUnattainable)
-	}
-
-	phiC := -180 + pmDeg - phaseP
-
-	for phiC > 180 {
-		phiC -= 360
-	}
-	for phiC < -180 {
-		phiC += 360
-	}
-
-	dFormula := ForwardEuler
-	if plant.Dt > 0 && (pidType == PidtunePID || pidType == PidtunePD && pd == pidtunePDIdeal) {
-		dFormula = BackwardEuler
-	}
-	terms := pidtuneTerms{wc: wc, dt: plant.Dt, dFormula: dFormula, lagFloor: lagFloor, pd: pd, pidf: pidf}
-	pid, err := pidtuneFamily(pidType, terms, magP, phiC)
-	if !stableFilter || plant.Dt == 0 || dFormula != ForwardEuler {
-		return pid, err
-	}
-	filter := pid
-	if errors.Is(err, errPidtunePIDFMiss) {
-		keep := terms
-		keep.pidf = pidtunePIDFKeep
-		filter, _ = pidtuneFamily(pidType, keep, magP, phiC)
-	}
-	if filter != nil && filter.Kd != 0 && filter.Tf <= plant.Dt/2 {
-		// The forward-Euler filter pole 1−Dt/Tf is outside the unit circle.
-		terms.dFormula = BackwardEuler
-		pid, err = pidtuneFamily(pidType, terms, magP, phiC)
-	}
-	return pid, err
-}
-
-// pidtunePDFLagFloor is the PDF phase, in radians, used in place of a
-// requested phase lag: the least lead of a PDF with a small Kd, as computePD
-// floors its phase.
-const pidtunePDFLagFloor = 0.05
-
-// errPidtunePDFLag reports that a PDF would need phase lag at the crossover.
-var errPidtunePDFLag = fmt.Errorf("PDF needs phase lag: %w", ErrPIDTuningTargetUnattainable)
-
-// pidtuneFamily designs pidType at terms.wc with the derivative formula of terms.
-func pidtuneFamily(pidType PidtuneType, terms pidtuneTerms, magP, phiC float64) (*PID, error) {
-	pid := &PID{DFormula: terms.dFormula}
-	switch pidType {
+	i := t.integral()
+	switch f {
 	case PidtuneP:
-		pid.Kp = 1.0 / magP
-
+		pid.Kp = 1 / t.mag
 	case PidtuneI:
-		pid.Ki = 1 / (magP * cmplx.Abs(terms.integral()))
-
+		pid.Ki = 1 / (t.mag * cmplx.Abs(i))
 	case PidtunePI:
-		computePI(pid, terms, magP, phiC)
-
-	case PidtunePD:
-		computePD(pid, terms, magP, phiC)
-
-	case PidtunePDF:
-		pid.Tf = .1 / terms.wc
-		d := terms.derivative(pid.Tf)
-		phiCRad := phiC * math.Pi / 180
-		// Same-sign PDF phase range: [0, arg d].
-		if phiCRad < 0 && terms.lagFloor && cmplx.Phase(d) > 2*pidtunePDFLagFloor {
-			phiCRad = pidtunePDFLagFloor
+		want := cmplx.Rect(1/t.mag, within(cmplx.Phase(i), 0))
+		pid.Ki = imag(want) / imag(i)
+		pid.Kp = real(want) - pid.Ki*real(i)
+	case PidtunePD, PidtunePDF:
+		if f == PidtunePDF {
+			pid.Tf = .1 / t.wc
 		}
-		target := cmplx.Rect(1/magP, phiCRad)
-		pid.Kd = imag(target) / imag(d)
-		pid.Kp = real(target) - pid.Kd*real(d)
-		if pid.Kp < 0 || pid.Kd < 0 {
-			err := ErrPIDTuningTargetUnattainable
-			if phiCRad < 0 {
-				err = errPidtunePDFLag
-			}
-			return nil, fmt.Errorf("requested phase is unattainable by a same-sign PDF at wc=%g: %w", terms.wc, err)
-		}
+		d := t.derivative(pid.Tf)
+		want := cmplx.Rect(1/t.mag, within(0, min(cmplx.Phase(d), math.Pi/2)))
+		pid.Kd = imag(want) / imag(d)
+		pid.Kp = real(want) - pid.Kd*real(d)
 	case PidtunePID:
-		computePID(pid, terms, magP, phiC)
-
+		pid.Kp, pid.Ki, pid.Kd = pidFromPhase(t, within(-math.Pi/2, math.Pi/2), 0)
 	case PidtunePIDF:
-		if err := computePIDF(pid, terms, magP, phiC); err != nil {
-			return nil, err
+		phase = within(-math.Pi/2, math.Pi/2)
+		pid = t.filtered(phase)
+		alt := &PID{DFormula: t.dFormula, Tf: .1 / t.wc}
+		alt.Kp, alt.Ki, alt.Kd = pidFromPhase(t, phase, alt.Tf)
+		if !(alt.Kp >= 0 && alt.Ki >= 0 && alt.Kd >= 0) {
+			break
 		}
+		if t.misses(pid, phase) {
+			return []*PID{alt, pid}
+		}
+		return []*PID{pid, alt}
 	}
-
-	return pid, nil
+	return []*PID{pid}
 }
 
-func computePI(pid *PID, terms pidtuneTerms, magP, phiC float64) {
-	i := terms.integral()
-	phiCRad := phiC * math.Pi / 180
-
-	// PI phase range: (arg I, 0)
-	if phiCRad >= 0 {
-		phiCRad = -0.05
-	}
-	if lower := cmplx.Phase(i); phiCRad <= lower {
-		phiCRad = lower + 0.05
-	}
-
-	target := cmplx.Rect(1/magP, phiCRad)
-	pid.Ki = imag(target) / imag(i)
-	pid.Kp = real(target) - pid.Ki*real(i)
+func (t pidtuneTerms) misses(pid *PID, phase float64) bool {
+	c := complex(pid.Kp, 0) + complex(pid.Ki, 0)*t.integral() + complex(pid.Kd, 0)*t.derivative(pid.Tf)
+	return !(math.Abs(cmplx.Phase(c)-phase) <= pidtuneMarginTol*math.Pi/180)
 }
 
-// computePD designs a PD as terms.pd selects: Td/10-filtered, the legacy
-// design placing phase and gain on the ideal derivative, leaving
-// |L(wc)| ≠ 1 (≈ 0.49 at the upper clamp), or ideal (Tf = 0).
-func computePD(pid *PID, terms pidtuneTerms, magP, phiC float64) {
-	// C = Kp*(1 + Td*D), angle = arg(1 + Td*D)
-	phiCRad := phiC * math.Pi / 180
-
-	// PD phase range: (0, 90)
-	if phiCRad <= 0 {
-		phiCRad = 0.05
-	}
-	if phiCRad >= math.Pi/2 {
-		phiCRad = math.Pi/2 - 0.05
-	}
-
-	if terms.pd == pidtunePDPlaced {
-		placedPD(pid, terms, magP, phiC)
-		return
-	}
-
-	d := terms.derivative(0)
-	tan := math.Tan(phiCRad)
-	Td := tan / (imag(d) - real(d)*tan)
-	if Td <= 0 {
-		Td = 0.1 / terms.wc
-	}
-
-	if terms.pd == pidtunePDIdeal {
-		pid.Kp = 1.0 / (magP * cmplx.Abs(1+complex(Td, 0)*d))
-		pid.Kd = pid.Kp * Td
-		return
-	}
-	pid.Tf = Td / 10
-	if terms.pd == pidtunePDLegacyTd {
-		d = terms.derivative(pid.Tf)
-	}
-	pid.Kp = 1.0 / (magP * cmplx.Abs(1+complex(Td, 0)*d))
-	pid.Kd = pid.Kp * Td
-}
-
-// placedPD sets a Td/10-filtered PD whose realized phase at wc is phiC
-// degrees clamped to [0.05 rad, the family's most lead] (56.4° for a
-// continuous plant, at Td·wc = 1/√0.11), with Kp for |C(jwc)| = 1/magP, so
-// |L(wc)| = 1 as MATLAB places the crossover. computePIDF clamps its phase
-// on the ideal derivative instead.
-func placedPD(pid *PID, terms pidtuneTerms, magP, phiC float64) {
-	integ := pidtuneIntegrator(terms.dFormula, terms.wc, terms.dt)
-	c := func(logX float64) complex128 {
-		td := math.Exp(logX) / terms.wc
-		return 1 + complex(td, 0)/(complex(td/10, 0)+integ)
-	}
-	lead := func(logX float64) float64 { return cmplx.Phase(c(logX)) }
-
-	const lo, hi = -18.0, 14.0
-	const g = 0.6180339887498949
-	a, b := lo, hi
-	x1, x2 := b-g*(b-a), a+g*(b-a)
-	f1, f2 := lead(x1), lead(x2)
-	for b-a > 1e-10 {
-		if f1 < f2 {
-			a, x1, f1 = x1, x2, f2
-			x2 = a + g*(b-a)
-			f2 = lead(x2)
-		} else {
-			b, x2, f2 = x2, x1, f1
-			x1 = b - g*(b-a)
-			f1 = lead(x1)
+// filtered designs a PIDF with Tf = Td/10, repeating the PID design with the
+// phase the filter takes added back.
+func (t pidtuneTerms) filtered(phase float64) *PID {
+	pid := &PID{DFormula: t.dFormula}
+	i, adjusted := t.integral(), phase
+	for range 100 {
+		pid.Kp, pid.Ki, pid.Kd = pidFromPhase(t, adjusted, 0)
+		if pid.Tf = .1 / t.wc; pid.Kd > 0 && pid.Kp > 0 {
+			pid.Tf = pid.Kd / pid.Kp / 10
 		}
-	}
-	logX := (a + b) / 2
-	most := lead(logX)
-	phiCRad := math.Max(phiC*math.Pi/180, 0.05)
-	if most > phiCRad {
-		a, b = lo, logX
-		for b-a > 1e-13 {
-			m := (a + b) / 2
-			if lead(m) < phiCRad {
-				a = m
-			} else {
-				b = m
-			}
+		c := complex(pid.Kp, 0) + complex(pid.Ki, 0)*i + complex(pid.Kd, 0)*t.derivative(pid.Tf)
+		if c == 0 {
+			break
 		}
-		logX = (a + b) / 2
+		scale := 1 / (cmplx.Abs(c) * t.mag)
+		pid.Kp, pid.Ki, pid.Kd = scale*pid.Kp, scale*pid.Ki, scale*pid.Kd
+		miss := phase - cmplx.Phase(c)
+		if math.Abs(miss) < 1e-12 {
+			break
+		}
+		adjusted = min(max(adjusted+miss, -math.Pi/2+pidtuneLeastPhase), math.Pi/2-pidtuneLeastPhase)
 	}
-	if !(lead(logX) > 0) {
-		logX = math.Log(0.1)
-	}
-	Td := math.Exp(logX) / terms.wc
-
-	pid.Tf = Td / 10
-	pid.Kp = 1.0 / (magP * cmplx.Abs(c(logX)))
-	pid.Kd = pid.Kp * Td
+	return pid
 }
 
 // pidFromPhase solves Kp + Ki*I + Kd*D = target with Ki = Kp*wc/b and D the
 // derivative filtered by tf, relaxing the integral ratio and finally dropping
 // Kd when the derivative turns negative.
-func pidFromPhase(terms pidtuneTerms, magP, phiCRad, b, tf float64) (Kp, Ki, Kd float64) {
-	target := cmplx.Rect(1/magP, phiCRad)
+func pidFromPhase(terms pidtuneTerms, phase, tf float64) (Kp, Ki, Kd float64) {
+	const b = 5
+	target := cmplx.Rect(1/terms.mag, phase)
 	i, d := terms.integral(), terms.derivative(tf)
 	solve := func(ratio float64) (kp, kd float64) {
 		a11, a12 := 1+ratio*real(i), real(d)
@@ -1427,97 +745,4 @@ func pidFromPhase(terms pidtuneTerms, magP, phiCRad, b, tf float64) (Kp, Ki, Kd 
 		Ki = Kp * ratio
 	}
 	return Kp, Ki, Kd
-}
-
-func computePID(pid *PID, terms pidtuneTerms, magP, phiC float64) {
-	phiCRad := phiC * math.Pi / 180
-	if phiCRad >= math.Pi/2 {
-		phiCRad = math.Pi/2 - 0.05
-	}
-	if phiCRad <= -math.Pi/2 {
-		phiCRad = -math.Pi/2 + 0.05
-	}
-
-	pid.Kp, pid.Ki, pid.Kd = pidFromPhase(terms, magP, phiCRad, 5.0, 0)
-}
-
-// computePIDF designs a PIDF for the phase phiC, clamped to (−90°, 90°), as
-// terms.pidf selects; the Td/10 iteration can miss it when the filter lag
-// outgrows the lead the derivative adds.
-func computePIDF(pid *PID, terms pidtuneTerms, magP, phiC float64) error {
-	wc := terms.wc
-	phiCRad := phiC * math.Pi / 180
-	if phiCRad >= math.Pi/2 {
-		phiCRad = math.Pi/2 - 0.05
-	}
-	if phiCRad <= -math.Pi/2 {
-		phiCRad = -math.Pi/2 + 0.05
-	}
-
-	i := terms.integral()
-	missed := func(kp, ki, kd, tf float64) bool {
-		c := complex(kp, 0) + complex(ki, 0)*i + complex(kd, 0)*terms.derivative(tf)
-		return !(math.Abs(cmplx.Phase(c)-phiCRad) <= pidtuneMarginTol*math.Pi/180)
-	}
-	if terms.pidf == pidtunePIDFDefaultTf {
-		tf := .1 / wc
-		pid.Kp, pid.Ki, pid.Kd = pidFromPhase(terms, magP, phiCRad, 5.0, tf)
-		pid.Tf = tf
-		if pid.Kp < 0 || pid.Ki < 0 || pid.Kd < 0 || missed(pid.Kp, pid.Ki, pid.Kd, tf) {
-			return fmt.Errorf("PIDF with Tf = 0.1/wc misses the target phase at wc=%g: %w", wc, ErrPIDTuningTargetUnattainable)
-		}
-		return nil
-	}
-	// Iteratively design PID then compensate for filter (Tf=Td/10) phase loss.
-	phiAdj := phiCRad
-	var Kp, Ki, Kd float64
-	for range 100 {
-		Kp, Ki, Kd = pidFromPhase(terms, magP, phiAdj, 5.0, 0)
-		Td := 0.0
-		if Kp > 0 {
-			Td = Kd / Kp
-		}
-		Tf := Td / 10
-		if Tf <= 0 {
-			Tf = 1.0 / (10 * wc)
-		}
-
-		C := complex(Kp, 0) + complex(Ki, 0)*i + complex(Kd, 0)*terms.derivative(Tf)
-		cMag := cmplx.Abs(C)
-		if cMag == 0 {
-			break
-		}
-		scale := 1.0 / (cMag * magP)
-		Kp *= scale
-		Ki *= scale
-		Kd *= scale
-
-		pErr := phiCRad - cmplx.Phase(C)
-		if math.Abs(pErr) < 1e-12 {
-			break
-		}
-		phiAdj += pErr
-		if phiAdj >= math.Pi/2 {
-			phiAdj = math.Pi/2 - 0.05
-		}
-		if phiAdj <= -math.Pi/2 {
-			phiAdj = -math.Pi/2 + 0.05
-		}
-	}
-
-	pid.Kp = Kp
-	pid.Ki = Ki
-	pid.Kd = Kd
-	Td := 0.0
-	if Kp > 0 {
-		Td = Kd / Kp
-	}
-	pid.Tf = Td / 10
-	if pid.Tf <= 0 {
-		pid.Tf = 1.0 / (10 * wc)
-	}
-	if terms.pidf == pidtunePIDFIterate && missed(pid.Kp, pid.Ki, pid.Kd, pid.Tf) {
-		return errPidtunePIDFMiss
-	}
-	return nil
 }
