@@ -1,271 +1,35 @@
-{"version":1,"task_id":"S7ERV4","kind":"block","at":"2026-10-19T12:08:51.499684Z","agent":"coordinator@owner","text":"Owner 2026-10-19: perf regression deferred; handle later"}
-{"version":1,"task_id":"H3JFDJ","kind":"block","at":"2026-10-19T16:59:51.402526Z","agent":"coordinator@owner","text":"Owner 2026-10-19: perf regressions deferred"}
 {"version":1,"task_id":"DEFBBM","kind":"created","at":"2026-10-20T18:01:44.581379Z"}
-{"version":1,"task_id":"JHPQ77","kind":"created","at":"2026-10-22T01:57:28.823858Z"}
-{"version":1,"task_id":"5SEUR5","kind":"created","at":"2026-10-22T01:57:28.854264Z"}
-{"version":1,"task_id":"ZQZ3AO","kind":"created","at":"2026-10-22T19:50:38.663908Z"}
-{"version":1,"task_id":"HEOZ5K","kind":"created","at":"2026-10-22T19:50:38.791954Z"}
 {"version":1,"task_id":"CKAI65","kind":"created","at":"2026-10-25T15:52:24.133376Z"}
 {"version":1,"task_id":"MQKRR4","kind":"created","at":"2026-10-26T14:05:38.530011Z"}
 {"version":1,"task_id":"TV3THH","kind":"result","at":"2026-10-26T19:02:07.909244Z","agent":"coordinator@riccati-wave31","text":"PR #373"}
-{"version":1,"task_id":"TV3THH","kind":"open","at":"2026-10-26T19:22:16.782743Z","agent":"coordinator@riccati-wave31","text":"partial shipped in #373; residuals in body"}
 {"version":1,"task_id":"RL6IT7","kind":"created","at":"2026-10-26T20:57:05.322048Z"}
 {"version":1,"task_id":"Y6BJEX","kind":"created","at":"2026-10-27T05:19:09.9319Z"}
-{"version":1,"task_id":"3VJ6SI","kind":"created","at":"2026-10-27T08:38:05.886647Z"}
-{"version":1,"task_id":"33QF2B","kind":"created","at":"2026-10-27T16:06:12.777824Z"}
-{"version":1,"task_id":"IP4PC3","kind":"open","at":"2026-10-27T19:43:53.986533Z","agent":"coordinator@wave44","text":"Parked after wave 44 (2 rounds, both blocked); see body"}
-{"version":1,"task_id":"OIBZU6","kind":"created","at":"2026-10-28T08:09:48.012387Z"}
-{"version":1,"task_id":"EF27NF","kind":"created","at":"2026-10-28T18:08:34.346608Z"}
-{"version":1,"task_id":"RBKLJ5","kind":"created","at":"2026-10-28T23:49:57.038735Z"}
-{"version":1,"task_id":"O4VSO2","kind":"created","at":"2026-10-28T23:49:57.055006Z"}
-{"version":1,"task_id":"OSLSY3","kind":"created","at":"2026-10-29T02:29:15.306377Z"}
-{"version":1,"task_id":"B7IOCE","kind":"created","at":"2026-10-29T05:30:16.870784Z"}
-{"version":1,"task_id":"N7HDNC","kind":"created","at":"2026-10-29T07:37:53.80649Z"}
-{"version":1,"task_id":"VBZ5DC","kind":"created","at":"2026-10-29T09:33:28.029603Z"}
-{"version":1,"task_id":"4ZWFL5","kind":"created","at":"2026-10-29T10:46:24.2763Z"}
-{"version":1,"task_id":"WWDWIK","kind":"created","at":"2026-10-29T11:02:24.006567Z"}
-{"version":1,"task_id":"DNK4UJ","kind":"created","at":"2026-10-29T11:02:24.026355Z"}
-{"version":1,"task_id":"LCGXYG","kind":"created","at":"2026-10-29T11:02:24.043387Z"}
-{"version":1,"task_id":"ELT76F","kind":"block","at":"2026-10-29T12:01:47.687946Z","agent":"coordinator@wave54","text":"Parked at parked/descriptor-elt76f-staircase after 2-round hard stop; redesign L4BCTU."}
-{"version":1,"task_id":"L4BCTU","kind":"block","at":"2026-10-29T12:02:26.578646Z","text":"Gated: advisor design ruling plus dump-only feasibility first; priority below ready CORE work."}
-{"version":1,"task_id":"6DLJUF","kind":"created","at":"2026-10-29T13:56:41.663952Z"}
-{"version":1,"task_id":"46SKJH","kind":"block","at":"2026-10-29T16:22:14.379447Z","text":"needs sweep of re-promoted rows + advisor ruling"}
-{"version":1,"task_id":"PJQGPT","kind":"created","at":"2026-10-29T16:50:37.648963Z"}
-{"version":1,"task_id":"3PWI4Q","kind":"block","at":"2026-10-29T19:47:42.340596Z","agent":"coordinator@wave56","text":"parked: parked/lsfit-wave56-f0c5233; S-\u003eU from pencil target (redundant pole, UEG4D5), band 3 fails, perf 0.81%"}
-{"version":1,"task_id":"Y6WWVQ","kind":"created","at":"2026-10-29T19:55:52.131747Z"}
-{"version":1,"task_id":"LPEXWJ","kind":"created","at":"2026-10-30T02:43:32.342638Z"}
-{"version":1,"task_id":"2WPHMT","kind":"created","at":"2026-10-30T04:32:31.930254Z"}
-{"version":1,"task_id":"FW325O","kind":"created","at":"2026-10-30T05:10:46.256906Z"}
-{"version":1,"task_id":"YZZXHN","kind":"created","at":"2026-10-31T07:24:04.849634Z"}
-{"version":1,"task_id":"3JEZII","kind":"created","at":"2026-10-31T19:19:30.665216Z"}
-{"version":1,"task_id":"ZZYCY7","kind":"created","at":"2026-10-31T21:57:06.729203Z"}
 {"version":1,"task_id":"ILI7DZ","kind":"claim","at":"2026-10-31T21:57:07.058503Z","agent":"coordinator@ls-rules"}
-{"version":1,"task_id":"K6N35B","kind":"created","at":"2026-11-01T00:26:18.901382Z"}
-{"version":1,"task_id":"SJHCSB","kind":"created","at":"2026-11-01T00:26:58.490295Z"}
-{"version":1,"task_id":"6VXJ47","kind":"created","at":"2026-11-01T01:12:33.408452Z"}
-{"version":1,"task_id":"YBADPE","kind":"created","at":"2026-11-01T17:08:48.035867Z"}
-{"version":1,"task_id":"NN3G4U","kind":"block","at":"2026-11-01T17:55:52.436448Z","agent":"coordinator@track3","text":"Option C does not separate; needs design ruling"}
-{"version":1,"task_id":"SEKIS5","kind":"created","at":"2026-11-01T18:26:05.1546Z"}
-{"version":1,"task_id":"J7S2OG","kind":"created","at":"2026-11-02T17:54:27.43866Z"}
-{"version":1,"task_id":"7MP62G","kind":"block","at":"2026-11-02T18:41:00.338785Z","agent":"coordinator@track6","text":"Honest margin breaks more than it fixes; design needed"}
-{"version":1,"task_id":"T7WMMQ","kind":"created","at":"2026-11-02T19:18:23.046408Z"}
-{"version":1,"task_id":"ISPQMN","kind":"created","at":"2026-11-02T21:44:17.864772Z"}
-{"version":1,"task_id":"PLBF35","kind":"created","at":"2026-11-03T02:05:59.967157Z"}
-{"version":1,"task_id":"MLHDE3","kind":"created","at":"2026-11-03T02:08:34.631954Z"}
-{"version":1,"task_id":"A55GER","kind":"block","at":"2026-11-03T02:32:58.606593Z","agent":"coordinator@fix4","text":"Premise wrong; design needed"}
-{"version":1,"task_id":"ROM6QM","kind":"created","at":"2026-11-03T02:32:58.628926Z"}
-{"version":1,"task_id":"D75EIL","kind":"created","at":"2026-11-03T02:33:28.518925Z"}
-{"version":1,"task_id":"EN7F6E","kind":"created","at":"2026-11-03T04:33:57.202106Z"}
 {"version":1,"task_id":"636KM5","kind":"block","at":"2026-11-03T21:23:03.441234Z","text":"needs user decision: local nightly scheduler (launchd/cron/scheduled task)"}
-{"version":1,"task_id":"AL5C3X","kind":"created","at":"2026-11-04T01:22:24.755521Z"}
-{"version":1,"task_id":"CMKQI6","kind":"created","at":"2026-11-04T02:09:14.705917Z"}
-{"version":1,"task_id":"GQU2HM","kind":"created","at":"2026-11-04T16:52:33.483091Z"}
-{"version":1,"task_id":"HMLJ7E","kind":"created","at":"2026-11-04T21:27:40.227105Z"}
-{"version":1,"task_id":"Y4ZMVO","kind":"created","at":"2026-11-04T21:27:40.264056Z"}
-{"version":1,"task_id":"JFSSB6","kind":"created","at":"2026-11-04T21:54:51.814768Z"}
-{"version":1,"task_id":"E4I2NU","kind":"created","at":"2026-11-05T00:46:33.046115Z"}
-{"version":1,"task_id":"B32AYZ","kind":"created","at":"2026-11-05T10:55:08.791105Z"}
-{"version":1,"task_id":"OONM2J","kind":"created","at":"2026-11-05T10:55:08.848448Z"}
-{"version":1,"task_id":"RNOPTT","kind":"created","at":"2026-11-05T16:58:17.523711Z"}
-{"version":1,"task_id":"Y2MRE4","kind":"created","at":"2026-11-05T18:03:27.10806Z"}
-{"version":1,"task_id":"DLLJXS","kind":"created","at":"2026-11-05T20:00:50.325032Z"}
-{"version":1,"task_id":"GIQA2D","kind":"created","at":"2026-11-06T01:47:36.231476Z"}
-{"version":1,"task_id":"LB5WVF","kind":"created","at":"2026-11-06T01:50:05.521596Z"}
-{"version":1,"task_id":"6G55WF","kind":"created","at":"2026-11-06T07:49:38.808455Z"}
-{"version":1,"task_id":"LA6PVT","kind":"created","at":"2026-11-07T04:27:02.265126Z"}
-{"version":1,"task_id":"Z2GFZ3","kind":"created","at":"2026-11-07T07:28:56.742995Z"}
-{"version":1,"task_id":"4FMACE","kind":"created","at":"2026-11-07T10:29:25.570828Z"}
-{"version":1,"task_id":"BXQOFW","kind":"created","at":"2026-11-07T13:37:13.952085Z"}
-{"version":1,"task_id":"H5OEFY","kind":"created","at":"2026-11-07T13:37:13.974382Z"}
-{"version":1,"task_id":"HUYADU","kind":"created","at":"2026-11-07T16:30:05.3592Z"}
-{"version":1,"task_id":"VC4ZE2","kind":"created","at":"2026-11-07T16:30:05.382412Z"}
-{"version":1,"task_id":"5SF2DU","kind":"created","at":"2026-11-07T19:29:44.082681Z"}
 {"version":1,"task_id":"JBNVAG","kind":"created","at":"2026-11-07T23:48:52.390423Z"}
-{"version":1,"task_id":"JC656V","kind":"created","at":"2026-11-08T00:30:57.671986Z"}
-{"version":1,"task_id":"B7OZZ5","kind":"created","at":"2026-11-08T03:32:57.268933Z"}
-{"version":1,"task_id":"UNB6PM","kind":"created","at":"2026-11-08T03:32:57.289515Z"}
-{"version":1,"task_id":"YRKSPD","kind":"created","at":"2026-11-08T03:32:57.309264Z"}
-{"version":1,"task_id":"44YUWR","kind":"block","at":"2026-11-08T03:40:33.052059Z","agent":"coordinator@controlsys-worker","text":"parked into ZOJBZX/B7OZZ5: option (a) 21/27 WORSE; WIP fe6b00f wt-44YUWR"}
-{"version":1,"task_id":"Z4YCXW","kind":"created","at":"2026-11-08T04:24:39.732342Z"}
-{"version":1,"task_id":"ZD5CMJ","kind":"created","at":"2026-11-08T16:19:02.31916Z"}
-{"version":1,"task_id":"PIWWN3","kind":"created","at":"2026-11-08T16:19:02.344017Z"}
 {"version":1,"task_id":"GRSO2O","kind":"created","at":"2026-11-08T16:19:02.36283Z"}
-{"version":1,"task_id":"PVKFV2","kind":"created","at":"2026-11-08T21:53:52.933568Z"}
-{"version":1,"task_id":"UO6OKT","kind":"created","at":"2026-11-08T21:53:52.954472Z"}
-{"version":1,"task_id":"GYQVD2","kind":"created","at":"2026-11-08T21:53:52.974263Z"}
-{"version":1,"task_id":"Y7B5IC","kind":"created","at":"2026-11-09T04:03:29.451633Z"}
-{"version":1,"task_id":"7CHYMO","kind":"created","at":"2026-11-09T06:01:22.073383Z"}
-{"version":1,"task_id":"3MQSPP","kind":"created","at":"2026-11-09T06:01:22.098848Z"}
-{"version":1,"task_id":"JZXVUL","kind":"created","at":"2026-11-09T07:08:28.88786Z"}
-{"version":1,"task_id":"GCK3OT","kind":"created","at":"2026-11-09T11:14:50.946219Z"}
-{"version":1,"task_id":"E37TZD","kind":"created","at":"2026-11-09T11:14:50.985831Z"}
-{"version":1,"task_id":"TDFRYC","kind":"created","at":"2026-11-09T13:35:56.178854Z"}
-{"version":1,"task_id":"Q3MOAP","kind":"created","at":"2026-11-09T13:35:56.199217Z"}
-{"version":1,"task_id":"GSVIEP","kind":"created","at":"2026-11-09T14:18:35.44212Z"}
-{"version":1,"task_id":"UEZ3BB","kind":"created","at":"2026-11-09T14:55:37.641049Z"}
-{"version":1,"task_id":"KSG6KW","kind":"created","at":"2026-11-09T15:12:11.502969Z"}
-{"version":1,"task_id":"CR27PO","kind":"created","at":"2026-11-09T15:12:11.527882Z"}
-{"version":1,"task_id":"VI3FI5","kind":"created","at":"2026-11-10T02:48:53.771052Z"}
-{"version":1,"task_id":"YXGDZV","kind":"created","at":"2026-11-10T02:51:39.647259Z"}
-{"version":1,"task_id":"V7353W","kind":"created","at":"2026-11-10T06:43:28.362679Z"}
-{"version":1,"task_id":"IYDESL","kind":"created","at":"2026-11-10T06:43:28.383779Z"}
-{"version":1,"task_id":"7MNTX7","kind":"created","at":"2026-11-10T10:19:21.231768Z"}
-{"version":1,"task_id":"5W6NKK","kind":"created","at":"2026-11-10T13:14:52.768783Z"}
-{"version":1,"task_id":"PK2Z2U","kind":"created","at":"2026-11-11T00:53:15.507975Z"}
-{"version":1,"task_id":"XXNNNN","kind":"created","at":"2026-11-11T07:13:34.915203Z"}
-{"version":1,"task_id":"IPYZFJ","kind":"created","at":"2026-11-11T10:16:09.255541Z"}
-{"version":1,"task_id":"IG4C66","kind":"created","at":"2026-11-11T12:33:24.165736Z"}
-{"version":1,"task_id":"OB47PD","kind":"created","at":"2026-11-11T20:03:50.971791Z"}
-{"version":1,"task_id":"PI6OY2","kind":"created","at":"2026-11-11T20:24:22.911649Z"}
-{"version":1,"task_id":"AIFFAD","kind":"created","at":"2026-11-11T22:57:56.760697Z"}
-{"version":1,"task_id":"GSFDK5","kind":"created","at":"2026-11-11T23:06:46.351506Z"}
-{"version":1,"task_id":"5ZW6B7","kind":"created","at":"2026-11-12T04:42:28.337556Z"}
-{"version":1,"task_id":"WGN47D","kind":"created","at":"2026-11-12T22:48:31.842817Z"}
-{"version":1,"task_id":"FR7SPY","kind":"created","at":"2026-11-12T22:48:31.866714Z"}
-{"version":1,"task_id":"WS7DTJ","kind":"created","at":"2026-11-12T22:48:31.885783Z"}
-{"version":1,"task_id":"IN5H2N","kind":"created","at":"2026-11-12T22:48:31.905021Z"}
-{"version":1,"task_id":"K6FLVB","kind":"created","at":"2026-11-13T04:10:47.49428Z"}
-{"version":1,"task_id":"AYFZZM","kind":"created","at":"2026-11-13T05:15:00.814314Z"}
-{"version":1,"task_id":"X4GXSJ","kind":"created","at":"2026-11-13T06:01:32.762171Z"}
-{"version":1,"task_id":"7BNFBQ","kind":"created","at":"2026-11-13T06:07:11.706082Z"}
-{"version":1,"task_id":"6H3RFU","kind":"created","at":"2026-11-13T07:42:25.175636Z"}
-{"version":1,"task_id":"CHS3KG","kind":"created","at":"2026-11-13T12:34:54.167942Z"}
-{"version":1,"task_id":"UBT3RT","kind":"created","at":"2026-11-14T04:47:34.376856Z"}
-{"version":1,"task_id":"UB7XXO","kind":"created","at":"2026-11-14T06:42:16.370104Z"}
-{"version":1,"task_id":"P7L7YN","kind":"created","at":"2026-11-14T15:57:58.440645Z"}
-{"version":1,"task_id":"MR4JP2","kind":"created","at":"2026-11-14T23:55:21.305546Z"}
-{"version":1,"task_id":"M7C5WS","kind":"created","at":"2026-11-14T23:55:21.332371Z"}
-{"version":1,"task_id":"42CS4M","kind":"created","at":"2026-11-15T00:35:20.509994Z"}
-{"version":1,"task_id":"PIIUKX","kind":"created","at":"2026-11-15T04:10:16.010309Z"}
-{"version":1,"task_id":"TL4ZIH","kind":"created","at":"2026-11-15T07:49:51.441098Z"}
-{"version":1,"task_id":"42WR2Y","kind":"created","at":"2026-11-15T14:00:59.952967Z"}
-{"version":1,"task_id":"ZEL7WL","kind":"created","at":"2026-11-15T18:44:47.695721Z"}
-{"version":1,"task_id":"X46FMC","kind":"created","at":"2026-11-15T19:16:47.980746Z"}
 {"version":1,"task_id":"4FMACE","kind":"result","at":"2026-11-16T03:14:24.528442Z","text":"Netlib 3.12 dgebal + gonum Dgebal include the diagonal in balancing norms (dgebal.f:341); controlsys balance excludes"}
-{"version":1,"task_id":"A63BCV","kind":"created","at":"2026-11-16T09:43:20.154222Z"}
-{"version":1,"task_id":"RG4MA6","kind":"created","at":"2026-11-16T13:25:35.321105Z"}
-{"version":1,"task_id":"7VOLRG","kind":"created","at":"2026-11-16T14:39:56.570459Z"}
-{"version":1,"task_id":"5LHZPQ","kind":"created","at":"2026-11-16T15:29:24.082219Z"}
-{"version":1,"task_id":"TNXLBN","kind":"created","at":"2026-11-17T03:21:33.415093Z"}
-{"version":1,"task_id":"2GD5Q5","kind":"block","at":"2026-11-17T16:01:05.863383Z","agent":"coordinator@worker","text":"Blocked: GVD7AS square Zeros certificate + caller adaptation (re-scope 7) not on main (wt-GVD7AS WIP unwired; (c) re-run in 90f6527f scratchpad gvd7as/p4 unreported). Needs ruling: non-square 'within terms' — any within-terms model ([] generic) vs rank-k neighbour / compressed square sub-pencil zeros (KF4VME 0:5404). Measure-only: ~25% wide/tall rows disagree with construction (tables in worker report). Re-dispatch after GVD7AS lands + ruling."}
-{"version":1,"task_id":"KLKIUV","kind":"created","at":"2026-11-17T16:56:05.811442Z"}
-{"version":1,"task_id":"CWEPEB","kind":"created","at":"2026-11-17T16:57:16.786203Z"}
-{"version":1,"task_id":"AOJLRL","kind":"created","at":"2026-11-18T13:10:20.990438Z"}
-{"version":1,"task_id":"4I64XI","kind":"created","at":"2026-11-18T13:10:21.01364Z"}
-{"version":1,"task_id":"UAJBX7","kind":"created","at":"2026-11-18T13:10:21.037877Z"}
-{"version":1,"task_id":"SECUXT","kind":"created","at":"2026-11-18T13:20:01.996527Z"}
-{"version":1,"task_id":"G3Z43Q","kind":"created","at":"2026-11-18T13:54:20.533863Z"}
-{"version":1,"task_id":"P7TPHU","kind":"created","at":"2026-11-18T20:29:49.182786Z"}
-{"version":1,"task_id":"SGROCT","kind":"created","at":"2026-11-18T20:29:49.208333Z"}
-{"version":1,"task_id":"43EIC7","kind":"created","at":"2026-11-18T20:29:49.234264Z"}
-{"version":1,"task_id":"275KWB","kind":"created","at":"2026-11-19T03:26:38.780387Z"}
-{"version":1,"task_id":"MDKTJJ","kind":"created","at":"2026-11-19T03:26:38.814501Z"}
-{"version":1,"task_id":"7YM5XD","kind":"created","at":"2026-11-19T03:37:55.170317Z"}
-{"version":1,"task_id":"2JQJGK","kind":"created","at":"2026-11-19T12:45:37.707547Z"}
-{"version":1,"task_id":"6WHMIB","kind":"created","at":"2026-11-19T13:06:41.088306Z"}
-{"version":1,"task_id":"6UHLZO","kind":"created","at":"2026-11-19T13:15:18.606748Z"}
-{"version":1,"task_id":"WICZ3U","kind":"created","at":"2026-11-19T13:15:18.633667Z"}
 {"version":1,"task_id":"3GNXSX","kind":"created","at":"2026-11-19T15:36:04.8295Z"}
-{"version":1,"task_id":"TIL7CH","kind":"created","at":"2026-11-19T18:24:08.513854Z"}
-{"version":1,"task_id":"DB634P","kind":"created","at":"2026-11-19T20:32:47.781298Z"}
-{"version":1,"task_id":"VYXB76","kind":"created","at":"2026-11-19T20:53:25.477909Z"}
-{"version":1,"task_id":"JKGO7L","kind":"created","at":"2026-11-19T20:53:25.510593Z"}
-{"version":1,"task_id":"OL66TX","kind":"created","at":"2026-11-20T03:44:01.649845Z"}
-{"version":1,"task_id":"XYJEAB","kind":"created","at":"2026-11-20T13:52:06.099343Z"}
-{"version":1,"task_id":"GW7IRR","kind":"created","at":"2026-11-20T15:03:17.977134Z"}
-{"version":1,"task_id":"B3LQDM","kind":"created","at":"2026-11-20T18:51:14.842431Z"}
-{"version":1,"task_id":"UKEMIR","kind":"created","at":"2026-11-21T02:13:24.525628Z"}
-{"version":1,"task_id":"FIZDHP","kind":"created","at":"2026-11-21T19:50:45.314798Z"}
-{"version":1,"task_id":"F2FY5Z","kind":"created","at":"2026-11-22T02:42:50.82574Z"}
-{"version":1,"task_id":"RELZQD","kind":"created","at":"2026-11-22T10:09:51.478493Z"}
-{"version":1,"task_id":"T5K2XC","kind":"created","at":"2026-11-22T15:57:10.96176Z"}
-{"version":1,"task_id":"RG5WOC","kind":"created","at":"2026-11-22T21:35:44.061853Z"}
-{"version":1,"task_id":"722CNK","kind":"created","at":"2026-11-22T23:38:18.817212Z"}
-{"version":1,"task_id":"DPNHWZ","kind":"created","at":"2026-11-23T04:28:47.658527Z"}
-{"version":1,"task_id":"H2JZRH","kind":"created","at":"2026-11-23T07:10:03.029335Z"}
-{"version":1,"task_id":"5CIZPR","kind":"created","at":"2026-11-23T07:10:03.187171Z"}
-{"version":1,"task_id":"DXREIG","kind":"created","at":"2026-11-23T07:52:01.156098Z"}
-{"version":1,"task_id":"R76ZDH","kind":"created","at":"2026-11-25T02:33:49.599727Z"}
-{"version":1,"task_id":"UWAQWX","kind":"created","at":"2026-11-26T05:58:00.947021Z"}
 {"version":1,"task_id":"UWAQWX","kind":"result","at":"2026-11-27T13:57:14.270503Z","text":"T3IVBX ruling Q3: C2DMap FOH +27% (amd64 +21%) vs C2D on cond/13 because Γ1 computed twice."}
-{"version":1,"task_id":"DPTLBE","kind":"created","at":"2026-11-27T13:57:40.17788Z"}
-{"version":1,"task_id":"Y3ISLH","kind":"created","at":"2026-11-28T03:21:51.311873Z"}
-{"version":1,"task_id":"R3M5GX","kind":"created","at":"2026-11-28T06:05:51.018107Z"}
-{"version":1,"task_id":"A22K3J","kind":"created","at":"2026-11-28T22:09:58.091421Z"}
-{"version":1,"task_id":"XJLGUT","kind":"created","at":"2026-11-28T22:57:45.367311Z"}
-{"version":1,"task_id":"OO2ZLM","kind":"created","at":"2026-11-28T22:57:45.406571Z"}
-{"version":1,"task_id":"DWHSOE","kind":"created","at":"2026-11-29T00:28:07.932941Z"}
-{"version":1,"task_id":"PIZE5Y","kind":"created","at":"2026-11-29T02:01:17.878873Z"}
-{"version":1,"task_id":"UFOFMX","kind":"created","at":"2026-11-29T02:01:17.916434Z"}
-{"version":1,"task_id":"NSG7JE","kind":"created","at":"2026-11-29T08:32:03.42192Z"}
-{"version":1,"task_id":"J6Z4QN","kind":"created","at":"2026-11-30T02:10:31.848294Z"}
-{"version":1,"task_id":"FSVUMS","kind":"created","at":"2026-11-30T07:01:19.470415Z"}
-{"version":1,"task_id":"2WUKGC","kind":"created","at":"2026-12-03T01:35:46.569734Z"}
-{"version":1,"task_id":"3OZPH7","kind":"created","at":"2026-12-03T01:35:46.606184Z"}
-{"version":1,"task_id":"P5DSL2","kind":"created","at":"2026-12-03T01:35:46.643399Z"}
-{"version":1,"task_id":"KFHDB7","kind":"claim","at":"2026-12-03T03:44:59.97929Z","agent":"coordinator@kfhdb7-pr1"}
-{"version":1,"task_id":"LXJJFU","kind":"created","at":"2026-12-03T15:08:23.161475Z"}
-{"version":1,"task_id":"VYRT7L","kind":"created","at":"2026-12-03T15:08:23.181433Z"}
-{"version":1,"task_id":"FB3BXA","kind":"created","at":"2026-12-03T15:08:23.201678Z"}
-{"version":1,"task_id":"LBYZHI","kind":"created","at":"2026-12-03T15:08:23.221678Z"}
-{"version":1,"task_id":"M3TW6A","kind":"created","at":"2026-12-03T21:59:15.879809Z"}
-{"version":1,"task_id":"627EOD","kind":"created","at":"2026-12-03T21:59:15.904219Z"}
-{"version":1,"task_id":"OPAOT3","kind":"created","at":"2026-12-04T01:56:27.979922Z"}
-{"version":1,"task_id":"ESTTH6","kind":"created","at":"2026-12-04T16:16:26.202942Z"}
-{"version":1,"task_id":"DQUFG5","kind":"created","at":"2026-12-04T18:06:24.894574Z"}
-{"version":1,"task_id":"CHQZ4R","kind":"created","at":"2026-12-05T14:41:13.333758Z"}
-{"version":1,"task_id":"WTAJK3","kind":"created","at":"2026-12-05T23:16:07.31711Z"}
-{"version":1,"task_id":"EBJ4TI","kind":"created","at":"2026-12-05T23:16:07.342667Z"}
-{"version":1,"task_id":"UU32CB","kind":"created","at":"2026-12-05T23:32:04.195943Z"}
-{"version":1,"task_id":"IH5UST","kind":"created","at":"2026-12-06T03:01:38.741342Z"}
-{"version":1,"task_id":"UBICIL","kind":"created","at":"2026-12-07T09:13:28.250939Z"}
-{"version":1,"task_id":"3WHJU6","kind":"created","at":"2026-12-07T14:29:48.153072Z"}
-{"version":1,"task_id":"O3YS2P","kind":"created","at":"2026-12-07T14:29:48.199959Z"}
-{"version":1,"task_id":"2S2632","kind":"created","at":"2026-12-07T15:40:30.999455Z"}
-{"version":1,"task_id":"6TZKKC","kind":"created","at":"2026-12-07T23:47:17.154419Z"}
-{"version":1,"task_id":"R6XLBU","kind":"created","at":"2026-12-08T03:08:18.72123Z"}
-{"version":1,"task_id":"7KZOJU","kind":"created","at":"2026-12-10T01:47:31.647933Z"}
-{"version":1,"task_id":"WXR5GR","kind":"created","at":"2026-12-10T01:47:31.694735Z"}
-{"version":1,"task_id":"Z3KXTP","kind":"created","at":"2026-12-10T01:47:31.739102Z"}
-{"version":1,"task_id":"SBAA3S","kind":"created","at":"2026-12-13T11:47:37.830878Z"}
-{"version":1,"task_id":"N47BJM","kind":"created","at":"2026-12-13T16:25:50.800172Z"}
-{"version":1,"task_id":"WO5FLH","kind":"created","at":"2026-12-13T19:46:30.795202Z"}
-{"version":1,"task_id":"I5LGXI","kind":"created","at":"2026-12-16T15:33:54.983081Z"}
 {"version":1,"task_id":"SBAA3S","kind":"result","at":"2026-12-19T07:57:19.1194Z","text":"#627 balanced QZ costs 0.77ms, 187kB, 54 allocs on Index1_N40. See census/mv6edx/benchcmp-6dcc554a."}
 {"version":1,"task_id":"2JQJGK","kind":"result","at":"2026-12-20T00:52:59.631716Z","text":"KOOUZC replay confirms #614/#615 rejected the six foot cases per CPU. See census/koouzc/pr-body.md line 69."}
 {"version":1,"task_id":"TJG3H7","kind":"result","at":"2026-12-20T08:58:54.814955Z","text":"v0.20.23 on 91e27e7e and 66a9ee88. 363 misses each arch across both sets. arm64 condd/172 19898.209 vs 1.10534."}
 {"version":1,"task_id":"K5XSBK","kind":"result","at":"2026-12-20T09:53:09.108281Z","text":"91e27e7e, 27 exact integrator cases per arch already finite after ZOH. FCMHR5 fixes one new case in 66a9ee88."}
-{"version":1,"task_id":"JODWLO","kind":"claim","at":"2026-12-20T10:27:22.845579Z","agent":"coordinator@discrete"}
-{"version":1,"task_id":"TJG3H7","kind":"claim","at":"2026-12-20T10:27:22.914382Z","agent":"coordinator@discrete"}
 {"version":1,"task_id":"TJG3H7","kind":"result","at":"2026-12-20T10:54:58.206367Z","agent":"coordinator@discrete","text":"Main exact matches 169/200 arm and 173/200 amd above 10x. Nearest ZOH plus 10-step power both miss 167/166."}
 {"version":1,"task_id":"JODWLO","kind":"result","at":"2026-12-20T10:54:58.27471Z","agent":"coordinator@discrete","text":"stfr/428 amd64 loss starts in D2C. 4607 gain fails after ZOH but exact ten-step reference rounded once passes both."}
-{"version":1,"task_id":"KQXK27","kind":"created","at":"2026-12-20T14:05:29.596776Z"}
 {"version":1,"task_id":"JODWLO","kind":"result","at":"2026-12-20T17:34:56.425623Z","agent":"coordinator@discrete","text":"Exact stfr losses on arm/amd start at reduction in 45/60 calls, reverse conversion in 8/12, resampling in 46/34."}
 {"version":1,"task_id":"TJG3H7","kind":"result","at":"2026-12-20T17:34:56.518757Z","agent":"coordinator@discrete","text":"Even rounding a direct ten-step power once misses 168/200 arm and 167/200 amd cases. No arithmetic change in #631."}
-{"version":1,"task_id":"TUL6D3","kind":"created","at":"2026-12-21T10:48:24.262Z"}
-{"version":1,"task_id":"D32QOZ","kind":"claim","at":"2026-12-21T15:15:51.745209Z","agent":"coordinator@cost"}
-{"version":1,"task_id":"DJBGFL","kind":"claim","at":"2026-12-21T15:15:51.806141Z","agent":"coordinator@cost"}
-{"version":1,"task_id":"SMF3X7","kind":"claim","at":"2026-12-21T15:15:51.87082Z","agent":"coordinator@cost"}
-{"version":1,"task_id":"GWV7YO","kind":"claim","at":"2026-12-21T15:55:22.352851Z","agent":"coordinator@cost"}
-{"version":1,"task_id":"C46A4Z","kind":"claim","at":"2026-12-21T16:04:48.482528Z","agent":"coordinator@cost"}
-{"version":1,"task_id":"XGYTZV","kind":"claim","at":"2026-12-21T16:14:16.019878Z","agent":"coordinator@cost"}
 {"version":1,"task_id":"XGYTZV","kind":"result","at":"2026-12-21T16:19:42.470861Z","agent":"coordinator@cost","text":"Both CPUs panic in exact PID check for E=A=MaxFloat64, Kp=D=1, B=C=0. Public Pidtune returned errors."}
 {"version":1,"task_id":"D32QOZ","kind":"result","at":"2026-12-21T16:19:42.668756Z","agent":"coordinator@cost","text":"42k delayed sums per CPU match exact. Third residual still spends 708k allocations on dio108 Step. Testing bounds."}
-{"version":1,"task_id":"6I64LC","kind":"claim","at":"2026-12-21T16:28:48.579075Z","agent":"coordinator@scales"}
 {"version":1,"task_id":"2WUKGC","kind":"result","at":"2026-12-21T16:46:25.531059Z","text":"IIT274 and 6I64LC. Exact graded state similarities hide TF errors near the origin in 10/12 probes on two CPUs."}
-{"version":1,"task_id":"Y5WWOC","kind":"claim","at":"2026-12-21T17:00:08.477341Z","agent":"coordinator@scales"}
-{"version":1,"task_id":"UB7CLC","kind":"claim","at":"2026-12-21T17:02:09.689227Z","agent":"coordinator@scales"}
-{"version":1,"task_id":"PIE2G5","kind":"claim","at":"2026-12-21T17:02:09.776916Z","agent":"coordinator@scales"}
 {"version":1,"task_id":"Y5WWOC","kind":"result","at":"2026-12-21T17:06:12.097781Z","agent":"coordinator@scales","text":"Both CPUs give Inf with a warning on sc-nse/41 and sc-fzd/210. Exact power-of-two scaling recovers finite estimates."}
 {"version":1,"task_id":"UB7CLC","kind":"result","at":"2026-12-21T17:06:12.190122Z","agent":"coordinator@scales","text":"sc-gen/113 gives 79 nonfinite pencil evaluations in 81 points on both CPUs. Rescaled inputs give 81 exact zeros."}
 {"version":1,"task_id":"GSVIEP","kind":"result","at":"2026-12-21T18:27:43.7655Z","text":"1ba692ae ctrl/572 still no value on arm64 ErrNotConverged, not ErrNoStabilizing. AMD returns X,K plus warning."}
 {"version":1,"task_id":"GYQVD2","kind":"result","at":"2026-12-21T18:27:43.802917Z","text":"e70c73d0 rv48/2351 returns warning on both CPUs but rel X=1.742 K=1 vs 320-bit. Other 3 literals match."}
 {"version":1,"task_id":"DLLJXS","kind":"result","at":"2026-12-21T18:27:43.8528Z","text":"1ba692ae Lqr,Care,Dare reject both off-diagonal NaNs via riccatiArgs. isSymmetric itself still accepts them."}
 {"version":1,"task_id":"6I64LC","kind":"result","at":"2026-12-21T18:37:19.874145Z","agent":"coordinator@scales","text":"Both CPUs HP3RZO C*2^61 drops 8 poles to 6, unstable. Weight sqrt(eps)*max|A| keeps 8 and error below 1e-8."}
-{"version":1,"task_id":"HRPG4E","kind":"claim","at":"2026-12-21T19:52:41.7418Z","agent":"coordinator@holds"}
 {"version":1,"task_id":"HRPG4E","kind":"result","at":"2026-12-21T19:52:41.898414Z","agent":"coordinator@holds","text":"PR 636 redoes the split to carry coordinates. Three ARM pairs Lsim dt=1 +64%, dt=.01 +21%. Reuse with same checks."}
 {"version":1,"task_id":"HRPG4E","kind":"result","at":"2026-12-21T20:32:19.043976Z","agent":"coordinator@holds","text":"#636 12 pairs. Band Lsim 175.6→293.7 µs at dt 1, 644→765 µs at dt .01. Check second split in refineSampledSlow."}
-{"version":1,"task_id":"FWIAFU","kind":"claim","at":"2026-12-21T22:16:54.691738Z","agent":"coordinator@replay"}
 {"version":1,"task_id":"D32QOZ","kind":"result","at":"2026-12-21T22:42:12.290972Z","agent":"coordinator@cost","text":"../wt-D32QOZ — cost and allocation baseline until the performance comparisons finish."}
 {"version":1,"task_id":"JODWLO","kind":"result","at":"2026-12-21T22:42:12.550806Z","agent":"coordinator@discrete","text":"../wt-JODWLO — discrete DC comparison until the reduction and resampling review finishes."}
 {"version":1,"task_id":"44YUWR","kind":"result","at":"2026-12-21T22:42:12.648836Z","text":"Removed idle checkout. Parked 44YUWR at fe6b00f6 remains on its local branch."}
@@ -276,16 +40,12 @@
 {"version":1,"task_id":"FWIAFU","kind":"result","at":"2026-12-22T00:21:50.409041Z","agent":"coordinator@replay","text":"Stored stfr/534 literal has a real pole at 8.338386416874e14. Exact det(sE-A) brackets it. No common numerator factor."}
 {"version":1,"task_id":"FWIAFU","kind":"result","at":"2026-12-22T00:21:50.456643Z","agent":"coordinator@replay","text":"An exact rank-one change to E costs 0.6963 floors. The proper quadratic is stable, poles -0.4738485 and -1.291963."}
 {"version":1,"task_id":"Y5WWOC","kind":"result","at":"2026-12-22T00:55:47.598369Z","agent":"coordinator@scales","text":"Keep ../wt-ES5LHX at 05d5ede2 for Y5WWOC, UB7CLC and PIE2G5. Remove when paired reference runs are archived."}
-{"version":1,"task_id":"O7W3L4","kind":"created","at":"2026-12-22T01:05:21.575106Z"}
 {"version":1,"task_id":"FWIAFU","kind":"result","at":"2026-12-22T02:53:10.486746Z","agent":"coordinator@replay","text":"17 stable verdicts with a growing extra mode confirmed by exact polynomials. PolesDetail warns on all."}
 {"version":1,"task_id":"FWIAFU","kind":"result","at":"2026-12-22T02:53:10.538807Z","agent":"coordinator@replay","text":"Intel stfr/2918 auto peak 3.14e212, metric peak 2.05e197. Both nil. ARM short stfr/534 and /83 also silent."}
 {"version":1,"task_id":"FWIAFU","kind":"result","at":"2026-12-22T02:59:02.826368Z","agent":"coordinator@replay","text":"Warn when the simulated model keeps a growing mode. Rechecked 6000 stfr rows. Four new warnings, no lost values."}
-{"version":1,"task_id":"PZ3ILY","kind":"created","at":"2026-12-22T06:28:41.843601Z"}
 {"version":1,"task_id":"2GD5Q5","kind":"result","at":"2026-12-22T06:38:33.432906Z","text":"F5JYDX found 33 positive-rank count gaps per CPU. See ../census/f5jydx/checked-453b8992. MPDC2A covers false rank 0."}
 {"version":1,"task_id":"6UHLZO","kind":"result","at":"2026-12-22T06:38:33.501349Z","text":"F5JYDX rank 0 on 43/46 graded inputs is refuted by a resolved entry. MPDC2A covers it. These are not zero maps."}
-{"version":1,"task_id":"OAAFAJ","kind":"created","at":"2026-12-22T07:17:32.784404Z"}
 {"version":1,"task_id":"HRPG4E","kind":"result","at":"2026-12-22T07:45:57.117296Z","agent":"coordinator@holds","text":"12 pairs. Band Lsim 294 to 236 us, 767 to 699 us. Fold 251 and 874 us. C2D 92 to 258 us. Check projection cost."}
-{"version":1,"task_id":"2GFQ2Y","kind":"created","at":"2026-12-22T10:05:53.867844Z"}
 {"version":1,"task_id":"JODWLO","kind":"result","at":"2026-12-22T11:42:35.477586Z","agent":"coordinator@discrete","text":"17,740 direct replays. No changes from proposed holds. stfr misses 99/107 (fold 44/60, D2C 8/12, D2D 47/35)."}
 {"version":1,"task_id":"TJG3H7","kind":"result","at":"2026-12-22T11:42:35.527686Z","agent":"coordinator@discrete","text":"D2D dt=1 above source bar in 363/402 per CPU. Even exact ten-step power rounded once misses 354/358."}
 {"version":1,"task_id":"JODWLO","kind":"result","at":"2026-12-22T13:52:10.251079Z","agent":"coordinator@discrete","text":"On stfr the trial caught 53/53 ARM and 70/70 Intel beyond both allowances. 3/4 extra warnings. No model change."}
@@ -297,7 +57,6 @@
 {"version":1,"task_id":"KFHDB7","kind":"result","at":"2026-12-22T16:09:48.407024Z","agent":"coordinator@kfhdb7-pr1","text":"ltt4 held high feedback cleared 18 silent misses per CPU, 8/7 over-limit warnings. 0 new misses across 2816 calls."}
 {"version":1,"task_id":"KFHDB7","kind":"result","at":"2026-12-22T16:30:14.44323Z","agent":"coordinator@kfhdb7-pr1","text":"PR #641 covers 22 tasks. Four more arrival errors with nonzero x0 point to the same delay-grid bug as GEIDSF."}
 {"version":1,"task_id":"HRPG4E","kind":"result","at":"2026-12-22T17:33:45.556967Z","agent":"coordinator@holds","text":"#641 delay-free strad1m Lsim 74.3 to 85.7 us over 12 pairs. The 19.7% and 26.0% gains cover internal delays only."}
-{"version":1,"task_id":"EHHD4B","kind":"claim","at":"2026-12-22T17:51:47.618405Z","agent":"coordinator@discrete"}
 {"version":1,"task_id":"EHHD4B","kind":"result","at":"2026-12-22T17:51:47.814849Z","agent":"coordinator@discrete","text":"Recheck the 26 Arm and 24 Intel certified splits on #641 and the pending impulse batch, including map parity."}
 {"version":1,"task_id":"EHHD4B","kind":"result","at":"2026-12-22T18:00:38.423564Z","agent":"coordinator@discrete","text":"Repro 25/26 Arm and 23/24 Intel on #641. Fold met DC in all 50. Max off-DC 1.61e-10. census/zyipzl/checked-6bdea66b."}
 {"version":1,"task_id":"EHHD4B","kind":"result","at":"2026-12-22T18:07:48.151179Z","agent":"coordinator@discrete","text":"102/162 digits, 50 maps through tick 64. Free/step/pulse \u003c4.5e-9. 19 unstable Tustin pairs lose alternating inputs."}
@@ -307,51 +66,38 @@
 {"version":1,"task_id":"EHHD4B","kind":"result","at":"2026-12-22T18:29:40.992401Z","agent":"coordinator@discrete","text":"241 recovered with cond(E) \u003e=1e6. Worst DC 0.436 of limit. Off-DC \u003c1.84e-12. Worst alternate 2.34e-8 at 64 steps."}
 {"version":1,"task_id":"EHHD4B","kind":"result","at":"2026-12-22T18:46:29.482057Z","agent":"coordinator@discrete","text":"2 new tests red before, green after on both CPUs. 296 conversion tests green per CPU. Add alternating input guard."}
 {"version":1,"task_id":"EHHD4B","kind":"result","at":"2026-12-22T18:56:55.210799Z","agent":"coordinator@discrete","text":"Per-entry guard rejects 3 marginal retries. 319 retained of 54000 plus 377 on 14400 extra, map and DC checks green."}
-{"version":1,"task_id":"ZLQ4TM","kind":"claim","at":"2026-12-22T19:37:34.048845Z","agent":"coordinator@suite"}
-{"version":1,"task_id":"3BZ2F2","kind":"claim","at":"2026-12-22T19:37:34.302818Z","agent":"coordinator@holds"}
 {"version":1,"task_id":"ZLQ4TM","kind":"result","at":"2026-12-22T19:46:14.59569Z","agent":"coordinator@suite","text":"80 cases per CPU correct 44 wrong regular parts, 40 wrong signs. 768 MIMO models correct 320/3072 entries per CPU."}
 {"version":1,"task_id":"3BZ2F2","kind":"result","at":"2026-12-22T19:46:14.702016Z","agent":"coordinator@holds","text":"50k FOH calls for stfr/399. refinedLFT uses 1.58 of 2.11s sampled C2D time and 64% of allocations. 758 allocs/call."}
 {"version":1,"task_id":"ZLQ4TM","kind":"result","at":"2026-12-22T19:50:54.903297Z","agent":"coordinator@suite","text":"Both new tests fail first and pass with quotient coefficients on Arm and Intel. Repeated pole now h/8, was 5h/8."}
 {"version":1,"task_id":"3BZ2F2","kind":"result","at":"2026-12-22T19:50:54.96237Z","agent":"coordinator@holds","text":"Alternating mantissa buffers, reuse rounded entries. 320 comparisons + 27 tests per CPU. 758 to 497 allocs."}
-{"version":1,"task_id":"K5XSBK","kind":"claim","at":"2026-12-22T20:17:09.75194Z","agent":"coordinator@suite"}
 {"version":1,"task_id":"K5XSBK","kind":"result","at":"2026-12-22T20:17:16.202863Z","agent":"coordinator@suite","text":"R3 exempts DC poles. Preparing exact order, sign and leading term checks on 15,360 C2D/C2DMap calls per CPU."}
 {"version":1,"task_id":"HRPG4E","kind":"result","at":"2026-12-22T20:53:30.756277Z","agent":"coordinator@holds","text":"#642 ddf108 Lsim +4 allocs and +1.91% (+3.14% with x0), 12 pairs. Check LU reuse from foldExplicit."}
 {"version":1,"task_id":"K5XSBK","kind":"result","at":"2026-12-22T21:08:06.065992Z","agent":"coordinator@suite","text":"15360 calls/CPU. Exact integrators return finite with nil in 1296 Arm and 1392 Intel C2D cases. Testing pole proof."}
-{"version":1,"task_id":"3H6K7P","kind":"claim","at":"2026-12-22T21:20:21.714829Z","agent":"coordinator@suite"}
-{"version":1,"task_id":"GTWPF6","kind":"claim","at":"2026-12-22T21:20:21.748323Z","agent":"coordinator@suite"}
 {"version":1,"task_id":"ZLQ4TM","kind":"result","at":"2026-12-22T21:28:53.508226Z","agent":"coordinator@suite","text":"Series3 #108.1 exact regular part -34.0218 vs #500 intended 2.20546. Changed 10 warned bandwidths. Separate."}
 {"version":1,"task_id":"K5XSBK","kind":"result","at":"2026-12-22T21:28:53.608458Z","agent":"coordinator@suite","text":"First proof caught all lost orders. Residue size check flags exact integrators too. Testing order and sign alone."}
 {"version":1,"task_id":"K5XSBK","kind":"result","at":"2026-12-22T21:48:03.366597Z","agent":"coordinator@suite","text":"Order and sign caught all 2624/2632 lost poles per API without losing models. Reviewing mixed descriptor fixture."}
 {"version":1,"task_id":"3H6K7P","kind":"result","at":"2026-12-22T21:48:03.443711Z","agent":"coordinator@suite","text":"#508 pins signed saturation on overflow. Keep DCGain compatible, distinguish overflow from a pole at C2D."}
 {"version":1,"task_id":"GTWPF6","kind":"result","at":"2026-12-22T21:48:03.524423Z","agent":"coordinator@suite","text":"Direct substitution recovered 148 D2C but cleared 21 inaccurate C2D warnings on Arm. Rejected. Testing frozen gains."}
-{"version":1,"task_id":"NHRWG6","kind":"claim","at":"2026-12-22T22:01:24.311018Z","agent":"coordinator@matched"}
 {"version":1,"task_id":"NHRWG6","kind":"result","at":"2026-12-22T22:07:43.264313Z","agent":"coordinator@matched","text":"Main exact zero gives -2.5e-16/-2.8e-16 D2C. Trial restores all 1536 zero conversions/CPU. Testing nearby nonzeros."}
 {"version":1,"task_id":"GTWPF6","kind":"result","at":"2026-12-22T22:07:43.316415Z","agent":"coordinator@suite","text":"Frozen outputs: 144 D2C warnings recovered per CPU. All 381 C2D warnings retained per CPU, including 21/22 bad cases."}
 {"version":1,"task_id":"NHRWG6","kind":"result","at":"2026-12-22T22:20:41.795619Z","agent":"coordinator@matched","text":"Combined replay checks all 17/19 exact-zero D2C cases, including rotPd.280, plus 1536 exact-zero controls per CPU."}
 {"version":1,"task_id":"GTWPF6","kind":"result","at":"2026-12-22T22:20:41.856049Z","agent":"coordinator@suite","text":"10,715 Arm and 10,695 Intel D2C cases. Combined fix clears 144 warnings per CPU and retains every existing model."}
-{"version":1,"task_id":"3APVLT","kind":"claim","at":"2026-12-22T22:23:32.8022Z","agent":"coordinator@matched"}
-{"version":1,"task_id":"EEJUPH","kind":"claim","at":"2026-12-22T22:34:40.966654Z","agent":"coordinator@matched"}
 {"version":1,"task_id":"3APVLT","kind":"result","at":"2026-12-22T22:34:41.195825Z","agent":"coordinator@matched","text":"Trial reuses certified solve up to order 16. All 44512/44484 models and verdicts match the accuracy fixes alone."}
 {"version":1,"task_id":"GTWPF6","kind":"result","at":"2026-12-22T22:34:41.268518Z","agent":"coordinator@suite","text":"Full C2D replay covers 33797 Arm/33789 Intel calls. No verdict or model change. Added 14% and 4e-15 controls."}
 {"version":1,"task_id":"NHRWG6","kind":"result","at":"2026-12-22T22:34:41.332025Z","agent":"coordinator@matched","text":"Red then green on Arm and Intel. D2C rotPd.280 is the only model change in 88996 calls. One-ulp nonzeros retained."}
 {"version":1,"task_id":"GTWPF6","kind":"result","at":"2026-12-22T22:52:42.34258Z","agent":"coordinator@suite","text":"Extra 880 cases per CPU. Recovered 266/287 C2D and 18/10 D2C. Kept all 381 near-pole warnings, zero new errors."}
 {"version":1,"task_id":"3APVLT","kind":"result","at":"2026-12-22T22:52:42.393889Z","agent":"coordinator@matched","text":"Reusing the solve also preserves every held-out and near-pole row byte-for-byte on arm64 and amd64."}
 {"version":1,"task_id":"EEJUPH","kind":"result","at":"2026-12-22T22:52:42.444313Z","agent":"coordinator@matched","text":"Reproduced 581/604 rejected C2D root sets. Testing exact polynomial refinement with disjoint root bounds."}
-{"version":1,"task_id":"Q7CI3R","kind":"claim","at":"2026-12-22T23:29:05.811292Z","agent":"coordinator@matched"}
 {"version":1,"task_id":"Q7CI3R","kind":"result","at":"2026-12-22T23:37:02.117555Z","agent":"coordinator@matched","text":"Reproduced strad1m/229, strad2/388. 7/6 warned stfr dt=1 off-DC misses also persist. census/bfgaws/0049c58b."}
 {"version":1,"task_id":"EEJUPH","kind":"result","at":"2026-12-22T23:47:40.489513Z","agent":"coordinator@matched","text":"Exact retry clears 164/155 warnings incl. 75/69 main. Off-DC checked. Relaxing the damping test gives 2/4 misses."}
 {"version":1,"task_id":"GTWPF6","kind":"result","at":"2026-12-22T23:47:40.54301Z","agent":"coordinator@suite","text":"2304-bit check covered a 2^-1074 pole. 144 D2C recoveries per CPU, no lost good results on either CPU."}
 {"version":1,"task_id":"Q7CI3R","kind":"result","at":"2026-12-22T23:47:40.592376Z","agent":"coordinator@matched","text":"Full-order pairing recovered 8 Arm, 11 Intel including strad2/388. All pass DC and off-DC bars. D2C unchanged."}
-{"version":1,"task_id":"B3LWF7","kind":"claim","at":"2026-12-23T00:02:50.358215Z","agent":"coordinator@matched"}
-{"version":1,"task_id":"UIYDKF","kind":"claim","at":"2026-12-23T00:02:50.392698Z","agent":"coordinator@matched"}
-{"version":1,"task_id":"DQ2NB3","kind":"claim","at":"2026-12-23T00:02:50.619602Z","agent":"coordinator@suite"}
 {"version":1,"task_id":"B3LWF7","kind":"result","at":"2026-12-23T00:02:59.749786Z","agent":"coordinator@matched","text":"Extra control, isolated roots at ±0.5i. Intel nil 6939 ZPK bands. /private/tmp/csys-1219/ph/gs_res.py, pj18h fixed/r51."}
 {"version":1,"task_id":"UIYDKF","kind":"result","at":"2026-12-23T00:02:59.798952Z","agent":"coordinator@matched","text":"Rechecking c11 raw data against current explicit clustered-root results with B3LWF7."}
 {"version":1,"task_id":"DQ2NB3","kind":"result","at":"2026-12-23T00:02:59.8459Z","agent":"coordinator@suite","text":"Check exact denominator and numerator order in scaled companions. Share pole proof with K5XSBK on hold conversions."}
 {"version":1,"task_id":"UIYDKF","kind":"result","at":"2026-12-23T00:14:39.063952Z","agent":"coordinator@matched","text":"Raw c11 replay: 16/27 Arm, 8/30 Intel remain high. All 24 unchanged hashes. rotZ.126 \u003e2000 ZPK bands, one common mode."}
 {"version":1,"task_id":"B3LWF7","kind":"result","at":"2026-12-23T00:14:39.116783Z","agent":"coordinator@matched","text":"Recheck 36941/36933 calls with exact transfer retry where cancellation hides large relative root error."}
 {"version":1,"task_id":"3H6K7P","kind":"result","at":"2026-12-23T00:14:39.163098Z","agent":"coordinator@suite","text":"6XEGVF requires signed Inf when the route and exact overflow agree. Verify poles directly in C2D, retain DCGain API."}
-{"version":1,"task_id":"UWKLHU","kind":"claim","at":"2026-12-23T00:17:14.620236Z","agent":"coordinator@verification"}
 {"version":1,"task_id":"UWKLHU","kind":"result","at":"2026-12-23T00:20:32.531004Z","agent":"coordinator@verification","text":"Check SISO loop, Hinf and Nyquist paths on archived LFTs and explicit scaled feedback, PPXVDS exact delay oracle."}
 {"version":1,"task_id":"3FPTG2","kind":"created","at":"2026-12-23T00:50:40.530301Z"}
 {"version":1,"task_id":"2WUKGC","kind":"result","at":"2026-12-23T06:32:27.146207Z","text":"LK4FLP and Z5YVOR. A tiny delay factor can spoil a normal product. Two finite operands can also overflow."}
@@ -362,7 +108,6 @@
 {"version":1,"task_id":"SEKIS5","kind":"result","at":"2026-12-23T09:25:11.439198Z","text":"db96d948 reg 436 Dare and dual Kalman still return ErrNotConverged on both CPUs. census/2armrv/checked-db96d948."}
 {"version":1,"task_id":"GSVIEP","kind":"result","at":"2026-12-23T09:25:11.486918Z","text":"Reconfirmed db96d948 ctrl 572. ErrNotConverged without a value on ARM, exact with a warning on Intel."}
 {"version":1,"task_id":"46SKJH","kind":"result","at":"2026-12-23T10:15:22.7862Z","text":"Intel reg 1920 still warns with X and K matching the 320-bit reference. See census/ecguce/checked-db96d948."}
-{"version":1,"task_id":"4EWL32","kind":"created","at":"2026-12-23T11:38:41.712004Z"}
 {"version":1,"task_id":"6G55WF","kind":"result","at":"2026-12-23T12:10:27.657989Z","text":"bn4lwb zrwbig 16228, E, no S. Dare warns on both CPUs at db96d948. vs 320-bit X err 1.45e-4, K 1.75e-2."}
 {"version":1,"task_id":"K5XSBK","kind":"result","at":"2026-12-23T16:56:33.055088Z","agent":"coordinator@suite","text":"15,360 calls/CPU. Flagged 2,624 ARM and 2,632 Intel pole errors per API. Models and maps unchanged."}
 {"version":1,"task_id":"3H6K7P","kind":"result","at":"2026-12-23T16:56:33.105859Z","agent":"coordinator@suite","text":"Signed overflow still returned for the compatible cases. Both hold APIs warn on displaced poles on both CPUs."}
@@ -374,5 +119,271 @@
 {"version":1,"task_id":"DQ2NB3","kind":"result","at":"2026-12-23T20:44:33.978015Z","agent":"coordinator@suite","text":"Never merged. Saved on 292b212b as branch codex/unshipped-dcgain-c2d. Not shipping as is, too much code."}
 {"version":1,"task_id":"ZLQ4TM","kind":"result","at":"2026-12-23T20:44:34.003924Z","agent":"coordinator@suite","text":"Never merged. Saved on 292b212b as branch codex/unshipped-dcgain-c2d. Not shipping as is, too much code."}
 {"version":1,"task_id":"EHHD4B","kind":"result","at":"2026-12-23T20:44:34.029823Z","agent":"coordinator@discrete","text":"Never merged. Saved on 292b212b as branch codex/unshipped-dcgain-c2d. Not shipping as is, too much code."}
-{"version":1,"task_id":"WMODFV","kind":"claim","at":"2026-12-23T21:47:05.639428Z","agent":"coordinator@simplify"}
 {"version":1,"task_id":"WMODFV","kind":"result","at":"2026-12-23T21:47:05.670318Z","agent":"coordinator@simplify","text":"Squash each, retarget and rebase the next. Then remove wt-simplify, wt-delay-norm, wt-reduce."}
+{"version":1,"task_id":"SNT2LH","kind":"result","at":"2026-12-23T22:17:34.396226Z","agent":"coordinator@simplify","text":"Keep fixes for realistic models only. Reference 845547e4. Order: TF/ZPK/zeros, then response/DC gain."}
+{"version":1,"task_id":"SNT2LH","kind":"result","at":"2026-12-24T08:06:13.698525Z","agent":"coordinator@simplify","text":"Merged #655 #656 #657. #658 Nyquist open. PID next: do not revert to Oct code; trim + score designs."}
+{"version":1,"task_id":"FIZDHP","kind":"cancel","at":"2026-12-24T16:10:35.280885Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"AL5C3X","kind":"cancel","at":"2026-12-24T16:10:35.304432Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"SMF3X7","kind":"cancel","at":"2026-12-24T16:10:35.331747Z","agent":"coordinator@cost","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"LBYZHI","kind":"cancel","at":"2026-12-24T16:10:35.353488Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"VYXB76","kind":"cancel","at":"2026-12-24T16:10:35.374833Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"DWHSOE","kind":"cancel","at":"2026-12-24T16:10:35.394441Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"CHQZ4R","kind":"cancel","at":"2026-12-24T16:10:35.41529Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"UU32CB","kind":"cancel","at":"2026-12-24T16:10:35.435124Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"5SF2DU","kind":"cancel","at":"2026-12-24T16:10:35.454119Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"B3LQDM","kind":"cancel","at":"2026-12-24T16:10:35.481367Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"TIL7CH","kind":"cancel","at":"2026-12-24T16:10:35.501788Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"YRKSPD","kind":"cancel","at":"2026-12-24T16:10:35.521459Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"DB634P","kind":"cancel","at":"2026-12-24T16:10:35.541708Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"F2FY5Z","kind":"cancel","at":"2026-12-24T16:10:35.561065Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"T7WMMQ","kind":"cancel","at":"2026-12-24T16:10:35.579025Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"OAAFAJ","kind":"cancel","at":"2026-12-24T16:10:35.59774Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"IYDESL","kind":"cancel","at":"2026-12-24T16:10:35.618135Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"DLLJXS","kind":"done","at":"2026-12-24T16:10:35.636748Z","text":"Retested: NaN weights return ErrInvalidArgument"}
+{"version":1,"task_id":"GSVIEP","kind":"cancel","at":"2026-12-24T16:10:35.655993Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"WWDWIK","kind":"cancel","at":"2026-12-24T16:10:35.675963Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"J6Z4QN","kind":"cancel","at":"2026-12-24T16:10:35.695072Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"43EIC7","kind":"cancel","at":"2026-12-24T16:10:35.714133Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"CMKQI6","kind":"cancel","at":"2026-12-24T16:10:35.735125Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"UFOFMX","kind":"cancel","at":"2026-12-24T16:10:35.755608Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"DQ2NB3","kind":"cancel","at":"2026-12-24T16:10:35.775497Z","agent":"coordinator@suite","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"GSFDK5","kind":"cancel","at":"2026-12-24T16:10:35.796293Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"TL4ZIH","kind":"cancel","at":"2026-12-24T16:10:35.816763Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"5CIZPR","kind":"cancel","at":"2026-12-24T16:10:35.838382Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"K6FLVB","kind":"cancel","at":"2026-12-24T16:10:35.859082Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"A55GER","kind":"cancel","at":"2026-12-24T16:10:35.880796Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"CR27PO","kind":"cancel","at":"2026-12-24T16:10:35.900758Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"ESTTH6","kind":"cancel","at":"2026-12-24T16:10:35.921Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"PI6OY2","kind":"cancel","at":"2026-12-24T16:10:35.943246Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"XGYTZV","kind":"cancel","at":"2026-12-24T16:10:35.963521Z","agent":"coordinator@cost","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"FR7SPY","kind":"cancel","at":"2026-12-24T16:10:35.985707Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"VI3FI5","kind":"cancel","at":"2026-12-24T16:10:36.00754Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"3H6K7P","kind":"cancel","at":"2026-12-24T16:10:36.029223Z","agent":"coordinator@suite","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"6G55WF","kind":"cancel","at":"2026-12-24T16:10:36.051153Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"7VOLRG","kind":"cancel","at":"2026-12-24T16:10:36.072374Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"6TZKKC","kind":"cancel","at":"2026-12-24T16:10:36.092437Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"B7IOCE","kind":"cancel","at":"2026-12-24T16:10:36.113275Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"K6N35B","kind":"cancel","at":"2026-12-24T16:10:36.133613Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"OPAOT3","kind":"cancel","at":"2026-12-24T16:10:36.154534Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"S7ERV4","kind":"cancel","at":"2026-12-24T16:10:36.175405Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"UBT3RT","kind":"cancel","at":"2026-12-24T16:10:36.19735Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"PIWWN3","kind":"cancel","at":"2026-12-24T16:10:36.21736Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"RG5WOC","kind":"cancel","at":"2026-12-24T16:10:36.238377Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"SJHCSB","kind":"cancel","at":"2026-12-24T16:10:36.259269Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"ZQZ3AO","kind":"cancel","at":"2026-12-24T16:10:36.279347Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"UWKLHU","kind":"cancel","at":"2026-12-24T16:10:36.300417Z","agent":"coordinator@verification","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"Y5WWOC","kind":"cancel","at":"2026-12-24T16:10:36.321344Z","agent":"coordinator@scales","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"PIE2G5","kind":"cancel","at":"2026-12-24T16:10:36.341465Z","agent":"coordinator@scales","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"JZXVUL","kind":"cancel","at":"2026-12-24T16:10:36.364571Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"PVKFV2","kind":"cancel","at":"2026-12-24T16:10:36.38588Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"LCGXYG","kind":"cancel","at":"2026-12-24T16:10:36.406559Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"SEKIS5","kind":"cancel","at":"2026-12-24T16:10:36.427439Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"TNXLBN","kind":"cancel","at":"2026-12-24T16:10:36.449902Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"3OZPH7","kind":"cancel","at":"2026-12-24T16:10:36.470563Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"D75EIL","kind":"cancel","at":"2026-12-24T16:10:36.490383Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"275KWB","kind":"cancel","at":"2026-12-24T16:10:36.511939Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"N7HDNC","kind":"cancel","at":"2026-12-24T16:10:36.534193Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"ZD5CMJ","kind":"cancel","at":"2026-12-24T16:10:36.556438Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"SGROCT","kind":"cancel","at":"2026-12-24T16:10:36.575825Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"YZZXHN","kind":"cancel","at":"2026-12-24T16:10:36.596376Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"UWAQWX","kind":"cancel","at":"2026-12-24T16:10:36.618846Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"5ZW6B7","kind":"cancel","at":"2026-12-24T16:10:36.640117Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"6H3RFU","kind":"cancel","at":"2026-12-24T16:10:36.664627Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"KQXK27","kind":"cancel","at":"2026-12-24T16:10:36.687409Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"WICZ3U","kind":"cancel","at":"2026-12-24T16:10:36.709387Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"WS7DTJ","kind":"cancel","at":"2026-12-24T16:10:36.728518Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"VYRT7L","kind":"cancel","at":"2026-12-24T16:10:36.7507Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"WGN47D","kind":"cancel","at":"2026-12-24T16:10:36.773124Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"722CNK","kind":"cancel","at":"2026-12-24T16:10:36.793118Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"Z3KXTP","kind":"cancel","at":"2026-12-24T16:10:36.814749Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"R76ZDH","kind":"cancel","at":"2026-12-24T16:10:36.838709Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"3PWI4Q","kind":"cancel","at":"2026-12-24T16:10:36.861075Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"V7353W","kind":"cancel","at":"2026-12-24T16:10:36.881973Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"NN3G4U","kind":"cancel","at":"2026-12-24T16:10:36.903308Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"2GFQ2Y","kind":"cancel","at":"2026-12-24T16:10:36.925915Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"E4I2NU","kind":"cancel","at":"2026-12-24T16:10:36.946597Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"IH5UST","kind":"cancel","at":"2026-12-24T16:10:36.967492Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"EF27NF","kind":"cancel","at":"2026-12-24T16:10:36.987905Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"GYQVD2","kind":"cancel","at":"2026-12-24T16:10:37.009385Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"FB3BXA","kind":"cancel","at":"2026-12-24T16:10:37.030789Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"FWIAFU","kind":"cancel","at":"2026-12-24T16:10:37.051765Z","agent":"coordinator@replay","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"UIYDKF","kind":"cancel","at":"2026-12-24T16:10:37.07293Z","agent":"coordinator@matched","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"HRPG4E","kind":"cancel","at":"2026-12-24T16:10:37.093659Z","agent":"coordinator@holds","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"SECUXT","kind":"cancel","at":"2026-12-24T16:10:37.116196Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"UO6OKT","kind":"cancel","at":"2026-12-24T16:10:37.135788Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"KLKIUV","kind":"cancel","at":"2026-12-24T16:10:37.157061Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"5W6NKK","kind":"cancel","at":"2026-12-24T16:10:37.180608Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"2JQJGK","kind":"cancel","at":"2026-12-24T16:10:37.202883Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"PZ3ILY","kind":"cancel","at":"2026-12-24T16:10:37.224249Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"P7L7YN","kind":"cancel","at":"2026-12-24T16:10:37.245692Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"R6XLBU","kind":"cancel","at":"2026-12-24T16:10:37.266866Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"6UHLZO","kind":"cancel","at":"2026-12-24T16:10:37.288639Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"RNOPTT","kind":"cancel","at":"2026-12-24T16:10:37.308704Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"LPEXWJ","kind":"cancel","at":"2026-12-24T16:10:37.333028Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"2WPHMT","kind":"cancel","at":"2026-12-24T16:10:37.353019Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"TJG3H7","kind":"cancel","at":"2026-12-24T16:10:37.371316Z","agent":"coordinator@discrete","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"P7TPHU","kind":"cancel","at":"2026-12-24T16:10:37.389687Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"OIBZU6","kind":"cancel","at":"2026-12-24T16:10:37.409835Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"X46FMC","kind":"cancel","at":"2026-12-24T16:10:37.430541Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"JC656V","kind":"cancel","at":"2026-12-24T16:10:37.450954Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"TUL6D3","kind":"cancel","at":"2026-12-24T16:10:37.471249Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"D32QOZ","kind":"cancel","at":"2026-12-24T16:10:37.494145Z","agent":"coordinator@cost","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"MDKTJJ","kind":"cancel","at":"2026-12-24T16:10:37.514567Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"5LHZPQ","kind":"cancel","at":"2026-12-24T16:10:37.53603Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"6VXJ47","kind":"cancel","at":"2026-12-24T16:10:37.557059Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"DPNHWZ","kind":"cancel","at":"2026-12-24T16:10:37.577428Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"DJBGFL","kind":"cancel","at":"2026-12-24T16:10:37.599624Z","agent":"coordinator@cost","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"42CS4M","kind":"cancel","at":"2026-12-24T16:10:37.620475Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"EN7F6E","kind":"cancel","at":"2026-12-24T16:10:37.64053Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"4ZWFL5","kind":"cancel","at":"2026-12-24T16:10:37.661166Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"Y3ISLH","kind":"cancel","at":"2026-12-24T16:10:37.681719Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"UB7CLC","kind":"cancel","at":"2026-12-24T16:10:37.702634Z","agent":"coordinator@scales","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"7CHYMO","kind":"cancel","at":"2026-12-24T16:10:37.724001Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"AYFZZM","kind":"cancel","at":"2026-12-24T16:10:37.744589Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"L4BCTU","kind":"cancel","at":"2026-12-24T16:10:37.76572Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"WTAJK3","kind":"cancel","at":"2026-12-24T16:10:37.789216Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"HUYADU","kind":"cancel","at":"2026-12-24T16:10:37.809486Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"2WUKGC","kind":"cancel","at":"2026-12-24T16:10:37.830782Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"UB7XXO","kind":"cancel","at":"2026-12-24T16:10:37.85101Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"K5XSBK","kind":"cancel","at":"2026-12-24T16:10:37.872093Z","agent":"coordinator@suite","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"7KZOJU","kind":"cancel","at":"2026-12-24T16:10:37.893193Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"ELT76F","kind":"cancel","at":"2026-12-24T16:10:37.914907Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"HMLJ7E","kind":"cancel","at":"2026-12-24T16:10:37.935851Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"X4GXSJ","kind":"cancel","at":"2026-12-24T16:10:37.957468Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"OSLSY3","kind":"cancel","at":"2026-12-24T16:10:37.979688Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"WO5FLH","kind":"cancel","at":"2026-12-24T16:10:38.001831Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"4EWL32","kind":"cancel","at":"2026-12-24T16:10:38.023559Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"GIQA2D","kind":"cancel","at":"2026-12-24T16:10:38.046456Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"LB5WVF","kind":"cancel","at":"2026-12-24T16:10:38.070388Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"J7S2OG","kind":"cancel","at":"2026-12-24T16:10:38.092266Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"TV3THH","kind":"cancel","at":"2026-12-24T16:10:38.113848Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"ZEL7WL","kind":"cancel","at":"2026-12-24T16:10:38.134936Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"E37TZD","kind":"cancel","at":"2026-12-24T16:10:38.155917Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"6WHMIB","kind":"cancel","at":"2026-12-24T16:10:38.176855Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"YBADPE","kind":"cancel","at":"2026-12-24T16:10:38.19906Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"PIIUKX","kind":"cancel","at":"2026-12-24T16:10:38.220289Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"VC4ZE2","kind":"cancel","at":"2026-12-24T16:10:38.240854Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"RG4MA6","kind":"cancel","at":"2026-12-24T16:10:38.262101Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"H2JZRH","kind":"cancel","at":"2026-12-24T16:10:38.28449Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"KFHDB7","kind":"cancel","at":"2026-12-24T16:10:38.306063Z","agent":"coordinator@kfhdb7-pr1","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"4I64XI","kind":"cancel","at":"2026-12-24T16:10:38.327092Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"C46A4Z","kind":"cancel","at":"2026-12-24T16:10:38.348088Z","agent":"coordinator@cost","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"H5OEFY","kind":"cancel","at":"2026-12-24T16:10:38.369184Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"FSVUMS","kind":"cancel","at":"2026-12-24T16:10:38.389764Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"DXREIG","kind":"cancel","at":"2026-12-24T16:10:38.412304Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"3MQSPP","kind":"cancel","at":"2026-12-24T16:10:38.435404Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"4FMACE","kind":"cancel","at":"2026-12-24T16:10:38.457658Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"Q3MOAP","kind":"cancel","at":"2026-12-24T16:10:38.47835Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"B32AYZ","kind":"cancel","at":"2026-12-24T16:10:38.503204Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"KSG6KW","kind":"cancel","at":"2026-12-24T16:10:38.525996Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"EHHD4B","kind":"cancel","at":"2026-12-24T16:10:38.546832Z","agent":"coordinator@discrete","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"JFSSB6","kind":"cancel","at":"2026-12-24T16:10:38.566863Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"GWV7YO","kind":"cancel","at":"2026-12-24T16:10:38.588597Z","agent":"coordinator@cost","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"PLBF35","kind":"cancel","at":"2026-12-24T16:10:38.611262Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"3JEZII","kind":"cancel","at":"2026-12-24T16:10:38.632995Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"TDFRYC","kind":"cancel","at":"2026-12-24T16:10:38.655966Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"XYJEAB","kind":"cancel","at":"2026-12-24T16:10:38.67885Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"UAJBX7","kind":"cancel","at":"2026-12-24T16:10:38.701109Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"Q7CI3R","kind":"cancel","at":"2026-12-24T16:10:38.723512Z","agent":"coordinator@matched","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"XXNNNN","kind":"cancel","at":"2026-12-24T16:10:38.745171Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"R3M5GX","kind":"cancel","at":"2026-12-24T16:10:38.767458Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"H3JFDJ","kind":"cancel","at":"2026-12-24T16:10:38.791637Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"RELZQD","kind":"cancel","at":"2026-12-24T16:10:38.814172Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"O7W3L4","kind":"cancel","at":"2026-12-24T16:10:38.835169Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"Y6WWVQ","kind":"cancel","at":"2026-12-24T16:10:38.855825Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"GTWPF6","kind":"cancel","at":"2026-12-24T16:10:38.87766Z","agent":"coordinator@suite","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"ZLQ4TM","kind":"cancel","at":"2026-12-24T16:10:38.898944Z","agent":"coordinator@suite","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"AOJLRL","kind":"cancel","at":"2026-12-24T16:10:38.921422Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"VBZ5DC","kind":"cancel","at":"2026-12-24T16:10:38.943124Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"OONM2J","kind":"cancel","at":"2026-12-24T16:10:38.964538Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"46SKJH","kind":"cancel","at":"2026-12-24T16:10:38.987369Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"Y2MRE4","kind":"cancel","at":"2026-12-24T16:10:39.00826Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"LXJJFU","kind":"cancel","at":"2026-12-24T16:10:39.030095Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"7MNTX7","kind":"cancel","at":"2026-12-24T16:10:39.051518Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"N47BJM","kind":"cancel","at":"2026-12-24T16:10:39.07361Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"GQU2HM","kind":"cancel","at":"2026-12-24T16:10:39.095379Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"B3LWF7","kind":"cancel","at":"2026-12-24T16:10:39.117077Z","agent":"coordinator@matched","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"7YM5XD","kind":"cancel","at":"2026-12-24T16:10:39.137849Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"2GD5Q5","kind":"cancel","at":"2026-12-24T16:10:39.159837Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"M7C5WS","kind":"cancel","at":"2026-12-24T16:10:39.181472Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"YXGDZV","kind":"cancel","at":"2026-12-24T16:10:39.202618Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"7BNFBQ","kind":"cancel","at":"2026-12-24T16:10:39.223563Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"ROM6QM","kind":"cancel","at":"2026-12-24T16:10:39.245421Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"P5DSL2","kind":"cancel","at":"2026-12-24T16:10:39.266232Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"DPTLBE","kind":"cancel","at":"2026-12-24T16:10:39.289801Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"IPYZFJ","kind":"cancel","at":"2026-12-24T16:10:39.312071Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"6DLJUF","kind":"cancel","at":"2026-12-24T16:10:39.335703Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"DNK4UJ","kind":"cancel","at":"2026-12-24T16:10:39.358074Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"6I64LC","kind":"cancel","at":"2026-12-24T16:10:39.380478Z","agent":"coordinator@scales","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"FW325O","kind":"cancel","at":"2026-12-24T16:10:39.401483Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"AIFFAD","kind":"cancel","at":"2026-12-24T16:10:39.422972Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"T5K2XC","kind":"cancel","at":"2026-12-24T16:10:39.445755Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"627EOD","kind":"cancel","at":"2026-12-24T16:10:39.469237Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"42WR2Y","kind":"cancel","at":"2026-12-24T16:10:39.492407Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"PIZE5Y","kind":"cancel","at":"2026-12-24T16:10:39.515405Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"EEJUPH","kind":"cancel","at":"2026-12-24T16:10:39.537327Z","agent":"coordinator@matched","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"B7OZZ5","kind":"cancel","at":"2026-12-24T16:10:39.559834Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"UKEMIR","kind":"cancel","at":"2026-12-24T16:10:39.585235Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"33QF2B","kind":"cancel","at":"2026-12-24T16:10:39.608757Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"A22K3J","kind":"cancel","at":"2026-12-24T16:10:39.632227Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"CWEPEB","kind":"cancel","at":"2026-12-24T16:10:39.654484Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"3WHJU6","kind":"cancel","at":"2026-12-24T16:10:39.677475Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"O3YS2P","kind":"cancel","at":"2026-12-24T16:10:39.70109Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"Z2GFZ3","kind":"cancel","at":"2026-12-24T16:10:39.722245Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"Z4YCXW","kind":"cancel","at":"2026-12-24T16:10:39.745105Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"UEZ3BB","kind":"cancel","at":"2026-12-24T16:10:39.764041Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"I5LGXI","kind":"cancel","at":"2026-12-24T16:10:39.793741Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"GW7IRR","kind":"cancel","at":"2026-12-24T16:10:39.815249Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"JODWLO","kind":"cancel","at":"2026-12-24T16:10:39.838084Z","agent":"coordinator@discrete","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"5SEUR5","kind":"cancel","at":"2026-12-24T16:10:39.859624Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"2S2632","kind":"cancel","at":"2026-12-24T16:10:39.880804Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"GCK3OT","kind":"cancel","at":"2026-12-24T16:10:39.902953Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"HEOZ5K","kind":"done","at":"2026-12-24T16:10:39.925298Z","text":"Retested: all listed plants tune in under 0.1 s since #659"}
+{"version":1,"task_id":"Y4ZMVO","kind":"cancel","at":"2026-12-24T16:10:39.946332Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"WXR5GR","kind":"cancel","at":"2026-12-24T16:10:39.9684Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"JHPQ77","kind":"cancel","at":"2026-12-24T16:10:39.989754Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"RBKLJ5","kind":"cancel","at":"2026-12-24T16:10:40.010661Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"3BZ2F2","kind":"cancel","at":"2026-12-24T16:10:40.033277Z","agent":"coordinator@holds","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"NSG7JE","kind":"cancel","at":"2026-12-24T16:10:40.054649Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"IG4C66","kind":"cancel","at":"2026-12-24T16:10:40.076917Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"BXQOFW","kind":"cancel","at":"2026-12-24T16:10:40.097671Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"CHS3KG","kind":"cancel","at":"2026-12-24T16:10:40.120548Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"A63BCV","kind":"cancel","at":"2026-12-24T16:10:40.142518Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"LA6PVT","kind":"cancel","at":"2026-12-24T16:10:40.163112Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"UBICIL","kind":"cancel","at":"2026-12-24T16:10:40.184646Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"OB47PD","kind":"cancel","at":"2026-12-24T16:10:40.206974Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"EBJ4TI","kind":"cancel","at":"2026-12-24T16:10:40.228454Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"G3Z43Q","kind":"cancel","at":"2026-12-24T16:10:40.254168Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"ZZYCY7","kind":"cancel","at":"2026-12-24T16:10:40.277274Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"NHRWG6","kind":"cancel","at":"2026-12-24T16:10:40.298679Z","agent":"coordinator@matched","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"O4VSO2","kind":"cancel","at":"2026-12-24T16:10:40.320148Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"JKGO7L","kind":"cancel","at":"2026-12-24T16:10:40.34008Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"M3TW6A","kind":"cancel","at":"2026-12-24T16:10:40.363031Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"IN5H2N","kind":"cancel","at":"2026-12-24T16:10:40.385977Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"PJQGPT","kind":"cancel","at":"2026-12-24T16:10:40.410408Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"7MP62G","kind":"cancel","at":"2026-12-24T16:10:40.434941Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"3APVLT","kind":"cancel","at":"2026-12-24T16:10:40.456992Z","agent":"coordinator@matched","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"DQUFG5","kind":"cancel","at":"2026-12-24T16:10:40.479843Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"UNB6PM","kind":"cancel","at":"2026-12-24T16:10:40.502014Z","text":"Fuzz-only or removed code; clean-up triage 2026-12-24"}
+{"version":1,"task_id":"44YUWR","kind":"open","at":"2026-12-24T16:10:48.242658Z"}
+{"version":1,"task_id":"44YUWR","kind":"result","at":"2026-12-24T16:10:48.265324Z","text":"2026-12-24: poles -1e-6 and -1, dt 0.1: max error 18%, reported in the fit; -1e-4: 2.4%"}
+{"version":1,"task_id":"Y7B5IC","kind":"done","at":"2026-12-24T22:16:39.222605Z","agent":"coordinator@simplify","text":"Fixed in #664"}
+{"version":1,"task_id":"XJLGUT","kind":"done","at":"2026-12-24T22:16:39.276823Z","agent":"coordinator@simplify","text":"Fixed in #664"}
+{"version":1,"task_id":"OO2ZLM","kind":"done","at":"2026-12-24T22:16:39.325947Z","agent":"coordinator@simplify","text":"Fixed in #664"}
+{"version":1,"task_id":"ISPQMN","kind":"done","at":"2026-12-24T22:16:39.371323Z","agent":"coordinator@simplify","text":"Fixed in #664"}
+{"version":1,"task_id":"MLHDE3","kind":"done","at":"2026-12-24T22:16:39.416831Z","agent":"coordinator@simplify","text":"Fixed in #664"}
+{"version":1,"task_id":"3M56FY","kind":"done","at":"2026-12-24T22:16:39.461026Z","agent":"coordinator@simplify","text":"269 to 26 open; fuzz-only tasks cancelled"}
+{"version":1,"task_id":"WMODFV","kind":"done","at":"2026-12-24T22:16:39.483249Z","agent":"coordinator@simplify","text":"All clean-up PRs merged"}
+{"version":1,"task_id":"OL66TX","kind":"result","at":"2026-12-24T22:25:00.22521Z","text":"User decision 2026-12-24: keep rounding Order up; document clearly, then close"}
+{"version":1,"task_id":"MR4JP2","kind":"result","at":"2026-12-24T22:25:00.246178Z","text":"User decision 2026-12-24: compare defaults with MATLAB examples, report before any change"}
+{"version":1,"task_id":"3VJ6SI","kind":"result","at":"2026-12-24T22:25:00.263513Z","text":"User decision 2026-12-24: check MATLAB isstable docs and match; ask if docs do not settle it"}
+{"version":1,"task_id":"OL66TX","kind":"done","at":"2026-12-24T22:26:46.538846Z","agent":"coordinator@simplify","text":"Keep rounding up (user, 2026-12-24); already documented on ModalTruncate"}
+{"version":1,"task_id":"3VJ6SI","kind":"result","at":"2026-12-24T22:26:46.560388Z","text":"MATLAB doc: strict disk, no tolerance. Strict test calls ~47% of 1-integrator models stable; asked user"}
+{"version":1,"task_id":"MR4JP2","kind":"result","at":"2026-12-24T22:26:46.578133Z","text":"1/(s+1)^3 matches MATLAB; its discrete example: our Ki 39 vs 1.32; weak integrators very slow; asked user"}
+{"version":1,"task_id":"3VJ6SI","kind":"done","at":"2026-12-24T22:30:24.390664Z","agent":"coordinator@simplify","text":"User 2026-12-24: keep the 1e-10 band; strict test misjudges ~47% of integrator models"}
+{"version":1,"task_id":"MR4JP2","kind":"result","at":"2026-12-24T22:30:24.446244Z","agent":"coordinator@simplify","text":"User 2026-12-24: build MATLAB-like default crossover for Pidtune/TunePID, own PR after delay PR"}
+{"version":1,"task_id":"SBAA3S","kind":"done","at":"2026-12-24T22:52:39.318496Z","agent":"coordinator@simplify","text":"Fixed in #669: descriptor poles 9-12x faster at 40 states"}
+{"version":1,"task_id":"IP4PC3","kind":"done","at":"2026-12-24T22:53:18.907991Z","agent":"coordinator@simplify","text":"Fixed in #669: the 3 stored repros now match their reference poles and stability"}
+{"version":1,"task_id":"PK2Z2U","kind":"done","at":"2026-12-24T23:39:06.697385Z","agent":"coordinator@simplify","text":"Job removed in #671; CI 40 min -\u003e 10 min, one run per PR"}
+{"version":1,"task_id":"SNT2LH","kind":"done","at":"2026-12-24T23:39:06.719489Z","agent":"coordinator@simplify","text":"Done: #650-#670; library 139,227 -\u003e ~57,500 lines"}
+{"version":1,"task_id":"MR4JP2","kind":"done","at":"2026-12-24T23:46:49.212193Z","agent":"coordinator@simplify","text":"Done in #672: integrating plants default to half their slowest pole"}
