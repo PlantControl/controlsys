@@ -1,7 +1,6 @@
 package controlsys
 
 import (
-	"errors"
 	"fmt"
 	"math"
 )
@@ -93,9 +92,6 @@ func Makeweight(dcgain float64, freqMag []float64, hfgain, Ts float64, N int) (*
 	W := ssr.Sys
 	if Ts > 0 {
 		W, err = W.c2d(Ts, C2DOptions{Method: C2DMethodTustin, PrewarpFrequency: freq})
-		if errors.Is(err, errHoldUnverified) {
-			return W, fmt.Errorf("%s: %v: %w", op, err, ErrAccuracyUnverified)
-		}
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", op, err)
 		}

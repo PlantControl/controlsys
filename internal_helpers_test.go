@@ -64,44 +64,6 @@ func continuousNonStablePoleCount(sys *System, integrators int) (int, error) {
 	return count, nil
 }
 
-// leastSquaresPencilSlow returns, for a descriptor sys whose LU fold E⁻¹A
-// of the delay-free core is inaccurate (foldInaccurateParts), the explicit
-// slow part of that split, which holds any pole at s = 0; it is nil
-// otherwise. When it is non-nil the least-squares fit samples the response
-// of the pencil (sE−A)⁻¹ of that core, as MATLAB c2d fits the continuous
-// response, instead of that of the fold, and counts the integrators on the
-// slow part: the tolerance of leastSquaresIntegratorLimit scales with ‖A‖₁,
-// which the fold inflates to the stiff pole (cond(E)), so a slow pole there
-// passes for one. Coupling within rounding of the slow poles leaves them
-// undetermined by the stored data: F=[-1,c,1;0,-2,1;0,0,-1], W(1,1,1e-13) at
-// c ≥ 3e8 has them unstable under ±1 ulp of the pencil, so the fit is not
-// right there on either split, and is returned with ErrAccuracyUnverified
-// (the routed path).
-func leastSquaresPencilSlow(sys *System) *System {
-	slow, _ := leastSquaresPencilSplit(sys)
-	return slow
-}
-
-func matchedCascadeFinite(zeros, poles []complex128, gain, dt float64) *System {
-	sys, _, _ := matchedCascadeSections(zeros, poles, gain, dt)
-	return sys
-}
-
-func newMatchedReference(ref *System) matchedReference {
-	free := ioDelayFree(ref)
-	g, err := free.DCGain()
-	return matchedReferenceAt(free, g, err)
-}
-
-// matchedSingularLU is the matchedReference of dcBar.singular for the
-// SISO sys of gain g0.
-func matchedSingularLU(sys *System, g0, x0, u, normE, d float64) matchedReference {
-	b := dcBar{m: 1, u: u, x0: x0, normE: dcScale(normE), normA: dcNorm(sys.A.RawMatrix()),
-		normC: []dcMagnitude{dcNorm(sys.C.RawMatrix())}, normB: []dcMagnitude{dcNorm(sys.B.RawMatrix())},
-		absD: []float64{d}, terms: make([]float64, 1)}
-	return b.singular(sys).matched(g0)
-}
-
 func isStrictlyUpperTriangular(m *mat.Dense) bool {
 	if m == nil {
 		return true
@@ -119,71 +81,10 @@ func isStrictlyUpperTriangular(m *mat.Dense) bool {
 	return true
 }
 
-// stiffLFTExplicit returns, for a continuous descriptor sys with internal
-// delays, the explicit model with the same delay feedback whose descriptor
-// part G = (A, E, [B B2], [C; C2], [D D12; D21 D22]) is replaced by the
-// parallel connection of the foldInaccurateParts of G, each in real Schur
-// form: MATLAB keeps H = lft(G, delay) and G its pencil, so the poles are
-// those of (A, E) rather than of the LU fold E⁻¹A. The I/O delays and names
-// of sys carry over; state names are dropped. ok is false when sys has no
-// internal delays or G does not need the split.
-func stiffLFTExplicit(sys *System) (*System, bool) {
-	out, ok, err := stiffLFTExplicitWithin(sys, 1, nil)
-	return out, ok && err == nil
-}
-
-// stiffLFTSampled selects the fallback for a grid with no budget
-// for the exact chain of the parts. For a common delay above the
-// band, the LU fold wins when cond(E)·ε ≤ dt·ρ. With unequal delays
-// both routes use a hold and the parts are kept.
-func stiffLFTSampled(sys *System, x0 *mat.VecDense, dt float64) (*System, *mat.VecDense, bool) {
-	out, xt, ok, _, err := stiffLFTSampledWithin(sys, x0, dt, 0)
-	return out, xt, ok && err == nil
-}
-
-// stiffLFTExplicitState is stiffLFTExplicit that also maps a non-nil x0 to
-// the coordinates of the returned model: each part takes its share of x0
-// from the input columns E·x0 and A·x0 appended to G (freePartShare), so
-// the free response of the returned model from xt is that of sys from x0.
-func stiffLFTExplicitState(sys *System, x0 *mat.VecDense) (*System, *mat.VecDense, bool) {
-	sp, ok, err := newStiffLFTSplitWithin(sys, x0, 1)
-	if !ok || err != nil {
-		return nil, nil, false
-	}
-	return sp.explicit()
-}
-
-// newStiffLFTSplitWithin splits G from an LU condition estimate of E of
-// illConditionedECond; ok is false when the split does not apply, and err
-// reports a split not certified within limit (stiffSplit.within),
-// certified with G's own B and C. With ok false, sp is non-nil where E is
-// of full rank, in the band (stiffLFTSplit.band) or at foldAccurateECond
-// or more, and the parts do not apply (stiffSplit.foldUncertified, a part
-// without a real Schur form, or in the band any exit): the LU fold is then
-// outside its certificate. In the band a refused split returns sp with
-// refused set, ok false and a nil err.
-func newStiffLFTSplitWithin(sys *System, x0 *mat.VecDense, limit float64) (*stiffLFTSplit, bool, error) {
-	return newStiffLFTSplitRiders(sys, x0, limit, nil)
-}
-
 const machineEps = 0x1p-52
 
 func (r *descriptorResponse) sample(w float64) *descriptorSample {
 	return r.sampleInto(r.newSample(), w)
-}
-
-// timeResponseForm returns sys without E for time-domain simulation, as
-// MATLAB's step, impulse, initial and lsim do for dss models. Invertible E
-// is folded by explicitForState. A continuous response may instead use
-// separated modes of the original pencil. Both the state scaling and
-// the change of basis, where used, also apply to x0.
-// An unresolved fold returns the model with ErrAccuracyUnverified. Singular E is
-// reduced by properExplicitForm, whose state is the slow subsystem only;
-// as in MATLAB, a nonzero x0 is then rejected with ErrDescriptorInitialState
-// and the returned x0 is nil. x0 must have the original state dimension.
-func (sys *System) timeResponseForm(x0 *mat.VecDense) (*System, *mat.VecDense, bool, error) {
-	out, x0, reduced, _, err := sys.timeResponseFormScaled(x0, false)
-	return out, x0, reduced, err
 }
 
 // contain reports whether s lies in any window, pole or zero.
@@ -231,17 +132,6 @@ func descriptorTFPoints(sys *System, roots []complex128) []complex128 {
 		push(axisPoint(discrete, math.Pow(10, k/2)))
 	}
 	return pts
-}
-
-// decomposeGeneralizedQZZeta is the certified decomposeGeneralizedQZ also
-// returning the split's ζ″ (descriptorBudget.zeta), 0 when the modes do not
-// split, for the stiff splits of stiffExplicitSplit, whose consumers take
-// the parts at their own ζ″ limit. A non-nil recut maps the moduli |α/β|
-// (β ≠ 0) of the first ordered QZ to the selection actually split, which
-// reorders that QZ only when it moves a mode across the cut.
-func decomposeGeneralizedQZZeta(sys *System, isGroup1 func(complex128) bool, recut func(mods []float64) func(complex128) bool) (group1, group2 *System, zeta float64, err error) {
-	group1, group2, zeta, _, _, err = decomposeGeneralizedQZCore(sys, isGroup1, recut, qzSplitZeta, nil)
-	return group1, group2, zeta, err
 }
 
 func fillComplexPencil(dst []complex128, a []float64, aStride int, e []float64, eStride int, s complex128, n int) {
@@ -295,28 +185,6 @@ func (td timeDomain) frequencyVariable(w float64) complex128 {
 		return complex(0, w)
 	}
 	return cmplx.Exp(complex(0, w*td.dt))
-}
-
-// stiffPencilSplit is the split of stiffExplicitSplit before the fast part
-// is folded: eq is the equilibrated sys, whose svdExplicit is the whole
-// fold, slow the explicit slow part and fast the descriptor fast part (nil
-// when the modes do not split), zeta the split's ζ″ and eCond the LU
-// condition estimate of the E of sys (with ok false, set only when the
-// equilibrated E is well conditioned). err reports a split with modes on
-// both sides that failed or was not certified.
-func stiffPencilSplit(sys *System) (eq, slow, fast *System, zeta, eCond float64, err error, ok bool) {
-	eq, slow, fast, zeta, eCond, err, ok, _ = stiffPencilSplitRiders(sys, nil, splitDefault)
-	return
-}
-
-// svdExplicit folds a full-rank E into the explicit realization
-// (Σ⁻¹UᵀAV, Σ⁻¹UᵀB, CV, D) from E = UΣVᵀ. Row i is scaled by 1/σᵢ alone,
-// so the result is the exact explicit form of a normwise nearby pencil,
-// with the stiff directions confined to their own rows. The caller decides
-// the rank of E; ok is false only for an exactly singular or non-finite E.
-func svdExplicit(sys *System) (*System, bool) {
-	out, _, ok := svdExplicitRiders(sys, nil)
-	return out, ok
 }
 
 func reduceStaircase(sys *System) staircase {

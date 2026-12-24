@@ -334,17 +334,6 @@ func TestLeastSquaresExactSampledRationalFit(t *testing.T) {
 	compareConversionCoefficients(t, gotDen, den, 1e-10)
 }
 
-func TestMatchedDeflateRepeatedArtificialZeros(t *testing.T) {
-	numerator := Poly{1}
-	for range 5 {
-		numerator = numerator.Mul(Poly{1, 1})
-	}
-	reduced, count := matchedDeflateArtificialZeros(numerator)
-	if count != 5 || len(reduced) != 1 || reduced[0] != 1 {
-		t.Fatalf("deflated=%v count=%d", reduced, count)
-	}
-}
-
 func BenchmarkLeastSquaresOrders(b *testing.B) {
 	for _, tc := range []struct {
 		name  string

@@ -61,15 +61,6 @@ func TestGroup3ErrorsWrapSentinelWithOpPrefix(t *testing.T) {
 	}
 }
 
-func TestInvertSmallSingularIsSingularTransform(t *testing.T) {
-	if _, err := invertSmall(mat.NewDense(2, 2, []float64{1, 2, 2, 4}), 2); !errors.Is(err, ErrSingularTransform) {
-		t.Fatalf("err = %v, want ErrSingularTransform", err)
-	}
-	if _, err := matLog(mat.NewDense(2, 3, nil)); !errors.Is(err, ErrDimensionMismatch) {
-		t.Fatalf("matLog err = %v, want ErrDimensionMismatch", err)
-	}
-}
-
 func TestGeneralizedClosedLoopErrorsUseCallerOp(t *testing.T) {
 	plant := makeSISO(-1, 1, 1, 0)
 	gain, err := NewTunableGainFrom("K", mat.NewDense(1, 1, []float64{1}))

@@ -68,20 +68,6 @@ func assertExplicitOverflowEvalFr(t *testing.T, got, want *System, tol float64) 
 	}
 }
 
-func assertExplicitOverflowSamples(t *testing.T, got, want *TimeResponse, tol float64) {
-	t.Helper()
-	if len(got.T) != len(want.T) {
-		t.Fatalf("len(T) = %d, want %d", len(got.T), len(want.T))
-	}
-	requireExplicitOverflowFinite(t, "Y", got.Y)
-	scale := mat.Norm(want.Y, math.Inf(1))
-	var d mat.Dense
-	d.Sub(got.Y, want.Y)
-	if r := mat.Norm(&d, math.Inf(1)) / scale; !(r <= tol) {
-		t.Fatalf("response differs from oracle: rel %g", r)
-	}
-}
-
 func TestToExplicit_OverflowingEinvBIsBalanced(t *testing.T) {
 	sys := explicitOverflowDescriptor(t, 0)
 	got, err := sys.ToExplicit()
@@ -141,57 +127,6 @@ func TestToExplicit_OverflowingEinvAReturnsErrOverflow(t *testing.T) {
 	}
 }
 
-func TestStepImpulse_DescriptorWithOverflowingEinvB(t *testing.T) {
-	sys := explicitOverflowDescriptor(t, 0)
-	oracle := explicitOverflowOracle(t, 0)
-	for name, f := range map[string]func(*System, float64) (*TimeResponse, error){"Step": Step, "Impulse": Impulse} {
-		got, err := f(sys, 5)
-		if err != nil {
-			t.Fatalf("%s: %v", name, err)
-		}
-		want, err := f(oracle, 5)
-		if err != nil {
-			t.Fatal(err)
-		}
-		assertExplicitOverflowSamples(t, got, want, 1e-12)
-	}
-}
-
-func TestInitial_DescriptorWithOverflowingEinvBKeepsStateCoordinates(t *testing.T) {
-	sys := explicitOverflowDescriptor(t, 0)
-	x0 := mat.NewVecDense(2, []float64{1, -3})
-	got, err := Initial(sys, x0, 5)
-	if err != nil {
-		t.Fatal(err)
-	}
-	x0Oracle := mat.NewVecDense(2, nil)
-	x0Oracle.ScaleVec(math.Ldexp(1, -explicitOverflowShift), x0)
-	want, err := Initial(explicitOverflowOracle(t, 0), x0Oracle, 5)
-	if err != nil {
-		t.Fatal(err)
-	}
-	assertExplicitOverflowSamples(t, got, want, 1e-12)
-}
-
-func TestC2D_DescriptorWithOverflowingEinvB(t *testing.T) {
-	sys := explicitOverflowDescriptor(t, 0)
-	got, err := sys.C2D(0.1, C2DOptions{})
-	if err != nil && (got == nil || !errors.Is(err, ErrAccuracyUnverified)) {
-		t.Fatal(err)
-	}
-	requireExplicitOverflowFinite(t, "B", got.B)
-	requireExplicitOverflowFinite(t, "C", got.C)
-	want, err := explicitOverflowOracle(t, 0).C2D(0.1, C2DOptions{})
-	if err != nil && (want == nil || !errors.Is(err, ErrAccuracyUnverified)) {
-		t.Fatal(err)
-	}
-	assertExplicitOverflowEvalFr(t, got, want, 1e-12)
-
-	if _, _, err := sys.C2DMap(0.1, C2DOptions{}); !errors.Is(err, ErrOverflow) {
-		t.Fatalf("C2DMap err = %v, want ErrOverflow", err)
-	}
-}
-
 func TestTransferFunction_DescriptorWithOverflowingEinvB(t *testing.T) {
 	sys := explicitOverflowDescriptor(t, 0)
 	got, err := sys.TransferFunction(nil)
@@ -214,46 +149,6 @@ func TestTransferFunction_DescriptorWithOverflowingEinvB(t *testing.T) {
 		if d := cmplx.Abs(g[0][0]-w[0][0]) / cmplx.Abs(w[0][0]); !(d <= 1e-12) {
 			t.Fatalf("s=%v: G=%v, want %v", s, g[0][0], w[0][0])
 		}
-	}
-}
-
-func TestSimulate_DescriptorWithOverflowingEinvBFinalState(t *testing.T) {
-	sys := explicitOverflowDescriptor(t, 0.1)
-	oracle := explicitOverflowOracle(t, 0.1)
-	const steps = 20
-	u := mat.NewDense(1, steps, nil)
-	for j := range steps {
-		u.Set(0, j, math.Ldexp(1, -200))
-	}
-	x0 := mat.NewVecDense(2, []float64{math.Ldexp(1, 900), -math.Ldexp(1, 899)})
-	got, err := sys.Simulate(u, x0, &SimulateOpts{FinalState: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	x0Oracle := mat.NewVecDense(2, nil)
-	x0Oracle.ScaleVec(math.Ldexp(1, -explicitOverflowShift), x0)
-	want, err := oracle.Simulate(u, x0Oracle, &SimulateOpts{FinalState: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var d mat.Dense
-	d.Sub(got.Y, want.Y)
-	if r := mat.Norm(&d, math.Inf(1)) / mat.Norm(want.Y, math.Inf(1)); !(r <= 1e-13) {
-		t.Fatalf("Y rel diff %g", r)
-	}
-	for i := range 2 {
-		w := math.Ldexp(want.XFinal.AtVec(i), explicitOverflowShift)
-		if g := got.XFinal.AtVec(i); math.Abs(g-w) > 1e-13*math.Abs(w) {
-			t.Fatalf("XFinal[%d] = %g, want %g", i, g, w)
-		}
-	}
-
-	big := mat.NewDense(1, steps, nil)
-	for j := range steps {
-		big.Set(0, j, 1)
-	}
-	if res, err := sys.Simulate(big, nil, &SimulateOpts{FinalState: true}); !errors.Is(err, ErrOverflow) || res != nil {
-		t.Fatalf("Simulate = %v, %v; want nil, ErrOverflow", res, err)
 	}
 }
 

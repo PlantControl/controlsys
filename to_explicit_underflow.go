@@ -225,3 +225,20 @@ func foldHalvings(blocks ...*mat.Dense) (room, peak int) {
 	}
 	return room, peak
 }
+
+// ldexpInPlace scales m by 2^e, false if an entry would overflow.
+func ldexpInPlace(m *mat.Dense, e int) bool {
+	raw := m.RawMatrix()
+	r, c := m.Dims()
+	for i := range r {
+		row := raw.Data[i*raw.Stride : i*raw.Stride+c]
+		for j, v := range row {
+			w := math.Ldexp(v, e)
+			if math.IsInf(w, 0) {
+				return false
+			}
+			row[j] = w
+		}
+	}
+	return true
+}

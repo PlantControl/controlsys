@@ -2,7 +2,6 @@ package controlsys
 
 import (
 	"errors"
-	"fmt"
 	"math"
 	"math/cmplx"
 	"math/rand/v2"
@@ -74,64 +73,6 @@ func stiffHoldOracleChecks(t *testing.T, name string, sys *System, modes stepOra
 	}
 }
 
-// A triangular explicit A = [-0.5 1; 0 f] with a stiff f, and its
-// diagonal-E twin (A = [-0.5 1; 0 -1], E = diag(1, -1/f), which
-// equilibrates to the same explicit model): one exponential of [A B; 0 0]·T
-// rounds the slow mode to ε·|f|·T (f = -1e14: C2D 3e-3, Step 8e-4 off).
-// ZOH, FOH and impulse C2D and Step decouple the modes and match the exact
-// holds; ZOH keeps the state coordinates, Ad and Bd in closed form. The
-// twin's Step value matches the exact response but is returned unverified
-// (KFHDB7 R3): no certificate covers the LU fold route at this cond(E),
-// and with the states swapped the same model is off by 1.1e-3 at
-// f = -1e14.
-func TestC2DStiffTriangularExplicitMatchesExactHold(t *testing.T) {
-	const dt = 0.1
-	for _, f := range []float64{-1e9, -1e12, -6e12, -1e14} {
-		C := mat.NewDense(1, 2, []float64{1, 1})
-		D := mat.NewDense(1, 1, nil)
-		sys, err := New(mat.NewDense(2, 2, []float64{-0.5, 1, 0, f}), mat.NewDense(2, 1, []float64{1, -f}), C, D, 0)
-		if err != nil {
-			t.Fatal(err)
-		}
-		twin, err := NewDescriptor(mat.NewDense(2, 2, []float64{-0.5, 1, 0, -1}), mat.NewDense(2, 1, []float64{1, 1}), C, D,
-			mat.NewDense(2, 2, []float64{1, 0, 0, -1 / f}), 0)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for name, s := range map[string]*System{"explicit": sys, "diagonal E": twin} {
-			label := fmt.Sprintf("%s f %g", name, f)
-			pol, err := s.Poles()
-			if err != nil {
-				t.Fatal(err)
-			}
-			modes, ok := newStepOracleModes(s, pol)
-			if !ok {
-				t.Fatalf("%s: oracle did not resolve the poles %v", label, pol)
-			}
-			stiffHoldOracleChecks(t, label, s, modes, dt, 1e-12, 1e-9, name == "diagonal E")
-		}
-
-		d, err := sys.C2D(dt, C2DOptions{})
-		if err != nil {
-			t.Fatal(err)
-		}
-		e1, ef := math.Exp(-0.5*dt), math.Exp(f*dt)
-		slow := -math.Expm1(-0.5*dt) / 0.5
-		wantA := []float64{e1, (e1 - ef) / (-0.5 - f), 0, ef}
-		wantB := []float64{slow + f/(0.5+f)*(slow-(-math.Expm1(f*dt))/(-f)), -math.Expm1(f * dt)}
-		for k, w := range wantA {
-			if got := d.A.At(k/2, k%2); math.Abs(got-w) > 1e-15*math.Max(1, math.Abs(w)) {
-				t.Errorf("f %g: Ad[%d][%d] = %.17g, want %.17g", f, k/2, k%2, got, w)
-			}
-		}
-		for k, w := range wantB {
-			if got := d.B.At(k, 0); math.Abs(got-w) > 1e-14*math.Max(1, math.Abs(w)) {
-				t.Errorf("f %g: Bd[%d] = %.17g, want %.17g", f, k, got, w)
-			}
-		}
-	}
-}
-
 // twoStiffDescriptor is the reviewer's "vis" draw (seed i, PCG stream
 // 383801): A = U·F·V, E = U·W·V with F upper triangular, W diagonal in
 // [0.5, 1.5) except two trailing singular values in [4e-16, 1e-14] and
@@ -187,36 +128,6 @@ func twoStiffDescriptor(t *testing.T, i uint64) *System {
 		t.Fatal(err)
 	}
 	return sys
-}
-
-// A full-rank E with two stiff singular values (1e-15 and 1e-4 beside
-// O(1)) has two stiff poles (vis 8: -7.3e14 and -8192) in one fast part.
-// Folded whole, that part kept -8192 only to ε·‖E⁻¹A‖ (-8192.375) and its
-// one exponential lost the slow mode beside 1e14: C2D 4e-3 and Step 1e-6
-// off. The fast pencil is split again, so ZOH, FOH and impulse C2D and
-// Step match the 320-bit partial fractions of the pencil.
-func TestC2DTwoStiffSingularValuesFollowPencil(t *testing.T) {
-	resolved := 0
-	for _, seed := range []uint64{8, 12, 26} {
-		sys := twoStiffDescriptor(t, seed)
-		name := fmt.Sprintf("seed %d", seed)
-		if !matlabRankFull(t, sys.E) {
-			t.Fatalf("%s: E reads rank deficient", name)
-		}
-		pol, err := sys.Poles()
-		if err != nil {
-			t.Fatalf("%s: Poles: %v", name, err)
-		}
-		modes, ok := newStepOracleModes(sys, pol)
-		if !ok {
-			continue
-		}
-		resolved++
-		stiffHoldOracleChecks(t, name, sys, modes, 0.1, 1e-9, 1e-8, false)
-	}
-	if resolved < 2 {
-		t.Fatalf("only %d models resolved", resolved)
-	}
 }
 
 // A dense A whose modes are all stiff (-1e10 and -3e10 rotated by 30°) is

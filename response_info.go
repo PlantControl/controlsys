@@ -103,10 +103,7 @@ func StepInfo(resp *TimeResponse, opts *StepInfoOptions) (*StepInfoResult, error
 // response, as MATLAB recommends assessing such models with step. A DC gain
 // that DCGain returns with ErrAccuracyUnverified sets the steady state, and
 // the metrics come with the same error, as they do from a step response
-// Step returns with ErrAccuracyUnverified. The metrics carry the same
-// warning when a delay-free descriptor's zero-state response retains
-// an extra mode whose stability the reduced pole count does not establish
-// and the simulated model is not known to be stable.
+// Step returns with ErrAccuracyUnverified.
 func StepInfoForSystem(sys *System, tFinal float64, opts *StepInfoOptions) (*StepInfoResult, error) {
 	if err := requireFiniteSystem("StepInfoForSystem", sys); err != nil {
 		return nil, err
@@ -152,28 +149,7 @@ func StepInfoForSystem(sys *System, tFinal float64, opts *StepInfoOptions) (*Ste
 	if unverified != nil {
 		return info, fmt.Errorf("StepInfoForSystem: %w", unverified)
 	}
-	if stepRetainsUnstableMode(sys) {
-		return info, fmt.Errorf("StepInfoForSystem: stability of retained descriptor modes: %w", ErrAccuracyUnverified)
-	}
 	return info, nil
-}
-
-// Step may retain a growing mode that the stored pencil counts as
-// infinite. A stable lower-order pencil then cannot certify the metrics.
-func stepRetainsUnstableMode(sys *System) bool {
-	if !sys.IsDescriptor() || sys.HasDelay() || !descriptorERankDeficient(sys.E) {
-		return false
-	}
-	p, err := sys.storedPencilPoles()
-	if err != nil || len(p) == sys.n() {
-		return false
-	}
-	z, err := sys.zeroStateResponseForm()
-	if err != nil || z.sys == nil || z.sys.IsDescriptor() || z.sys.n() <= len(p) {
-		return false
-	}
-	stable, err := z.sys.IsStable()
-	return err != nil || !stable
 }
 
 func defaultStepInfoOptions(opts *StepInfoOptions) StepInfoOptions {

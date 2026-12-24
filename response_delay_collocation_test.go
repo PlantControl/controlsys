@@ -79,31 +79,3 @@ func TestStepAndInitialLongActiveDelay(t *testing.T) {
 		}
 	}
 }
-
-func TestDelayCollocationAlignedFeedbackJump(t *testing.T) {
-	const tau, rate = .05, 5e4
-	s, err := NewFromSlices(1, 1, 1, []float64{-rate}, []float64{rate}, []float64{1}, []float64{0}, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	dense := func(x float64) *mat.Dense { return mat.NewDense(1, 1, []float64{x}) }
-	err = s.SetInternalDelay([]float64{tau}, dense(rate), dense(1), dense(.125), dense(1), dense(0))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, offset := range []float64{-.5 * gridTol, 0, .5 * gridTol} {
-		dt := tau / (1000 + offset)
-		for j, x0 := range []*mat.VecDense{nil, mat.NewVecDense(1, []float64{1})} {
-			y, ok := delayCollocation(t.Context(), s, s, tau, dt, 1002, x0)
-			if !ok {
-				t.Fatalf("offset %g, x0 %v: refused", offset, x0)
-			}
-			// On the first delay the state has settled. Both the unit input
-			// and unit initial condition put a jump of 1 in the delay line.
-			want := []float64{1.125, .125}[j]
-			if got := y.At(0, 1000); !(math.Abs(got-want) < 2e-13) {
-				t.Errorf("offset %g, x0 %v: got %g, want %g", offset, x0, got, want)
-			}
-		}
-	}
-}

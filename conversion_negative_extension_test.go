@@ -1,7 +1,6 @@
 package controlsys
 
 import (
-	"errors"
 	"math"
 	"reflect"
 	"testing"
@@ -139,15 +138,6 @@ func fmtNegativeGap(gap float64) string {
 	return "gap0.002"
 }
 
-func TestNegativeZOHRejectsUnresolvedBranchCut(t *testing.T) {
-	source := nearCutNegativeFixture(t, 1e-14)
-	before := source.Copy()
-	if _, err := source.D2C(D2COptions{Method: C2DMethodZOH}); !errors.Is(err, ErrSingularTransform) {
-		t.Fatalf("nearbranch error=%v", err)
-	}
-	assertMatClose(t, "immutableA", source.A, before.A, 0)
-}
-
 func BenchmarkNegativeZOHCompressedExtension(b *testing.B) {
 	for _, a := range []*mat.Dense{mat.NewDense(2, 2, []float64{.8, .2, 0, -.8}), mat.NewDense(4, 4, []float64{-.6, .15, .1, -.2, 0, -.6, .25, .2, 0, 0, .7, .15, 0, 0, 0, .7})} {
 		n, _ := a.Dims()
@@ -186,12 +176,5 @@ func TestNegativeZOHNonorthogonalDenseCoordinates(t *testing.T) {
 	a.Mul(&left, &inverse)
 	for _, dt := range []float64{.02, .2, 2, 2e10} {
 		verifyNegativeOrderSamples(t, negativeOrderFixture(t, &a, dt), 2)
-	}
-}
-
-func TestNegativeZOHRejectsOverflowBeforeSubspaceSolve(t *testing.T) {
-	source := negativeOrderFixture(t, mat.NewDense(2, 2, []float64{.8, .2, 0, -.8}), math.SmallestNonzeroFloat64)
-	if _, err := source.D2C(D2COptions{Method: C2DMethodZOH}); !errors.Is(err, ErrOverflow) {
-		t.Fatalf("error=%v", err)
 	}
 }

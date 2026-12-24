@@ -264,30 +264,6 @@ func TestDescriptorResponseContext(t *testing.T) {
 	})
 }
 
-func TestSimulateContextDescriptorReplay(t *testing.T) {
-	const steps = 513
-	sys := underflowDescriptor(t, 0.25)
-	sys.A.Set(0, 0, 0x1p360)
-	sys.C.Set(0, 0, 1)
-	u := mat.NewDense(1, steps, nil)
-	for j := steps - 8; j < steps; j++ {
-		u.Set(0, j, 1)
-	}
-	probe := &responseCancelContext{Context: t.Context()}
-	got, err := sys.SimulateContext(probe, u, nil, nil)
-	wantUnverified(t, "SimulateContext", got != nil, err)
-	if y := got.Y.At(0, steps-1); y != 0x1p1016 {
-		t.Fatalf("last replayed sample = %g, want 2^1016", y)
-	}
-
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	mid := &responseCancelContext{Context: ctx, cancel: cancel, after: probe.checks.Load() - 3}
-	if r, err := sys.SimulateContext(mid, u, nil, nil); r != nil || err != context.Canceled {
-		t.Fatalf("cancellation during replay returned %v, %v", r, err)
-	}
-}
-
 func TestStepContextDelayCollocation(t *testing.T) {
 	const rate, tau = 6400., .3137
 	sys, err := NewFromSlices(1, 1, 1, []float64{-rate}, []float64{rate}, []float64{1}, []float64{0}, 0)
@@ -307,29 +283,5 @@ func TestStepContextDelayCollocation(t *testing.T) {
 	got := checkResponseContext(t, func(ctx context.Context) (*TimeResponse, error) { return StepContext(ctx, sys, 120) }, nil)
 	if !slices.Equal(want.T, got.T) || !mat.Equal(want.Y, got.Y) {
 		t.Fatal("context changed delay response")
-	}
-}
-
-func TestDelayHistoryCancellation(t *testing.T) {
-	const tau, dt, steps = .125, .00390625, 4097
-	sys, err := NewFromSlices(1, 1, 1, []float64{-1}, []float64{1}, []float64{1}, []float64{0}, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	scalar := func(v float64) *mat.Dense { return mat.NewDense(1, 1, []float64{v}) }
-	if err := sys.SetInternalDelay([]float64{tau}, scalar(.3), scalar(1), scalar(0), scalar(0), scalar(0)); err != nil {
-		t.Fatal(err)
-	}
-	c, ok := historyChain(sys, tau, []int{0}, dt, steps, 1)
-	if !ok || c.substeps == 0 {
-		t.Fatal("history route unavailable")
-	}
-	y := mat.NewDense(1, steps, nil)
-	parent, stop := context.WithCancel(t.Context())
-	defer stop()
-	ctx := &responseCancelContext{Context: parent, cancel: stop, after: 12}
-	src := []chainSource{{dir: []float64{0, 1}, amp: []float64{1}}}
-	if err := c.simulate(ctx, src, y, 0, []int{0}); err != context.Canceled || y.At(0, 1) == 0 || y.At(0, steps-1) != 0 {
-		t.Fatalf("cancellation returned %v, response %.4g to %.4g", err, y.At(0, 1), y.At(0, steps-1))
 	}
 }

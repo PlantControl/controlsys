@@ -1,7 +1,6 @@
 package controlsys
 
 import (
-	"errors"
 	"math"
 	"testing"
 )
@@ -37,58 +36,5 @@ func TestStiffSplitGapCut(t *testing.T) {
 		if got != tc.want || math.IsInf(got, 0) {
 			t.Errorf("%s: stiffCut(%v, %g) = %g, want %g", tc.name, tc.mods, tc.thr, got, tc.want)
 		}
-	}
-}
-
-// ZOH and FOH from C2D, C2DMap and D2D take the parts at ζ″ ≤ 0.5; every
-// other consumer at ζ″ ≤ 1; an uncertified split errors at any limit
-// (SCPYGG).
-func TestStiffSplitHoldHeadroomBoundary(t *testing.T) {
-	for _, tc := range []struct {
-		method C2DMethod
-		public bool
-		want   float64
-	}{
-		{"", true, 0.5}, {C2DMethodZOH, true, 0.5}, {C2DMethodFOH, true, 0.5},
-		{C2DMethodTustin, true, 1}, {C2DMethodImpulse, true, 1}, {C2DMethodMatched, true, 1},
-		{C2DMethodLeastSquares, true, 1}, {"", false, 1}, {C2DMethodZOH, false, 1}, {C2DMethodFOH, false, 1},
-	} {
-		if got := stiffSplitLimit(tc.method, tc.public); got != tc.want {
-			t.Errorf("stiffSplitLimit(%q, %v) = %g, want %g", tc.method, tc.public, got, tc.want)
-		}
-	}
-	above := math.Nextafter(stiffHoldZeta, 1)
-	for _, tc := range []struct {
-		sp    stiffSplit
-		limit float64
-		ok    bool
-	}{
-		{stiffSplit{zeta: stiffHoldZeta}, stiffHoldZeta, true},
-		{stiffSplit{zeta: above}, stiffHoldZeta, false},
-		{stiffSplit{zeta: above}, 1, true},
-		{stiffSplit{zeta: 1}, 1, true},
-		{stiffSplit{zeta: math.Nextafter(1, 2)}, 1, false},
-		{stiffSplit{zeta: math.NaN()}, 1, false},
-		{stiffSplit{}, stiffHoldZeta, true},
-		{stiffSplit{err: errStiffInseparable()}, 1, false},
-	} {
-		err := tc.sp.within(tc.limit)
-		if (err == nil) != tc.ok || err != nil && !errors.Is(err, ErrSchurFailed) {
-			t.Errorf("within(%g) of zeta %g, err %v = %v, want ok %v", tc.limit, tc.sp.zeta, tc.sp.err, err, tc.ok)
-		}
-	}
-	var d descriptorBudget
-	d.theta = 1
-	d.zS = 0.5
-	if z := d.zeta(stiffHoldZeta); z != 0.5 {
-		t.Errorf("zeta of a dyadic plain budget = %g, want 0.5", z)
-	}
-	d.zS = above
-	if z := d.zeta(stiffHoldZeta); !(z > stiffHoldZeta) || !d.accepted() {
-		t.Errorf("zeta %g, accepted %v; want above the hold limit and accepted", z, d.accepted())
-	}
-	d.failed = true
-	if z := d.zeta(stiffHoldZeta); !math.IsInf(z, 1) || d.accepted() {
-		t.Errorf("failed budget: zeta %g, accepted %v", z, d.accepted())
 	}
 }

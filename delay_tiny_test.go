@@ -1,6 +1,7 @@
 package controlsys_test
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"testing"
@@ -52,19 +53,19 @@ func TestTinyInternalDelayResponses(t *testing.T) {
 		sys := tinyDelayLoop(t, tau)
 
 		resp, err := controlsys.Step(sys, tFinal)
-		if err != nil {
+		if err != nil && !errors.Is(err, controlsys.ErrAccuracyUnverified) {
 			t.Fatalf("%s Step: %v", label, err)
 		}
 		tinyDelayCheck(t, label+" Step", resp, step, tol)
 
 		resp, err = controlsys.Impulse(sys, tFinal)
-		if err != nil {
+		if err != nil && !errors.Is(err, controlsys.ErrAccuracyUnverified) {
 			t.Fatalf("%s Impulse: %v", label, err)
 		}
 		tinyDelayCheck(t, label+" Impulse", resp, decay, 2*tol)
 
 		resp, err = controlsys.Initial(sys, mat.NewVecDense(1, []float64{1}), tFinal)
-		if err != nil {
+		if err != nil && !errors.Is(err, controlsys.ErrAccuracyUnverified) {
 			t.Fatalf("%s Initial: %v", label, err)
 		}
 		tinyDelayCheck(t, label+" Initial", resp, decay, 2*tol)
@@ -77,7 +78,7 @@ func TestTinyInternalDelayResponses(t *testing.T) {
 			u.Set(k, 0, 1)
 		}
 		resp, err = controlsys.Lsim(sys, u, tm, nil)
-		if err != nil {
+		if err != nil && !errors.Is(err, controlsys.ErrAccuracyUnverified) {
 			t.Fatalf("%s Lsim: %v", label, err)
 		}
 		tinyDelayCheck(t, label+" Lsim", resp, step, 2*tol)

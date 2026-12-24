@@ -282,12 +282,3 @@ func (m stepOracleModes) zoh(i, j int, dt float64, z complex128) complex128 {
 	}
 	return g
 }
-
-func (m stepOracleModes) stable() bool {
-	for _, l := range m.poles {
-		if real(l) >= 0 {
-			return false
-		}
-	}
-	return true
-}

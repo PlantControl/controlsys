@@ -2073,26 +2073,6 @@ func BenchmarkD2C_Tustin_N20(b *testing.B) {
 	}
 }
 
-func BenchmarkMatLog_N20(b *testing.B) {
-	sys := benchD2CSystem(b, 20, 1, 0.01)
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
-		if _, err := matLog(sys.A); err != nil {
-			b.Fatal(err)
-		}
-	}
-}
-
-func BenchmarkMatLog_N50(b *testing.B) {
-	sys := benchD2CSystem(b, 50, 1, 0.01)
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
-		if _, err := matLog(sys.A); err != nil {
-			b.Fatal(err)
-		}
-	}
-}
-
 func BenchmarkLFTExtract(b *testing.B) {
 	for _, n := range []int{10, 50} {
 		M := benchSys(b, n, 6, 6)

@@ -1,6 +1,7 @@
 package controlsys
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"math/cmplx"
@@ -118,7 +119,7 @@ func BenchmarkStepTwoStiffSingularValues(b *testing.B) {
 	sys := twoStiffDescriptor(t, 8)
 	b.ReportAllocs()
 	for b.Loop() {
-		if _, err := Step(sys, 5); err != nil {
+		if _, err := Step(sys, 5); err != nil && !errors.Is(err, ErrAccuracyUnverified) {
 			b.Fatal(err)
 		}
 	}

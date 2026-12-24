@@ -1196,16 +1196,6 @@ func lftCore(sys *System) (*System, bool) {
 	return &core, true
 }
 
-// rawCopy returns the rows×cols src row-major, zeros for a nil or empty src.
-func rawCopy(src *mat.Dense, rows, cols int) []float64 {
-	dst := make([]float64, rows*cols)
-	if src != nil && !src.IsEmpty() && rows > 0 && cols > 0 {
-		r := src.RawMatrix()
-		copyStrided(dst, cols, r.Data, r.Stride, rows, cols)
-	}
-	return dst
-}
-
 func poleSubsystem(s *System, keep []int) *System {
 	a, b, c := structuralSubsystem(s, keep)
 	core := &System{A: a, B: b, C: c, D: s.D, Dt: s.Dt}

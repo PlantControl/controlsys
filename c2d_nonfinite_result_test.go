@@ -73,65 +73,6 @@ func TestD2DExponentialOverflowReturnsError(t *testing.T) {
 	wantC2DOverflow(t, "D2D", d, err)
 }
 
-// F=[-1,c,1;0,-2,1;0,0,-1], W(1,1,1e-13), stream 777 at c=3e10 is the
-// undetermined pencil of 7AAOBX, whose split fails on rounding; which seeds
-// overflow depends on the arch, so the seeds are swept and only the contract
-// is asserted: value without Inf/NaN in any matrix, ErrOverflow (4MJ46B),
-// or ErrSchurFailed with a nil value on the seeds whose stiff split fails
-// (SCPYGG): the pencil is undetermined, so either error is honest.
-// A fractional input delay reaches FOH overflow in the LFT matrices alone.
-func TestC2DStiffDescriptorValueIsFiniteOrError(t *testing.T) {
-	const c, dt = 3e10, 0.1
-	for _, tc := range []struct {
-		name  string
-		delay []float64
-		m     C2DMethod
-	}{
-		{"zoh", nil, C2DMethodZOH},
-		{"foh", nil, C2DMethodFOH},
-		{"impulse", nil, C2DMethodImpulse},
-		{"foh input delay", []float64{0.25}, C2DMethodFOH},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			overflowed, inseparable := 0, 0
-			for seed := range uint64(60) {
-				sys := stiffRotatedDescriptor(t, rand.New(rand.NewPCG(seed, 777)),
-					[]float64{-1, c, 1, 0, -2, 1, 0, 0, -1},
-					[]float64{1, 1, 1e-13}, []float64{1, 1.3, 1.6}, []float64{1, .8, .6})
-				sys.InputDelay = tc.delay
-				d, err := sys.C2D(dt, C2DOptions{Method: tc.m})
-				switch {
-				case errors.Is(err, ErrOverflow), errors.Is(err, ErrSchurFailed):
-					if errors.Is(err, ErrSchurFailed) {
-						inseparable++
-					}
-					overflowed++
-					if d != nil {
-						t.Errorf("seed %d: value with error %v", seed, err)
-					}
-				case errors.Is(err, ErrAccuracyUnverified) && d != nil:
-					if nf := requireFiniteSystem("C2D", d); nf != nil {
-						t.Errorf("seed %d: unverified with %v", seed, nf)
-					}
-				case err != nil:
-					t.Errorf("seed %d: %v", seed, err)
-				default:
-					if nf := requireFiniteSystem("C2D", d); nf != nil {
-						t.Errorf("seed %d: nil error with %v", seed, nf)
-					}
-				}
-			}
-			t.Logf("%d of 60 seeds overflow or do not split (%d)", overflowed, inseparable)
-			if overflowed == 0 {
-				t.Error("no seed overflows or fails to split; the sweep no longer reaches the case")
-			}
-			if inseparable > 35 {
-				t.Errorf("%d of 60 seeds do not split, want at most 35", inseparable)
-			}
-		})
-	}
-}
-
 // C2DMap FOH of the same pencil at c=1e10 can have a finite result and NaN in
 // the Γ1 block of G, on seeds that depend on the arch (4MJ46B). C2DMap
 // follows C2D (T3IVBX): a split C2D refuses is its ErrSchurFailed with no

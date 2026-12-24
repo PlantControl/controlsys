@@ -3,7 +3,6 @@ package controlsys
 import (
 	"errors"
 	"math"
-	"strings"
 	"testing"
 
 	"plantcontrol.org/v1/gonum/mat"
@@ -122,34 +121,6 @@ func TestLsimDescriptorReductionInitialStateRejected(t *testing.T) {
 		resp, err := Lsim(sys, u, tt, x0)
 		if resp != nil || !errors.Is(err, ErrDescriptorInitialState) {
 			t.Errorf("%s: response %t, err %v; want ErrDescriptorInitialState", k.name, resp != nil, err)
-		}
-	}
-}
-
-// TestLsimReductionAndRefusedSplitMarkersDistinct: the reduction flag and
-// the refused band split marker (5ZCX6J) never cover the same model, and
-// each Lsim error names its own cause, so neither hides the other.
-func TestLsimReductionAndRefusedSplitMarkersDistinct(t *testing.T) {
-	const refusedMark, reductionMark = "pencil split refused", "descriptor reduction"
-	tt, u := bandLsimInput()
-	for _, k := range bandRefusedCases {
-		sys := k.sys(t)
-		if refused := sys.zeroStateRoute().fold.refused; refused == nil || sys.reductionUnverified() {
-			t.Fatalf("%s: refused %v, reduction unverified %t; want refused only", k.name, refused, sys.reductionUnverified())
-		}
-		resp, err := Lsim(sys, u, tt, nil)
-		if resp != nil && (!errors.Is(err, ErrAccuracyUnverified) || !strings.Contains(err.Error(), refusedMark) || strings.Contains(err.Error(), reductionMark)) {
-			t.Errorf("%s: err %v; want the refused split marker only", k.name, err)
-		}
-	}
-	for _, k := range reductionDescriptorCases {
-		sys := k.sys(t)
-		if refused := sys.zeroStateRoute().fold.refused; refused != nil {
-			t.Fatalf("%s: refused %v on a reduced descriptor", k.name, refused)
-		}
-		_, err := Lsim(sys, u, tt, nil)
-		if err != nil && (!strings.Contains(err.Error(), reductionMark) || strings.Contains(err.Error(), refusedMark)) {
-			t.Errorf("%s: err %v; want the reduction marker only", k.name, err)
 		}
 	}
 }

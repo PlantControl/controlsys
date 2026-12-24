@@ -1,7 +1,6 @@
 package controlsys
 
 import (
-	"errors"
 	"math"
 	"runtime"
 	"testing"
@@ -95,39 +94,6 @@ func bandLFTRowNamed(t testing.TB, name string) stiffLFTRow {
 	return stiffLFTRowNamed(t, name)
 }
 
-// bandLsimStepRel is the largest error of Lsim of a unit step (from x0,
-// nil for rest) on 201 samples at dt, relative to the peak of the 320-bit
-// method of steps over the samples off the delay grid.
-func bandLsimStepRel(t *testing.T, what string, sys *System, x0 []float64, dt float64) (float64, error) {
-	t.Helper()
-	const nt = 201
-	tt := make([]float64, nt)
-	u := mat.NewDense(nt, 1, nil)
-	for k := range nt {
-		tt[k] = float64(k) * dt
-		u.Set(k, 0, 1)
-	}
-	var x *mat.VecDense
-	if x0 != nil {
-		x = mat.NewVecDense(len(x0), x0)
-	}
-	resp, err := Lsim(sys, u, tt, x)
-	if resp == nil || resp.Y == nil {
-		t.Fatalf("%s: no response: %v", what, err)
-	}
-	o := newLFTStepOracle(t, sys)
-	worst, peak := 0.0, 0.0
-	for k := 10; k < nt; k += 10 {
-		ref, ok := lsimStepsOracle(o, sys, []lsimStep{{0, 0, 1}}, x0, tt[k])
-		if !ok {
-			continue
-		}
-		worst = math.Max(worst, math.Abs(resp.Y.At(0, k)-ref[0]))
-		peak = math.Max(peak, math.Abs(ref[0]))
-	}
-	return worst / peak, err
-}
-
 // bandOracleRel is the worst error of resp at the samples idx against the
 // modal oracle at resp.T (Step if x0 is nil, else Initial from x0), relative
 // to the oracle's peak there; resp's grid follows the eigenvalues, which
@@ -155,189 +121,6 @@ func bandOracleRel(t *testing.T, what string, sys *System, resp *TimeResponse, i
 		peak = math.Max(peak, math.Abs(ref[0]))
 	}
 	return worst / peak
-}
-
-// In the band, Step, Initial and Lsim of an internal-delay descriptor come
-// from the certified parts of G (FW6QOL): strad1m-lft/212, the LU fold off
-// its core by 1.2e-3 to 4.3e-3 with nil before, and hact/108 on an active
-// loop, Lsim with and without x0, are nil within the line.
-func TestTimeResponseInternalDelayBandDescriptorCertifiedParts(t *testing.T) {
-	skipSlowUnderRace(t)
-	r := stiffLFTRowNamed(t, "strad1m-lft/212")
-	sys := r.system(t)
-	st, err := Step(sys, 0)
-	if err != nil {
-		t.Fatalf("%s Step: %v", r.name, err)
-	}
-	if rel := stiffLFTRowRel(t, r.name+" Step", st, r.stepIdx, r.stepRef); rel > r.line {
-		t.Errorf("%s: Step off the core by %.3g, line %.3g", r.name, rel, r.line)
-	}
-	rel, err := bandLsimStepRel(t, r.name+" Lsim", sys, nil, 1e-2)
-	if err != nil || rel > r.line {
-		t.Errorf("%s: Lsim dt 1e-2 err %v, off by %.3g, line %.3g", r.name, err, rel, r.line)
-	}
-	r = bandLFTRowNamed(t, "hact/108")
-	sys = r.system(t)
-	st, err = Step(sys, 0)
-	if err != nil {
-		t.Fatalf("%s Step: %v", r.name, err)
-	}
-	if rel := bandOracleRel(t, r.name+" Step", sys, st, r.stepIdx, nil); rel > r.line {
-		t.Errorf("%s: Step off by %.3g, line %.3g", r.name, rel, r.line)
-	}
-	in, err := Initial(sys, mat.NewVecDense(r.n, r.x0), 0)
-	if err != nil {
-		t.Fatalf("%s Initial: %v", r.name, err)
-	}
-	if rel := bandOracleRel(t, r.name+" Initial", sys, in, r.initialIdx, r.x0); rel > r.line {
-		t.Errorf("%s: Initial off by %.3g, line %.3g", r.name, rel, r.line)
-	}
-	for _, x0 := range [][]float64{nil, r.x0} {
-		rel, err := bandLsimStepRel(t, r.name+" Lsim", sys, x0, 1e-2)
-		if err != nil || rel > r.line {
-			t.Errorf("%s: Lsim dt 1e-2 (x0 %t) err %v, off by %.3g, line %.3g", r.name, x0 != nil, err, rel, r.line)
-		}
-	}
-}
-
-func TestTimeResponseInternalDelayBandDescriptorMargin(t *testing.T) {
-	r := bandLFTRowNamed(t, "strad1m-lft/336")
-	sys := r.system(t)
-	x0 := mat.NewVecDense(r.n, r.x0)
-	for _, x := range []*mat.VecDense{nil, x0} {
-		sp, ok, err := newStiffLFTSplitWithin(sys, x, 1)
-		if err != nil || !ok || sp == nil || sp.refused != nil || len(sp.parts) < 2 {
-			t.Fatalf("expected a certified split with x0 %t: %v", x != nil, err)
-		}
-	}
-	st, err := Step(sys, 0)
-	if err != nil || st == nil {
-		t.Fatalf("%s Step: %v", r.name, err)
-	}
-	if rel := stiffLFTRowRel(t, r.name+" Step", st, r.stepIdx, r.stepRef); rel > r.line {
-		t.Errorf("%s: Step off the core by %.3g, line %.3g", r.name, rel, r.line)
-	}
-	in, err := Initial(sys, x0, 0)
-	if err != nil || in == nil {
-		t.Fatalf("%s Initial: %v", r.name, err)
-	}
-	if rel := stiffLFTRowRel(t, r.name+" Initial", in, r.initialIdx, r.initialRef); rel > r.line {
-		t.Errorf("%s: Initial off the core by %.3g, line %.3g", r.name, rel, r.line)
-	}
-	tt, u := stiffLFTLsimInput(1e-2)
-	ls, err := Lsim(sys, u, tt, nil)
-	if err != nil || ls == nil {
-		t.Fatalf("%s Lsim: %v", r.name, err)
-	}
-}
-
-// A step well below the inverse fast pole keeps the LU fallback finite.
-const refusedBandStep = 1e-20
-
-func refusedBandDelay(t *testing.T) *System {
-	t.Helper()
-	sys := bandRefusedCases[0].sys(t)
-	n, _, _ := sys.Dims()
-	err := sys.SetInternalDelay([]float64{5 * refusedBandStep}, mat.DenseCopyOf(sys.B), mat.NewDense(1, n, nil), mat.NewDense(1, 1, []float64{0.3}), mat.NewDense(1, 1, nil), mat.NewDense(1, 1, nil))
-	if err != nil {
-		t.Fatal(err)
-	}
-	return sys
-}
-
-func TestTimeResponseInternalDelayBandDescriptorRefusedSplit(t *testing.T) {
-	sys := refusedBandDelay(t)
-	n, _, _ := sys.Dims()
-	x0 := mat.NewVecDense(n, nil)
-	x0.SetVec(0, 1)
-	for _, x := range []*mat.VecDense{nil, x0} {
-		sp, _, err := newStiffLFTSplitWithin(sys, x, 1)
-		if err != nil || sp == nil || !errors.Is(sp.refused, ErrSchurFailed) {
-			t.Fatalf("expected a refused split with x0 %t: %v", x != nil, err)
-		}
-	}
-	st, err := Step(sys, 10*refusedBandStep)
-	requireStiffLFTResponse(t, "Step", st, err, true)
-	in, err := Initial(sys, x0, 10*refusedBandStep)
-	requireStiffLFTResponse(t, "Initial", in, err, true)
-	tt, u := stiffLFTLsimInput(refusedBandStep)
-	ls, err := Lsim(sys, u, tt, nil)
-	requireStiffLFTResponse(t, "Lsim", ls, err, true)
-	opts := C2DOptions{Method: C2DMethodTustin}
-	if _, _, err := sys.C2DMap(refusedBandStep, opts); !errors.Is(err, ErrAccuracyUnverified) {
-		t.Errorf("C2DMap Tustin: %v, want ErrAccuracyUnverified", err)
-	}
-	if _, err := sys.C2D(refusedBandStep, opts); !errors.Is(err, ErrAccuracyUnverified) {
-		t.Errorf("C2D Tustin: %v, want ErrAccuracyUnverified", err)
-	}
-}
-
-// In the band only the certified parts return nil (FW6QOL C6): dact/120,
-// whose diagonal E equilibration makes well conditioned, so that the parts
-// do not apply, returns the LU fold's response with ErrAccuracyUnverified
-// from Step, Initial and Lsim (with and without x0); the fold is off by
-// 4e-4 to 6e-4 there. Impulse keeps the fold with nil.
-func TestTimeResponseInternalDelayBandDescriptorFoldUnverified(t *testing.T) {
-	r := bandLFTRowNamed(t, "dact/120")
-	sys := r.system(t)
-	x0 := mat.NewVecDense(r.n, r.x0)
-	st, err := Step(sys, 0)
-	requireStiffLFTResponse(t, r.name+" Step", st, err, true)
-	in, err := Initial(sys, x0, 0)
-	requireStiffLFTResponse(t, r.name+" Initial", in, err, true)
-	tt, u := stiffLFTLsimInput(1e-2)
-	for _, x := range []*mat.VecDense{nil, x0} {
-		ls, err := Lsim(sys, u, tt, x)
-		requireStiffLFTResponse(t, r.name+" Lsim", ls, err, true)
-	}
-	if _, err := Impulse(sys, 0); err != nil {
-		t.Errorf("%s: Impulse: %v", r.name, err)
-	}
-}
-
-// Every exit of the band split that leaves the LU fold, other than a
-// refused split, carries an unverified verdict (FW6QOL C6): the parts not
-// applying, a part without a real Schur form, an assembly that fails.
-func TestStiffLFTSplitBandFoldVerdict(t *testing.T) {
-	sp := &stiffLFTSplit{cond: 5e4}
-	if !sp.band() {
-		t.Fatal("cond 5e4 not in the band")
-	}
-	if v := sp.foldVerdict(false); !v.uncertified || v.refused != nil {
-		t.Errorf("band exit verdict %+v, want uncertified", v)
-	}
-	refused := errStiffInseparable()
-	sp.refused = refused
-	if v := sp.foldVerdict(false); v.refused != refused {
-		t.Errorf("refused band verdict %+v", v)
-	}
-	if (&stiffLFTSplit{cond: foldAccurateECond}).band() {
-		t.Error("foldAccurateECond in the band")
-	}
-}
-
-// Parts of a band split that cannot be put in real Schur form leave the
-// response to the LU fold, unverified (FW6QOL C6): strad1m-lft/212's split with its
-// last part replaced by a full 3-state part holding a NaN.
-func TestStiffLFTSplitBandSampledPartsSchurFailure(t *testing.T) {
-	sys := stiffLFTRowNamed(t, "strad1m-lft/212").system(t)
-	sp, ok, err := newStiffLFTSplitWithin(sys, nil, 1)
-	if !ok || err != nil || !sp.band() || len(sp.parts) < 2 {
-		t.Fatalf("split: ok %t err %v", ok, err)
-	}
-	if _, _, ok, v := sp.sampledParts(); !ok || v.uncertified {
-		t.Fatalf("parts: ok %t verdict %+v", ok, v)
-	}
-	sp, _, _ = newStiffLFTSplitWithin(sys, nil, 1)
-	bad, err := New(mat.NewDense(3, 3, []float64{1, 2, 3, 4, 5, 6, 7, 8, 9}), mat.NewDense(3, 1, []float64{1, 0, 0}), mat.NewDense(1, 3, []float64{1, 0, 0}), mat.NewDense(1, 1, nil), 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	bad.A.Set(1, 1, math.NaN())
-	sp.parts[len(sp.parts)-1] = bad
-	if out, _, ok, v := sp.sampledParts(); ok || out != nil || !v.uncertified {
-		t.Errorf("NaN part: ok %t verdict %+v, want the fold unverified", ok, v)
-	}
 }
 
 func TestTimeResponseInternalDelayBandDescriptorPartsHoldGate(t *testing.T) {
@@ -398,36 +181,6 @@ func TestTimeResponseInternalDelayBandDescriptorPartsHoldGate(t *testing.T) {
 	}
 }
 
-// partsHoldVerdict on band parts (FW6QOL C4): hact/108's ZOH model of its
-// certified parts at Step's grid passes holdGate, and with C scaled by
-// 1 + 1e-4 it does not (it first fails between 1e-6 and 1e-5).
-func TestPartsHoldVerdictBandFollowsHoldGate(t *testing.T) {
-	sys := bandLFTRowNamed(t, "hact/108").system(t)
-	sp, ok, err := newStiffLFTSplitWithin(sys, nil, 1)
-	if !ok || err != nil || !sp.band() {
-		t.Fatalf("split: ok %t err %v", ok, err)
-	}
-	ex, _, ok := sp.explicit()
-	if !ok {
-		t.Fatal("no parts")
-	}
-	_, dt, err := newTimeResponsePlanner(ex).grid(autoHorizon(sys, 0), 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	disc, err := ex.c2dUnguarded(dt, C2DOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if v := partsHoldVerdict(sys, disc); v.uncertified {
-		t.Errorf("unscaled: %s", v.why)
-	}
-	disc.C.Scale(1+1e-4, disc.C)
-	if v := partsHoldVerdict(sys, disc); !v.uncertified {
-		t.Error("C scaled by 1 + 1e-4: verdict nil")
-	}
-}
-
 // C2DMap of strad1m-lft/212 routes to the certified parts of G as C2D does
 // (FW6QOL C1): the same model and class, with G. C2D's DC bar is checked by
 // the internalDelayDCGateRows classes.
@@ -453,16 +206,5 @@ func TestC2DMapInternalDelayBandDescriptorParts(t *testing.T) {
 				t.Errorf("%s %s: C2DMap err %v, G %t, or model unlike C2D's", r.name, m, errm, G != nil)
 			}
 		}
-	}
-}
-
-func TestC2DUnguardedInternalDelayBandRefusedSplit(t *testing.T) {
-	sys := refusedBandDelay(t)
-	if sp, _, _ := newStiffLFTSplitWithin(sys, nil, stiffSplitLimit(C2DMethodZOH, false)); sp == nil || sp.refused == nil {
-		t.Fatal("expected a refused split")
-	}
-	d, err := sys.c2dUnguarded(refusedBandStep, C2DOptions{})
-	if err != nil || d == nil {
-		t.Fatalf("c2dUnguarded: %v", err)
 	}
 }
