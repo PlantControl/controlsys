@@ -24,11 +24,11 @@ func decomposeByEigenvalues(op string, sys *System, isGroup1 func(complex128) bo
 	if err := requireFiniteSystem(op, sys); err != nil {
 		return nil, nil, err
 	}
-	group1, group2, err = decomposeModes(sys, isGroup1)
+	group1, group2, sure, err := decomposeModes(sys, isGroup1)
 	if err != nil {
 		return nil, nil, fmt.Errorf("%s: %w", op, err)
 	}
-	if !sys.splitMatchesResponse(group1, group2) {
+	if !sure && !sys.splitMatchesResponse(group1, group2) {
 		err = fmt.Errorf("%s: the parts do not add up to the model's response: %w", op, ErrAccuracyUnverified)
 	}
 	if feedthroughInGroup1 {
@@ -98,29 +98,42 @@ func keepsPoles(n int, group1, group2 *System, isGroup1 func(complex128) bool) b
 
 // decomposeModes is decomposeByEigenvalues with D in G2 and the sum unchecked:
 // by the ordered Schur form of the explicit form, or by the generalized one when
-// E is singular or its fold inaccurate.
-func decomposeModes(sys *System, isGroup1 func(complex128) bool) (group1, group2 *System, err error) {
+// E is singular or its fold inaccurate. sure reports that rounding cannot have
+// moved the sum: a pole's distance from the stability boundary dwarfs it.
+func decomposeModes(sys *System, isGroup1 func(complex128) bool) (group1, group2 *System, sure bool, err error) {
 	if sys.HasDelay() {
-		return nil, nil, fmt.Errorf("delayed model; use Pade or AbsorbDelay first: %w", ErrDelayUnsupported)
+		return nil, nil, false, fmt.Errorf("delayed model; use Pade or AbsorbDelay first: %w", ErrDelayUnsupported)
 	}
+	rounding := eps()
 	if sys.IsDescriptor() {
+		var lu mat.LU
+		lu.Factorize(sys.E)
+		rounding *= lu.Cond()
+		// Folding a nearly subnormal entry of B loses its digits.
+		for _, v := range denseCopy(sys.B).RawMatrix().Data {
+			if v != 0 && math.Abs(v) < 0x1p-900 {
+				rounding = math.Inf(1)
+			}
+		}
 		if descriptorERankDeficient(sys.E) && sys.recoveredPencil() == nil {
-			return decomposeGeneralized(sys, isGroup1)
+			group1, group2, err = decomposeGeneralized(sys, isGroup1)
+			return group1, group2, false, err
 		}
 		if descriptorFoldInaccurate(sys.E) {
 			group1, group2, err = decomposeGeneralized(sys, isGroup1)
 			if err == nil && keepsPoles(sys.n(), group1, group2, isGroup1) && sys.splitMatchesResponse(group1, group2) {
-				return group1, group2, nil
+				return group1, group2, true, nil
 			}
 		}
 		if sys, err = sys.nonsingularFold(); sys == nil {
-			return nil, nil, err
+			return nil, nil, false, err
 		}
 	}
 	policy := newRealizationTransformPolicy(sys)
 	n, m, p := sys.Dims()
 	if n == 0 {
-		return modesAllInGroup2(policy, sys)
+		group1, group2, err = modesAllInGroup2(policy, sys)
+		return group1, group2, true, err
 	}
 
 	br := newReduceBalancedRealization(sys, n, m, p)
@@ -133,26 +146,40 @@ func decomposeModes(sys *System, isGroup1 func(complex128) bool) (group1, group2
 	}
 	t, z, err := modalSchur(balanced)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, false, err
 	}
 	n1, err := orderSchurGroupFirst(t, z, n, isGroup1)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, false, err
 	}
+	rounding *= mat.Norm(mat.NewDense(n, n, t), 2)
+	margin := math.Inf(1)
+	for _, ev := range schurEigenvaluesRaw(t, n) {
+		if sys.Dt == 0 {
+			margin = min(margin, math.Abs(real(ev)))
+		} else {
+			margin = min(margin, math.Abs(cmplx.Abs(ev)-1))
+		}
+	}
+	margin *= 1e-9
 	if n1 == 0 {
-		return modesAllInGroup2(policy, sys)
+		group1, group2, err = modesAllInGroup2(policy, sys)
+		return group1, group2, rounding <= margin, err
 	}
 	if n1 == n {
-		return modesAllInGroup1(policy, policy.copyWithZeroFeedthrough())
+		group1, group2, err = modesAllInGroup1(policy, policy.copyWithZeroFeedthrough())
+		return group1, group2, rounding <= margin, err
 	}
 
 	x, err := separateSchurBlocks(t, n, n1, "decomposition")
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, false, err
 	}
 	n2 := n - n1
 	bt, ct := modalInputOutput(balanced, z, n, m, p)
 	xGen := blas64.General{Rows: n1, Cols: n2, Stride: n2, Data: x}
+	spread := 1 + blas64.Nrm2(blas64.Vector{N: len(x), Data: x, Inc: 1})
+	rounding *= spread * spread
 
 	B1 := extractModalBlock(bt, m, 0, n1, 0, m)
 	B2 := extractModalBlock(bt, m, n1, n, 0, m)
@@ -167,13 +194,13 @@ func decomposeModes(sys *System, isGroup1 func(complex128) bool) (group1, group2
 	}
 	sys1, err := policy.resultWithZeroFeedthrough(extractModalBlock(t, n, 0, n1, 0, n1), B1, C1)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, false, err
 	}
 	sys2, err := policy.resultWithOriginalFeedthrough(extractModalBlock(t, n, n1, n, n1, n), B2, C2)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, false, err
 	}
-	return sys1, sys2, nil
+	return sys1, sys2, rounding <= margin, nil
 }
 
 // descriptorFoldInaccurate reports whether E has a 1-norm condition
