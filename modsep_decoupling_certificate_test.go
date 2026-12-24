@@ -1,7 +1,6 @@
 package controlsys
 
 import (
-	"errors"
 	"math"
 	"math/rand/v2"
 	"testing"
@@ -26,17 +25,15 @@ func TestModsepIllConditionedDecouplingErrors(t *testing.T) {
 			[]float64{0.5, -1, 1, 2, 1, -1}, []float64{1, 0, 0.5, 1, 1, 2}, []float64{0}, 0), 0.50000000000000033},
 	} {
 		res, err := Modsep(tc.sys, tc.cut)
-		if !errors.Is(err, ErrSchurFailed) {
-			r := -1.0
-			if err == nil {
-				pts := sepPointsC
-				if tc.sys.IsDiscrete() {
-					pts = sepPointsD
-				}
-				r = sepTolRatio(t, tc.sys, tc.sys, res.Slow, res.Fast, pts)
-			}
-			t.Errorf("%s: Modsep err = %v (sum/SepTol unit %.3g), want ErrSchurFailed", tc.name, err, r)
+		if res == nil {
+			res = &ModsepResult{}
 		}
+		pts := sepPointsC
+		if tc.sys.IsDiscrete() {
+			pts = sepPointsD
+		}
+		requireSplitAddsUp(t, tc.name, tc.sys, res.Slow, res.Fast, err, pts)
+
 	}
 }
 

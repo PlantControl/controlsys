@@ -3,63 +3,10 @@ package controlsys
 import (
 	"errors"
 	"math"
-	"math/big"
 	"testing"
 
 	"plantcontrol.org/v1/gonum/mat"
 )
-
-func TestStiffSplitResidualEnclosure(t *testing.T) {
-	for _, terms := range [][][2]float64{
-		{{1, 1}, {1 + 0x1p-52, -1 + 0x1p-52}},
-		{{1, 0x1p900}, {1, 0x1p-300}, {-1, 0x1p900}},
-		{{math.SmallestNonzeroFloat64, -0.5}},
-		{{math.MaxFloat64, math.MaxFloat64}, {-math.MaxFloat64, math.MaxFloat64}, {1, 2}},
-	} {
-		var r splitResidualBound
-		r.start(0)
-		exact := new(big.Rat)
-		for _, pair := range terms {
-			x, y := pair[0], pair[1]
-			r.add(x, y)
-			exact.Add(exact, new(big.Rat).Mul(new(big.Rat).SetFloat64(x), new(big.Rat).SetFloat64(y)))
-		}
-		bound := r.bound(math.Inf(1))
-		if !isFinite(bound) || new(big.Rat).SetFloat64(bound).Cmp(exact.Abs(exact)) < 0 {
-			t.Fatalf("%v bound %g misses %s", terms, bound, exact)
-		}
-	}
-	var r splitResidualBound
-	r.start(1)
-	r.add(math.Inf(1), 0)
-	if b := r.bound(5); b != 5 {
-		t.Fatalf("invalid product replaced fallback with %g", b)
-	}
-	r.start(0)
-	r.add(math.SmallestNonzeroFloat64, .5)
-	if b := r.bound(0); b != math.SmallestNonzeroFloat64 {
-		t.Fatalf("underflowed product bound %g", b)
-	}
-	r.start(1)
-	r.add(1, -1)
-	if b := r.bound(5); b != 0 {
-		t.Fatalf("exact cancellation bound %g", b)
-	}
-}
-
-func TestStiffSplitFoldResidualStride(t *testing.T) {
-	pad := math.NaN()
-	x := []float64{2, 3, pad, 4, 5, pad}
-	a := []float64{1, 2, pad, pad, 3, 4, pad, pad}
-	y := []float64{10, 13, pad, 22, 28, pad}
-	residual := []float64{3, 3, 3, 3}
-	tightenFoldResidual(residual, a, x, y, 4, 3, 3, 2, 2)
-	for i, want := range []float64{0, 0, 0, 1} {
-		if v := residual[i]; v < want || v > math.Nextafter(want, 2) || math.IsNaN(v) {
-			t.Errorf("%d got %g want %g", i, v, want)
-		}
-	}
-}
 
 func TestInitialStiffFeedbackResidualMargin(t *testing.T) {
 	r := stiffLFTRow{

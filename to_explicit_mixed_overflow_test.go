@@ -72,12 +72,12 @@ func TestDescriptorMixedOverflowConsumers(t *testing.T) {
 		check(op, got, err)
 	}
 	stable, err := Stabsep(sys)
-	if err != nil {
+	if valueErr(err) != nil {
 		t.Fatal(err)
 	}
 	check("Stabsep", stable.Stable, nil)
 	slow, err := Modsep(sys, 2)
-	if err != nil {
+	if valueErr(err) != nil {
 		t.Fatal(err)
 	}
 	check("Modsep", slow.Slow, nil)

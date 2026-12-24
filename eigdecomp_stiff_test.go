@@ -78,7 +78,7 @@ func TestPoles_NonsingularEStiffPoleKept(t *testing.T) {
 			t.Errorf("%s: IsStable = %v, %v, want false", label, st, err)
 		}
 		res, err := Stabsep(sys)
-		if err != nil {
+		if valueErr(err) != nil {
 			t.Fatal(err)
 		}
 		sp, err := res.Stable.Poles()

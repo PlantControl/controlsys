@@ -484,7 +484,7 @@ func reduceAcrossSpectralGap(sys *System, policy realizationTransformPolicy, opt
 	if err != nil {
 		return nil, false
 	}
-	fast, slow, err := decomposeModes(plain, func(ev complex128) bool { return cmplx.Abs(ev) >= cutoff })
+	fast, slow, _, err := decomposeModes(plain, func(ev complex128) bool { return cmplx.Abs(ev) >= cutoff })
 	if err != nil {
 		return nil, false
 	}
