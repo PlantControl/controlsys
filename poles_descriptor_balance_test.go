@@ -6,7 +6,6 @@ import (
 	"math/big"
 	"math/cmplx"
 	"math/rand/v2"
-	"slices"
 	"strconv"
 	"testing"
 
@@ -152,17 +151,6 @@ func TestPolesDescriptorGradedPencil(t *testing.T) {
 	stable, err := sys.IsStable()
 	if err != nil || stable {
 		t.Errorf("IsStable = %v, %v, want false, nil", stable, err)
-	}
-	tr, err := sys.timeResponsePoles()
-	if err != nil {
-		t.Fatal(err)
-	}
-	stored, err := storedGeneralizedPoles(A, E, 7)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !slices.Equal(tr, stored) {
-		t.Errorf("timeResponsePoles = %v, want stored-scaling QZ poles %v", tr, stored)
 	}
 }
 

@@ -59,7 +59,7 @@ func TestZeroDelayLargeInverse(t *testing.T) {
 	}
 }
 
-func TestZeroDelayLargeInverse(t *testing.T) {
+func TestZeroDelayLongPath(t *testing.T) {
 	// Leave a second path long enough to exceed the exact solve's bit cap.
 	const k = 4 + zpkExactCapBits/1000 + 1
 	tau := make([]float64, k)

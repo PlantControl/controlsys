@@ -251,31 +251,13 @@ func (d *ddLFTSampler) lftInto(pt frequencyPoint, dst []complex128) bool {
 // poleGeometry locates s among the poles of the delay-free plant (A, E).
 // rho is the distance from s to the nearest pole that is distinct from s,
 // bounded by the overall spectral scale and, for internal delays, by 1/τ
-// (continuous) or |z|/τ (discrete), over which e^{-sτ} or z^{-τ} varies:
-// a step of the spectral scale would leave z^{-τ} underflowed or varying
-// by orders of magnitude across the pole limit's samples. wide is rho with
-// the k nearest poles also taken as s when all lie within
+// (continuous) or |z|/τ (discrete), over which e^{-sτ} or z^{-τ} varies.
+// wide is rho with the k nearest poles also taken as s when all lie within
 // poleClusterSpread·eps^{1/k} of the scale, the spread of a computed k-fold
-// pole. gap is the distance to the nearest finite pole, scale the largest
-// of |s| and the finite pole magnitudes, and near reports a computed pole
-// near s as evalWithPoleLimit defines it. offDC reports that gap is within
-// 1e-3 of the distance from s to DC (s = 0, or z = 1 for a discrete
-// model): the nearest pole is a resonance, not an integrator or a cluster
-// at DC. At s = 0 of an explicit model a nonzero pole the data locate to
-// poleClusterTol of itself (resolvedPoles) is distinct from s however
-// small against the scale: a stiff graded realization, triangular with
-// one fast pole near 1e15, puts a slow pole below eps·‖A‖ that only its
-// componentwise rounding moves (BLHSVK). So does an exactly stored tiny
-// diagonal entry, whose response is −CA⁻¹B + D as A is nonsingular.
-// originMove, where resolvedPoles ran, is the largest of those bounds and
-// originInside reports a computed pole within n/2 times its own, the
-// single-pole scale of originPoleCluster; originZero reports a computed
-// pole exactly at s = 0.
+// pole. near reports a computed pole near s as evalWithPoleLimit uses it.
 type poleGeometry struct {
-	rho, wide, gap, scale    float64
-	near, offDC              bool
-	originMove               float64
-	originZero, originInside bool
+	rho, wide float64
+	near      bool
 }
 
 func poleSpacing(sys *System, s complex128) (poleGeometry, error) {
@@ -283,120 +265,54 @@ func poleSpacing(sys *System, s complex128) (poleGeometry, error) {
 	var poles []complex128
 	if n > 0 {
 		var err error
-		if poles, err = newDescriptorPolicy(sys).polesEigen("pole limit", sys.A, n, polesLegacy); err != nil {
+		if poles, err = newDescriptorPolicy(sys).polesEigen("pole limit", sys.A, n, polesStoredPencil); err != nil {
 			return poleGeometry{}, err
 		}
 	}
+	poles = slices.DeleteFunc(poles, func(p complex128) bool { return cmplx.IsInf(p) || cmplx.IsNaN(p) })
 	scale := cmplx.Abs(s)
 	for _, p := range poles {
-		if !cmplx.IsInf(p) && !cmplx.IsNaN(p) {
-			scale = max(scale, cmplx.Abs(p))
-		}
+		scale = max(scale, cmplx.Abs(p))
 	}
 	if scale == 0 {
 		scale = 1
 	}
-	var resolved []bool
-	originMove, originInside := 0.0, false
-	originZero := s == 0 && slices.Contains(poles, 0)
-	if s == 0 && !newDescriptorPolicy(sys).isDescriptor() && slices.ContainsFunc(poles, func(p complex128) bool {
-		return p != 0 && cmplx.Abs(p) <= poleClusterTol*scale
-	}) {
-		if p, r, mv, in := resolvedPoles(sys.A, n); r != nil {
-			poles, resolved, originMove, originInside = p, r, mv, in
-		}
-	}
-	rho := scale
-	near := false
-	dist := make([]float64, 0, len(poles))
-	var clustered []float64
-	resolvedGap := math.Inf(1)
-	relative := false
+	rho, near, relative := scale, false, false
+	dist := make([]float64, len(poles))
 	for i, p := range poles {
 		d := cmplx.Abs(p - s)
-		distinct := resolved != nil && resolved[i]
-		if (distinct || d > poleClusterTol*scale) && d < rho {
-			rho = d
+		dist[i] = d
+		if d > poleClusterTol*scale {
+			rho = min(rho, d)
+		} else if s == 0 {
+			near = true
 		}
-		if !cmplx.IsInf(p) {
-			relative = relative || d <= poleRelativeTol*max(cmplx.Abs(s), cmplx.Abs(p))
-			near = near || s == 0 && !distinct && d <= poleClusterTol*scale
-			dist = append(dist, d)
-			if distinct {
-				resolvedGap = min(resolvedGap, d)
-			} else {
-				clustered = append(clustered, d)
-			}
-		}
+		relative = relative || d <= poleRelativeTol*max(cmplx.Abs(s), cmplx.Abs(p))
 	}
 	slices.Sort(dist)
-	slices.Sort(clustered)
 	cluster := 0
-	for k, d := range clustered {
+	for k, d := range dist {
 		if d <= poleClusterSpread*math.Pow(eps(), 1/float64(k+1))*scale {
 			cluster = k + 1
 		}
 	}
 	wide := scale
-	if cluster < len(clustered) {
-		wide = min(scale, max(rho, clustered[cluster]))
+	if cluster < len(dist) {
+		wide = max(rho, dist[cluster])
 	}
-	wide = min(wide, max(rho, resolvedGap))
 	if sys.LFT != nil {
 		for _, tau := range sys.LFT.Tau {
-			if tau <= 0 {
-				continue
-			}
 			r := 1 / tau
 			if !sys.IsContinuous() {
-				if s == 0 {
-					continue
-				}
-				r = cmplx.Abs(s) / tau
+				r *= cmplx.Abs(s)
 			}
-			rho = min(rho, r)
-			wide = min(wide, r)
+			if r > 0 {
+				rho, wide = min(rho, r), min(wide, r)
+			}
 		}
 	}
 	near = near || relative && dist[0] <= poleStepFraction*rho
-	gap := math.Inf(1)
-	if len(dist) > 0 {
-		gap = dist[0]
-	}
-	dc := complex(0, 0)
-	if !sys.IsContinuous() {
-		dc = 1
-	}
-	offDC := gap <= 1e-3*cmplx.Abs(s-dc)
-	return poleGeometry{rho: rho, wide: wide, gap: gap, scale: scale, near: near, offDC: offDC, originMove: originMove, originZero: originZero, originInside: originInside}, nil
-}
-
-// resolvedPoles returns the eigenvalues of the n×n A with, for each, whether
-// componentwise rounding of A moves it by at most poleClusterTol of its
-// modulus: the first-order bound ε·|y|ᵀ|A||x| / |yᴴx| for right and left
-// eigenvectors x, y, invariant under diagonal scaling of A. A rounded
-// integrator, an exact zero or a computed one of a dense realization, has
-// a bound of the order of its own modulus and is not resolved. Where the
-// factorization fails it returns nil. move is the largest bound, +Inf
-// where an eigenvalue is exactly 0, and inside reports an eigenvalue whose
-// modulus is within n/2 times its bound, the scale γ_n = nu of the
-// single-pole cluster test of originPoleCluster.
-func resolvedPoles(A *mat.Dense, n int) (poles []complex128, resolved []bool, move float64, inside bool) {
-	poles, yax, yx, ok := eigenvalueRoundingTermsWith(A, n, newLegacyPoleEigen)
-	if !ok {
-		return nil, nil, 0, false
-	}
-	resolved = make([]bool, len(poles))
-	for k, p := range poles {
-		if p == 0 {
-			move = math.Inf(1)
-			continue
-		}
-		resolved[k] = eps()*yax[k] <= poleClusterTol*cmplx.Abs(p)*yx[k]
-		move = max(move, eps()*yax[k]/yx[k])
-		inside = inside || cmplx.Abs(p)*yx[k] <= float64(n)/2*eps()*yax[k]
-	}
-	return poles, resolved, move, inside
+	return poleGeometry{rho: rho, wide: wide, near: near}, nil
 }
 
 // eigenvalueRoundingTerms returns the eigenvalues of the n×n A with, for
@@ -405,11 +321,7 @@ func resolvedPoles(A *mat.Dense, n int) (poles []complex128, resolved []bool, mo
 // first order, how far componentwise rounding of A moves it. ok is false
 // where the factorization fails.
 func eigenvalueRoundingTerms(A *mat.Dense, n int) (poles []complex128, yax, yx []float64, ok bool) {
-	return eigenvalueRoundingTermsWith(A, n, newPoleEigen)
-}
-
-func eigenvalueRoundingTermsWith(A *mat.Dense, n int, factor func(*mat.Dense) (*poleEigen, bool)) (poles []complex128, yax, yx []float64, ok bool) {
-	pe, ok := factor(A)
+	pe, ok := newPoleEigen(A)
 	if !ok {
 		return nil, nil, nil, false
 	}
@@ -433,21 +345,6 @@ type poleEigen struct {
 
 func newPoleEigen(A *mat.Dense) (*poleEigen, bool) {
 	var eig storedEigen
-	if !eig.Factorize(A, mat.EigenBoth) {
-		return nil, false
-	}
-	pe := &poleEigen{poles: eig.Values(nil)}
-	eig.VectorsTo(&pe.x)
-	eig.LeftVectorsTo(&pe.y)
-	return pe, true
-}
-
-// newLegacyPoleEigen is newPoleEigen on mat.Eigen of A as stored. The
-// pole-limit evaluator of the frequency responses and margins
-// (poleSpacing, growCluster) keeps it: its gates were tuned on those
-// eigenvalues, and the balance-first ones move a graded model's verdicts.
-func newLegacyPoleEigen(A *mat.Dense) (*poleEigen, bool) {
-	var eig mat.Eigen
 	if !eig.Factorize(A, mat.EigenBoth) {
 		return nil, false
 	}

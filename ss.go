@@ -334,17 +334,6 @@ func checkZeroDelayLoop(op string, d22 *mat.Dense) error {
 	return directFeedthroughSolveError(op, "is singular", ErrAlgebraicLoop, diff, d22, math.Inf(1))
 }
 
-// timeResponsePoles is Poles with the eigenvalues of an explicit A taken
-// from mat.Eigen, and those of a pencil from QZ, as stored, not balanced
-// first as Poles does for a graded A or pencil. Time responses size their
-// explicit-model horizon and grid from it,
-// and TunePID's DC and integrator signs and Pidtune's zero-at-integrator test
-// and integrating-plant crossover read it, so their results do not depend
-// on the balance-first path.
-func (sys *System) timeResponsePoles() ([]complex128, error) {
-	return sys.polesFrom(polesLegacy)
-}
-
 // IsStable reports whether every pole lies in the open left half-plane
 // (continuous) or the open unit disk (discrete), clear of a boundary band: a
 // pole p is stable only if Re p < −tol (continuous) or |p| < 1 − tol
@@ -385,7 +374,7 @@ func (sys *System) IsStable() (bool, error) {
 }
 
 // isStable is IsStable on the poles src selects. TunePID's DC sign and
-// Pidtune's zero-at-integrator test use polesLegacy (see timeResponsePoles),
+// Pidtune's zero-at-integrator test use polesStoredPencil (see timeResponsePoles),
 // the other internal callers polesStoredPencil (see storedPencilPoles).
 func (sys *System) isStable(src poleSource) (bool, error) {
 	if err := requireFiniteSystem("IsStable", sys); err != nil {

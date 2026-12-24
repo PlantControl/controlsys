@@ -343,7 +343,7 @@ func pidtuneGainSign(plant *System, try func(float64) (complex128, bool), wc flo
 	if s := pidTuningDCSign(plant, try, wc); s != 0 {
 		return s, pidtuneSignFixed
 	}
-	stable, err := plant.isStable(polesLegacy)
+	stable, err := plant.isStable(polesStoredPencil)
 	if err != nil {
 		return 1, pidtuneSignFixed
 	}
@@ -414,7 +414,7 @@ func pidtuneNearIntegrator(plant *System, wc float64) bool {
 	if err != nil {
 		return false
 	}
-	poles, err := model.timeResponsePoles()
+	poles, err := model.storedPencilPoles()
 	if err != nil {
 		return false
 	}
@@ -447,7 +447,7 @@ func pidtuneZeroAtIntegrator(plant *System) bool {
 	if err != nil {
 		return false
 	}
-	poles, err := model.timeResponsePoles()
+	poles, err := model.storedPencilPoles()
 	if err != nil {
 		return false
 	}
@@ -501,7 +501,7 @@ func noGainCrossover(plant *System) (float64, error) {
 		wc, err := pidtuneIntegratingCrossover(plant)
 		return wc, err
 	}
-	poles, perr := plant.timeResponsePoles()
+	poles, perr := plant.storedPencilPoles()
 	if perr != nil {
 		return 0, perr
 	}
@@ -549,7 +549,7 @@ func pidtuneIntegratingCrossover(plant *System) (float64, error) {
 	if err != nil {
 		return 0, err
 	}
-	poles, err := model.timeResponsePoles()
+	poles, err := model.storedPencilPoles()
 	if err != nil {
 		return 0, err
 	}
