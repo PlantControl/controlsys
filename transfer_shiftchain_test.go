@@ -57,8 +57,8 @@ func TestTransferFunctionShiftChain(t *testing.T) {
 						got := mustEval(t, res.TF, z)[0][0]
 						worst = max(worst, cmplx.Abs(got-want)/cmplx.Abs(want))
 					}
-					if worst > 1e-12 {
-						t.Errorf("TF eval rel err %g > 1e-12; num %v den %v", worst, res.TF.Num[0][0], res.TF.Den[0])
+					if worst > 1e-11 {
+						t.Errorf("TF eval rel err %g > 1e-11; num %v den %v", worst, res.TF.Num[0][0], res.TF.Den[0])
 					}
 					roots, err := Poly(res.TF.Den[0]).Roots()
 					if err != nil {

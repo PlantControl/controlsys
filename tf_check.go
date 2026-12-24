@@ -24,7 +24,7 @@ func formMatchesResponse(sys *System, form func(complex128) [][]complex128, root
 
 // compareForm is formMatchesResponse also reporting whether any entry was
 // compared. With slack 0 only √ε of the entry itself and its roots' rounding
-// are allowed.
+// are allowed, and half of the points must be comparable.
 func compareForm(sys *System, form func(complex128) [][]complex128, roots, poles []complex128, slack float64) (match, compared bool) {
 	n, m, p := sys.Dims()
 	if n == 0 || m == 0 || p == 0 {
@@ -109,6 +109,7 @@ func compareForm(sys *System, form func(complex128) [][]complex128, roots, poles
 		}
 		return 16 * eps() / d1 * math.Max(one, scale*(scale/d2))
 	}
+	count := 0
 	for k, s := range pts {
 		if !r.ok[k] {
 			continue
@@ -128,11 +129,11 @@ func compareForm(sys *System, form func(complex128) [][]complex128, roots, poles
 				if !(cmplx.Abs(g-f[i][j]) <= bar) {
 					return false, true
 				}
-				compared = true
 			}
 		}
+		count++
 	}
-	return compared, compared
+	return count > 0 && (slack > 0 || 2*count >= len(pts)), count > 0
 }
 
 // tfMatchesResponse is formMatchesResponse of tf.
@@ -163,8 +164,9 @@ func zpkMatchesResponse(sys *System, z *ZPK) bool {
 	return match
 }
 
-func compareZPK(sys *System, z *ZPK, slack float64) (match, compared bool) {
-	var poles, zeros []complex128
+// compareZPK is compareForm of z, which may lack the poles hidden.
+func compareZPK(sys *System, z *ZPK, slack float64, hidden ...complex128) (match, compared bool) {
+	poles, zeros := slices.Clone(hidden), []complex128(nil)
 	for i := range z.Gain {
 		for j := range z.Gain[i] {
 			if !slices.ContainsFunc(z.Poles[i][:j], func(q []complex128) bool { return slices.Equal(q, z.Poles[i][j]) }) {

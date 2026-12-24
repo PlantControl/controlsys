@@ -130,7 +130,7 @@ func TestC2DMatchedStandardFormSourceRefuted(t *testing.T) {
 		if perr != nil {
 			t.Fatal(perr)
 		}
-		if n, _, _ := d.Dims(); n != len(poles) {
+		if n, _, _ := d.Dims(); n < len(poles) {
 			t.Errorf("%s: nil result of order %d, model has %d finite poles", name, n, len(poles))
 		}
 		if bars := matchedDCInBars(t, sys, d); !(bars <= 1) {

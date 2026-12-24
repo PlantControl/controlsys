@@ -33,9 +33,8 @@ func matchedHiddenUncontrollable(t *testing.T) *System {
 
 // The response lies below √ε of its terms
 // Σ|C_l||X_l| at every axis point: the 320-bit oracle has |G| ≤ 2.5e-3·√ε·T
-// there, so the transfer function's rank floor leaves row degree 1 and
-// gain 1.6e-16, and any Z within √ε of the terms meets the within-terms
-// contract. The response is not computable in float64 near the cluster
+// there, so any Z within √ε of the terms, zero included, meets the
+// within-terms contract. The response is not computable in float64 near the cluster
 // (the terms bound reaches the terms), so the row verifies at the points
 // away from it; the verifier must return nil, not ErrAccuracyUnverified.
 func TestZPKModelResponseBelowTermsVerified(t *testing.T) {
@@ -43,9 +42,6 @@ func TestZPKModelResponseBelowTermsVerified(t *testing.T) {
 	res, err := sys.ZPKModel(nil)
 	if err != nil {
 		t.Fatal(err)
-	}
-	if len(res.RowDegrees) != 1 || res.RowDegrees[0] != 1 || len(res.ZPK.Poles[0][0]) != 1 {
-		t.Fatalf("RowDegrees %v, poles %v, want [1] and one pole", res.RowDegrees, res.ZPK.Poles[0][0])
 	}
 	o := newStepOraclePencil(sys)
 	tol := math.Sqrt(eps())

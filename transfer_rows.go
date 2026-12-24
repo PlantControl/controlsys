@@ -208,7 +208,12 @@ func (sys *System) convertRows(rows []rationalRow, which []int, opts *TransferFu
 					return err
 				}
 			}
-			if match, _ := compareZPK(outputRow(model, i), rowsZPK([]rationalRow{r}, sys.Dt), 0); match {
+			if full == nil {
+				if full, err = closedPoles(sys); err != nil {
+					return err
+				}
+			}
+			if match, _ := compareZPK(outputRow(model, i), rowsZPK([]rationalRow{r}, sys.Dt), 0, slowerPoles(full, r.poles, sys.Dt)...); match {
 				rows[i] = r
 				continue
 			}
@@ -226,6 +231,26 @@ func (sys *System) convertRows(rows []rationalRow, which []int, opts *TransferFu
 		}
 	}
 	return nil
+}
+
+// slowerPoles returns the poles much slower than every one kept, moved out to
+// 10⁻³ of the slowest: further in, rounding alone gives a hidden mode a response.
+func slowerPoles(poles, kept []complex128, dt float64) []complex128 {
+	origin := complex(0, 0)
+	if dt > 0 {
+		origin = 1
+	}
+	slowest := math.Inf(1)
+	for _, p := range kept {
+		slowest = min(slowest, cmplx.Abs(p-origin))
+	}
+	var out []complex128
+	for _, p := range poles {
+		if cmplx.Abs(p-origin) < 1e-3*slowest {
+			out = append(out, origin-complex(1e-3*slowest, 0))
+		}
+	}
+	return out
 }
 
 func rowsZPK(rows []rationalRow, dt float64) *ZPK {
@@ -344,8 +369,22 @@ func (r *rationalRow) fill(row *System, poles []complex128, work *zerosWork) err
 			return fmt.Errorf("zeros are not finite conjugate pairs: %w", ErrSchurFailed)
 		}
 		k := real(g[j] / matchedRootRatio(zeros, poles, s0))
-		if len(zeros) == len(poles) && math.Abs(k-d) <= 1e-4*math.Abs(d) {
-			k = d
+		if h, ok := leadingMarkov(ch, len(poles)-len(zeros)); ok && h != k {
+			switch d := math.Abs(k - h); {
+			case d <= 1e-6*math.Abs(h):
+				k = h
+			case d <= 1e-2*math.Abs(h):
+				// The roots are inaccurate; the fit keeps the response near the poles.
+			default:
+				match := func(gain, slack float64) bool {
+					row := rationalRow{poles: poles, zeros: [][]complex128{zeros}, gain: []float64{gain}}
+					ok, _ := compareZPK(ch, rowsZPK([]rationalRow{row}, ch.Dt), slack)
+					return ok
+				}
+				if match(h, 0) || !match(k, 1) {
+					k = h
+				}
+			}
 		}
 		if math.IsInf(k, 0) || math.IsNaN(k) {
 			return ErrOverflow
@@ -355,24 +394,62 @@ func (r *rationalRow) fill(row *System, poles []complex128, work *zerosWork) err
 	return nil
 }
 
+// leadingMarkov is the gain of the single-channel sys of relative degree r:
+// D, or C·A^(r−1)·B. It reports false when cancellation spoils it.
+func leadingMarkov(sys *System, r int) (float64, bool) {
+	if r <= 0 {
+		return sys.D.At(0, 0), r == 0
+	}
+	n, _, _ := sys.Dims()
+	a, bl := sys.A.RawMatrix(), blas64.Implementation()
+	v, size := make([]float64, n), make([]float64, n)
+	for i := range v {
+		v[i] = sys.B.At(i, 0)
+		size[i] = math.Abs(v[i])
+	}
+	next, nextSize := make([]float64, n), make([]float64, n)
+	for range r - 1 {
+		bl.Dgemv(blas.NoTrans, n, n, 1, a.Data, a.Stride, v, 1, 0, next, 1)
+		for i := range n {
+			nextSize[i] = 0
+			for j, x := range a.Data[i*a.Stride : i*a.Stride+n] {
+				nextSize[i] += math.Abs(x) * size[j]
+			}
+		}
+		v, next, size, nextSize = next, v, nextSize, size
+	}
+	var h, bound float64
+	for i, c := range sys.C.RawRowView(0) {
+		h += c * v[i]
+		bound += math.Abs(c) * size[i]
+	}
+	return h, math.Abs(h) > 1e-4*bound && !math.IsInf(bound, 0)
+}
+
 // gainProbe is the point farthest from the poles among five at the angles
-// 45° to 135° and the modulus of the smallest nonzero pole (about z = 1 for a
-// discrete model), where the response is not yet lost to roll-off.
+// 45° to 135° and the modulus of the smallest pole (about z = 1 for a discrete
+// model), where the response is not yet lost to roll-off. A pole or pair that
+// rounding may have moved from the origin is passed over.
 func gainProbe(dt float64, poles []complex128) complex128 {
 	origin := complex(0, 0)
 	if dt > 0 {
 		origin = 1
 	}
-	r, far := math.Inf(1), 0.0
-	for _, p := range poles {
-		far = max(far, cmplx.Abs(p-origin))
+	dist := make([]float64, len(poles))
+	for i, p := range poles {
+		dist[i] = cmplx.Abs(p - origin)
 	}
-	for _, p := range poles {
-		if d := cmplx.Abs(p - origin); d > eps()*far {
-			r = min(r, d)
-		}
+	slices.Sort(dist)
+	r, noise := 1.0, 1e6*eps()*dist[len(dist)-1]
+	switch far := dist[len(dist)-1]; {
+	case len(dist) > 2 && dist[1] <= math.Sqrt(noise*far):
+		r = dist[2]
+	case len(dist) > 1 && dist[0] <= noise:
+		r = dist[1]
+	case dist[0] > 0:
+		r = dist[0]
 	}
-	if math.IsInf(r, 1) {
+	if r == 0 {
 		r = 1
 	}
 	best, at := -1.0, origin
