@@ -18,7 +18,7 @@ import (
 // |L||B|), U = (sI−A)⁻¹B and L = C(sI−A)⁻¹, the change of the response
 // when every entry of A, B and C moves by ε relative: the resolution of
 // the stored model; and terms, Σ_l |C_il||Û_lj|, the entry's own terms,
-// the scale against which a cut is refuted (classifyProbe). GEPP's backward error is |L̂||Û|-shaped and fills
+// the scale against which a reduction is judged. GEPP's backward error is |L̂||Û|-shaped and fills
 // structural zeros of A, so it is not a componentwise perturbation of the
 // data and data does not bound it. D is left out: it is shared by a model
 // and its cut, and (Ĝ_sp + D) − D loses Ĝ_sp below ε|D|.
@@ -30,12 +30,12 @@ import (
 // terms) and the output product in plain double; sharp
 // marks the points where sharpen has replaced them by the compensated
 // bounds. A looser bound can fail to verify but never verifies wrongly, so
-// classifyProbe sharpens only the points the plain bound does not verify.
+// callers sharpen only the points the plain bound does not verify.
 // Responses and bounds are invariant under the exact power-of-two
 // balancing the solve uses. ok is false at points where GEPP meets an
 // exactly zero pivot. Where ok, a response or bound that leaves the double
 // range is non-finite, and every judge takes its entry as undetermined:
-// it neither verifies nor refutes (classifyProbe, zpkJudgeEntries).
+// it neither verifies nor refutes (zpkJudgeEntries).
 type boundedResponse struct {
 	p, m  int
 	g     []complex128
@@ -75,7 +75,7 @@ type responseEvaluator struct {
 }
 
 // responseBuffers holds the storage of a boundedResponse for reuse across
-// band calls (release), which otherwise dominate the band's cost on small
+// calls (release), which otherwise dominate the cost on small
 // models by allocation.
 type responseBuffers struct {
 	ints  []int
@@ -314,21 +314,6 @@ func (ev *responseEvaluator) absProducts(u []complex128, absU, au []float64, m i
 	}
 }
 
-// sharpen replaces the plain bounds of point k by the compensated ones
-// (comp and ver as documented on boundedResponse), applying û += δ once,
-// δ = M̂⁻¹r̂ the computed correction, when ver > 2²⁰·ε·|Ĝ_sp| at some entry:
-// the bounds hold for any û, so a refined one only sharpens them. The
-// residual r̂ = B + ÂÛ − sÛ and Ĝ_sp = ĈÛ are formed by Dot2 (Ogita, Rump,
-// Oishi 2005) with Dekker's TwoProduct, so their error is u|r| + γ²_K·Σ|terms|
-// per component, K the term count, and R = (1+2u)|r̂| + 2γ²_{k+3}·ρ, ρ =
-// |B| + |Â||Û| + |s||Û|, bounds the exact residual. With G_sp − ĈÛ = L r
-// exactly, comp = (1+2(n+4)u)·(|L̂|R + u(1+2u)|Ĝ_sp| + 2γ²_n|Ĉ||Û|). The
-// error of L̂ adds γ_{18n}·|L̂|Pᵀ(|L̂_f|(|Û_f||δ|)) to ver (Higham, Accuracy
-// and Stability, Thm 9.4 for complex GEPP on PM = L̂_fÛ_f), to first order
-// in the solve's error. A non-finite result leaves the point unverifiable:
-// comp = ver = +Inf with the plain response.
-func (b *boundedResponse) sharpen(k int) { b.sharpenAt(k, true) }
-
 // sharpenAt is sharpen with the refinement step allowed or not.
 func (b *boundedResponse) sharpenAt(k int, refinement bool) {
 	if b.sharp[k] || !b.ok[k] {
@@ -426,50 +411,6 @@ func (b *boundedResponse) sharpenAt(k int, refinement bool) {
 	copy(b.comp[o:o+pm], comp)
 	copy(b.ver[o:o+pm], ver)
 	copy(b.data[o:o+pm], data)
-}
-
-// stage1 returns the strictly proper response at point k and its comp
-// bound as sharpen forms them in its first pass, by Dot2 for the current û,
-// without refactoring sI − Â, refining û or forming the a-priori term: the
-// bound holds for any û, so it is as sound as sharpen's. The slices are
-// scratch of b, valid until its next stage1 or sharpen; b is unchanged.
-func (b *boundedResponse) stage1(k int) ([]complex128, []float64) {
-	ev, m, p := b.ev, b.m, b.p
-	n, br, s := ev.n, &ev.br, ev.pts[k]
-	nm, pm := n*m, p*m
-	if ev.scratch == nil {
-		ev.prepareSharpen()
-	}
-	sc := ev.scratch
-	absU, au, rb := sc[:nm], sc[nm:2*nm], sc[2*nm:3*nm]
-	uh, ul := sc[5*nm:7*nm], sc[7*nm:9*nm]
-	comp := sc[9*nm : 9*nm+pm]
-	r, g := ev.cscratch[:nm], ev.cscratch[2*nm:]
-	u, absV := ev.u[k*nm:(k+1)*nm], ev.absV[k*n*p:(k+1)*n*p]
-	e := eps()
-	safety, gn2 := 1+2*float64(n+4)*e, 2*gammaN(n)*gammaN(n)
-	ev.residual(s, u, uh, ul, absU, au, r, rb, m)
-	for i := range p {
-		ci := br.c[i*n : (i+1)*n]
-		for j := range m {
-			var gr, gi dot2Acc
-			var tc, cu float64
-			for l, c := range ci {
-				y := l*m + j
-				if c != 0 {
-					ch, cl := ev.chi[i*n+l], ev.clo[i*n+l]
-					gr.add(twoProdSplit(c, ch, cl, real(u[y]), uh[2*y], ul[2*y]))
-					gi.add(twoProdSplit(c, ch, cl, imag(u[y]), uh[2*y+1], ul[2*y+1]))
-				}
-				tc += absV[l*p+i] * rb[y]
-				cu += math.Abs(c) * absU[y]
-			}
-			y := i*m + j
-			g[y] = complex(gr.val(), gi.val())
-			comp[y] = safety * (tc + e*(1+2*e)*cabs(g[y]) + gn2*cu)
-		}
-	}
-	return g, comp
 }
 
 // residual sets r = B̂ + ÂU − sU by Dot2 and rb to the bound R of sharpen

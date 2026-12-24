@@ -29,7 +29,7 @@ type ReduceOpts struct {
 	// Tol is the staircase rank tolerance (MATLAB minreal tol): a singular
 	// value of a step counts as rank above Tol·max(σ₁(step), ‖A‖_F), ‖A‖
 	// of the full model (equalized when Equalize is set, and for the
-	// equalized cut Reduce tries when the band refuses one), before Reduce
+	// equalized cut Reduce tries when the check refuses one), before Reduce
 	// removes any state, in both staircase stages; 0 selects n²·eps with the floor
 	// raised to MATLAB ctrbf/obsvf's 10·n·‖A‖₁·eps, the rule CtrbF and
 	// ObsvF use. MATLAB minreal's documented default sqrt(eps) is not
@@ -82,77 +82,25 @@ type ReduceResult struct {
 // staircase reduction fails the check below, the modes on either side of
 // the gap are reduced separately instead; that reduction is kept when it
 // removes a state and passes the same check, else the model is returned
-// unreduced. A reduction is kept only when its response is verified to
-// match the model's to tol = max(√ε, Tol) on the frequency axis (the unit
-// circle or the imaginary axis), relative to the larger of the response and
-// the entry's own terms: the stored model's exact response is the
-// reference, and its data resolution is not a tolerance. A nil error with
-// a reduced model R of the stored model G certifies, within the limits of
-// the sampled check below, at every axis point s outside the windows of
-// the poles within rounding of the axis that the two share (a pole whose
-// nearest axis point lies within the rounding bounds of the model's and the
-// cut's pole; there a rounding-level move of either realization's pole
-// changes the response by more than tol, so neither is determined to tol,
-// the location of such a kept pole is not promised and nothing inside its
-// window is certified; its radius is δ/tol, δ = β_G + β_R + min(|λ_R −
-// λ_G|, β_G + β_R) (β the rounding bounds of the two poles, λ their
-// computed values; at most 2(β_G + β_R), the distance by which the exact
-// values of one shared pole may differ to first order, so a cut pole moved
-// further gains no wider window), which moves the response by δ/d relative
-// at distance d, tol at the edge, where the cut is judged against the
-// stored model; the test is evaluated on the
-// computed eigenvalues, whose error can exceed their rounding bounds, and
-// an error either way only leaves a window uncertified or judges it: it
-// never certifies a point where the cut is wrong),
+// unreduced. A continuous model whose equalizing scales span 2^16 or more
+// is retried equalized when the check refuses its staircase reduction.
+//
+// A reduction R of the model G is kept only when, at every sampled point s
+// of the frequency axis (the unit circle or the imaginary axis),
 //
 //	|G_ij(s) − R_ij(s)| ≤ tol·max(max|G(s)|, max|R(s)|, Σ_l |C_il||X_lj(s)|),
 //
-// G, R and X = (sI−A)⁻¹B exact for the stored data; the terms Σ|C||X| exceed
-// |G_ij| only where the response cancels, as at a transmission zero, below
-// which no cut computed in floating point places the zero.
+// tol = max(√ε, Tol), X = (sI−A)⁻¹B. The points lie beside the poles of the
+// model and of the removed modes, and on a decade grid. Points at a pole on
+// the axis to rounding are left out: there rounding of the pole alone
+// changes the response. So a hidden integrator, uncontrollable or
+// unobservable only to rounding, is removed when the points around it agree.
+// The check is sampled and evaluated in floating point; it does not bound
+// the error between the points.
 //
-// A pole within rounding of the axis gets an exclusion window only if
-// both models share it. A cut that drops the pole must satisfy the bound
-// beside it. For example, rotating an uncontrollable integrator can leave
-// a tiny residue that dominates the response near the pole. If the error
-// exceeds the bound there, Reduce keeps the integrator. For a rotated
-// unobservable mode, the terms of C·X can grow much larger than their
-// sum near the pole. The bound can then allow the cut.
-//
-// If the stored model places a shared pole off the axis by less than its
-// rounding bound, Reduce also checks the cut inside the window and
-// refuses it where it violates the bound. A cut that moves an exact
-// integrator off the axis is refused at every Tol.
-//
-// Reduce checks points beside every eigenvalue, on a fixed grid and on a
-// decade grid. No point may refute the cut or fail to verify it where the
-// model's own rounding bound determines its response, and the points
-// that verify it within the rounding bounds of both responses must fix a
-// difference of degree n + nr
-// (the orders of the model and the cut), with every group of poles
-// at or below a scale given as many conditions as it has poles by points
-// that see it to tol (points far above the group fix only its leading
-// coefficients; see poleScalesCovered). Across a gap, a point at the fast
-// scale cannot see a slow pole to tol, so a continuous model also needs
-// n_f + nr_f + 1 verified points at or above the gap and n_s + nr_s + 1 at
-// or below the slow scale, the largest eigenvalue magnitude below the gap
-// (n_x, nr_x the eigenvalues of the model and the cut on that side). Without a gap and without Equalize,
-// when the check refuses the staircase cut of a continuous model whose
-// equalizing scales span 2^16 or more, the staircase cut of the equalized
-// model is judged by the same check and kept if it passes: on a realization graded over decades
-// the rotations mix large entries into small ones, so the cut of the
-// stored realization can miss the response beyond √ε even at the right
-// order, and the power-of-two balancing is exact. The check is sampled and evaluated in floating point: agreement at those
-// points does not bound the error between them, and where the model's
-// response is below its own rounding bound it cannot decide. Otherwise the
-// model is returned as the first stage left it (modes clustered near z = 1,
-// as from matched C2D, or a realization graded over many decades can carry
-// the response through couplings below the floor). That model is a correct
-// answer, so this is a nil error, unlike a failed accuracy check elsewhere
-// (ErrAccuracyUnverified), and MATLAB minreal, which applies its tolerance
-// unverified, can remove states Reduce keeps. Reduce does not promise a
-// minimal result: a nil error with only the first stage's removals means
-// no further removal could be verified, not that the model is minimal. A
+// When no reduction passes, the model is returned as the first stage left
+// it, with a nil error. MATLAB minreal, which does not check its result, can
+// remove states Reduce keeps. Reduce does not promise a minimal result. A
 // nil opts is ReduceAll with the default tolerance. A descriptor model returns
 // ErrDescriptorUnsupported; an unknown Mode, a negative or non-finite Tol,
 // and a nil or non-finite model return ErrInvalidArgument.
@@ -240,14 +188,14 @@ func reduceFloor(sys *System, opts *ReduceOpts) float64 {
 // blocks are exact to O(ε·κ), sep ≥ (1−√ε)·|λ_f| bounding the Sylvester
 // solution, while the staircase's slow rank decisions err by
 // ε·‖A‖/|λ_s| ≥ √ε, which is why the split is tried. Without a resolved
-// gap the staircase cut must pass frequencyAxisCutInBand at max(√ε, Tol),
+// gap the staircase cut must pass cutMatchesResponse at max(√ε, Tol),
 // or the model is returned unreduced; a
 // continuous block of reduceAcrossSpectralGap (scaleIO false) is exempt,
 // since its caller judges the assembled reduction against the whole model,
-// while the band would judge the block against its own response, which can
-// be a rounding-level part of the model's. When the band rejects the cut
+// while the check would judge the block against its own response, which can
+// be a rounding-level part of the model's. When the check rejects the cut
 // of a graded continuous model, the cut of the equalized model
-// (reduceEqualizedCut) is judged by the same band. full is the model whose
+// (reduceEqualizedCut) is judged by the same check. full is the model whose
 // staircase floor applies: sys itself, or the model sys is a sub-block of.
 func reduceStates(sys *System, policy realizationTransformPolicy, opts *ReduceOpts, scaleIO bool, full *System) (*ReduceResult, error) {
 	floor := -1.0
@@ -262,7 +210,7 @@ func reduceStates(sys *System, policy realizationTransformPolicy, opts *ReduceOp
 		return res, err
 	}
 	tol := math.Max(math.Sqrt(eps()), opts.Tol)
-	if (sys.Dt == 0 && !scaleIO) || frequencyAxisCutInBand(sys, base.Sys, removed, tol) {
+	if (sys.Dt == 0 && !scaleIO) || cutMatchesResponse(sys, base.Sys, removed, tol) {
 		return base, nil
 	}
 	if scaleIO {
@@ -274,10 +222,10 @@ func reduceStates(sys *System, policy realizationTransformPolicy, opts *ReduceOp
 }
 
 // reduceEqualizedCut is the staircase cut of the continuous sys under
-// Equalize, with the equalized floor of full, when the band certifies it
+// Equalize, with the equalized floor of full, when it passes cutMatchesResponse
 // at tol; ok is false when Equalize is already set, sys is discrete, its
 // equalizing scales span less than equalizedCutSpread, the cut removes no
-// state or the band rejects it. The orthogonal staircase judges couplings
+// state or the check rejects it. The orthogonal staircase judges couplings
 // against ‖A‖, so on a realization graded over decades its rotations mix
 // the large entries into the small ones and the cut can miss the response
 // beyond √ε even at the right order; the power-of-two balancing is exact,
@@ -293,7 +241,7 @@ func reduceEqualizedCut(sys *System, policy realizationTransformPolicy, opts *Re
 		floor = reduceFloor(full, &eq)
 	}
 	cut, removed, err := reduceByStaircase(sys, policy, &eq, true, floor)
-	if err != nil || cut.Order == policy.n || !frequencyAxisCutInBand(sys, cut.Sys, removed, tol) {
+	if err != nil || cut.Order == policy.n || !cutMatchesResponse(sys, cut.Sys, removed, tol) {
 		return nil, false
 	}
 	return cut, true
@@ -323,11 +271,10 @@ func equalizeGraded(sys *System) bool {
 // false only when A has no resolved gap, which leaves base to the
 // staircase's own rules. Across a resolved gap both candidates, the
 // staircase cut base (with its removed stage blocks) and the split of
-// reduceAcrossSpectralGap, must pass frequencyAxisCutAcrossGap at
+// reduceAcrossSpectralGap, must pass cutMatchesResponse at
 // max(√ε, Tol): base first, then the split when it removes a state. The
 // model is returned unreduced when neither passes, including when the
-// split fails: base has already failed, and the staircase's rules would
-// judge it again by the global count alone. A block of the split with its
+// split fails. A block of the split with its
 // own resolved gap follows the same rule against the block.
 func reduceAcrossResolvedGap(sys *System, policy realizationTransformPolicy, opts *ReduceOpts, base *ReduceResult, removed []*mat.Dense) (*ReduceResult, bool, error) {
 	if !gapPossible(sys.A) {
@@ -341,10 +288,10 @@ func reduceAcrossResolvedGap(sys *System, policy realizationTransformPolicy, opt
 		return nil, false, nil
 	}
 	tol := math.Max(math.Sqrt(eps()), opts.Tol)
-	if frequencyAxisCutAcrossGap(sys, base.Sys, removed, tol, cutoff) {
+	if cutMatchesResponse(sys, base.Sys, removed, tol) {
 		return base, true, nil
 	}
-	if split, ok := reduceAcrossSpectralGap(sys, policy, opts, cutoff); ok && split.Order < policy.n && frequencyAxisCutAcrossGap(sys, split.Sys, nil, tol, cutoff) {
+	if split, ok := reduceAcrossSpectralGap(sys, policy, opts, cutoff); ok && split.Order < policy.n && cutMatchesResponse(sys, split.Sys, nil, tol) {
 		return split, true, nil
 	}
 	full, err := unreducedResult(sys, policy)

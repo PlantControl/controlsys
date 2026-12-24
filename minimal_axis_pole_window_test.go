@@ -2,12 +2,22 @@ package controlsys
 
 import (
 	"math"
-	"math/cmplx"
 	"runtime"
 	"slices"
-	"strings"
 	"testing"
 )
+
+// contractOutsideAxisWindows is contractSweepAtPoles without the points inside
+// the disks of axisPoleDisks.
+func contractOutsideAxisWindows(t *testing.T, sys, red *System, tol float64) (float64, complex128) {
+	t.Helper()
+	pts, ok := contractPolesGrid(sys, red)
+	if !ok {
+		t.Fatal("eigenvalues did not converge")
+	}
+	pts = slices.DeleteFunc(pts, axisPoleDisks(sys, tol).contain)
+	return contractWorst(sys, red, pts, tol)
+}
 
 // keptAxisPoleLiterals are axis-kept census models (a controllable and
 // observable mode on the axis beside stable dynamics and one hidden stable
@@ -59,94 +69,9 @@ var keptAxisPoleLiterals = map[string]bandLiteral{
 	},
 }
 
-// contractOutsideAxisWindows is the largest exact |G−R|/(tol·max(scale,
-// terms)) of sys against red, with the point, over contractPolesGrid and
-// the axis points at 1+2⁻²⁰, 1.1, 2 and 10 times each axis window's radius
-// from its centre (sharedPoleWindows), leaving out the points inside an
-// axis window, where Reduce certifies nothing.
-func contractOutsideAxisWindows(t *testing.T, sys, red *System, tol float64) (float64, complex128) {
-	t.Helper()
-	pts, ok := contractPolesGrid(sys, red)
-	_, mp, okG := axisProbes(sys, nil)
-	if !ok || !okG {
-		t.Fatal("eigenvalues did not converge")
-	}
-	win, ok := sharedPoleWindows(mp, red, tol)
-	if !ok {
-		t.Fatal("cut eigenvalues did not converge")
-	}
-	for i, c := range win.centre {
-		if !win.axisPole[i] {
-			continue
-		}
-		for _, f := range []float64{1 + 0x1p-20, 1.1, 2, 10} {
-			r := f * win.radius[i]
-			if sys.Dt != 0 {
-				pts = append(pts, cmplx.Rect(1, cmplx.Phase(c)+r), cmplx.Rect(1, cmplx.Phase(c)-r))
-			} else {
-				pts = append(pts, complex(0, imag(c)+r), complex(0, imag(c)-r))
-			}
-		}
-	}
-	pts = slices.DeleteFunc(pts, func(s complex128) bool {
-		for i, c := range win.centre {
-			if win.axisPole[i] && cmplx.Abs(s-c) <= win.radius[i] {
-				return true
-			}
-		}
-		return false
-	})
-	return contractWorst(sys, red, pts, tol)
-}
-
-// axisWindowRadiusExcess returns the largest radius·tol/(2(β_G + β_R)) of
-// the axis windows of red against sys, β_G the largest rounding bound of
-// the model poles the window shares (sharedPoleWindows' share test): at
-// most 1, since rounding explains a pole distance of at most 2(β_G + β_R)
-// and a computed distance beyond β_G + β_R widens no window.
-func axisWindowRadiusExcess(t *testing.T, sys, red *System, tol float64) float64 {
-	t.Helper()
-	_, mp, ok := axisProbes(sys, nil)
-	if !ok {
-		t.Fatal("eigenvalues did not converge")
-	}
-	win, ok := sharedPoleWindows(mp, red, tol)
-	evR, betaR, okR := eigenRoundingBounds(red.A)
-	if !ok || !okR {
-		t.Fatal("cut eigenvalues did not converge")
-	}
-	nr, _, _ := red.Dims()
-	rho0R := 0.0
-	for _, a := range newReduceBalancedRealization(red, nr, red.B.RawMatrix().Cols, red.C.RawMatrix().Rows).a {
-		rho0R = math.Hypot(rho0R, a)
-	}
-	rho0R *= float64(nr) * eps()
-	worst := 0.0
-	for i, c := range win.centre {
-		if !win.axisPole[i] {
-			continue
-		}
-		k := slices.Index(evR, c)
-		rR := math.Min(rho0R, 2*float64(nr)*betaR[k])
-		bG := 0.0
-		for j, lg := range mp.evals {
-			if cmplx.Abs(c-lg) <= betaR[k]+mp.beta[j]+mp.rho[j]+rR {
-				bG = math.Max(bG, mp.beta[j])
-			}
-		}
-		worst = math.Max(worst, win.radius[i]*tol/(2*(bG+betaR[k])))
-	}
-	return worst
-}
-
-// TestReduceCutWithinContractOutsideKeptAxisPoleWindow checks that every
-// cut Reduce accepts of keptAxisPoleLiterals, in every mode, is within its
-// contract outside the windows of its kept axis poles, at their edges and
-// beyond: each window covers every point where rounding of the pole, β_G +
-// β_R + min(|λ_R − λ_G|, β_G + β_R) with radius at most 2(β_G + β_R)/tol,
-// explains the cut's deviation, and the cut is judged at its edge. On
-// arm64 the 16-unc cut, which needs a window wider than (β_G + β_R)/tol,
-// is accepted.
+// TestReduceCutWithinContractOutsideKeptAxisPoleWindow checks that every cut
+// Reduce accepts of keptAxisPoleLiterals, in every mode, is within its
+// contract outside axisPoleDisks.
 func TestReduceCutWithinContractOutsideKeptAxisPoleWindow(t *testing.T) {
 	tol := math.Sqrt(eps())
 	names := make([]string, 0, len(keptAxisPoleLiterals))
@@ -171,63 +96,6 @@ func TestReduceCutWithinContractOutsideKeptAxisPoleWindow(t *testing.T) {
 			if c, at := contractOutsideAxisWindows(t, sys, res.Sys, tol); c > 1 {
 				t.Errorf("%s %+v: order %d off by %.3g·tol·max(scale, terms) at %v outside its axis windows", name, *opts, res.Order, c, at)
 			}
-			if x := axisWindowRadiusExcess(t, sys, res.Sys, tol); x > 1 {
-				t.Errorf("%s %+v: axis window radius %.3g·2(β_G + β_R)/tol", name, *opts, x)
-			}
-		}
-	}
-}
-
-// TestReduceRefusesCutJustOutsideAxisPoleWindow checks the refused
-// literals of keptAxisPoleLiterals on the arch each was frozen on: where
-// the staircase cut main accepted is off by more than tol just outside the
-// window of its kept axis pole, the band refuses it, judging the window's
-// edge (axisWindowEdges), and Reduce keeps the full order. 417-unc, off by
-// 5.2·tol (arm64) and 8.7·tol (amd64) there, must be outside; the edge
-// literals, 1.04 and 1.13 times beyond the window's bound under Rosetta and
-// arm64, may land within it on real x86 with FMA, and then nothing is
-// asserted.
-func TestReduceRefusesCutJustOutsideAxisPoleWindow(t *testing.T) {
-	tol := math.Sqrt(eps())
-	for _, tc := range []struct {
-		name string
-		opts *ReduceOpts
-		must bool
-	}{
-		{"axis-kept/417-unc@arm64", &ReduceOpts{}, true},
-		{"axis-kept/417-unc@arm64", &ReduceOpts{Equalize: true}, true},
-		{"axis-kept/417-unc@amd64", &ReduceOpts{}, true},
-		{"axis-kept/417-unc@amd64", &ReduceOpts{Equalize: true}, true},
-		{"axis-kept/494-unobs@arm64", &ReduceOpts{}, false},
-		{"axis-kept/64-unc@amd64", &ReduceOpts{Equalize: true}, false},
-	} {
-		if _, arch, _ := strings.Cut(tc.name, "@"); arch != runtime.GOARCH {
-			continue
-		}
-		sys := keptAxisPoleLiterals[tc.name].system(t)
-		n, _, _ := sys.Dims()
-		cut, _, err := reduceByStaircase(sys, newRealizationTransformPolicy(sys), tc.opts, true, -1)
-		if err != nil || cut.Order == n {
-			if tc.must {
-				t.Errorf("%s %+v: no staircase cut (%v)", tc.name, *tc.opts, err)
-			}
-			continue
-		}
-		if c, at := contractOutsideAxisWindows(t, sys, cut.Sys, tol); !(c > 1) {
-			if tc.must {
-				t.Errorf("%s %+v: staircase cut within contract outside its axis windows (%.3g at %v)", tc.name, *tc.opts, c, at)
-			}
-			continue
-		}
-		if frequencyAxisCutInBand(sys, cut.Sys, nil, tol) {
-			t.Errorf("%s %+v: band accepts the staircase cut", tc.name, *tc.opts)
-		}
-		res, err := sys.Reduce(tc.opts)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if res.Order != n {
-			t.Errorf("%s %+v: order %d, want %d", tc.name, *tc.opts, res.Order, n)
 		}
 	}
 }

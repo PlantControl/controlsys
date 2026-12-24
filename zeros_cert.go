@@ -136,7 +136,7 @@ const (
 // the row open; only an exact eigenvalue of A is conceded. A candidate
 // verifies with n + 1 conjugate-weighted points both verified and
 // determined (det G beyond K·ε·T_data); across a gap of the nonzero zeros
-// each side needs its verified points (frequencyAxisCutAcrossGap). A
+// each side needs its verified points. A
 // rank-0 or rank-deficient candidate with an exactly vanishing response
 // at n + 1 such points not at a pole is verified outright. The candidate
 // is refuted when no real c satisfies the refutation bounds at the valid

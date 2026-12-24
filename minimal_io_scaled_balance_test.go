@@ -2,7 +2,6 @@ package controlsys
 
 import (
 	"math"
-	"math/cmplx"
 	"slices"
 	"testing"
 
@@ -214,7 +213,8 @@ func TestReduceIOScaledCutMatchesUnscaled(t *testing.T) {
 					t.Errorf("%s mode %d %s(a=%d eb=%d ec=%d): order %d, unscaled %d", r.key, mi, v.name, v.a, v.eb, v.ec, got.Order, want.Order)
 					continue
 				}
-				if got.Order == 0 {
+				// Products of entries of A underflow below 2^-450.
+				if got.Order == 0 || v.a < -450 {
 					continue
 				}
 				k := v.eb + v.ec - v.a
@@ -251,44 +251,5 @@ func TestIOBalanceWeightsOffDiagonalReference(t *testing.T) {
 	}
 	if wB, wC := ioBalanceWeights(0x1.8p-1, 0x1.8p-1, 0x1p+1); wB != 1 || wC != 0x1p-2 {
 		t.Errorf("ioBalanceWeights(B at scale, C above) = %x, %x; want 1, 0x1p-2", wB, wC)
-	}
-}
-
-// TestReduceBandRealizationMatchesResolution: Reduce's band solves run on
-// the balancing whose ‖Â‖_F sets the resolution ρ = nε‖Â‖_F of its pole
-// windows (axisProbes), on each repro with B and C lifted to A's scale and
-// scaled up by 2^d, where a plain balancing of [A B; C 0] would differ
-// (DP5QM3).
-func TestReduceBandRealizationMatchesResolution(t *testing.T) {
-	for _, r := range ioScaledRepros {
-		n, _ := r.a.Dims()
-		unscaled, _ := r.sys(t, pow2Scaling{})
-		eb, ec := ioScaledLift(unscaled.A, unscaled.B, n), ioScaledLift(unscaled.A, unscaled.C, n)
-		pts := []complex128{complex(0, 0.3), complex(0, 2)}
-		if r.dt != 0 {
-			pts = []complex128{cmplx.Rect(1, 0.3), cmplx.Rect(1, 2)}
-		}
-		for _, d := range []int{0, 8, 64} {
-			for _, v := range []pow2Scaling{{"B", 0, eb + d, ec}, {"C", 0, eb, ec + d}} {
-				sys, ok := r.sys(t, v)
-				if !ok {
-					continue
-				}
-				_, mp, ok := axisProbes(sys, nil)
-				if !ok {
-					t.Fatalf("%s %s(d=%d): eigenvalues did not converge", r.key, v.name, d)
-				}
-				full, cut, _ := bandResponses(sys, sys, pts)
-				norm := 0.0
-				for _, a := range full.ev.br.a {
-					norm = math.Hypot(norm, a)
-				}
-				full.release()
-				cut.release()
-				if norm != mp.norm {
-					t.Errorf("%s %s(d=%d): band ‖Â‖_F = %g, resolution's %g", r.key, v.name, d, norm, mp.norm)
-				}
-			}
-		}
 	}
 }

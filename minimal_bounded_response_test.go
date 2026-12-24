@@ -1,11 +1,8 @@
 package controlsys
 
 import (
-	"maps"
 	"math"
 	"math/cmplx"
-	"math/rand/v2"
-	"slices"
 	"testing"
 
 	"plantcontrol.org/v1/gonum/mat"
@@ -76,18 +73,54 @@ func oracleTerms(sys *System, s complex128) []float64 {
 	return out
 }
 
+// axisPoleDisks returns the disks around the poles of sys within rounding of
+// the frequency axis inside which a rounding-level move of the pole changes
+// the response by more than tol, none when it would also hold a pole off the
+// axis.
+func axisPoleDisks(sys *System, tol float64) poleWindows {
+	var w poleWindows
+	evals, beta, ok := eigenRoundingBounds(sys.A)
+	if !ok {
+		return w
+	}
+	rho := float64(len(evals)) * eps() * mat.Norm(sys.A, 2)
+	for i, ev := range evals {
+		foot := complex(0, imag(ev))
+		if sys.Dt != 0 {
+			if foot = 1; ev != 0 {
+				foot = ev / complex(cmplx.Abs(ev), 0)
+			}
+		}
+		b := min(4*float64(len(evals))*beta[i], 2*rho)
+		b += float64(len(evals)) * eps() * cmplx.Abs(foot)
+		hidesPole := false
+		for j, o := range evals {
+			off := math.Abs(real(o))
+			if sys.Dt != 0 {
+				off = math.Abs(cmplx.Abs(o) - 1)
+			}
+			hidesPole = hidesPole || off > beta[j] && j != i && cmplx.Abs(o-foot) <= 2*b/tol
+		}
+		if cmplx.Abs(ev-foot) <= b && !hidesPole {
+			w.centre, w.radius = append(w.centre, foot), append(w.radius, 2*b/tol)
+		}
+	}
+	return w
+}
+
 // contractSweep is the largest exact |G_ij − R_ij|/(tol·max(scale,
 // terms_ij)) of Reduce's contract over a dense axis sweep (8 points a
 // decade, θ from 1e-16 to π on the unit circle, |s| from 1e-20 to 1e3
 // times the largest |λ| on the imaginary axis, and the band's probes of
-// sys) outside the shared-pole windows of red, with the point it is at;
+// sys) outside axisPoleDisks, with the point it is at;
 // scale is the larger exact |G|, |R| of the point.
 func contractSweep(sys, red *System, tol float64) (float64, complex128) {
-	pts, poles, ok := axisProbes(sys, nil)
-	if !ok {
+	pts, ok := axisProbes(sys, red, nil, tol)
+	evals, _, okG := eigenRoundingBounds(sys.A)
+	if !ok || !okG {
 		return math.Inf(1), 0
 	}
-	win, _ := sharedPoleWindows(poles, red, tol)
+	win := axisPoleDisks(sys, tol)
 	if sys.Dt != 0 {
 		for e := -16.0; e < math.Log10(math.Pi); e += 0.125 {
 			pts = append(pts, cmplx.Rect(1, math.Pow(10, e)))
@@ -95,7 +128,7 @@ func contractSweep(sys, red *System, tol float64) (float64, complex128) {
 		pts = append(pts, 1, -1)
 	} else {
 		hi := 1.0
-		for _, ev := range poles.evals {
+		for _, ev := range evals {
 			hi = math.Max(hi, cmplx.Abs(ev))
 		}
 		for e := -20.0; e <= 3; e += 0.125 {
@@ -136,17 +169,6 @@ func bandStaircaseCut(t *testing.T, sys *System, opts *ReduceOpts) (*System, []*
 	return cut.Sys, removed
 }
 
-// probeNear is the index of the point of pts nearest s.
-func probeNear(pts []complex128, s complex128) int {
-	k := -1
-	for i, z := range pts {
-		if k < 0 || cmplx.Abs(z-s) < cmplx.Abs(pts[k]-s) {
-			k = i
-		}
-	}
-	return k
-}
-
 // bandLiteral is a model of the AYT3ND census corpora (set/id) frozen as
 // IEEE-754 bit patterns, row-major.
 type bandLiteral struct {
@@ -169,21 +191,6 @@ func (l bandLiteral) system(t *testing.T) *System {
 		t.Fatal(err)
 	}
 	return sys
-}
-
-// gwnbqeLiteral is the FuzzReduce model of
-// TestReduceRemovesStructurallyDisconnectedStatesOfZeroTransfer.
-var gwnbqeLiteral = bandLiteral{
-	n: 4, m: 1, p: 1, dt: 100,
-	a: []uint64{
-		0x4000000000000000, 0xbfdfb537fc3ebd42, 0xbfd716d2e56f7b22, 0,
-		0, 0x3ff0000000000000, 0, 0,
-		0, 0xbfbff6c21bee9174, 0x3fe0000000000000, 0,
-		0xbfdf1e69ec1e7775, 0xbf68a6ad13652450, 0x3fd8f240493ace37, 0x3ff8000000000000,
-	},
-	b: []uint64{0x3fdffdcc5ab614ff, 0, 0, 0x3fd34e17d6f2439b},
-	c: []uint64{0, 0xbfab1702d86abaf9, 0x3fdffdcc5ab614ff, 0},
-	d: []uint64{0x8000000000000000},
 }
 
 // bandLiterals are census models of NGG5TW (ruling literals), drawn on
@@ -427,543 +434,6 @@ var bandLiterals = map[string]bandLiteral{
 	},
 }
 
-// TestBoundedResponseGEPPErrorWithinBound checks comp ≤ ver against the
-// 320-bit error of the computed strictly proper response at the band's
-// probes, for the model and its staircase cut, on models where GEPP's
-// error exceeds the data resolution data = ε(|L||A||U| + |L||B| + |C||U|):
-// the structurally sparse GWNBQE model (on arm64 its computed response
-// near z = 1 is fill rounding, ≈1.6e-18 against a data bound of ≈1.8e-31;
-// amd64 rounds it to zero), fz/7727 (A with zeros) and the unrotated
-// staircase cut of kalman-d0/1582.
-func TestBoundedResponseGEPPErrorWithinBound(t *testing.T) {
-	for _, tc := range []struct {
-		name      string
-		lit       bandLiteral
-		opts      *ReduceOpts
-		dataModel bool
-		dataCut   bool
-	}{
-		{"gwnbqe", gwnbqeLiteral, &ReduceOpts{Mode: ReduceUncontrollable}, false, false},
-		{"fz/7727", bandLiterals["fz/7727"], &ReduceOpts{}, true, false},
-		{"kalman-d0/1582", bandLiterals["kalman-d0/1582/4.1.1"], &ReduceOpts{}, false, true},
-	} {
-		sys := tc.lit.system(t)
-		red, removed := bandStaircaseCut(t, sys, tc.opts)
-		pts, _, ok := axisProbes(sys, removed)
-		if !ok {
-			t.Fatalf("%s: no probes", tc.name)
-		}
-		for side, s := range []*System{sys, red} {
-			br := newBoundedResponse(s, pts)
-			pm := br.p * br.m
-			beyondData := 0
-			for k, z := range pts {
-				br.sharpen(k)
-				exact := oracleStrictlyProper(s, z)
-				if !br.ok[k] || exact == nil {
-					continue
-				}
-				for i := range pm {
-					x := k*pm + i
-					e := oracleDist(exact[i], oracleOf(br.g[x]))
-					if !(e <= br.comp[x]) || !(br.comp[x] <= br.ver[x]) {
-						t.Errorf("%s side %d s=%v: error %.3g, comp %.3g, ver %.3g", tc.name, side, z, e, br.comp[x], br.ver[x])
-					}
-					if e > br.data[x] {
-						beyondData++
-					}
-				}
-			}
-			if want := []bool{tc.dataModel, tc.dataCut}[side]; want && beyondData == 0 {
-				t.Errorf("%s side %d: GEPP error within data at every probe", tc.name, side)
-			}
-		}
-	}
-}
-
-// TestBoundedResponseResidualExact checks the Dot2 residual of sharpen
-// against the 320-bit residual of the same Û on graded random models,
-// |r̂ − r| ≤ u|r| + 2γ²_{k+3}·ρ, and that comp, ver, data and Ĝ are
-// unchanged by a power-of-two diagonal similarity of the realization at
-// points far enough off the spectrum that the pivot order is fixed.
-func TestBoundedResponseResidualExact(t *testing.T) {
-	rng := rand.New(rand.NewPCG(7, 11))
-	e := eps()
-	for c := range 200 {
-		n, m, p := 1+rng.IntN(7), 1+rng.IntN(2), 1+rng.IntN(2)
-		A, B, C := mat.NewDense(n, n, nil), mat.NewDense(n, m, nil), mat.NewDense(p, n, nil)
-		for _, x := range []*mat.Dense{A, B, C} {
-			raw := x.RawMatrix()
-			for i := range raw.Data {
-				if rng.IntN(4) > 0 {
-					raw.Data[i] = rng.NormFloat64() * math.Pow(10, 8*rng.Float64()-4)
-				}
-			}
-		}
-		sys, err := New(A, B, C, mat.NewDense(p, m, nil), 0)
-		if err != nil {
-			t.Fatal(err)
-		}
-		norm := mat.Norm(A, 1) + 1
-		pts := []complex128{complex(0, 0.3*norm), complex(0.1*norm, norm), complex(0, 1e3*norm)}
-		br := newBoundedResponse(sys, pts)
-		ev := br.ev
-		ev.prepareSharpen()
-		nm := n * m
-		f := make([]float64, 7*nm)
-		absU, au, rb, uh, ul := f[:nm], f[nm:2*nm], f[2*nm:3*nm], f[3*nm:5*nm], f[5*nm:]
-		r := make([]complex128, nm)
-		for k, s := range pts {
-			if !br.ok[k] {
-				continue
-			}
-			u := ev.u[k*nm : (k+1)*nm]
-			ev.residual(s, u, uh, ul, absU, au, r, rb, m)
-			for i := range n {
-				kl := ev.rows[i+1] - ev.rows[i]
-				g := gammaN(kl + 3)
-				for j := range m {
-					y := i*m + j
-					re, im := stepOracleFloat(ev.br.b[y]), stepOracleFloat(0)
-					rho := math.Abs(ev.br.b[y]) + au[y] + cmplx.Abs(s)*absU[y]
-					for l := range n {
-						a := stepOracleFloat(ev.br.a[i*n+l])
-						re.Add(re, stepOracleNew().Mul(a, stepOracleFloat(real(u[l*m+j]))))
-						im.Add(im, stepOracleNew().Mul(a, stepOracleFloat(imag(u[l*m+j]))))
-					}
-					us := stepOracleComplex{stepOracleFloat(real(u[y])), stepOracleFloat(imag(u[y]))}
-					ss := oracleOf(s)
-					re.Sub(re, stepOracleNew().Sub(stepOracleNew().Mul(ss.re, us.re), stepOracleNew().Mul(ss.im, us.im)))
-					im.Sub(im, stepOracleNew().Add(stepOracleNew().Mul(ss.re, us.im), stepOracleNew().Mul(ss.im, us.re)))
-					exact := stepOracleComplex{re, im}
-					absR := oracleDist(exact, oracleOf(0))
-					if d := oracleDist(exact, oracleOf(r[y])); !(d <= e*absR+2*g*g*rho) {
-						t.Errorf("case %d s=%v (%d,%d): |r̂−r| %.3g above %.3g", c, s, i, j, d, e*absR+2*g*g*rho)
-					}
-				}
-			}
-		}
-		rz := newRealizationCopy(sys, n, m, p)
-		sc := newRealizationCopy(sys, n, m, p)
-		exp := make([]int, n)
-		for i := range exp {
-			exp[i] = rng.IntN(7) - 3
-		}
-		for i := range n {
-			for l := range n {
-				sc.a[i*n+l] = math.Ldexp(rz.a[i*n+l], exp[l]-exp[i])
-			}
-			for j := range m {
-				sc.b[i*m+j] = math.Ldexp(rz.b[i*m+j], -exp[i])
-			}
-			for j := range p {
-				sc.c[j*n+i] = math.Ldexp(rz.c[j*n+i], exp[i])
-			}
-		}
-		far := []complex128{complex(0, 1e3*norm), complex(1e3*norm, 1e3*norm)}
-		b1, b2 := boundedResponseOf(rz, far), boundedResponseOf(sc, far)
-		for k := range far {
-			b1.sharpen(k)
-			b2.sharpen(k)
-			if !b1.ok[k] || !b2.ok[k] || !slices.Equal(b1.ev.piv, b2.ev.piv) {
-				t.Fatalf("case %d s=%v: pivot order changed", c, far[k])
-			}
-			for x := k * p * m; x < (k+1)*p*m; x++ {
-				if !ulpClose(b1.comp[x], b2.comp[x]) || !ulpClose(b1.ver[x], b2.ver[x]) || !ulpClose(b1.data[x], b2.data[x]) || b1.g[x] != b2.g[x] {
-					t.Errorf("case %d s=%v: scaled comp/ver/data/g %v %v %v %v, want %v %v %v %v", c, far[k], b2.comp[x], b2.ver[x], b2.data[x], b2.g[x], b1.comp[x], b1.ver[x], b1.data[x], b1.g[x])
-				}
-			}
-		}
-	}
-}
-
-// singlePointResponse is a sharpened 1×1 boundedResponse at one point.
-func singlePointResponse(g complex128, comp, ver, data float64) *boundedResponse {
-	return &boundedResponse{
-		p: 1, m: 1,
-		g: []complex128{g}, comp: []float64{comp}, ver: []float64{ver}, data: []float64{data}, terms: []float64{0},
-		ok: []bool{true}, sharp: []bool{true},
-	}
-}
-
-// TestClassifyProbeChargesModelBound checks that verification charges the
-// model's own bound: with δ_G = 1.2·tol·scale and |Ĝ−R̂| = 0.2·tol·scale
-// the exact deviation can reach 1.4·tol, so the point is uninformative,
-// where charging only δ_R verified it. The data resolution is slack on
-// refutation inside a shared-pole window only: there a deviation of
-// 3·tol·scale below δ_G,data = 5·tol·scale (a rounding-level move of a
-// shared pole) is not refuted, and is with δ_G,data = 0; outside a window
-// the stored model is the reference and it is refuted either way.
-func TestClassifyProbeChargesModelBound(t *testing.T) {
-	tol := math.Sqrt(eps())
-	full, cut := singlePointResponse(1, 1.2*tol, 1.2*tol, 0.2*tol), singlePointResponse(complex(1+0.2*tol, 0), 0, 0, 0)
-	if v := classifyProbe(full, cut, 0, tol, false); v != probeUninformative {
-		t.Errorf("charged model bound: verdict %d, want uninformative", v)
-	}
-	full, cut = singlePointResponse(1, 0.1*tol, 0.1*tol, 5*tol), singlePointResponse(complex(1+3*tol, 0), 0.1*tol, 0.1*tol, 0)
-	if v := classifyProbe(full, cut, 0, tol, true); v != probeUninformative {
-		t.Errorf("deviation within data resolution in a window: verdict %d, want uninformative", v)
-	}
-	if v := classifyProbe(full, cut, 0, tol, false); v != probeReject {
-		t.Errorf("deviation within data resolution outside a window: verdict %d, want reject", v)
-	}
-	full.data[0] = 0
-	if v := classifyProbe(full, cut, 0, tol, true); v != probeReject {
-		t.Errorf("deviation beyond data resolution in a window: verdict %d, want reject", v)
-	}
-}
-
-// TestClassifyProbeRefutesBeyondTerms checks the refutation scale outside a
-// shared-pole window: an entry off by comp_G + comp_R + 2·tol·scale is
-// refuted outside a window although δ_G,data = 10·tol·scale, and is
-// uninformative inside one; an entry whose deviation is within tol of its
-// own terms Σ|C||Û| but far above tol·scale, as at a transmission zero
-// where the response cancels, is uninformative.
-func TestClassifyProbeRefutesBeyondTerms(t *testing.T) {
-	tol := math.Sqrt(eps())
-	gc, rc := 0.1*tol, 0.2*tol
-	full := singlePointResponse(1, gc, 1.5*tol, 10*tol)
-	cut := singlePointResponse(complex(1-(gc+rc+2*tol), 0), rc, rc, 0)
-	if v := classifyProbe(full, cut, 0, tol, false); v != probeReject {
-		t.Errorf("outside a window: verdict %d, want reject", v)
-	}
-	if v := classifyProbe(full, cut, 0, tol, true); v != probeUninformative {
-		t.Errorf("inside a window: verdict %d, want uninformative", v)
-	}
-	g := complex(1e-6, 0)
-	full = singlePointResponse(g, 1e-3*tol, 1e-3*tol, 0)
-	full.terms[0] = 1
-	cut = singlePointResponse(g+complex(0.5*tol, 0), 1e-3*tol, 1e-3*tol, 0)
-	if v := classifyProbe(full, cut, 0, tol, false); v != probeUninformative {
-		t.Errorf("deviation 0.5·tol·terms at a zero: verdict %d, want uninformative", v)
-	}
-	full.terms[0] = 0.1
-	if v := classifyProbe(full, cut, 0, tol, false); v != probeReject {
-		t.Errorf("deviation 5·tol·terms: verdict %d, want reject", v)
-	}
-}
-
-// TestClassifyProbeExactZeroCutIsDetermined checks the band on the GWNBQE
-// model with the structural pre-pass skipped. The ReduceUncontrollable
-// staircase cut has C = 0 exactly: at every probe its response and bound
-// are exactly zero, which is an exact interpolation condition, not noise.
-// The model's response is exact zero too except at the two probes beside
-// the pole z = 1 (e^{0.01i}, e^{0.1i}), where it is fill rounding within
-// comp: those are uninformative and the other seven verify. The band then
-// refuses the cut (HO6UP6): the stored transfer is exactly zero, but the
-// pole within rounding of z = 1 is hidden and dropped, and its side points
-// must verify; there the double-double bound on the model's response is
-// absolute, 1.6e-29, against an exact zero, so no relative measure
-// verifies them. The side-point rule is sound and kept, so the cut is
-// judged through Reduce instead: the structural pre-pass removes the
-// disconnected states, order 2, and both transfers are exactly zero (no
-// state B reaches is seen by C), so the contract holds with no deviation;
-// the 320-bit oracle cannot show it beside z = 1, where its floor, 2e-97,
-// is the whole response. The
-// ReduceUnobservable cut carries the staircase's rounding in B (R ≈ 1e-16
-// against G_sp = 0) and is refuted.
-func TestClassifyProbeExactZeroCutIsDetermined(t *testing.T) {
-	sys := gwnbqeLiteral.system(t)
-	tol := math.Sqrt(eps())
-	red, removed := bandStaircaseCut(t, sys, &ReduceOpts{Mode: ReduceUncontrollable})
-	pts, poles, ok := axisProbes(sys, removed)
-	if !ok {
-		t.Fatal("no probes")
-	}
-	win, _ := sharedPoleWindows(poles, red, tol)
-	full, cut := newBoundedResponse(sys, pts), newBoundedResponse(red, pts)
-	for k, s := range pts {
-		want := probeVerified
-		if cmplx.Abs(s-1) < 0.2 {
-			want = probeUninformative
-		}
-		if v := classifyProbe(&full, &cut, k, tol, win.contain(s)); v != want {
-			t.Errorf("z=%v: verdict %d, want %d (Ĝ %v comp %.3g, R̂ %v comp %.3g)", s, v, want, full.g[k], full.comp[k], cut.g[k], cut.comp[k])
-		}
-	}
-	res, err := sys.Reduce(&ReduceOpts{Mode: ReduceUncontrollable})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if res.Order != 2 {
-		t.Errorf("Reduce order %d, want 2", res.Order)
-	}
-	n, _, _ := sys.Dims()
-	reach := []int{}
-	for i := range n {
-		if sys.B.At(i, 0) != 0 {
-			reach = append(reach, i)
-		}
-	}
-	for k := 0; k < len(reach); k++ {
-		for i := range n {
-			if sys.A.At(i, reach[k]) != 0 && !slices.Contains(reach, i) {
-				reach = append(reach, i)
-			}
-		}
-	}
-	for _, i := range reach {
-		if sys.C.At(0, i) != 0 {
-			t.Fatalf("state %d reachable from B and seen by C: the stored transfer is not exactly zero", i)
-		}
-	}
-	if !mat.Equal(res.Sys.C, mat.NewDense(1, res.Order, nil)) || res.Sys.D.At(0, 0) != sys.D.At(0, 0) {
-		t.Errorf("Reduce C %v D %v, want an exactly zero transfer", res.Sys.C.RawMatrix().Data, res.Sys.D.RawMatrix().Data)
-	}
-	red, removed = bandStaircaseCut(t, sys, &ReduceOpts{Mode: ReduceUnobservable})
-	if frequencyAxisCutInBand(sys, red, removed, tol) {
-		t.Error("band accepts the ReduceUnobservable cut")
-	}
-}
-
-// strictBandRecheck installs bandAcceptHook for the test and reports every
-// verified entry of an accepted cut whose 320-bit deviation |G_sp − R_sp|
-// exceeds tol·scale.
-func strictBandRecheck(t *testing.T, name string) {
-	t.Helper()
-	bandAcceptHook = func(sys, red *System, tol, cutoff float64, pts []complex128, verified []bool, slow, fast int, full, cut *boundedResponse) {
-		pm := full.p * full.m
-		for k, s := range pts {
-			if !verified[k] {
-				continue
-			}
-			g, r := oracleStrictlyProper(sys, s), oracleStrictlyProper(red, s)
-			if g == nil || r == nil {
-				t.Errorf("%s: verified probe %v at a pole", name, s)
-				continue
-			}
-			scale := 0.0
-			for i := range pm {
-				scale = math.Max(scale, math.Max(cmplx.Abs(full.g[k*pm+i]), cmplx.Abs(cut.g[k*pm+i])))
-			}
-			for i := range pm {
-				if d := oracleDist(g[i], r[i]); d > tol*scale {
-					t.Errorf("%s: verified probe %v entry %d: exact |G−R| %.3g above tol·scale %.3g", name, s, i, d, tol*scale)
-				}
-			}
-		}
-	}
-	t.Cleanup(func() { bandAcceptHook = nil })
-}
-
-// TestReduceBandStrictClaimAtVerifiedProbes checks, at every probe the
-// band verifies for an accepted cut, that the exact responses of the model
-// and the cut agree to tol·scale, on census models where the band verified
-// probes beyond it by not charging the model's GEPP error (matched-hid
-// 221 by 10.6×, 462 by 1.3×, nse-rot/1517 by 1.18×; 253 is a cut the
-// ruling's sample lost under the strict claim). 1517's cut is lost: its
-// exact deviation exceeds tol·scale at s ≈ 1.5e7i.
-func TestReduceBandStrictClaimAtVerifiedProbes(t *testing.T) {
-	modes := []*ReduceOpts{nil, {Mode: ReduceUncontrollable}, {Mode: ReduceUnobservable}, {Equalize: true}}
-	for _, name := range []string{"matched-hid/221-unc-true", "matched-hid/253-unc-true", "matched-hid/462-unc-true", "nse-rot/1517"} {
-		sys := bandLiterals[name].system(t)
-		strictBandRecheck(t, name)
-		for _, opts := range modes {
-			if _, err := sys.Reduce(opts); err != nil {
-				t.Fatalf("%s %+v: %v", name, opts, err)
-			}
-		}
-	}
-	bandAcceptHook = nil
-	sys := bandLiterals["nse-rot/1517"].system(t)
-	if res, _ := sys.Reduce(nil); res.Order != 2 {
-		t.Errorf("1517: order %d, want 2", res.Order)
-	}
-	red, removed := bandStaircaseCut(t, sys, &ReduceOpts{})
-	pts, _, _ := axisProbes(sys, removed)
-	k := probeNear(pts, 1.5e7i)
-	full, cut := newBoundedResponse(sys, pts), newBoundedResponse(red, pts)
-	g, r := oracleStrictlyProper(sys, pts[k]), oracleStrictlyProper(red, pts[k])
-	scale := math.Max(cmplx.Abs(full.g[k]), cmplx.Abs(cut.g[k]))
-	if d := oracleDist(g[0], r[0]); !(d > math.Sqrt(eps())*scale) {
-		t.Errorf("1517 cut at %v: exact |G−R| %.3g within tol·scale %.3g", pts[k], d, math.Sqrt(eps())*scale)
-	}
-}
-
-// TestBoundedResponseRefinementStep checks the refinement step at the
-// matched-hid/221 probe beside z = 1, where the unrefined model response
-// is off by ≈3.9e-8 against tol·scale ≈ 3.8e-9 (the error main's band left
-// uncharged): unrefined, both the actual error and ver exceed tol·|Ĝ|;
-// one step of û += δ brings the actual error below 1e-11·|Ĝ|, within the
-// refined ver. ver itself stays near ε·|L̂|ρ there, so the probe does not
-// verify.
-func TestBoundedResponseRefinementStep(t *testing.T) {
-	sys := bandLiterals["matched-hid/221-unc-true"].system(t)
-	_, removed := bandStaircaseCut(t, sys, &ReduceOpts{})
-	pts, _, _ := axisProbes(sys, removed)
-	k := probeNear(pts, complex(0.99999999756, 6.98e-5))
-	before, after := newBoundedResponse(sys, pts), newBoundedResponse(sys, pts)
-	before.sharpenAt(k, false)
-	after.sharpenAt(k, true)
-	exact := oracleStrictlyProper(sys, pts[k])[0]
-	tol := math.Sqrt(eps())
-	g := cmplx.Abs(after.g[k])
-	if e := oracleDist(exact, oracleOf(before.g[k])); !(e > tol*g) || !(before.ver[k] > tol*g) {
-		t.Errorf("unrefined: error %.3g, ver %.3g, want both above tol·|Ĝ| %.3g", e, before.ver[k], tol*g)
-	}
-	if e := oracleDist(exact, oracleOf(after.g[k])); !(e < 1e-11*g) || !(e <= after.ver[k]) {
-		t.Errorf("refined: error %.3g, want below 1e-11·|Ĝ| %.3g and ver %.3g", e, 1e-11*g, after.ver[k])
-	}
-}
-
-// TestReduceBandRefutesBeyondDataResolution checks that the band rejects
-// the nse-rot/171 cut, which misfits the model by 0.10 beyond its data
-// resolution: at s ≈ 3.456i the deviation (0.129) exceeds tol·scale. The
-// stored model is the reference, so its data bound (0.120) is no slack and
-// the sharpened bounds refute it without the refinement step.
-func TestReduceBandRefutesBeyondDataResolution(t *testing.T) {
-	sys := bandLiterals["nse-rot/171"].system(t)
-	if res, err := sys.Reduce(nil); err != nil || res.Order != 3 {
-		t.Fatalf("Reduce: order %v err %v, want the unreduced model", res, err)
-	}
-	red, removed := bandStaircaseCut(t, sys, &ReduceOpts{})
-	tol := math.Sqrt(eps())
-	pts, poles, _ := axisProbes(sys, removed)
-	win, _ := sharedPoleWindows(poles, red, tol)
-	k := probeNear(pts, 3.456i)
-	full, cut := newBoundedResponse(sys, pts), newBoundedResponse(red, pts)
-	if v := classifyProbe(&full, &cut, k, tol, win.contain(pts[k])); v != probeReject {
-		t.Errorf("s=%v: verdict %d, want reject", pts[k], v)
-	}
-	full, cut = newBoundedResponse(sys, pts), newBoundedResponse(red, pts)
-	full.sharpenAt(k, false)
-	cut.sharpenAt(k, false)
-	if v := classifyProbe(&full, &cut, k, tol, win.contain(pts[k])); v != probeReject {
-		t.Errorf("s=%v: unrefined bounds: verdict %d, want reject", pts[k], v)
-	}
-	if frequencyAxisCutInBand(sys, red, removed, tol) {
-		t.Error("band accepts the nse-rot/171 cut")
-	}
-}
-
-// ulpClose reports whether a and b agree to an ulp.
-func ulpClose(a, b float64) bool {
-	return a == b || math.Abs(a-b) <= eps()*math.Abs(a)
-}
-
-// TestClassifyProbeWindowRefutationCarriesCutResolution checks the
-// refutation inside a shared-pole window, where the cut's pole is known
-// only to its rounding: an entry whose deviation exceeds both responses'
-// comp, the model's data bound and tol·scale by 2·tol·scale is
-// uninformative when the cut's data bound is 3·tol·scale and refuted when
-// it is 0.5·tol·scale. Outside a window the cut's data bound is no slack.
-func TestClassifyProbeWindowRefutationCarriesCutResolution(t *testing.T) {
-	tol := math.Sqrt(eps())
-	gc, rc, gd := 0.1*tol, 0.2*tol, 0.3*tol
-	diff := gc + rc + gd + 2*tol
-	for _, tc := range []struct {
-		rd       float64
-		inShared bool
-		want     probeVerdict
-	}{
-		{3 * tol, true, probeUninformative},
-		{0.5 * tol, true, probeReject},
-		{3 * tol, false, probeReject},
-	} {
-		full := singlePointResponse(1, gc, gc, gd)
-		cut := singlePointResponse(complex(1-diff, 0), rc, rc, tc.rd)
-		if v := classifyProbe(full, cut, 0, tol, tc.inShared); v != tc.want {
-			t.Errorf("data_R %.2g·tol, inShared %v: verdict %d, want %d", tc.rd/tol, tc.inShared, v, tc.want)
-		}
-	}
-}
-
-// TestClassifyProbeCutNoiseByDataBound checks the cut-noise rule on its
-// data half at s = 0 for the ReduceUnobservable staircase cut of the
-// rotated near-singular-E fold 1518, which drops a slow state carrying
-// O(1) of the response: the cut's sharpened comp is far below |R̂|, but
-// its data bound is above it, so its slow dynamics are not determined by
-// its own data and the point rejects. Where the gap is resolved (arm64)
-// the probes omit s = 0 and the sided count rejects the cut instead
-// (TestReduceResolvedGapPerSideCount). An exactly zero response with zero
-// bounds is not noise.
-func TestClassifyProbeCutNoiseByDataBound(t *testing.T) {
-	sys := nearSingularEFoldOf(t, 1518, true)
-	tol := math.Sqrt(eps())
-	red, removed := bandStaircaseCut(t, sys, &ReduceOpts{Mode: ReduceUnobservable})
-	pts, poles, ok := axisProbes(sys, removed)
-	if !ok {
-		t.Fatal("no probes")
-	}
-	win, _ := sharedPoleWindows(poles, red, tol)
-	k := probeNear(pts, 0)
-	if pts[k] != 0 {
-		t.Skipf("no probe at s = 0 (nearest %v): the gap is resolved here and the sided count rejects", pts[k])
-	}
-	full, cut := newBoundedResponse(sys, pts), newBoundedResponse(red, pts)
-	full.sharpen(k)
-	cut.sharpen(k)
-	rs := cmplx.Abs(cut.g[k])
-	if !(cut.comp[k] < 0.1*rs) || !(cut.data[k] >= rs) {
-		t.Errorf("cut at s = 0: comp %.3g, data %.3g, want comp < 0.1·|R̂| and data ≥ |R̂| = %.3g", cut.comp[k], cut.data[k], rs)
-	}
-	if v := classifyProbe(&full, &cut, k, tol, win.contain(0)); v != probeReject {
-		t.Errorf("s = 0: verdict %d, want reject", v)
-	}
-	if cutNoise(0, 0, 0) {
-		t.Error("exact zero read as noise")
-	}
-}
-
-// TestReduceBandSureUninformativeSkipKeepsVerdicts checks the skip of
-// frequencyAxisCutAcrossGap on the staircase cuts of the band literals in
-// every mode: no probe outside a shared-pole window is skipped, since the
-// stored model is the reference there and a sharpened bound can refute,
-// and at every window probe probeSurelyUninformative skips, the sharpened
-// classifyProbe finds the probe uninformative too. The literals put few
-// probes in windows, so a synthetic window point within both data bounds
-// is checked as well.
-func TestReduceBandSureUninformativeSkipKeepsVerdicts(t *testing.T) {
-	models := map[string]*System{"gwnbqe": gwnbqeLiteral.system(t)}
-	for name, l := range bandLiterals {
-		models[name] = l.system(t)
-	}
-	maps.Copy(models, reduceVerifyLiterals(t))
-	tol := math.Sqrt(eps())
-	skipped := 0
-	for name, sys := range models {
-		for _, opts := range []*ReduceOpts{{}, {Mode: ReduceUncontrollable}, {Mode: ReduceUnobservable}, {Equalize: true}} {
-			cut, removed, err := reduceByStaircase(sys, newRealizationTransformPolicy(sys), opts, true, -1)
-			if err != nil {
-				continue
-			}
-			red := cut.Sys
-			pts, poles, ok := axisProbes(sys, removed)
-			if !ok {
-				continue
-			}
-			win, ok := sharedPoleWindows(poles, red, tol)
-			if !ok {
-				continue
-			}
-			full, rc := newBoundedResponse(sys, pts), newBoundedResponse(red, pts)
-			for k, s := range pts {
-				in := win.contain(s)
-				if !in && probeSurelyUninformative(&full, &rc, k, tol, false) {
-					t.Errorf("%s %+v s=%v: skipped outside a shared-pole window", name, opts, s)
-				}
-				if !full.ok[k] || !rc.ok[k] || probeVerifies(&full, &rc, k, tol) || !probeSurelyUninformative(&full, &rc, k, tol, in) {
-					continue
-				}
-				skipped++
-				if v := classifyProbe(&full, &rc, k, tol, win.contain(s)); v != probeUninformative {
-					t.Errorf("%s %+v s=%v: skipped probe sharpens to verdict %d", name, opts, s, v)
-				}
-			}
-		}
-	}
-	tol2 := 2 * tol
-	full := singlePointResponse(1, 0.5*tol2, 0.5*tol2, 2*tol2)
-	cut := singlePointResponse(complex(1+3*tol2, 0), 0.5*tol2, 0.5*tol2, 2*tol2)
-	if !probeSurelyUninformative(full, cut, 0, tol2, true) {
-		t.Error("window point within both data bounds not skipped")
-	}
-	if v := classifyProbe(full, cut, 0, tol2, true); v != probeUninformative {
-		t.Errorf("skipped window point: verdict %d, want uninformative", v)
-	}
-	t.Logf("%d corpus probes skipped", skipped)
-}
-
 // TestReduceRefusesCutWrongBelowVerifiedProbes freezes census cuts that
 // verify at n + nr probes yet are wrong against the stored model where no
 // probe verifies: rotfast 13 (ReduceUnobservable,
@@ -1007,12 +477,11 @@ func TestReduceRefusesCutWrongBelowVerifiedProbes(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s %+v: %v", tc.name, tc.opts, err)
 		}
-		if res.Order != n {
-			c, at := contractSweep(sys, res.Sys, tol)
+		if c, at := contractSweep(sys, res.Sys, tol); c > 1 || !tc.contract && res.Order != n {
 			t.Errorf("%s %+v: order %d, want %d (off by %.3g·tol·max(scale, terms) at %v)", tc.name, tc.opts, res.Order, n, c, at)
 		}
 		red, _ := bandStaircaseCut(t, sys, tc.opts)
-		if c, at := contractSweep(sys, red, tol); !(c > 1) != tc.contract {
+		if c, at := contractSweepAtPoles(sys, red, tol); !(c > 1) != tc.contract {
 			t.Errorf("%s %+v: staircase cut off by %.3g·tol·max(scale, terms) at %v, within the contract %v", tc.name, tc.opts, c, at, tc.contract)
 		}
 	}
