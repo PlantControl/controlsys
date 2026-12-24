@@ -119,7 +119,7 @@ func (p *TunableReal) RandomSample(rng *rand.Rand) (*TunableReal, error) {
 	if !cp.bounds.finite() {
 		return nil, fmt.Errorf("TunableReal.RandomSample: %q has bounds [%g, %g]; finite bounds required: %w", cp.name, cp.bounds.Lower, cp.bounds.Upper, ErrInvalidArgument)
 	}
-	cp.value = cp.bounds.Lower + rng.Float64()*(cp.bounds.Upper-cp.bounds.Lower)
+	cp.value = min(cp.bounds.Lower+rng.Float64()*(cp.bounds.Upper-cp.bounds.Lower), cp.bounds.Upper)
 	return cp, nil
 }
 

@@ -43,7 +43,8 @@ type EKF struct {
 }
 
 // NewEKF creates an Extended Kalman Filter from a nonlinear model,
-// initial state x0, and initial covariance P0.
+// initial state x0, and initial covariance P0. P0, model.Q and model.R must
+// be symmetric (ErrNotSymmetric) and positive semidefinite (ErrNotPSD).
 func NewEKF(model *EKFModel, x0 *mat.VecDense, P0 *mat.Dense) (*EKF, error) {
 	if model == nil {
 		return nil, fmt.Errorf("NewEKF: nil model: %w", ErrInvalidArgument)
@@ -60,10 +61,10 @@ func NewEKF(model *EKFModel, x0 *mat.VecDense, P0 *mat.Dense) (*EKF, error) {
 		return nil, fmt.Errorf("NewEKF: zero-length state: %w", ErrDimensionMismatch)
 	}
 
-	if err := validateCovarianceRole("NewEKF", covarianceStateEstimate, P0, n); err != nil {
+	if err := requirePSDCovariance("NewEKF", covarianceStateEstimate, P0, n); err != nil {
 		return nil, err
 	}
-	if err := validateCovarianceRole("NewEKF", covarianceProcessNoise, model.Q, n); err != nil {
+	if err := requirePSDCovariance("NewEKF", covarianceProcessNoise, model.Q, n); err != nil {
 		return nil, err
 	}
 	rr, rc := model.R.Dims()
@@ -71,7 +72,7 @@ func NewEKF(model *EKFModel, x0 *mat.VecDense, P0 *mat.Dense) (*EKF, error) {
 		return nil, fmt.Errorf("NewEKF: R is %dx%d, must be square: %w", rr, rc, ErrDimensionMismatch)
 	}
 	p := rr
-	if err := validateCovarianceRole("NewEKF", covarianceMeasurementNoise, model.R, p); err != nil {
+	if err := requirePSDCovariance("NewEKF", covarianceMeasurementNoise, model.R, p); err != nil {
 		return nil, err
 	}
 	contract := newLocalApproximationContract("NewEKF", n, 0, p)
@@ -172,12 +173,13 @@ func (e *EKF) SetState(x *mat.VecDense) error {
 }
 
 // SetStateCovariance replaces the state estimation error covariance with a
-// copy of P, which must be n×n, symmetric and positive semidefinite.
+// copy of P, which must be n×n, symmetric (ErrNotSymmetric) and positive
+// semidefinite (ErrNotPSD).
 func (e *EKF) SetStateCovariance(P *mat.Dense) error {
 	if P == nil {
 		return fmt.Errorf("EKF.SetStateCovariance: P is nil: %w", ErrInvalidArgument)
 	}
-	if err := validateCovarianceRole("EKF.SetStateCovariance", covarianceStateEstimate, P, e.n); err != nil {
+	if err := requirePSDCovariance("EKF.SetStateCovariance", covarianceStateEstimate, P, e.n); err != nil {
 		return err
 	}
 	e.cov.Copy(P)
@@ -289,7 +291,7 @@ func (e *EKF) update(z, x *mat.VecDense, P *mat.Dense, xOut *mat.VecDense, POut 
 	// From K * S = P * C', solve S' * K' = (P*C')' = C * P.
 	// S is symmetric so: S * K' = C * P. Solve for K' (p×n), then transpose.
 	if err := e.kt.Solve(e.s, e.cp); err != nil {
-		return fmt.Errorf("%s: innovation covariance solve failed: %w", op, err)
+		return fmt.Errorf("%s: innovation covariance: %v: %w", op, err, ErrSingularEquation)
 	}
 	e.k.Copy(e.kt.T())
 

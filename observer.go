@@ -217,8 +217,8 @@ func estimatorResult(res *RiccatiResult, err error) (*RiccatiResult, error) {
 // opts.NoScaling applies to it as for Dare.
 // A descriptor plant with nonsingular E is discretized as its explicit model
 // x' = E⁻¹Ax + E⁻¹Bw, so the result is that of the explicit discrete model;
-// singular E returns ErrDescriptorSingular. The Riccati errors are as for
-// Lqe.
+// singular E returns ErrDescriptorSingular and a discretization that overflows
+// ErrOverflow. The Riccati errors are as for Lqe.
 func Kalmd(sys *System, Qn, Rn *mat.Dense, dt float64, opts *RiccatiOpts) (*RiccatiResult, error) {
 	if err := requireFiniteSystem("Kalmd", sys); err != nil {
 		return nil, err
@@ -267,43 +267,10 @@ func Kalmd(sys *System, Qn, Rn *mat.Dense, dt float64, opts *RiccatiOpts) (*Ricc
 
 	GQnGt := inputNoiseIntensity(G, Qn, n, m)
 
-	// Van Loan augmented matrix: F = [[-A, GQnGt], [0, A']] * dt
-	nn := 2 * n
-	F := mat.NewDense(nn, nn, nil)
-	aRaw := A.RawMatrix()
-	gRaw := GQnGt.RawMatrix()
-	fRaw := F.RawMatrix()
-	for i := range n {
-		for j := range n {
-			fRaw.Data[i*fRaw.Stride+j] = -aRaw.Data[i*aRaw.Stride+j] * dt
-			fRaw.Data[i*fRaw.Stride+n+j] = gRaw.Data[i*gRaw.Stride+j] * dt
-			fRaw.Data[(n+i)*fRaw.Stride+n+j] = aRaw.Data[j*aRaw.Stride+i] * dt
-		}
+	Ad, Qd, err := sampledIntensity("Kalmd", A, GQnGt, dt)
+	if err != nil {
+		return nil, err
 	}
-
-	var eF mat.Dense
-	expGuarded(&eF, F)
-	efRaw := eF.RawMatrix()
-
-	// Ad = eF[n:2n, n:2n]'
-	adData := make([]float64, n*n)
-	for i := range n {
-		for j := range n {
-			adData[i*n+j] = efRaw.Data[(n+j)*efRaw.Stride+n+i]
-		}
-	}
-	Ad := mat.NewDense(n, n, adData)
-
-	// Qd = Ad * eF[0:n, n:2n]
-	f12Data := make([]float64, n*n)
-	copyBlock(f12Data, n, 0, 0, efRaw.Data, efRaw.Stride, 0, n, n, n)
-	F12 := mat.NewDense(n, n, f12Data)
-	Qd := mat.NewDense(n, n, nil)
-	Qd.Mul(Ad, F12)
-
-	// Symmetrize Qd
-	qdRaw := Qd.RawMatrix()
-	symmetrize(qdRaw.Data, n, qdRaw.Stride)
 
 	// Rd = Rn / dt
 	Rd := mat.NewDense(p, p, nil)
@@ -316,14 +283,7 @@ func Kalmd(sys *System, Qn, Rn *mat.Dense, dt float64, opts *RiccatiOpts) (*Ricc
 	}
 
 	// Solve discrete Kalman: Dare(Ad', C', Qd, Rd), transpose K
-	adtData := make([]float64, n*n)
-	adR := Ad.RawMatrix()
-	for i := range n {
-		for j := range n {
-			adtData[i*n+j] = adR.Data[j*adR.Stride+i]
-		}
-	}
-	Adt := mat.NewDense(n, n, adtData)
+	Adt := mat.DenseCopyOf(Ad.T())
 
 	cRaw := sys.C.RawMatrix()
 	ctData := make([]float64, n*p)

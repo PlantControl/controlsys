@@ -131,7 +131,8 @@ func Lqi(sys *System, Q, R *mat.Dense, opts *RiccatiOpts) (*RiccatiResult, error
 // A is n×n, B is n×m, Q is n×n, R is m×m, dt > 0. opts.S, when set, is the
 // continuous cross weight N (n×m); opts.Workspace and opts.NoScaling apply to
 // the discrete Riccati solve. opts.E is rejected with ErrOptionUnsupported. The Riccati
-// errors, ErrAccuracyUnverified with its result included, are those of Dlqr.
+// errors, ErrAccuracyUnverified with its result included, are those of Dlqr;
+// a discretization that overflows returns ErrOverflow.
 func Lqrd(A, B, Q, R *mat.Dense, dt float64, opts *RiccatiOpts) (*RiccatiResult, error) {
 	if opts != nil && opts.E != nil {
 		return nil, fmt.Errorf("Lqrd: opts.E: %w", ErrOptionUnsupported)
@@ -182,53 +183,31 @@ func Lqrd(A, B, Q, R *mat.Dense, dt float64, opts *RiccatiOpts) (*RiccatiResult,
 	}
 
 	nm := n + m
-	h := 2 * nm
-	H := mat.NewDense(h, h, nil)
-	hRaw := H.RawMatrix()
-	aRaw := A.RawMatrix()
-	bRaw := B.RawMatrix()
-	qRaw := Q.RawMatrix()
-	rRaw := R.RawMatrix()
+	Abar, Qbar := mat.NewDense(nm, nm, nil), mat.NewDense(nm, nm, nil)
 	for i := range n {
 		for j := range n {
-			hRaw.Data[j*hRaw.Stride+i] = -aRaw.Data[i*aRaw.Stride+j] * dt
-			hRaw.Data[(nm+i)*hRaw.Stride+nm+j] = aRaw.Data[i*aRaw.Stride+j] * dt
-			hRaw.Data[i*hRaw.Stride+nm+j] = qRaw.Data[i*qRaw.Stride+j] * dt
+			Abar.Set(j, i, A.At(i, j))
+			Qbar.Set(i, j, Q.At(i, j))
 		}
 		for j := range m {
-			hRaw.Data[(n+j)*hRaw.Stride+i] = -bRaw.Data[i*bRaw.Stride+j] * dt
-			hRaw.Data[(nm+i)*hRaw.Stride+nm+n+j] = bRaw.Data[i*bRaw.Stride+j] * dt
+			Abar.Set(n+j, i, B.At(i, j))
+			if N != nil {
+				Qbar.Set(i, n+j, N.At(i, j))
+				Qbar.Set(n+j, i, N.At(i, j))
+			}
 		}
 	}
 	for i := range m {
 		for j := range m {
-			hRaw.Data[(n+i)*hRaw.Stride+nm+n+j] = rRaw.Data[i*rRaw.Stride+j] * dt
+			Qbar.Set(n+i, n+j, R.At(i, j))
 		}
 	}
-	if N != nil {
-		sRaw := N.RawMatrix()
-		for i := range n {
-			for j := range m {
-				v := sRaw.Data[i*sRaw.Stride+j] * dt
-				hRaw.Data[i*hRaw.Stride+nm+n+j] = v
-				hRaw.Data[(n+j)*hRaw.Stride+nm+i] = v
-			}
-		}
+	PhiT, W, err := sampledIntensity("Lqrd", Abar, Qbar, dt)
+	if err != nil {
+		return nil, err
 	}
-
-	var eH mat.Dense
-	expGuarded(&eH, H)
-	ehRaw := eH.RawMatrix()
-
-	phiData := make([]float64, nm*nm)
-	f12Data := make([]float64, nm*nm)
-	copyBlock(phiData, nm, 0, 0, ehRaw.Data, ehRaw.Stride, nm, nm, nm, nm)
-	copyBlock(f12Data, nm, 0, 0, ehRaw.Data, ehRaw.Stride, 0, nm, nm, nm)
-	Phi := mat.NewDense(nm, nm, phiData)
-	W := mat.NewDense(nm, nm, nil)
-	W.Mul(Phi.T(), mat.NewDense(nm, nm, f12Data))
+	phiData := mat.DenseCopyOf(PhiT.T()).RawMatrix().Data
 	wRaw := W.RawMatrix()
-	symmetrize(wRaw.Data, nm, wRaw.Stride)
 
 	adData := make([]float64, n*n)
 	bdData := make([]float64, n*m)
