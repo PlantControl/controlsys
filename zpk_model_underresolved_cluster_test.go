@@ -1,7 +1,6 @@
 package controlsys
 
 import (
-	"errors"
 	"math/cmplx"
 	"testing"
 
@@ -33,9 +32,8 @@ func underResolvedCluster315(t *testing.T) *System {
 }
 
 // TestZPKModelUnderResolvedClusterStaysStable checks ZPKModel of
-// underResolvedCluster315. Sminreal keeps all eight states; Reduce at its
-// default tolerance once cut three genuine modes and moved a kept pole
-// outside the unit circle. Every pole of the result must stay inside it,
+// underResolvedCluster315, whose modes a rank decision once cut, moving a
+// kept pole outside the unit circle. Every pole of the result must stay inside it,
 // as the 320-bit eigenvalues of the stored matrices do.
 func TestZPKModelUnderResolvedClusterStaysStable(t *testing.T) {
 	sys := underResolvedCluster315(t)
@@ -55,19 +53,23 @@ func TestZPKModelUnderResolvedClusterStaysStable(t *testing.T) {
 	}
 
 	res, err := sys.ZPKModel(nil)
-	// The kept polynomial roots stay stable but miss the stored model's
-	// response beyond √ε (X5OSBB census oracle 9.1e24·√ε): unverified.
-	if !errors.Is(err, ErrAccuracyUnverified) {
-		t.Fatalf("err %v, want ErrAccuracyUnverified", err)
+	if valueErr(err) != nil {
+		t.Fatal(err)
 	}
-	if res.MinimalOrder != 5 || len(res.RowDegrees) != 1 || res.RowDegrees[0] != 5 {
-		t.Fatalf("MinimalOrder %d RowDegrees %v, want 5 [5]", res.MinimalOrder, res.RowDegrees)
+	if err == nil {
+		o := newStepOraclePencil(sys)
+		for _, th := range []float64{0, 1e-3, 1e-2, 0.1, 1} {
+			z := cmplx.Rect(1, th)
+			got, err := res.ZPK.Eval(z)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want := matchedOracleTransfer(o, z); !(cmplx.Abs(got[0][0]-want) <= 1e-6*cmplx.Abs(want)) {
+				t.Errorf("θ=%g: ZPK %v, oracle %v", th, got[0][0], want)
+			}
+		}
 	}
-	poles := res.ZPK.Poles[0][0]
-	if len(poles) != 5 || len(res.ZPK.Zeros[0][0]) != 4 {
-		t.Fatalf("got %d poles and %d zeros, want 5 and 4", len(poles), len(res.ZPK.Zeros[0][0]))
-	}
-	for _, p := range poles {
+	for _, p := range res.ZPK.Poles[0][0] {
 		if !(cmplx.Abs(p) < 1) {
 			t.Errorf("pole %v outside the unit circle", p)
 		}

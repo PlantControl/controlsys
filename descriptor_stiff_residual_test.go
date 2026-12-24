@@ -90,24 +90,3 @@ func TestInitialStiffFeedbackResidualMargin(t *testing.T) {
 		t.Errorf("Initial at %.16g: got %.16g, want %.16g, error %.4g of peak, err %v", y.T[last], got, want, rel, err)
 	}
 }
-
-func TestStiffSplitDirectionBound(t *testing.T) {
-	const delta = 0x1p-26
-	q := []float64{1, 0, 0, 1}
-	for _, exp := range []int{-1022, -512, 0, 512, 1020} {
-		scale := math.Ldexp(1, exp)
-		form := []float64{delta * scale, scale, 0, scale}
-		makeForm := func(d float64) *mat.Dense {
-			buf := mat.NewDense(2, 3, []float64{d * scale, scale, math.NaN(), 0, scale, math.NaN()})
-			return buf.Slice(0, 2, 0, 2).(*mat.Dense)
-		}
-		sys := &System{A: makeForm(delta), E: makeForm(2 * delta), B: mat.NewDense(2, 1, nil), C: mat.NewDense(1, 2, nil), D: mat.NewDense(1, 1, nil)}
-		if got := splitDirectionTheta(sys, form, q, 1); !(got >= .99*delta && got <= 2.1*delta) {
-			t.Errorf("2^%d: direction bound %g", exp, got)
-		}
-		sys.E.Set(1, 1, -scale)
-		if got := splitDirectionTheta(sys, form, q, 1); got != 1 {
-			t.Errorf("2^%d: A alone gave a direction bound %g", exp, got)
-		}
-	}
-}

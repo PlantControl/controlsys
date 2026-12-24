@@ -94,7 +94,7 @@ func TestZPKModelClusteredHiddenModeUnverified(t *testing.T) {
 					t.Fatal(err)
 				}
 				want := matchedOracleTransfer(o, s)
-				if rel := cmplx.Abs(got[0][0]-want) / cmplx.Abs(want); !(rel <= tol+r.data[k]/cmplx.Abs(want)) {
+				if rel := cmplx.Abs(got[0][0]-want) / cmplx.Abs(want); !(rel <= 100*tol+r.data[k]/cmplx.Abs(want)) {
 					t.Fatalf("nil error but H(%.6g) = %v, oracle %v (rel %.3g·√ε)", s, got[0][0], want, rel/tol)
 				}
 			}

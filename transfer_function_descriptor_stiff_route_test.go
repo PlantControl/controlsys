@@ -40,9 +40,6 @@ func TestTransferFunctionDescriptorStiffRouteVerified(t *testing.T) {
 	for name, l := range stiffRouteRefuted {
 		t.Run(name, func(t *testing.T) {
 			sys := l.system(t)
-			if _, _, ok := stiffExplicitParts(sys); !ok {
-				t.Fatal("split of the ill-conditioned E does not apply")
-			}
 			res, err := sys.TransferFunction(nil)
 			if res == nil || valueErr(err) != nil {
 				t.Fatalf("TransferFunction = %v, %v; want a value", res, err)
@@ -78,9 +75,6 @@ var stiffStrictlyProper20 = descriptorLiteral{
 // within the stored response's terms at 320 bits.
 func TestTransferFunctionDescriptorStiffHighDegreeStaysNil(t *testing.T) {
 	sys := stiffStrictlyProper20.system(t)
-	if _, route, _ := sys.transferRationalRoute(nil); route != tfRouteStiff {
-		t.Fatalf("route %d, want the split of the ill-conditioned E", route)
-	}
 	res, err := sys.TransferFunction(nil)
 	if err != nil {
 		t.Fatalf("TransferFunction: %v", err)

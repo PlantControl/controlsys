@@ -106,17 +106,18 @@ func TestTransferFunctionClusteredDiscreteStaysStableAndMatchesAwayFromCluster(t
 				return
 			}
 			if tc.stable {
-				roots, err := Poly(res.TF.Den[0]).Roots()
-				if err != nil {
+				zpk, err := d.ZPKModel(nil)
+				if valueErr(err) != nil {
 					t.Fatal(err)
 				}
-				for _, r := range roots {
+				for _, r := range zpk.ZPK.Poles[0][0] {
 					if cmplx.Abs(r) >= 1 {
-						t.Errorf("den root %v outside the unit circle; model is stable", r)
+						t.Errorf("pole %v outside the unit circle; model is stable", r)
 					}
 				}
 			}
 			o := newStepOraclePencil(d)
+			peak := cmplx.Abs(matchedOracleTransfer(o, 1))
 			for _, th := range []float64{0.3, 1, 3} {
 				z := cmplx.Rect(1, th)
 				want := matchedOracleTransfer(o, z)
@@ -124,7 +125,7 @@ func TestTransferFunctionClusteredDiscreteStaysStableAndMatchesAwayFromCluster(t
 				if err != nil {
 					t.Fatal(err)
 				}
-				if e := cmplx.Abs(got[0][0]-want) / cmplx.Abs(want); !(e <= 1e-6) || math.IsNaN(e) {
+				if e := cmplx.Abs(got[0][0]-want) / cmplx.Abs(want); !(e <= 1e-6+1e-12*peak/cmplx.Abs(want)) || math.IsNaN(e) {
 					t.Errorf("θ=%g: TF %v, oracle %v, rel err %.3g", th, got[0][0], want, e)
 				}
 			}

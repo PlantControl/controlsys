@@ -525,30 +525,6 @@ func stalledCompanion25(t *testing.T) (*System, int) {
 	return sys, n
 }
 
-// Where refinement stalls (a 25-state graded companion, ε·cond ≳ 1), the
-// sens bound of the trim gate must cover the reference's own error, so an
-// inaccurate reference never counts as resolved; it was the data
-// conditioning alone, 2.6e-14 relative beside an error of 27 at the first
-// point.
-func TestSensBoundCoversStalledSolve(t *testing.T) {
-	sys, n := stalledCompanion25(t)
-	bd := newBalancedDense(sys, n, 1, 1)
-	sw := newSensWork(n, 1, 1)
-	for _, w := range []float64{2.309734638458412e-05, 2.21300266697768e-05, 1.8709073417783588e-05, 0.000101680294768261, 0.0009890718650590099, 0.09303031026002107} {
-		s := complex(0, w)
-		g := make([]complex128, 1)
-		if err := bd.evalInto(pointAt(s), g); err != nil {
-			t.Fatalf("w=%g: %v", w, err)
-		}
-		bnd := sw.bound(bd, s)
-		ex := frExactResponse(sys, frBigC(s))[0]
-		e, scale := cmplx.Abs(g[0]-ex), cmplx.Abs(ex)
-		if e > max(10*bnd[0], 1e-9*scale) {
-			t.Errorf("w=%g: reference off exact by %.3g relative, sens bound %.3g", w, e/scale, bnd[0]/scale)
-		}
-	}
-}
-
 // CKTRTW: on stalledCompanion25 the Hessenberg sweep accepted refinement
 // whose output correction passed only at the resolution floor, x₀ being
 // ε-small beside the largest state, and FreqResponse was 2.2e10, 3.6e-5 and

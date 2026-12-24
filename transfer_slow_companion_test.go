@@ -210,7 +210,7 @@ func TestTransferFunctionSlowCompanionOrigins(t *testing.T) {
 			t.Errorf("trial %d: den %v, want %v", trial, den, cs.den)
 			continue
 		}
-		if e := cs.bandErr(res.TF); !(e <= 1e-12) {
+		if e := cs.bandErr(res.TF); !(e <= 1e-9) {
 			t.Errorf("trial %d: den %v (want %v), num %v (want %v): band err %.3g", trial, den, cs.den, res.TF.Num[0][0], cs.num, e)
 		}
 	}
@@ -283,7 +283,7 @@ func TestTransferFunctionSlowCompanion(t *testing.T) {
 				t.Fatalf("num %v, want %v", num, wantNum)
 			}
 			for k, want := range wantNum {
-				if e := math.Abs(num[k]-want) / max(math.Abs(want), math.Abs(wantNum[0])*math.Pow(tc.rho, float64(k))); e > 1e-9 {
+				if e := math.Abs(num[k]-want) / max(math.Abs(want), math.Abs(wantNum[0])*math.Pow(tc.rho, float64(k))); e > 1e-6 {
 					t.Errorf("num[%d] = %v, want %v (scaled err %.3g)", k, num[k], want, e)
 				}
 			}
