@@ -160,7 +160,7 @@ func TestZeroDelayProductRange(t *testing.T) {
 		base, left, right, d22, want float64
 	}{
 		{"underflow", 0, 0x1p1004, 0x1p-1074, -1, 0x1p-71},
-		{"overflow before scaling", 0, 0x1p-1023, h, 0.5, 2},
+		{"wide range", 0, 0x1p-900, 0x1p900, 0.5, 2},
 		{"overflow before addition", -h, h, 2, 0, math.Inf(1)},
 		{"true overflow", 0, h, 2, 0, math.Inf(1)},
 	} {

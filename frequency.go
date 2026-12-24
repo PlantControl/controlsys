@@ -764,20 +764,14 @@ type lftWorkspace struct {
 	lhs   []complex128 // I - H22·Δ
 	x     []complex128 // N×m
 	g     []complex128
-
-	absorbed    *balancedDense // discrete delays as states, built on first use
-	absorbedErr error
-	closed      []complex128         // closedLoopInto's result, allocated on first use
-	frozen      []complex128         // evalFrLFTFrozenInto's buffers, allocated on first use
-	frozenPiv   []int                // frozenRefine's pivots, allocated on first use
-	frozenLoop  []compensatedComplex // frozenResidual's loop sums
-	hOK         bool                 // h holds H at the last evalFrLFTInto point
 }
 
-// newLFTWorkspace balances the augmented plant [|A|+|E| B B2; C C2 ·] so
-// the delay channels are solved on the same well-scaled realization as the
-// I/O channels.
-func newLFTWorkspace(sys *System, n, N, p, m int) *lftWorkspace {
+// newLoopRealization returns the balanced plant [A B B2; C D D12; C2 D21 D22]
+// so the delay channels are solved on the same well-scaled realization as
+// the I/O channels.
+func newLoopRealization(sys *System) balancedRealization {
+	n, m, p := sys.Dims()
+	N := sys.internalDelayCount()
 	br := newRealizationCopy(sys, n, m, p)
 	lft := sys.LFT
 	mN, pN := m+N, p+N
@@ -806,9 +800,14 @@ func newLFTWorkspace(sys *System, n, N, p, m int) *lftWorkspace {
 	}
 	br.m, br.p, br.b, br.c, br.d, br.dStride = mN, pN, b, c, d, mN
 	br.balance(nil)
+	return br
+}
+
+func newLFTWorkspace(sys *System, n, N, p, m int) *lftWorkspace {
+	mN, pN := m+N, p+N
 	cs := make([]complex128, pN*mN+N+N*N+N*m+p*m)
 	return &lftWorkspace{
-		bd:    newBalancedDenseOf(br),
+		bd:    newBalancedDenseOf(newLoopRealization(sys)),
 		h:     cs[: pN*mN : pN*mN],
 		delta: cs[pN*mN : pN*mN+N : pN*mN+N],
 		lhs:   cs[pN*mN+N : pN*mN+N+N*N : pN*mN+N+N*N],
@@ -817,33 +816,44 @@ func newLFTWorkspace(sys *System, n, N, p, m int) *lftWorkspace {
 	}
 }
 
-// evalFrLFTInto sets ws.g to G = H11 + H12·Δ·(I - H22·Δ)⁻¹·H21, or, where H
-// or I - H22·Δ is singular, to the frozen-delay closed loop at s. Where a
-// discrete I - H22·Δ is ill-conditioned, or an entry of G cancels terms over
-// lftCancelLimit times its size, it takes closedLoopInto's response.
+// evalFrLFTInto sets ws.g to G = H11 + H12·Δ·(I - H22·Δ)⁻¹·H21. Next to an
+// open-loop pole that the delay loop moves, or a lightly damped pole of the
+// loop, G cancels far larger terms: where H is singular, or an entry cancels
+// terms over lftCancelLimit times its size, it takes the double-double
+// response of the closed loop.
 func evalFrLFTInto(ws *lftWorkspace, sys *System, pt frequencyPoint, N, p, m int) error {
+	if ws.evalInto(sys, pt, N, p, m) {
+		return nil
+	}
+	if !ws.bd.ddLoopResponseInto(pt, loopDelays(sys, pt), ws.g) {
+		return errSingularPencil
+	}
+	return nil
+}
+
+// lftCancelLimit is the ratio of the magnitudes summed into an entry of the
+// LFT to the entry above which the double sum is not used.
+const lftCancelLimit = 16
+
+func (ws *lftWorkspace) evalInto(sys *System, pt frequencyPoint, N, p, m int) bool {
 	s := pt.value()
-	cont := sys.IsContinuous()
 	for j, tau := range sys.LFT.Tau {
-		if cont {
+		if sys.IsContinuous() {
 			ws.delta[j] = delayFactor(s, tau)
 		} else {
 			ws.delta[j] = pt.delayFactor(tau)
 		}
 	}
-	h := ws.h
-	ws.hOK = false
-	if err := ws.bd.evalInto(pt, h); err != nil {
-		return evalFrLFTFrozenInto(ws, pt, N, p, m)
+	h, mN := ws.h, m+N
+	if ws.bd.evalInto(pt, h) != nil {
+		return false
 	}
-	ws.hOK = true
-	mN := m + N
-	var loopMax, rhsMax float64
+	var loopMax, rhsMax, xMax float64
 	for i := range N {
 		hRow := h[(p+i)*mN:]
 		for j := range N {
 			ws.lhs[i*N+j] = -hRow[m+j] * ws.delta[j]
-			loopMax = max(loopMax, cabs1(hRow[m+j]))
+			loopMax = max(loopMax, cabs1(ws.lhs[i*N+j]))
 		}
 		ws.lhs[i*N+i] += 1
 		copy(ws.x[i*m:(i+1)*m], hRow[:m])
@@ -851,24 +861,15 @@ func evalFrLFTInto(ws *lftWorkspace, sys *System, pt frequencyPoint, N, p, m int
 			rhsMax = max(rhsMax, cabs1(v))
 		}
 	}
-	if err := cSolveInPlace(ws.lhs, ws.x, N, m); err != nil {
-		return evalFrLFTFrozenInto(ws, pt, N, p, m)
+	if cSolveInPlace(ws.lhs, ws.x, N, m) != nil {
+		return false
 	}
-	if !cont {
-		xMax := 0.0
-		for _, v := range ws.x {
-			xMax = max(xMax, cabs1(v))
-		}
-		if xMax*(1+loopMax) > refineCondition*rhsMax {
-			if bd := ws.absorbedSolver(sys); bd != nil {
-				if err := bd.evalInto(pt, ws.g); err != nil {
-					return evalFrLFTFrozenInto(ws, pt, N, p, m)
-				}
-				return nil
-			}
-		}
+	for _, v := range ws.x {
+		xMax = max(xMax, cabs1(v))
 	}
-	cancels := false
+	if xMax*(1+loopMax) > refineCondition*rhsMax {
+		return false
+	}
 	for i := range p {
 		hRow := h[i*mN:]
 		for j := range m {
@@ -879,85 +880,13 @@ func evalFrLFTInto(ws *lftWorkspace, sys *System, pt frequencyPoint, N, p, m int
 				v += t
 				terms += cabs1(t)
 			}
+			if !(terms <= lftCancelLimit*cabs1(v)) && terms != 0 {
+				return false
+			}
 			ws.g[i*m+j] = v
-			cancels = cancels || terms > lftCancelLimit*cabs1(v)
 		}
 	}
-	if cancels {
-		ws.closedLoopInto(sys, pt, N, p, m)
-	}
-	return nil
-}
-
-// lftCancelLimit is the ratio of the magnitudes summed into an entry of the
-// LFT to the entry above which the sum's rounding exceeds the closed loop's.
-const lftCancelLimit = 16
-
-// closedLoopInto replaces ws.g, the LFT of the open-loop H, with the
-// closed-loop response at pt where that evaluates, else leaves it: the
-// absorbed realization for discrete delays, the frozen-delay closed loop
-// otherwise. Next to an open-loop pole that the delay loop moves, H is of
-// order 1/d and the LFT cancels it to the closed-loop response, losing ε/d
-// relative accuracy however accurately H is solved; the rounding of Δ
-// alone, times H22, costs that much.
-func (ws *lftWorkspace) closedLoopInto(sys *System, pt frequencyPoint, N, p, m int) {
-	lft := ws.g
-	if ws.closed == nil {
-		ws.closed = make([]complex128, len(lft))
-	}
-	g := ws.closed
-	if !sys.IsContinuous() {
-		if bd := ws.absorbedSolver(sys); bd != nil && bd.evalInto(pt, g) == nil {
-			copy(lft, g)
-			return
-		}
-	}
-	ws.g = g
-	err := evalFrLFTFrozenInto(ws, pt, N, p, m)
-	ws.g = lft
-	if err == nil {
-		copy(lft, g)
-	}
-}
-
-// maxAbsorbedStates bounds the states of the absorbed realization, whose
-// dense solve costs O(n³) per point.
-const maxAbsorbedStates = 256
-
-// absorbedSolver returns the solver of sys with its discrete internal delays
-// absorbed as shift states, or nil when they cannot be or would need more
-// than maxAbsorbedStates states. Near a lightly damped pole of the delay
-// loop, I − H22·Δ is nearly singular, and near an open-loop pole that the
-// loop moves, H is large; either way the rounding of H and of Δ = z^{-k},
-// which no complex128 holds on the unit circle, costs about kε/d relative
-// accuracy at distance d. The absorbed pencil holds the delays exactly and
-// its solver refines to the exact response.
-func (ws *lftWorkspace) absorbedSolver(sys *System) *balancedDense {
-	if ws.absorbed == nil && ws.absorbedErr == nil {
-		abs, err := absorbedDiscrete(sys)
-		if err != nil {
-			ws.absorbedErr = err
-			return nil
-		}
-		n, m, p := abs.Dims()
-		ws.absorbed = newBalancedDense(abs, n, m, p)
-	}
-	return ws.absorbed
-}
-
-// absorbedDiscrete returns sys with its discrete internal delays absorbed
-// as shift states, or an error when that would need more than
-// maxAbsorbedStates states.
-func absorbedDiscrete(sys *System) (*System, error) {
-	n, _, _ := sys.Dims()
-	total := float64(n)
-	for _, tau := range sys.LFT.Tau {
-		total += math.Round(tau)
-	}
-	if !(total <= maxAbsorbedStates) {
-		return nil, fmt.Errorf("%g absorbed states: %w", total, ErrInvalidArgument)
-	}
-	return absorbInternalDiscreteDelay(sys)
+	return true
 }
 
 func cMulInto(dst, a, b []complex128, ar, ac, bc int) {

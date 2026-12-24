@@ -331,7 +331,7 @@ func (bd *balancedDense) evalInto(pt frequencyPoint, dst []complex128) error {
 		}
 	}
 	if (refine || bd.readsSmallStates()) && !bd.refine() {
-		if bd.ddResponseInto(pt, dst) {
+		if bd.ddLoopResponseInto(pt, nil, dst) {
 			return nil
 		}
 		return errSingularPencil

@@ -2,6 +2,7 @@ package controlsys
 
 import (
 	"math"
+	"slices"
 
 	"plantcontrol.org/v1/gonum/blas"
 	"plantcontrol.org/v1/gonum/blas/blas64"
@@ -86,51 +87,135 @@ func (x ddComplex) complex128() complex128 { return complex(x.re.hi+x.re.lo, x.i
 // below which double-double elimination leaves only cancellation noise.
 const ddPivotTol = 0x1p-100
 
-// ddResponseInto sets dst to the p×m response C(sE−A)⁻¹B + D of the
-// delay-free sys at pt by GEPP in double-double, for the points next to a
-// pole or in a graded model that double precision does not resolve. It
-// reports false, leaving dst unchanged, where the pencil is singular even so.
+// ddResponseInto sets dst to the p×m response of sys at pt without its I/O
+// delays by GEPP in double-double, for the points next to a pole or in a
+// graded model that double precision does not resolve. It reports false,
+// leaving dst unchanged, where the pencil is singular even so.
 func ddResponseInto(sys *System, pt frequencyPoint, dst []complex128) bool {
 	n, m, p := sys.Dims()
+	if N := sys.internalDelayCount(); N > 0 {
+		br := newLoopRealization(sys)
+		return br.ddLoopResponseInto(pt, loopDelays(sys, pt), dst)
+	}
 	br := newBalancedRealization(sys, n, m, p)
-	return br.ddResponseInto(pt, dst)
+	return br.ddLoopResponseInto(pt, nil, dst)
 }
 
-func (br *balancedRealization) ddResponseInto(pt frequencyPoint, dst []complex128) bool {
-	n, m, p := br.n, br.m, br.p
-	maxA, maxE := maxAbsSlice(br.a), 1.0
-	if br.e != nil {
-		maxE = maxAbsSlice(br.e)
-	}
-	// Powers of two bring the pencil, B and C to order one.
-	_, sk := math.Frexp(max(cabs1(pt.q)*maxA, cabs1(pt.p)*maxE))
-	_, bk := math.Frexp(maxAbsSlice(br.b))
-	_, ck := math.Frexp(maxAbsSlice(br.c))
-	half := -sk / 2
-	pr, pi := math.Ldexp(real(pt.p), half), math.Ldexp(imag(pt.p), half)
-	qr, qi := math.Ldexp(real(pt.q), half), math.Ldexp(imag(pt.q), half)
-	entry := func(i, j int) (ddComplex, float64) {
-		a, e := math.Ldexp(br.a[i*n+j], -sk-half), 0.0
-		if br.e != nil {
-			e = br.e[i*n+j]
-		} else if i == j {
-			e = 1
+// loopDelays returns the factors of the internal delays at pt, those of a
+// discrete model to double-double.
+func loopDelays(sys *System, pt frequencyPoint) []ddComplex {
+	out := make([]ddComplex, len(sys.LFT.Tau))
+	for i, tau := range sys.LFT.Tau {
+		k := math.Round(tau)
+		if sys.IsContinuous() || !(k < 1<<40) {
+			f := pt.delayFactor(tau)
+			if sys.IsContinuous() {
+				f = delayFactor(pt.value(), tau)
+			}
+			out[i] = ddComplex{dd{real(f), 0}, dd{imag(f), 0}}
+			continue
 		}
-		e = math.Ldexp(e, -sk-half)
-		return ddComplex{ddProd(pr, e).add(ddProd(qr, a)), ddProd(pi, e).add(ddProd(qi, a))},
-			(math.Abs(pr)+math.Abs(pi))*math.Abs(e) + (math.Abs(qr)+math.Abs(qi))*math.Abs(a)
+		v := ddComplex{re: dd{1, 0}}
+		zinv := ddOfComplex(-pt.q).div(ddOfComplex(pt.p))
+		for e := uint64(k); e > 0; e >>= 1 {
+			if e&1 != 0 {
+				v = v.mul(zinv)
+			}
+			zinv = zinv.mul(zinv)
+		}
+		out[i] = v
 	}
-	lu, x, r := make([]ddComplex, n*n), make([]ddComplex, n*m), make([]ddComplex, n*m)
-	mag, perm := make([]float64, n*n), make([]int, n)
+	return out
+}
+
+func ddOfComplex(z complex128) ddComplex { return ddComplex{dd{real(z), 0}, dd{imag(z), 0}} }
+
+// ddLoopResponseInto is ddResponseInto of br, whose last len(delta) inputs
+// and outputs are closed by diag(delta). It solves for the states x and the
+// loop outputs w,
+//
+//	(pE+qA)·x + q·B2·Δ·w = −q·B1·u,  −C2·x + (I − D22·Δ)·w = D21·u,
+//
+// which stays regular at the poles of the open loop that the loop moves.
+func (br *balancedRealization) ddLoopResponseInto(pt frequencyPoint, delta []ddComplex, dst []complex128) bool {
+	n, nd := br.n, len(delta)
+	N, m, p := n+nd, br.m-nd, br.p-nd
+	real1 := func(v float64) ddComplex { return ddComplex{re: dd{v, 0}} }
+	d := func(i, j int) ddComplex {
+		if br.d == nil {
+			return ddComplex{}
+		}
+		return real1(br.d[i*br.dStride+j])
+	}
+	pp, q := ddOfComplex(pt.p), ddOfComplex(pt.q)
+	mq := ddOfComplex(-pt.q)
+	a, mag := make([]ddComplex, N*N), make([]float64, N*N)
+	x := make([]ddComplex, N*m)
 	for i := range n {
 		for j := range n {
-			lu[i*n+j], mag[i*n+j] = entry(i, j)
+			t := q.mul(real1(br.a[i*n+j]))
+			a[i*N+j], mag[i*N+j] = t, t.abs1()
+			if br.e != nil || i == j {
+				e := pp
+				if br.e != nil {
+					e = pp.mul(real1(br.e[i*n+j]))
+				}
+				a[i*N+j] = t.add(e)
+				mag[i*N+j] += e.abs1()
+			}
+		}
+		for k, f := range delta {
+			t := q.mul(real1(br.b[i*br.m+m+k])).mul(f)
+			a[i*N+n+k], mag[i*N+n+k] = t, t.abs1()
 		}
 		for j := range m {
-			x[i*m+j].re.hi = math.Ldexp(br.b[i*m+j], -bk)
+			x[i*m+j] = mq.mul(real1(br.b[i*br.m+j]))
 		}
 	}
-	copy(r, x)
+	for i := range nd {
+		row := (n + i) * N
+		for j := range n {
+			a[row+j], mag[row+j] = real1(-br.c[(p+i)*n+j]), math.Abs(br.c[(p+i)*n+j])
+		}
+		for k, f := range delta {
+			t := d(p+i, m+k).mul(f)
+			a[row+n+k], mag[row+n+k] = ddComplex{t.re.neg(), t.im.neg()}, t.abs1()
+			if i == k {
+				a[row+n+k] = a[row+n+k].add(real1(1))
+				mag[row+n+k]++
+			}
+		}
+		for j := range m {
+			x[(n+i)*m+j] = d(p+i, j)
+		}
+	}
+	if !ddSolve(a, mag, x, N, m) {
+		return false
+	}
+	g := make([]complex128, p*m)
+	for i := range p {
+		for j := range m {
+			y := d(i, j)
+			for k, c := range br.c[i*n : (i+1)*n] {
+				y = y.add(real1(c).mul(x[k*m+j]))
+			}
+			for k, f := range delta {
+				y = y.add(d(i, m+k).mul(f).mul(x[(n+k)*m+j]))
+			}
+			if g[i*m+j] = y.complex128(); !finiteComplex(g[i*m+j]) {
+				return false
+			}
+		}
+	}
+	copy(dst, g)
+	return true
+}
+
+// ddSolve overwrites the row-major n×m x with a⁻¹x by GEPP and refinement in
+// double-double, mag holding the magnitudes the entries of a were formed
+// from. It reports false where a pivot is rounding noise.
+func ddSolve(a []ddComplex, mag []float64, x []ddComplex, n, m int) bool {
+	lu, perm, rhs := slices.Clone(a), make([]int, n), slices.Clone(x)
 	for k := range n {
 		piv := k
 		for i := k + 1; i < n; i++ {
@@ -161,11 +246,12 @@ func (br *balancedRealization) ddResponseInto(pt frequencyPoint, dst []complex12
 		}
 	}
 	ddLUSolve(lu, perm, x, n, m)
+	r := slices.Clone(rhs)
 	for i := range n {
-		for k := range n {
-			if a, _ := entry(i, k); a.abs1() != 0 {
+		for k, v := range a[i*n : (i+1)*n] {
+			if v.abs1() != 0 {
 				for j := range m {
-					r[i*m+j] = r[i*m+j].sub(a.mul(x[k*m+j]))
+					r[i*m+j] = r[i*m+j].sub(v.mul(x[k*m+j]))
 				}
 			}
 		}
@@ -174,25 +260,6 @@ func (br *balancedRealization) ddResponseInto(pt frequencyPoint, dst []complex12
 	for i, v := range r {
 		x[i] = x[i].add(v)
 	}
-	g := make([]complex128, p*m)
-	q := ddComplex{dd{-real(pt.q), 0}, dd{-imag(pt.q), 0}}
-	for i := range p {
-		for j := range m {
-			var y ddComplex
-			for k := range n {
-				y = y.add(ddComplex{re: dd{math.Ldexp(br.c[i*n+k], -ck), 0}}.mul(x[k*m+j]))
-			}
-			y = y.mul(q)
-			y = ddComplex{y.re.ldexp(bk + ck - sk), y.im.ldexp(bk + ck - sk)}
-			if br.d != nil {
-				y.re = y.re.add(dd{br.d[i*br.dStride+j], 0})
-			}
-			if g[i*m+j] = y.complex128(); !finiteComplex(g[i*m+j]) {
-				return false
-			}
-		}
-	}
-	copy(dst, g)
 	return true
 }
 
