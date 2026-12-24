@@ -103,6 +103,7 @@ func decomposeModes(sys *System, isGroup1 func(complex128) bool) (group1, group2
 	if sys.HasDelay() {
 		return nil, nil, fmt.Errorf("delayed model; use Pade or AbsorbDelay first: %w", ErrDelayUnsupported)
 	}
+	stored := newRealizationTransformPolicy(sys)
 	if sys.IsDescriptor() {
 		if descriptorERankDeficient(sys.E) && sys.recoveredPencil() == nil {
 			return decomposeGeneralized(sys, isGroup1)
@@ -123,6 +124,14 @@ func decomposeModes(sys *System, isGroup1 func(complex128) bool) (group1, group2
 		return modesAllInGroup2(policy, sys)
 	}
 
+	br := newReduceBalancedRealization(sys, n, m, p)
+	sys = &System{A: mat.NewDense(n, n, br.a), B: newDense(n, m), C: newDense(p, n), D: sys.D, Dt: sys.Dt}
+	if m > 0 {
+		sys.B = mat.NewDense(n, m, br.b)
+	}
+	if p > 0 {
+		sys.C = mat.NewDense(p, n, br.c)
+	}
 	t, z, err := modalSchur(sys)
 	if err != nil {
 		return nil, nil, err
@@ -132,10 +141,10 @@ func decomposeModes(sys *System, isGroup1 func(complex128) bool) (group1, group2
 		return nil, nil, err
 	}
 	if n1 == 0 {
-		return modesAllInGroup2(policy, sys)
+		return modesAllInGroup2(stored, stored.sys)
 	}
 	if n1 == n {
-		return modesAllInGroup1(policy, policy.copyWithZeroFeedthrough())
+		return modesAllInGroup1(stored, stored.copyWithZeroFeedthrough())
 	}
 
 	x, err := separateSchurBlocks(t, n, n1, "decomposition")
