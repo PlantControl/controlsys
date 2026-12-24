@@ -109,10 +109,6 @@ func ddSISOResponse(sys *System, pt frequencyPoint) (h complex128, ok bool) {
 	return h, ok
 }
 
-
-
-
-
 func ddSISOSolve(sys *System, pt frequencyPoint, withNoise bool) (h complex128, solve, coeffs float64, ok bool) {
 	return ddSISOSolveNoise(sys, pt, withNoise, false)
 }
@@ -282,8 +278,6 @@ func ddSISOStateLost(sys *System, pt frequencyPoint, x []ddComplex) bool {
 	}
 	return false
 }
-
-
 
 // blockTriangularSystem is sys with its states permuted, exactly, so that
 // the pattern of A and E is block upper triangular (Tarjan blocks in
