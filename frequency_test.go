@@ -2058,4 +2058,3 @@ func TestFreqResponseDiscreteInternalDelayLightlyDamped(t *testing.T) {
 		}
 	}
 }
-
