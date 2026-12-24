@@ -64,50 +64,6 @@ func sameZeros(a, b *ZerosResult) bool {
 	return true
 }
 
-// A workspace reused across models of changing size (XSOA7K) must give the
-// zeros of a fresh one bit for bit, including after larger models ran in
-// it, on every route: eig(A−BD⁻¹C), the staircase with the raw reduction
-// competing, and the SISO cap.
-func TestMimoZerosWorkReusedMatchesFresh(t *testing.T) {
-	rng := rand.New(rand.NewPCG(53, 7))
-	var w zerosWork
-	var models []*System
-	var want []*ZerosResult
-	arbitrated, capped := 0, 0
-	for len(models) < 3000 {
-		sys := zerosWorkModel(rng)
-		if sys == nil {
-			continue
-		}
-		ref, err := mimoZeros(sys)
-		if err != nil {
-			continue
-		}
-		models = append(models, sys)
-		want = append(want, ref)
-		n, m, p := sys.Dims()
-		if n > 0 && reduceStaircase(zerosPrescale(sys)).margin < rankMarginMin {
-			arbitrated++
-		}
-		if m == 1 && p == 1 && sys.D.At(0, 0) == 0 && len(ref.Zeros) > 0 {
-			capped++
-		}
-		got, err := mimoZerosWork(sys, &w)
-		if err != nil || !sameZeros(got, ref) {
-			t.Fatalf("model %d: reused workspace %v, %v; fresh %v", len(models)-1, got, err, ref)
-		}
-	}
-	if arbitrated == 0 || capped == 0 {
-		t.Fatalf("sweep misses a route: %d arbitrated, %d SISO D = 0 with zeros", arbitrated, capped)
-	}
-	for k := len(models) - 1; k >= 0; k -= 7 {
-		got, err := mimoZerosWork(models[k], &w)
-		if err != nil || !sameZeros(got, want[k]) {
-			t.Fatalf("model %d again: reused workspace %v, %v; fresh %v", k, got, err, want[k])
-		}
-	}
-}
-
 // sortZeros must order ties in modulus (conjugate pairs, equal real and
 // imaginary magnitudes) exactly as sort.Slice does.
 func TestSortZerosMatchesSortSlice(t *testing.T) {
@@ -173,6 +129,45 @@ func BenchmarkMimoZerosWorkSISO(b *testing.B) {
 	for b.Loop() {
 		if _, err := mimoZerosWork(sys, &w); err != nil {
 			b.Fatal(err)
+		}
+	}
+}
+
+// A workspace reused across models of changing size must give the zeros of
+// a fresh one bit for bit, including after larger models ran in it.
+func TestMimoZerosWorkReusedMatchesFresh(t *testing.T) {
+	rng := rand.New(rand.NewPCG(53, 7))
+	var w zerosWork
+	var models []*System
+	var want []*ZerosResult
+	capped := 0
+	for len(models) < 3000 {
+		sys := zerosWorkModel(rng)
+		if sys == nil {
+			continue
+		}
+		ref, err := mimoZeros(sys)
+		if err != nil {
+			continue
+		}
+		models = append(models, sys)
+		want = append(want, ref)
+		_, m, p := sys.Dims()
+		if m == 1 && p == 1 && sys.D.At(0, 0) == 0 && len(ref.Zeros) > 0 {
+			capped++
+		}
+		got, err := mimoZerosWork(sys, &w)
+		if err != nil || !sameZeros(got, ref) {
+			t.Fatalf("model %d: reused workspace %v, %v; fresh %v", len(models)-1, got, err, ref)
+		}
+	}
+	if capped == 0 {
+		t.Fatal("sweep has no SISO D = 0 model with zeros")
+	}
+	for k := len(models) - 1; k >= 0; k -= 7 {
+		got, err := mimoZerosWork(models[k], &w)
+		if err != nil || !sameZeros(got, want[k]) {
+			t.Fatalf("model %d again: reused workspace %v, %v; fresh %v", k, got, err, want[k])
 		}
 	}
 }

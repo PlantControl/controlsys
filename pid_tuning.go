@@ -385,7 +385,7 @@ func pidTuningDynamicsSpan(plant *System) (lo, hi float64) {
 	if err != nil {
 		return lo, 0
 	}
-	zeros, err := plant.zerosValueOpt(true)
+	zeros, err := plant.zerosValue()
 	if err != nil {
 		zeros = nil
 	}
@@ -416,7 +416,7 @@ func pidTuningModes(plant *System) []complex128 {
 	if err != nil {
 		return nil
 	}
-	zeros, err := plant.zerosValueOpt(true)
+	zeros, err := plant.zerosValue()
 	if err != nil {
 		zeros = nil
 	}
@@ -573,7 +573,7 @@ const pidTuningMaxTail = 1 - 1.0/pidTuningMaxSensitivity
 // zero within 1e-9·wc of the origin is taken as there; one further out
 // leaves a visible closed-loop root.
 func pidTuningLeastZero(plant *System) float64 {
-	zeros, err := plant.zerosValueOpt(true)
+	zeros, err := plant.zerosValue()
 	least := math.Inf(1)
 	if err != nil {
 		return least
