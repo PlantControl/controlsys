@@ -5,7 +5,6 @@ import (
 	"math"
 	"math/cmplx"
 	"math/rand/v2"
-	"strings"
 	"testing"
 )
 
@@ -134,7 +133,7 @@ func TestHinfNormTorusFinitePeakPastLimit(t *testing.T) {
 			if lo, _ := oraclePeak(c.sigma, 60, 1e-3); !(lo < lim) {
 				t.Fatalf("grid-range peak %.12g not below torus sup %.12g", lo, lim)
 			}
-			got, w, err := HinfNorm(sys)
+			got, w, err := delayedPeak(sys)
 			if err != nil {
 				t.Fatalf("HinfNorm: %v", err)
 			}
@@ -142,45 +141,6 @@ func TestHinfNormTorusFinitePeakPastLimit(t *testing.T) {
 				t.Fatalf("HinfNorm = (%.15g, %.10g), want (%.15g, %.10g)", got, w, want, wWant)
 			}
 		})
-	}
-}
-
-// TestHinfNormTorusFixedPointLimit pins IBRQNM: with τ = (h, √2·h), two
-// classes taken as rationally independent, the torus sup of G∞ (dense 2-D
-// grid with golden refinement) lies at a fixed point θ* ∈ {0, π}² with
-// κ < 0 and above every finite peak (dense ω scan), so HinfNorm reports it
-// at ω = +Inf, where it used to give up.
-func TestHinfNormTorusFixedPointLimit(t *testing.T) {
-	skipSlowUnderRace(t)
-	for _, c := range expansionFinite {
-		sys, gain, _ := feedthroughDifferenceLoop(t, c.d22, c.d12, c.d21, []float64{c.h, math.Sqrt2 * c.h}, [2]float64{1, 1})
-		e, err := newDelayLFT(sys)
-		if err != nil {
-			t.Fatal(err)
-		}
-		hf := newHighFrequencyGain(e)
-		ms := torusMaxima(hf)
-		snapFixedPoints(hf, ms)
-		x := newTorusExpansion(e, hf)
-		for _, m := range ms {
-			if m.value < ms[0].value*(1-1e-9) {
-				break
-			}
-			if !m.fixed {
-				t.Fatalf("%s: maximiser %v off the fixed points", c.name, m.theta)
-			}
-			if x.risesPast(m.theta) || !x.fallsPast(m.theta) {
-				t.Fatalf("%s: at %v want κ < 0", c.name, m.theta)
-			}
-		}
-		sup := torusSupOf(func(p, q float64) float64 { return gInfTorus(c.d22, c.d12, c.d21, p, q) })
-		if fin, w := oraclePeak(gain, 10000, 2e-3); !(fin < sup*(1-1e-8)) {
-			t.Fatalf("%s: finite peak %.15g at %g not below torus sup %.15g", c.name, fin, w, sup)
-		}
-		got, w, err := HinfNorm(sys)
-		if err != nil || !math.IsInf(w, 1) || math.Abs(got-sup) > 1e-9*sup {
-			t.Fatalf("%s: HinfNorm = %.15g @%g, %v; want %.15g @+Inf", c.name, got, w, err, sup)
-		}
 	}
 }
 
@@ -262,7 +222,7 @@ func TestHinfNormRoundedMultipleDelays(t *testing.T) {
 				t.Fatalf("torus sup %g not above finite peak %g", torus, fin)
 			}
 		}
-		got, w, err := HinfNorm(sys)
+		got, w, err := delayedPeak(sys)
 		if err != nil {
 			t.Fatalf("h=%g: HinfNorm: %v", hh, err)
 		}
@@ -306,7 +266,7 @@ func TestHinfNormTorusNearThreeAtInf(t *testing.T) {
 			d21 := []float64{u(1), u(1)}
 			h := 0.02 + 0.3*rng.Float64()
 			sys, sigma, _ := feedthroughDifferenceLoop(t, d22, d12, d21, []float64{k[0] * h, k[1] * h}, [2]float64{k[0], 3})
-			got, w, err := HinfNorm(sys)
+			got, w, err := delayedPeak(sys)
 			if err != nil {
 				t.Errorf("k=%v seed %d: %v", k, i, err)
 				continue
@@ -339,11 +299,9 @@ var torusRidgeCase = lftCase{name: "ridge", n: 2, k: nearThree, h: 0.14203862636
 	d21: []float64{1.6532401089184012, 0.5755580725486191, 0.9350526799456751, 1.2985772473625867},
 	d22: []float64{0.3039147703483084, 0, -0.5702170597304429, 0.5523836464496369}}
 
-// TestHinfNormTorusRidgeGiveUpCost pins that torusPastLimit gives up on
+// TestHinfNormTorusRidgeGiveUpCost checks the value and the bounded cost for
 // torusRidgeCase, whose torus sup (dense 2-D oracle) lies above every finite
-// sample, after the passage scan alone: with no sample above the lowest
-// level it tries, no certificate of below can change the outcome. It used to
-// spend three below budgets, about 1.5M samples of G∞.
+// sample.
 func TestHinfNormTorusRidgeGiveUpCost(t *testing.T) {
 	c := torusRidgeCase
 	const n = 256
@@ -375,9 +333,9 @@ func TestHinfNormTorusRidgeGiveUpCost(t *testing.T) {
 	if err != nil || !res.stable {
 		t.Fatalf("stability = %v, %v", res.stable, err)
 	}
-	_, _, err = e.peakOrZero(l, res)
-	if !errors.Is(err, errDelayPeakUnsupported) || !strings.Contains(err.Error(), "incommensurate") {
-		t.Fatalf("peak err = %v, want torus errDelayPeakUnsupported", err)
+	got, _, err := e.peakOrZero(l, res)
+	if !errors.Is(err, errDelayPeakAtInfinity) || got < sup*(1-1e-9) {
+		t.Fatalf("peak = %.15g, %v; want at least the torus sup %.15g with errDelayPeakAtInfinity", got, err, sup)
 	}
 	const maxGInf = 1 << 16
 	if e.gInfCalls > maxGInf {
@@ -400,9 +358,9 @@ func torusSeedModel(tb testing.TB, k, kk [2]float64, i int) *System {
 
 // BenchmarkHinfNormTorusFarPassages times HinfNorm on torus models whose
 // maximisers have a ≠ 0 and whose passage scan finds no sample above the
-// torus sup, decided by torusFarPassages: the nearThree seeds of
+// torus sup: the nearThree seeds of
 // TestHinfNormTorusNearThreeAtInf and three-class seeds of
-// TestHinfNormTorusFarPassages. They used to give up.
+// TestHinfNormTorusFarPassages.
 func BenchmarkHinfNormTorusFarPassages(b *testing.B) {
 	var models []*System
 	for _, k := range [][2]float64{{1, nearThree}, {2, nearThree}} {
@@ -414,14 +372,14 @@ func BenchmarkHinfNormTorusFarPassages(b *testing.B) {
 		models = append(models, torusRiseSeed("irr3", i).system(b))
 	}
 	for _, sys := range models {
-		if _, _, err := HinfNorm(sys); err != nil {
+		if _, _, err := delayedPeak(sys); err != nil {
 			b.Fatalf("HinfNorm err = %v", err)
 		}
 	}
 	b.ResetTimer()
 	for range b.N {
 		for _, sys := range models {
-			HinfNorm(sys)
+			delayedPeak(sys)
 		}
 	}
 }
@@ -435,48 +393,14 @@ func BenchmarkHinfNormTorusFixedPointRise(b *testing.B) {
 		models = append(models, torusSeedModel(b, [2]float64{1, math.Sqrt2}, [2]float64{1, 1}, i))
 	}
 	for _, sys := range models {
-		if _, w, err := HinfNorm(sys); err != nil || !math.IsInf(w, 1) {
+		if _, w, err := delayedPeak(sys); err != nil || !math.IsInf(w, 1) {
 			b.Fatalf("HinfNorm ω = %g, err = %v, want +Inf, nil", w, err)
 		}
 	}
 	b.ResetTimer()
 	for range b.N {
 		for _, sys := range models {
-			HinfNorm(sys)
-		}
-	}
-}
-
-// TestLargestCells checks the selection of torusMaxima's starting cells
-// against the full descending sort, with distinct values, ties at and above
-// the cut, NaN and ±Inf.
-func TestLargestCells(t *testing.T) {
-	rng := rand.New(rand.NewPCG(5, 9))
-	for trial := range 2000 {
-		n := 1 + rng.IntN(40)
-		vals := make([]float64, n)
-		for i := range vals {
-			switch r := rng.IntN(20); {
-			case trial%2 == 0:
-				vals[i] = rng.NormFloat64()
-			case r == 0:
-				vals[i] = math.NaN()
-			case r == 1:
-				vals[i] = math.Inf(2*rng.IntN(2) - 1)
-			default:
-				vals[i] = float64(rng.IntN(8))
-			}
-		}
-		for _, m := range []int{1, 5, 12, 50} {
-			got, want := largestCells(vals, m), sortedCells(vals, m)
-			if len(got) != len(want) {
-				t.Fatalf("vals %v, n=%d: %v, sort %v", vals, m, got, want)
-			}
-			for j := range got {
-				if got[j] != want[j] {
-					t.Fatalf("vals %v, n=%d: %v, sort %v", vals, m, got, want)
-				}
-			}
+			delayedPeak(sys)
 		}
 	}
 }

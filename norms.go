@@ -477,10 +477,10 @@ func ldexpExact(data []float64, e int) ([]float64, bool) {
 // descriptor form of the delay LFT, with Neumann-series bounds on its
 // resolvent that hold for non-normal A, are bisected until no interval can
 // exceed it, so a resonance narrower than the grid spacing is not missed.
-// When the high-frequency limit exceeds every
-// finite sample, the limit is returned with omega = +Inf, as σ_max(D) is for
-// rational models; the gain may exceed it by the resolvent bound at the grid
-// end, which the rational path's crossing probe rules out. A neutral-type
+// When a delayed feedthrough keeps the gain from settling as ω → ∞ and a
+// higher peak further out cannot be ruled out, the larger of the peak found
+// and the high-frequency gain, the latter at omega = +Inf, is returned with
+// ErrAccuracyUnverified. A neutral-type
 // model is decided when its difference operator I − D22·Δ(s) is certified
 // stable (strongly, or for equal delays ρ(D22) < 1) or is shown to have a root
 // in Re s > 0, which gives +Inf. Other neutral-type models, whose difference
@@ -501,7 +501,7 @@ func HinfNorm(sys *System) (norm float64, omega float64, err error) {
 	if sys.IsContinuous() && sys.HasInternalDelay() {
 		norm, omega, _, err = hinfNormDelayed(sys)
 		if err != nil {
-			return 0, 0, fmt.Errorf("HinfNorm: %w", err)
+			return norm, omega, fmt.Errorf("HinfNorm: %w", err)
 		}
 		return norm, omega, nil
 	}
@@ -547,7 +547,7 @@ func linfNorm(sys *System) (norm float64, omega float64, err error) {
 	if sys.IsContinuous() && sys.HasInternalDelay() {
 		norm, omega, err := linfNormDelayed(sys)
 		if err != nil {
-			return 0, 0, fmt.Errorf("Norm: %w", err)
+			return norm, omega, fmt.Errorf("Norm: %w", err)
 		}
 		return norm, omega, nil
 	}

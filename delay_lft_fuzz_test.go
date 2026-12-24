@@ -978,7 +978,7 @@ func FuzzDelayLFT(f *testing.F) {
 		if want := verdict > 0; st != want {
 			t.Fatalf("IsStable(LFT) = %v, certified χ verdict stable=%v\n%s", st, want, md)
 		}
-		fzErr(t, s, "HinfNorm(LFT)", herr, ErrDelayUnsupported)
+		fzErrModel(t, s, "HinfNorm(LFT)", herr, ErrDelayUnsupported)
 		if verdict < 0 {
 			if !math.IsInf(norm, 1) {
 				t.Fatalf("HinfNorm(LFT) = %v at %v for a certified unstable χ\n%s", norm, omega, md)
@@ -1267,7 +1267,7 @@ func FuzzDelayLoop(f *testing.F) {
 		}
 		for _, e := range []error{dmErr, stErr, hErr} {
 			if e != nil {
-				fzErr(t, s, "delay loop", e, ErrDelayUnsupported)
+				fzErrModel(t, s, "delay loop", e, ErrDelayUnsupported)
 			}
 		}
 	})

@@ -42,7 +42,7 @@ func TestHinfNormRoundedMultipleSweep(t *testing.T) {
 			if !st {
 				continue
 			}
-			got, w, err := HinfNorm(sys)
+			got, w, err := delayedPeak(sys)
 			if err != nil {
 				t.Fatalf("k=%v seed %d: HinfNorm: %v", k, i, err)
 			}

@@ -280,7 +280,7 @@ func TestHinfNormTorusFixedPointRise(t *testing.T) {
 		cases = append(cases, tc{"sqrt2", sys, func(w float64) float64 { return cmplx.Abs(resp(w)) }, sup, tau[1]})
 	}
 	for i, c := range cases {
-		got, w, err := HinfNorm(c.sys)
+		got, w, err := delayedPeak(c.sys)
 		if err != nil {
 			t.Errorf("%d %s: %v", i, c.name, err)
 			continue

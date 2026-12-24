@@ -152,7 +152,7 @@ func TestHinfNormPartlyCommensurateDelays(t *testing.T) {
 			if sumC := math.Abs(tc.c[0]) + math.Abs(tc.c[1]) + math.Abs(tc.c[2]) + math.Abs(tc.c[3]); tc.hfWant > 0 && !(want < sumC) {
 				t.Fatalf("finite peak %.6g must lie below the one-phase-per-delay bound %g", want, sumC)
 			}
-			got, w, err := HinfNorm(sys)
+			got, w, err := delayedPeak(sys)
 			if err != nil {
 				t.Fatalf("HinfNorm: %v", err)
 			}
@@ -276,7 +276,7 @@ func TestHinfNormOnePhasePeakAtInfinity(t *testing.T) {
 			if hi-prev > 1e-6*hi {
 				t.Fatalf("gain at large ω = %.12g, not approaching %.12g", prev, hi)
 			}
-			got, w, err := HinfNorm(sys)
+			got, w, err := delayedPeak(sys)
 			if err != nil {
 				t.Fatalf("HinfNorm: %v", err)
 			}
@@ -306,7 +306,7 @@ func TestDelayModelsRejectZeroInternalDelay(t *testing.T) {
 		if !sys.HasInternalDelay() {
 			t.Fatalf("%v: HasInternalDelay = false", tau)
 		}
-		if _, _, err := HinfNorm(sys); !errors.Is(err, ErrZeroInternalDelay) {
+		if _, _, err := delayedPeak(sys); !errors.Is(err, ErrZeroInternalDelay) {
 			t.Errorf("%v: HinfNorm err = %v, want ErrZeroInternalDelay", tau, err)
 		}
 		if _, err := Norm(sys, math.Inf(1)); !errors.Is(err, ErrZeroInternalDelay) {
@@ -354,7 +354,7 @@ func TestHinfNormLargeMultipleClass(t *testing.T) {
 		if lvl, ok := newHighFrequencyGain(e).levelBelow(0, sup*1.02); !ok || !(lvl > sup && lvl < sup*1.02) {
 			t.Errorf("K=%g: levelBelow(0, sup·1.02) = %g, %v", tc.k, lvl, ok)
 		}
-		got, w, err := HinfNorm(sys)
+		got, w, err := delayedPeak(sys)
 		if err != nil {
 			t.Fatalf("K=%g kr=%g: HinfNorm: %v", tc.k, tc.kr, err)
 		}
@@ -392,7 +392,7 @@ func TestHinfNormManyLargeMultipleClasses(t *testing.T) {
 	if cells, _ := hf.torusGrid(); len(cells)/hf.dim > 2*4096 {
 		t.Fatalf("torusGrid has %d cells", len(cells)/hf.dim)
 	}
-	got, w, err := HinfNorm(sys)
+	got, w, err := delayedPeak(sys)
 	if err != nil {
 		t.Fatalf("HinfNorm: %v", err)
 	}
