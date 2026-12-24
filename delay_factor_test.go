@@ -266,14 +266,6 @@ func TestHugeSampleDelayResponse(t *testing.T) {
 		if v := fr.At(1, 0, 0); !(math.Abs(cmplx.Abs(v)-.5) <= 8*machineEps) {
 			t.Errorf("internal=%v: H(2.5)=%v, want modulus .5", s.HasInternalDelay(), v)
 		}
-		r, err := s.Nyquist(omega, 0)
-		if err != nil || r == nil || r.RHPPoles != 0 || r.Encirclements != 0 || r.RHPZerosCL != 0 {
-			t.Fatalf("Nyquist internal=%v: got %+v, %v", s.HasInternalDelay(), r, err)
-		}
-		entryErrWithin(t, "Nyquist", r.Contour[0], cmplx.Rect(.5, -1), 8*machineEps)
-	}
-	sys.D.RawMatrix().Data[0] = 2
-	for _, s := range nyquistDelayForms(t, sys) {
 		if _, err := s.Nyquist(omega, 0); !errors.Is(err, ErrDelayUnsupported) {
 			t.Fatalf("unresolved winding internal=%v: got %v, want ErrDelayUnsupported", s.HasInternalDelay(), err)
 		}
@@ -389,10 +381,6 @@ func TestIODelayErrPropagatesOverflow(t *testing.T) {
 	}
 
 	sys := lag()
-	path := &nyquistPath{sys: sys, eval: newFrequencyEvaluator(sys).pointEval(1), buf: make([]complex128, 1), ioDelay: effectiveIODelayMatrix(sys, 1, 1, true)}
-	if _, err := path.at(complex(0, w)); !errors.Is(err, ErrOverflow) {
-		t.Errorf("nyquistPath.at: %v; want ErrOverflow", err)
-	}
 	if _, err := newSigmaEvaluator(sys, 1, 1, 1).sigma(w, false); !errors.Is(err, ErrOverflow) {
 		t.Errorf("sigmaEvaluator.sigma: %v; want ErrOverflow", err)
 	}

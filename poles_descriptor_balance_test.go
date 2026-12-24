@@ -6,7 +6,6 @@ import (
 	"math/big"
 	"math/cmplx"
 	"math/rand/v2"
-	"runtime"
 	"slices"
 	"strconv"
 	"testing"
@@ -233,36 +232,6 @@ func TestPolesDescriptorLossyBalancing(t *testing.T) {
 	}
 }
 
-// A graded pencil (PC5MJF census grd/dsc/rotfast/3) whose dense contour
-// solve finds sE − A singular at s = j by its normwise pivot test, far from
-// every pole (−0.706, −1.131, −1.739, −6.99e14). Nyquist counts it through
-// the closed-pencil evaluation instead of failing. The poles near the axis
-// lie within their rounding (150–370) of it, so whether a closed-loop pole
-// hides in their indentation is not decided: value + ErrAccuracyUnverified
-// (K5S6VG).
-func TestNyquistDescriptorGradedPencilContour(t *testing.T) {
-	A := denseFromHex(t, 4, []string{
-		"-0x1.a4dbf316930d2p+66", "0x1.03b04feccb6a9p+49", "-0x1.06d176d9dcdd3p+52", "0x1.0a1d3bc966669p+74",
-		"0x1.0a1d3bc966661p+34", "-0x1.48688fdf8f7a6p+16", "0x1.4c5db7ba1839bp+19", "-0x1.5088c4a278c2ap+41",
-		"0x1.03b04feccb69dp+74", "-0x1.407a9568bc809p+56", "0x1.445746aed3079p+59", "-0x1.48688fdf8f7aep+81",
-		"-0x1.06d176d9dce0cp+61", "0x1.445746aed309ep+43", "-0x1.483fe21eb9635p+46", "0x1.4c5db7ba1838fp+68",
-	})
-	E := mat.NewDense(4, 4, []float64{0x1p+19, 0, 0, 0, 0, 0, 0, 0x1p-05, 0, 0x1p+08, 0, 0, 0, 0, 0x1p+02, 0})
-	B := mat.NewDense(4, 1, []float64{0x1.991a4b4f2d7bbp+10, 0x1.35f15842a9cd9p-21, -0x1.615c7b121d58bp+07, -0x1.c21b7b94c0b9cp+03})
-	C := mat.NewDense(1, 4, []float64{0x1.86a912cb395f8p+08, 0x1.6edc3f3b95256p-11, -0x1.7cd45ef09d2ccp-05, 0x1.965b0992ece22p+14})
-	sys, err := NewDescriptor(A, B, C, mat.NewDense(1, 1, nil), E, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	r, err := sys.Nyquist(nil, 0)
-	if !errors.Is(err, ErrAccuracyUnverified) {
-		t.Fatalf("Nyquist error = %v", err)
-	}
-	if r.RHPPoles != 0 {
-		t.Errorf("RHPPoles = %d, want 0", r.RHPPoles)
-	}
-}
-
 // A pencil whose E is within a few ulps of singular has a pole near
 // −3.4e15 beside an unstable one at 0.497 (exact roots of det(sE − A)).
 // Relative to the largest pole the boundary band is ~1e8 wide, so without
@@ -284,133 +253,6 @@ func TestNyquistDescriptorHugePoleKeepsUnstableCount(t *testing.T) {
 	}
 	if r.RHPPoles != 1 {
 		t.Errorf("RHPPoles = %d, want 1", r.RHPPoles)
-	}
-}
-
-// Cluster membership needs each pole inside the other's error bound: a huge
-// pole whose bound covers a small one on the other side (an E near
-// singular) is no cluster, and a pole on the boundary joins none.
-func TestNyquistDescriptorClusterStraddleOverlap(t *testing.T) {
-	sys, err := NewDescriptor(mat.NewDense(2, 2, []float64{-1, 2, 0, 3}), mat.NewDense(2, 1, []float64{1, 1}),
-		mat.NewDense(1, 2, []float64{1, 0}), mat.NewDense(1, 1, []float64{0}), mat.NewDense(2, 2, []float64{1, 0, 0, 0}), 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !sys.IsDescriptor() {
-		t.Fatal("IsDescriptor = false")
-	}
-	for _, tc := range []struct {
-		name    string
-		poles   []complex128
-		errs    []float64
-		cluster []int
-		want    bool
-	}{
-		{"mutual", []complex128{-1e-3, 1e-3}, []float64{2e-3, 2e-3}, []int{-1, -1}, true},
-		{"one-sided", []complex128{-1, 1e15}, []float64{1e-15, 1e17}, []int{-1, -1}, false},
-		{"bridged-by-boundary-pole", []complex128{-1e-3, 0, 1e-3}, []float64{6e-4, 1e-2, 6e-4}, []int{-1, 0, -1}, false},
-		{"same-side", []complex128{-1e-3, -2e-3}, []float64{1, 1}, []int{-1, -1}, false},
-	} {
-		bd := nyquistBoundary{continuous: true, cluster: tc.cluster, errs: tc.errs}
-		if got := descriptorClusterStraddles(sys, tc.poles, bd); got != tc.want {
-			t.Errorf("%s: descriptorClusterStraddles = %v, want %v", tc.name, got, tc.want)
-		}
-	}
-}
-
-// A split cluster near 1 (bounds far above its spread) widens to its
-// diameter; a pole of small bound inside the spread joins it (the census
-// cell sing/lit/matched-hid/312: true error 1.1e-4 against a bound of
-// 1e-6); a pole inside a member's bound but beyond the spread, and an
-// isolated pole, keep their own bounds.
-func TestNyquistDescriptorWidenClusterErrors(t *testing.T) {
-	poles := []complex128{0.998, 0.999, 0.9995, 1.9, -5}
-	errs := []float64{100, 100, 1e-6, 1e-9, 1e-12}
-	got := widenClusterErrors(poles, errs)
-	want := []float64{100, 100, 0.0015, 1e-9, 1e-12}
-	for i := range want {
-		if math.Abs(got[i]-want[i]) > 1e-12*max(1, want[i]) {
-			t.Errorf("pole %v: widened bound %g, want %g", poles[i], got[i], want[i])
-		}
-	}
-	if errs[2] != 1e-6 {
-		t.Errorf("errs modified: %v", errs)
-	}
-}
-
-// A PI loop around a descriptor plant with near-defective hidden modes at
-// z ≈ 1 (dt 0.001): QZ splits the modes into a cluster whose first-order
-// bounds exceed its spread, and one member near the unit circle came back
-// with a bound of 1e-6 against a true error of 1.1e-4, three times its
-// distance to the circle (PC5MJF calibration, ho amd64
-// loop/tp/sing/lit/matched-hid/312-unobs-true). Every exact root of
-// det(zE − A) (census oracle, rounded to float64) must lie within the
-// Nyquist bound of a distinct pole.
-func TestNyquistDescriptorPoleErrorsCoverSplitCluster(t *testing.T) {
-	A := mat.NewDense(8, 8, []float64{
-		-0x1.b723bf25cf43ep-04, 0x1.578021c766e87p-03, -0x1.343774de16aeap-07, 0x1.f6db5d782036fp-04, -0x1.6ea040c536edp-01, -0x1.f66638c5060cbp-03, -0x1.870cfaaeecfb1p-03, -0x1.19bd84aabc097p-04,
-		-0x1.da879b81ab5adp-01, 0x1.908f393c8cccp-01, -0x1.11e7d4e891ddcp+00, 0x1.7e6a4940ac419p-01, -0x1.41e7a76ae17f4p-02, 0x1.3effe402a1174p-01, -0x1.207fe52b47678p+00, 0x1.3de85dbd88f53p-04,
-		0x1.81874914351c5p-01, 0x1.057bcdb2a74bap-01, 0x1.74556d83f0e4ap+00, 0x1.9c4e18ab60c47p-02, 0x1.78740b16c38bp-02, 0x1.efb59a161cdd1p-02, -0x1.73804fcc9e073p-03, -0x1.0ba7ce29e97f8p-04,
-		-0x1.0606900448fb2p-03, 0x1.10a74e0285d77p-02, 0x1.7c0b2c5c5d381p-02, 0x1.f69f7862348abp-01, -0x1.79a0efbdf3badp-03, -0x1.2acc38a21e8cp-03, 0x1.2e7794e93c7b6p-01, 0x1.b3d6442f6ab5ep-03,
-		0x1.7b5c92fe68e5ep-01, -0x1.f966d4c869bfap+00, -0x1.9e51f6ee5c485p+00, -0x1.2077432baff9fp+00, 0x1.2ba832198577bp+01, -0x1.7d8ca6d032aadp-01, 0x1.89c602f915a6p-05, 0x1.1bb3b58bc2a76p-06,
-		0x1.84eba48e6579fp-03, -0x1.7c83b00b3b9c9p-01, -0x1.15a935e7c785p-01, -0x1.0084587162833p-01, 0x1.fe65fbe7ce33dp-02, 0x1.15aef59dd1b9dp-01, -0x1.4b09168ad7b42p-03, -0x1.dd00972b7c188p-05,
-		-0x1.8baf06c0471e8p-33, 0x1.ba07767d6ba15p-32, 0x1.b9f8b7866983bp-32, 0x1.3c1b2e1bf00aap-33, -0x1.4de05cffbf039p-32, 0x1.71be1e61e4c39p-35, -0x1.3e777a531b538p+00, -0x1.680b0af2f511bp-04,
-		0x1.9f20234d1613fp-42, -0x1.cfbf87fa7cf7ap-41, -0x1.cfb00f880b6fp-41, -0x1.4ba3532d7b971p-42, 0x1.5e480803feefap-41, -0x1.83e8ee349bbd5p-44, 0x1.0624dd2f1a9fcp-11, 0x1p+00,
-	})
-	E := mat.NewDense(8, 8, []float64{
-		0x1p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00,
-		0x0p+00, 0x1p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00,
-		0x0p+00, 0x0p+00, 0x1p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00,
-		0x0p+00, 0x0p+00, 0x0p+00, 0x1p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00,
-		0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x1p+00, 0x0p+00, 0x0p+00, 0x0p+00,
-		0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x1p+00, 0x0p+00, 0x0p+00,
-		0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00,
-		0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x0p+00, 0x1p+00,
-	})
-	B := mat.NewDense(8, 1, []float64{
-		0x1.90a639a3bdf1dp-02,
-		-0x1.c414c96c7bb42p-02,
-		0x1.7c9eb6eb0c563p-02,
-		-0x1.35e431de0cb0ep+00,
-		-0x1.93705ddf70c94p-04,
-		0x1.53293763fddccp-02,
-		0x1p-01,
-		0x0p+00,
-	})
-	C := mat.NewDense(1, 8, []float64{
-		0x1.95656279478f7p-32, -0x1.c4e10aca9e09dp-31, -0x1.c4d1ef2adb2a6p-31, -0x1.43dd7f3a6ab18p-32, 0x1.561257d3e6f6p-31, -0x1.7ad1789f6016ep-34, 0x1p-01, -0x0p+00,
-	})
-	D := mat.NewDense(1, 1, []float64{
-		0x0p+00,
-	})
-	sys, err := NewDescriptor(A, B, C, D, E, 0.001)
-	if err != nil {
-		t.Fatal(err)
-	}
-	poles, err := sys.Poles()
-	if poles == nil {
-		t.Fatalf("Poles error = %v", err)
-	}
-	errs := nyquistPoleErrors(sys, poles)
-	used := make([]bool, len(poles))
-	exact := []complex128{
-		0x1.ff4efdd5c1e67p-01, 0x1.fee62da410d2ap-01, 0x1.ffa6f1449ed6p-01, 0x1.ffcbfc9bae128p-01, 0x1.ffece9a0e6e15p-01,
-		complex(0x1.ffd59727d037p-01, 0x1.051f893e0f2e1p-10), complex(0x1.ffd59727d037p-01, -0x1.051f893e0f2e1p-10),
-	}
-	for _, z := range exact {
-		best := -1
-		for i, p := range poles {
-			if !used[i] && (best < 0 || cmplx.Abs(p-z) < cmplx.Abs(poles[best]-z)) {
-				best = i
-			}
-		}
-		if best < 0 {
-			t.Fatalf("exact root %v has no pole in %v", z, poles)
-		}
-		used[best] = true
-		if d := cmplx.Abs(poles[best] - z); errs[best] < d {
-			t.Errorf("exact root %v: pole %v bound %g < error %g", z, poles[best], errs[best], d)
-		}
 	}
 }
 
@@ -473,72 +315,6 @@ func TestNyquistDescriptorPoleErrorsBalancedCoordinates(t *testing.T) {
 		if !(e <= 1e5) {
 			t.Errorf("pole %v: bound %g, want ≤ 1e5 (balanced coordinates)", poles[i], e)
 		}
-	}
-}
-
-// A discrete pencil with singular E and near-defective hidden modes: the
-// exact roots of det(zE − A) put two pairs outside the unit circle
-// (|z| − 1 = 0.0144, 0.0515), while Poles (rank decision on E, QZ of the
-// deflated block) returns a pair and a real pole outside. The nine poles,
-// 0.03 from the exact roots, have error bounds near 150 that overlap: one
-// split cluster straddling the unit circle. Nyquist must not return
-// RHPPoles 3 with nil (PC5MJF census, ho sing/matched-hid/6-unc-true).
-func TestNyquistDescriptorClusterStraddleUnverified(t *testing.T) {
-	A := mat.NewDense(11, 11, []float64{
-		0x1.1bd869208e5bp+09, 0x1.b15afb0abc445p+10, 0x1.969668277d71cp+08, 0x1.73691d5d6fbap+09, -0x1.17ea22287f28ep+11, 0x1.36d9db3e05747p+10, -0x1.20baab2bf1ccbp+10, 0x1.2ae304eb46529p+10, -0x1.7c7ca9b25acbbp+06, 0, 0,
-		-0x1.301ccbf3603bp+08, -0x1.4795ff92bbc49p+09, -0x1.05f7e3cc3a533p+08, -0x1.e54e76552c688p+07, 0x1.7e5d92c5a896fp+09, -0x1.00e9e35c620f8p+09, 0x1.88dd2b2faa858p+08, -0x1.2b2582c6826f6p+09, -0x1.b6cf0d5322b46p+05, 0, 0,
-		-0x1.2db317aeb8825p+10, -0x1.c3d62504ab114p+11, -0x1.b79a660f7c0dp+09, -0x1.803a3a1793d52p+10, 0x1.2256bf62b9707p+12, -0x1.455941508669p+11, 0x1.2b9815b8bce84p+11, -0x1.3d143de0c6b54p+11, 0x1.60da19a26d61p+07, 0, 0,
-		-0x1.02d87d6cf376ap+11, -0x1.1ad5c8e2b509dp+11, -0x1.0abffbfd2ca14p+11, -0x1.a917ea3fc7d3ap+08, 0x1.a8d8f2d9c5711p+10, -0x1.19b727d7ed4b8p+11, 0x1.a354843ee6c69p+09, -0x1.ccb25e6ae1c12p+11, -0x1.312ba8ce176ebp+10, 0, 0,
-		-0x1.89d0d8b71d456p+10, -0x1.02bf8dcbc876ap+11, -0x1.87ceb69cc12e6p+10, -0x1.0408e3bc6a9c4p+09, 0x1.ce8908000f892p+10, -0x1.dddbdb9227e57p+10, 0x1.d068a17e2638bp+09, -0x1.65bf86d1819eap+11, -0x1.8d06d832bd435p+09, 0, 0,
-		-0x1.84be82b1d052fp+08, -0x1.8071563bf85c1p+10, -0x1.c156aa548a171p+07, -0x1.60e5178b195bep+09, 0x1.05586328305fap+11, -0x1.05a81af6eeaap+10, 0x1.0e7841440a37p+10, -0x1.b76dd3dd402e8p+09, 0x1.9280563b48d4dp+07, 0, 0,
-		0x1.1868889849567p+11, 0x1.90575f2ed19c2p+11, 0x1.121cfe2c1f6fap+11, 0x1.ba070cc7712cfp+09, -0x1.7bcf614c7674cp+11, 0x1.660388e5bdc76p+11, -0x1.7f81c43dc7188p+10, 0x1.016f1971424e5p+12, 0x1.01b746279d1cep+10, 0, 0,
-		0x1.540bea3619e5bp+10, 0x1.a4d4541ad1e95p+11, 0x1.13942d5de52e4p+10, 0x1.4db5088b0d03bp+10, -0x1.00f66e6fe9b6ep+12, 0x1.3d3cbc06986c2p+11, -0x1.084df3c7a67e7p+11, 0x1.567f4893cc4e1p+11, 0x1.2cb6e72bd7f91p+06, 0, 0,
-		-0x1.90ec607230db9p+10, -0x1.47b013e1bd8bep+11, -0x1.7abd4828f878fp+10, -0x1.987f4d03d79e1p+09, 0x1.5178b41fc42eep+11, -0x1.174db671dfb87p+11, 0x1.572c6188f224dp+10, -0x1.774dc9ce483bep+11, -0x1.3067aac8f3ec4p+09, 0, 0,
-		0, 0, 0, 0, 0, 0, 0, 0, 0, 0x1p+00, 0,
-		0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x1p+00,
-	})
-	E := mat.NewDense(11, 11, []float64{
-		0x1p+00, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-		0, 0x1p+00, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-		0, 0, 0x1p+00, 0, 0, 0, 0, 0, 0, 0, 0,
-		0, 0, 0, 0x1p+00, 0, 0, 0, 0, 0, 0, 0,
-		0, 0, 0, 0, 0x1p+00, 0, 0, 0, 0, 0, 0,
-		0, 0, 0, 0, 0, 0x1p+00, 0, 0, 0, 0, 0,
-		0, 0, 0, 0, 0, 0, 0x1p+00, 0, 0, 0, 0,
-		0, 0, 0, 0, 0, 0, 0, 0x1p+00, 0, 0, 0,
-		0, 0, 0, 0, 0, 0, 0, 0, 0x1p+00, 0, 0,
-		0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x1p+00,
-		0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-	})
-	B := mat.NewDense(11, 1, []float64{
-		0x1.e2342a14ceb4dp-62,
-		-0x1.9d48cae0916cdp-61,
-		-0x1.145d2368741f5p-60,
-		0x1.76ba175e3d618p-63,
-		-0x1.a4b97ed642343p-61,
-		-0x1.7b0ba839fa47fp-60,
-		0x1.2d1d73345ee43p-64,
-		0x1.4b734dd479506p-60,
-		0x1.037600c9d500ep-62,
-		0x1p+00,
-		0x1.8p-01,
-	})
-	C := mat.NewDense(1, 11, []float64{
-		-0x1.88690ba1472d8p+00, -0x1.99e74b92f33dep+00, -0x1.818bcd68b86bfp-01, -0x1.ee67fe3e8546cp-01, 0x1.6877d82b930d6p-05, 0x1.2b2e00074e808p+00, -0x1.c2dfda486d85ap-01, 0x1.d5e35d04d0a7cp+00, -0x1.05ea486a868e5p+00, 0x1.8p-01, 0x1.4p+00,
-	})
-	D := mat.NewDense(1, 1, []float64{
-		0,
-	})
-	sys, err := NewDescriptor(A, B, C, D, E, 0.01)
-	if err != nil {
-		t.Fatal(err)
-	}
-	r, err := sys.Nyquist(nil, 0)
-	if r == nil {
-		t.Fatalf("Nyquist error = %v", err)
-	}
-	if r.RHPPoles != 4 && !errors.Is(err, ErrAccuracyUnverified) {
-		t.Errorf("RHPPoles = %d with err %v, want 4 or ErrAccuracyUnverified", r.RHPPoles, err)
 	}
 }
 
@@ -791,69 +567,6 @@ func TestNyquistDescriptorCountsUnverifiedPoles(t *testing.T) {
 	}
 }
 
-// A graded discrete descriptor plant with near-defective hidden modes
-// (PC5MJF census grd/dsc/matched-hid/2-unobs-true): its eight finite
-// exact poles lie inside the unit circle, but the rank decision on E keeps
-// one pole, 1.0089, whose error bound (4.6) reaches far past the circle
-// while QZ of the whole pencil finds eight finite eigenvalues. The balanced
-// pencil, its rank floor measured there, has the eight poles backward
-// stable (MV6EDX). The cluster near 1 is near defective, so its computed
-// poles depend on the rounding of the build: a -race build puts two just
-// outside the circle (on main its one pole already differs from the plain
-// build's, 0x1.0246dc1de8defp+00 vs 0x1.0246dc1dea798p+00). Each verdict is
-// that of a pencil within the rounding of the data, so Nyquist may count
-// either; with nil its count is that of the returned poles, and when the
-// bounds straddle it returns its counts with ErrAccuracyUnverified (amd64
-// does). The plain arm64 build is pinned exactly: all eight inside, 0 with nil.
-func TestNyquistDescriptorStoredRankDropCounted(t *testing.T) {
-	A := denseFromHex(t, 8, []string{
-		"-0x1.eb6e60fad80f7p+43", "0x1.7e43bd35a352ap+32", "0x1.af3f79de4b8fbp+37", "-0x1.3141750562116p+11", "0x1.0a8892593336ap+54", "-0x1.cdbc6160e230dp+18", "0x1.aeb0bf19ab897p+23", "0x1.4966a13a8ca37p+14",
-		"-0x1.c1b0a6023f74ap+22", "0x1.477ad59a795e9p+11", "0x1.54feae5fae5fdp+17", "-0x1.751c7ad10b512p-12", "0x1.dfd6e6141cb42p+32", "-0x1.2cc8a3e69c6f3p-02", "0x1.6b8b640f49f39p+02", "0x1.9e7233e2203aep-07",
-		"0x1.000d2cc52c1b9p+38", "-0x1.2990e40269a57p+26", "-0x1.0700933014fdcp+32", "0x1.276a2653173c3p+04", "-0x1.b64307e5c2da1p+47", "0x1.ed814689aad4bp+12", "-0x1.5ddd4fc232142p+17", "-0x1.2561f4bb27497p+08",
-		"0x1.e8e22b7fd7f4cp+41", "-0x1.77b461d935672p+30", "-0x1.c0e3e6f56676cp+35", "0x1.17ce0649f59a5p+09", "-0x1.04fe24988b6b1p+52", "0x1.bd991e8d21562p+16", "-0x1.a95ce0e049506p+21", "-0x1.4c9bf4976e39p+12",
-		"0x1.dcfbf8a8e3843p-05", "-0x1.56a0fef0a5818p-16", "-0x1.935dac39de88ep-11", "0x1.0d1a900a4246ep-37", "-0x1.ebc7d839a0aadp+05", "0x1.8427633adb833p-30", "-0x1.8fa811c1f7dfdp-25", "-0x1.328126dfeee14p-34",
-		"0x1.3565c84e4d72ap+36", "-0x1.cb3384cbb8892p+24", "-0x1.20589b9e101b8p+30", "0x1.6231f72a76e7fp+03", "-0x1.452dab76a53bep+46", "0x1.240630b6652a1p+11", "-0x1.048af52a135ap+16", "-0x1.94c7047160373p+06",
-		"0x1.d74207e47c149p+25", "-0x1.9208a90cf88f6p+14", "-0x1.4895c572ab04cp+20", "0x1.6574711d8c274p-07", "-0x1.074861a34d415p+36", "0x1.331534f9f290bp+01", "-0x1.cfde6a38a222p+05", "-0x1.257ae3893b8ep-04",
-		"0x1.754a4ef3b1c64p-03", "-0x1.006257d51a933p-13", "0x1.df0dc62e99691p-11", "0x1.47dce989235c9p-34", "-0x1.3f35322ef0c0ap+08", "0x1.c2591d4531a7cp-28", "-0x1.295226ee95bb6p-22", "-0x1.585d5354d7206p-32",
-	})
-	E := denseFromHex(t, 8, []string{
-		"0x0p+00", "0x0p+00", "0x0p+00", "0x0p+00", "0x1p+48", "0x0p+00", "0x0p+00", "0x0p+00",
-		"0x0p+00", "0x0p+00", "0x0p+00", "0x0p+00", "0x0p+00", "0x0p+00", "0x0p+00", "0x1p-08",
-		"0x0p+00", "0x0p+00", "0x0p+00", "0x0p+00", "0x0p+00", "0x1p+11", "0x0p+00", "0x0p+00",
-		"0x0p+00", "0x0p+00", "0x0p+00", "0x0p+00", "0x0p+00", "0x0p+00", "0x1p+17", "0x0p+00",
-		"0x1p-08", "0x0p+00", "0x0p+00", "0x0p+00", "0x0p+00", "0x0p+00", "0x0p+00", "0x0p+00",
-		"0x0p+00", "0x1p+19", "0x0p+00", "0x0p+00", "0x0p+00", "0x0p+00", "0x0p+00", "0x0p+00",
-		"0x0p+00", "0x0p+00", "0x0p+00", "0x1p-08", "0x0p+00", "0x0p+00", "0x0p+00", "0x0p+00",
-		"0x0p+00", "0x0p+00", "0x1p-09", "0x0p+00", "0x0p+00", "0x0p+00", "0x0p+00", "0x0p+00",
-	})
-	B := rectFromHex(t, 8, 1, []string{"0x1.ee667cf98249p+20", "-0x1.66cd611586157p+04", "-0x1.20daf6c3e52c4p+18", "0x1.11eadc6ca9ea8p+20", "-0x1.7c9a3c85826e2p-26", "-0x1.306a2f36dde79p+14", "0x1.8aff14bb09e3cp+01", "-0x1.fff9eca79f1a1p-22"})
-	C := rectFromHex(t, 1, 8, []string{"0x1.57d6d3764ac32p+16", "0x1.670d64f25266fp+03", "-0x1.66a8204c4418dp+12", "-0x1.18113f1b40f77p-16", "-0x1.88a7248f504b8p+21", "0x1.cb1be6a4bd2efp-08", "-0x1.5cd4a7fc288e8p-08", "-0x1.bcddb4aef507p-14"})
-	sys, err := NewDescriptor(A, B, C, rectFromHex(t, 1, 1, []string{"0x0p+00"}), E, 0.01)
-	if err != nil {
-		t.Fatal(err)
-	}
-	p, err := sys.Poles()
-	if err != nil || len(p) != 8 {
-		t.Fatalf("Poles = %v, %v, want 8 poles, nil", p, err)
-	}
-	out := 0
-	for _, z := range p {
-		if cmplx.Abs(z) >= 1 {
-			out++
-		}
-	}
-	r, err := sys.Nyquist(nil, 0)
-	if !raceEnabled && runtime.GOARCH == "arm64" {
-		if out != 0 || err != nil || r.RHPPoles != 0 {
-			t.Errorf("Nyquist = %v, %v with %d poles outside, want RHPPoles 0 with nil, all inside", r, err, out)
-		}
-		return
-	}
-	if r == nil || err == nil && r.RHPPoles != out || err != nil && !errors.Is(err, ErrAccuracyUnverified) {
-		t.Errorf("Nyquist = %v, %v, want RHPPoles %d with nil, or a result with ErrAccuracyUnverified", r, err, out)
-	}
-}
-
 // A graded descriptor plant (PC5MJF census grd/dsc/nse-rot/8, entries to
 // 2^93) with exact poles −1.49, −2.07 and −5.2e15: the rank decision on E
 // drops the huge one and keeps −0.81 and −2.22, whose bounds reach the
@@ -928,5 +641,71 @@ func TestNyquistDescriptorNearInfiniteDropped(t *testing.T) {
 	r, err := sys.Nyquist(nil, 0)
 	if err != nil || r.RHPPoles != 0 {
 		t.Errorf("Nyquist RHPPoles %d, %v, want 0, nil", r.RHPPoles, err)
+	}
+}
+
+// A discrete pencil with singular E and near-defective hidden modes: the
+// exact roots of det(zE − A) put two pairs outside the unit circle
+// (|z| − 1 = 0.0144, 0.0515), while Poles (rank decision on E, QZ of the
+// deflated block) returns a pair and a real pole outside. The nine poles,
+// 0.03 from the exact roots, have error bounds near 150 that overlap: one
+// split cluster straddling the unit circle. Nyquist must not return
+// RHPPoles 3 with nil (PC5MJF census, ho sing/matched-hid/6-unc-true).
+func TestNyquistDescriptorClusterStraddleUnverified(t *testing.T) {
+	A := mat.NewDense(11, 11, []float64{
+		0x1.1bd869208e5bp+09, 0x1.b15afb0abc445p+10, 0x1.969668277d71cp+08, 0x1.73691d5d6fbap+09, -0x1.17ea22287f28ep+11, 0x1.36d9db3e05747p+10, -0x1.20baab2bf1ccbp+10, 0x1.2ae304eb46529p+10, -0x1.7c7ca9b25acbbp+06, 0, 0,
+		-0x1.301ccbf3603bp+08, -0x1.4795ff92bbc49p+09, -0x1.05f7e3cc3a533p+08, -0x1.e54e76552c688p+07, 0x1.7e5d92c5a896fp+09, -0x1.00e9e35c620f8p+09, 0x1.88dd2b2faa858p+08, -0x1.2b2582c6826f6p+09, -0x1.b6cf0d5322b46p+05, 0, 0,
+		-0x1.2db317aeb8825p+10, -0x1.c3d62504ab114p+11, -0x1.b79a660f7c0dp+09, -0x1.803a3a1793d52p+10, 0x1.2256bf62b9707p+12, -0x1.455941508669p+11, 0x1.2b9815b8bce84p+11, -0x1.3d143de0c6b54p+11, 0x1.60da19a26d61p+07, 0, 0,
+		-0x1.02d87d6cf376ap+11, -0x1.1ad5c8e2b509dp+11, -0x1.0abffbfd2ca14p+11, -0x1.a917ea3fc7d3ap+08, 0x1.a8d8f2d9c5711p+10, -0x1.19b727d7ed4b8p+11, 0x1.a354843ee6c69p+09, -0x1.ccb25e6ae1c12p+11, -0x1.312ba8ce176ebp+10, 0, 0,
+		-0x1.89d0d8b71d456p+10, -0x1.02bf8dcbc876ap+11, -0x1.87ceb69cc12e6p+10, -0x1.0408e3bc6a9c4p+09, 0x1.ce8908000f892p+10, -0x1.dddbdb9227e57p+10, 0x1.d068a17e2638bp+09, -0x1.65bf86d1819eap+11, -0x1.8d06d832bd435p+09, 0, 0,
+		-0x1.84be82b1d052fp+08, -0x1.8071563bf85c1p+10, -0x1.c156aa548a171p+07, -0x1.60e5178b195bep+09, 0x1.05586328305fap+11, -0x1.05a81af6eeaap+10, 0x1.0e7841440a37p+10, -0x1.b76dd3dd402e8p+09, 0x1.9280563b48d4dp+07, 0, 0,
+		0x1.1868889849567p+11, 0x1.90575f2ed19c2p+11, 0x1.121cfe2c1f6fap+11, 0x1.ba070cc7712cfp+09, -0x1.7bcf614c7674cp+11, 0x1.660388e5bdc76p+11, -0x1.7f81c43dc7188p+10, 0x1.016f1971424e5p+12, 0x1.01b746279d1cep+10, 0, 0,
+		0x1.540bea3619e5bp+10, 0x1.a4d4541ad1e95p+11, 0x1.13942d5de52e4p+10, 0x1.4db5088b0d03bp+10, -0x1.00f66e6fe9b6ep+12, 0x1.3d3cbc06986c2p+11, -0x1.084df3c7a67e7p+11, 0x1.567f4893cc4e1p+11, 0x1.2cb6e72bd7f91p+06, 0, 0,
+		-0x1.90ec607230db9p+10, -0x1.47b013e1bd8bep+11, -0x1.7abd4828f878fp+10, -0x1.987f4d03d79e1p+09, 0x1.5178b41fc42eep+11, -0x1.174db671dfb87p+11, 0x1.572c6188f224dp+10, -0x1.774dc9ce483bep+11, -0x1.3067aac8f3ec4p+09, 0, 0,
+		0, 0, 0, 0, 0, 0, 0, 0, 0, 0x1p+00, 0,
+		0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x1p+00,
+	})
+	E := mat.NewDense(11, 11, []float64{
+		0x1p+00, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+		0, 0x1p+00, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+		0, 0, 0x1p+00, 0, 0, 0, 0, 0, 0, 0, 0,
+		0, 0, 0, 0x1p+00, 0, 0, 0, 0, 0, 0, 0,
+		0, 0, 0, 0, 0x1p+00, 0, 0, 0, 0, 0, 0,
+		0, 0, 0, 0, 0, 0x1p+00, 0, 0, 0, 0, 0,
+		0, 0, 0, 0, 0, 0, 0x1p+00, 0, 0, 0, 0,
+		0, 0, 0, 0, 0, 0, 0, 0x1p+00, 0, 0, 0,
+		0, 0, 0, 0, 0, 0, 0, 0, 0x1p+00, 0, 0,
+		0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x1p+00,
+		0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+	})
+	B := mat.NewDense(11, 1, []float64{
+		0x1.e2342a14ceb4dp-62,
+		-0x1.9d48cae0916cdp-61,
+		-0x1.145d2368741f5p-60,
+		0x1.76ba175e3d618p-63,
+		-0x1.a4b97ed642343p-61,
+		-0x1.7b0ba839fa47fp-60,
+		0x1.2d1d73345ee43p-64,
+		0x1.4b734dd479506p-60,
+		0x1.037600c9d500ep-62,
+		0x1p+00,
+		0x1.8p-01,
+	})
+	C := mat.NewDense(1, 11, []float64{
+		-0x1.88690ba1472d8p+00, -0x1.99e74b92f33dep+00, -0x1.818bcd68b86bfp-01, -0x1.ee67fe3e8546cp-01, 0x1.6877d82b930d6p-05, 0x1.2b2e00074e808p+00, -0x1.c2dfda486d85ap-01, 0x1.d5e35d04d0a7cp+00, -0x1.05ea486a868e5p+00, 0x1.8p-01, 0x1.4p+00,
+	})
+	D := mat.NewDense(1, 1, []float64{
+		0,
+	})
+	sys, err := NewDescriptor(A, B, C, D, E, 0.01)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := sys.Nyquist(nil, 0)
+	if r == nil {
+		t.Fatalf("Nyquist error = %v", err)
+	}
+	if r.RHPPoles != 4 && !errors.Is(err, ErrAccuracyUnverified) {
+		t.Errorf("RHPPoles = %d with err %v, want 4 or ErrAccuracyUnverified", r.RHPPoles, err)
 	}
 }

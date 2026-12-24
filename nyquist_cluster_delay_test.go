@@ -167,7 +167,8 @@ func TestNyquistContinuousDynamicCycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	r, err := s.Nyquist([]float64{0.25}, 0)
-	if err == nil || r == nil && !errors.Is(err, ErrContinuousInternalDelay) || r != nil && !errors.Is(err, ErrAccuracyUnverified) {
+	// Poles of s+1−e^(−s)/2 and closed-loop poles of s+2−e^(−s)/2 are stable.
+	if err != nil || r.RHPPoles != 0 || r.RHPZerosCL != 0 {
 		t.Errorf("feedback delay count = %+v, %v", r, err)
 	}
 }
@@ -183,38 +184,6 @@ func TestNyquistSeededStraddlingPair(t *testing.T) {
 	v, err := s.Nyquist([]float64{.25}, 0)
 	if v == nil || err != nil && !errors.Is(err, ErrAccuracyUnverified) || v.RHPPoles != 0 || v.RHPZerosCL != 2 || v.Encirclements != 2 {
 		t.Errorf("want P=0, Z=N=2; got %+v, %v", v, err)
-	}
-}
-
-func TestNyquistLongMixedSmallGain(t *testing.T) {
-	const n = 12
-	a, b, c := make([]float64, n*n), make([]float64, n), make([]float64, n)
-	for j := range n {
-		a[j*n+j] = -0x1p-16 * (1 + 0x1p-49*float64(j))
-	}
-	b[0], c[0] = 1, 0x1p-24
-	s, err := NewFromSlices(n, 1, 1, a, b, c, nil, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	single := func(v float64) *mat.Dense { return mat.NewDense(1, 1, []float64{v}) }
-	if err := s.SetInternalDelay([]float64{0x1p67}, mat.NewDense(n, 1, nil), mat.NewDense(1, n, nil), single(.9), single(1), single(0)); err != nil {
-		t.Fatal(err)
-	}
-	// |L(s)| <= .9 + 1/256 throughout Re s >= 0.
-	path, err := newNyquistPath(s)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if path.unverified != nil {
-		t.Fatal(path.unverified)
-	}
-	if rot, small := path.delayAliases(0, 1i, 1, 1); rot || !small {
-		t.Error("expected a subunit bound across the low-frequency arc")
-	}
-	v, err := s.Nyquist([]float64{.25}, 0)
-	if v == nil || err != nil && !errors.Is(err, ErrAccuracyUnverified) || v.RHPPoles != 0 || v.RHPZerosCL != 0 || v.Encirclements != 0 {
-		t.Errorf("want P=Z=N=0; got %+v, %v", v, err)
 	}
 }
 
@@ -266,7 +235,7 @@ func TestTunePIDInternalDelayNonzeroReturn(t *testing.T) {
 	}
 }
 
-func TestNyquistNeutralCycleWarning(t *testing.T) {
+func TestNyquistNeutralCycleUnsupported(t *testing.T) {
 	s, err := NewGain(mat.NewDense(1, 1, nil), 0)
 	if err != nil {
 		t.Fatal(err)
@@ -275,10 +244,10 @@ func TestNyquistNeutralCycleWarning(t *testing.T) {
 	if err := s.SetInternalDelay([]float64{1}, nil, nil, gain(2), gain(1), gain(2)); err != nil {
 		t.Fatal(err)
 	}
-	// 1+L=1/(1−2 exp(−s)). A zero closed-loop count coexists with infinitely many unstable open poles.
+	// 1+L=1/(1−2 exp(−s)). The loop has infinitely many unstable poles.
 	v, err := s.Nyquist([]float64{.25}, 0)
-	if v == nil || !errors.Is(err, ErrAccuracyUnverified) || v.RHPZerosCL != 0 {
-		t.Errorf("got %+v, %v; want Z=0 with warning", v, err)
+	if v != nil || !errors.Is(err, ErrDelayUnsupported) {
+		t.Errorf("got %+v, %v; want ErrDelayUnsupported", v, err)
 	}
 }
 
@@ -307,36 +276,6 @@ func TestDelayPathPaddedCancellation(t *testing.T) {
 	}
 	if _, err := newRationalTailBound(s); err != nil {
 		t.Fatal(err)
-	}
-}
-
-func TestNyquistSubnormalPathBound(t *testing.T) {
-	const tiny = math.SmallestNonzeroFloat64
-	for _, dt := range []float64{1, 0} {
-		pole, tau := 0., 1e7
-		if dt == 0 {
-			pole, tau = -1, 1e4
-		}
-		s, err := NewFromSlices(2, 1, 1, []float64{pole, 0, 0, pole}, []float64{0, 0}, []float64{1.25 * 0x1p50, 1.25 * 0x1p50}, []float64{1. / 16}, dt)
-		if err != nil {
-			t.Fatal(err)
-		}
-		gain := func(v float64) *mat.Dense { return mat.NewDense(1, 1, []float64{v}) }
-		if err := s.SetInternalDelay([]float64{tau}, mat.NewDense(2, 1, []float64{tiny, tiny}), mat.NewDense(1, 2, nil), gain(0), gain(0x1p1023), gain(0)); err != nil {
-			t.Fatal(err)
-		}
-		bound, err := newRationalTailBound(s)
-		if err != nil {
-			t.Fatal(err)
-		}
-		// Two products of size .625 are amplified after the norm of [η,η] is formed.
-		if dt > 0 {
-			if b := bound.at(1); !(b >= 1.3125) {
-				t.Errorf("unit circle bound %g < |L(1)|=1.3125", b)
-			}
-		} else if d := newNyquistDynamicChord(s, bound); d == nil || !(d.twiceError(0, 1, tau) > 1) {
-			t.Errorf("failed to cover an excursion through negative real values: %+v", d)
-		}
 	}
 }
 

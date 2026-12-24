@@ -24,36 +24,6 @@ func TestNyquistDiscreteNearUnitClusterInconclusiveRecount(t *testing.T) {
 	}
 }
 
-func TestNyquistExactIndentOpenBand(t *testing.T) {
-	// The indentation at the nearly marginal stable pole stops at
-	// one quarter of the positive pole. Clearing that displacement
-	// alone cannot justify removing the warning near the open band.
-	for _, a := range []float64{0x1p-17, .25} {
-		s := nyquistLoop(t, []float64{a, 0, 0, -0x1p-40}, []float64{1, 0}, []float64{1, 0}, 0, 0)
-		poles := []complex128{complex(a, 0), -0x1p-40}
-		bd := classifyNyquistBoundary(poles, func() []float64 { return nil }, true, 0)
-		p, z, clear, ok := nyquistExplicitProof(s, poles, bd, 1, 0, true)
-		if !ok || p != 1 || z != 0 || clear != (a == .25) {
-			t.Errorf("pole %g: P=%d Z=%d clear=%t ok=%t", a, p, z, clear, ok)
-		}
-	}
-}
-
-func TestNyquistExactIndentOrderBudget(t *testing.T) {
-	for _, n := range []int{10, 11} {
-		a, b := make([]float64, n*n), make([]float64, n)
-		for i := range n {
-			a[i*n+i] = -1
-		}
-		b[0] = 1
-		s := nyquistLoop(t, a, b, b, 0, 0)
-		p, z, clear, ok := nyquistExplicitProof(s, nil, nyquistBoundary{continuous: true}, 0, 0, true)
-		if ok != (n == 10) || clear != ok || p != 0 || z != 0 {
-			t.Errorf("order %d: P=%d Z=%d clear=%t ok=%t", n, p, z, clear, ok)
-		}
-	}
-}
-
 func TestNyquistLargePoleDelayOverflow(t *testing.T) {
 	s := nyquistLargePolePair(t, .25, .25)
 	if err := s.SetInputDelay([]float64{0x1p1000}); err != nil {
@@ -105,7 +75,6 @@ func TestDelayTailBoundProductRangeRelay(t *testing.T) {
 }
 
 func TestNyquistDiscreteDelayScalarArc(t *testing.T) {
-	const h = 1. / 64
 	for _, sign := range []float64{1, -1} {
 		a := sign * (1 - 0x1p-16)
 		s := nyquistLoop(t, []float64{a}, []float64{1}, []float64{sign}, 0, 1)
@@ -119,55 +88,6 @@ func TestNyquistDiscreteDelayScalarArc(t *testing.T) {
 		if err != nil || v == nil || v.RHPPoles != 0 || v.RHPZerosCL != 0 || v.Encirclements != 0 {
 			t.Fatalf("pole %g: got %+v, %v, want P=Z=0", a, v, err)
 		}
-		p, err := newNyquistPath(s)
-		if err != nil || p.dynamicChord == nil {
-			t.Fatalf("pole %g: missing chord bound, %v", a, err)
-		}
-		loop := func(w float64) complex128 {
-			z := cmplx.Rect(1, w)
-			return complex(sign, 0)/(z-complex(a, 0)) + .125/z
-		}
-		near, far := 0., math.Pi-h
-		if a < 0 {
-			near, far = far, near
-		}
-		miss := cmplx.Abs(2*loop(near+h/2) - loop(near) - loop(near+h))
-		if got := p.dynamicChord.twiceError(near, near+h, p.tau); !(got >= miss) {
-			t.Errorf("pole %g: twice midpoint error %g exceeds bound %g", a, miss, got)
-		}
-		if got := p.dynamicChord.twiceError(far, far+h, p.tau); !(got <= h*h) {
-			t.Errorf("pole %g: bound %g on opposite arc, want at most %g", a, got, h*h)
-		}
-	}
-}
-
-func TestNyquistLocalBoundaryClusters(t *testing.T) {
-	for _, continuous := range []bool{false, true} {
-		value := func(w float64) complex128 {
-			if continuous {
-				return complex(0, w)
-			}
-			return cmplx.Rect(1, w)
-		}
-		for _, large := range []float64{1e5, 1e10, math.MaxFloat64} {
-			poles := []complex128{value(-.5), value(.5), complex(large, 0), value(1.25), value(-1.25)}
-			for _, errs := range [][]float64{nil, make([]float64, len(poles))} {
-				bd := classifyNyquistBoundary(poles, func() []float64 { return errs }, continuous, 1)
-				if len(bd.clusters) != 2 || bd.cluster[2] != -1 {
-					t.Errorf("continuous=%t large=%g: got %v, want two boundary clusters", continuous, large, bd.cluster)
-					continue
-				}
-				for _, i := range []int{0, 1, 3, 4} {
-					target := .5
-					if i > 2 {
-						target = 1.25
-					}
-					if j := bd.cluster[i]; j < 0 || math.Abs(bd.clusters[j].w0-target) > 1e-14 {
-						t.Errorf("continuous=%t large=%g: pole %d in %v, want center %g", continuous, large, i, bd.clusters, target)
-					}
-				}
-			}
-		}
 	}
 }
 
@@ -178,22 +98,5 @@ func TestNyquistDistantPoleKeepsUnitPair(t *testing.T) {
 	v, err := sys.Nyquist([]float64{.25}, 0)
 	if v == nil || err != nil && !errors.Is(err, ErrAccuracyUnverified) || v.RHPPoles != 1 || v.RHPZerosCL != 1 || v.Encirclements != 0 {
 		t.Fatalf("want P=Z=1 N=0, got %+v, %v", v, err)
-	}
-}
-
-func TestNyquistLocalClusterUnits(t *testing.T) {
-	for _, dt := range []float64{.01, 1, 100} {
-		u := cmplx.Rect(1, math.Pi-.1)
-		poles := []complex128{1e10, u, cmplx.Conj(u), -1}
-		bd := classifyNyquistBoundary(poles, func() []float64 { return nil }, false, dt)
-		if len(bd.clusters) != 2 || math.Abs(bd.clusters[0].w0*dt-(math.Pi-.1)) > 1e-14 || math.Abs(bd.clusters[1].w0*dt-math.Pi) > 1e-14 {
-			t.Errorf("dt=%g: got %v, want separate indentations near and at pi", dt, bd.clusters)
-		}
-	}
-	for _, pair := range [][]complex128{{1e8i, 1.00001e8i}, {1.00001e8i, 1e8i}} {
-		bd := classifyNyquistBoundary(pair, func() []float64 { return nil }, true, 0)
-		if len(bd.clusters) != 1 {
-			t.Errorf("pair %v: got %v, want one indentation", pair, bd.clusters)
-		}
 	}
 }

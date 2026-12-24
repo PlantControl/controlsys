@@ -138,7 +138,7 @@ func fzFRCheckNyquist(t *testing.T, s *fzSpec, sys *System, ws []float64, fr *Fr
 		if !ok || res.RHPZerosCL != strict {
 			t.Fatalf("Nyquist: warned count %d, exact %d (resolved %t)\n%s", res.RHPZerosCL, strict, ok, s)
 		}
-	} else if err != nil {
+	} else if err != nil && !warning {
 		if errors.Is(err, ErrSingularTransform) && !decided {
 			fzSkip(t, "Nyquist: closed loop or poles on the stability boundary")
 		}
@@ -162,8 +162,8 @@ func fzFRCheckNyquist(t *testing.T, s *fzSpec, sys *System, ws []float64, fr *Fr
 			t.Fatalf("Nyquist ContourN[%d] = %v, want conj(Contour[%d]) = %v\n%s", k, res.ContourN[k], nc-1-k, cmplx.Conj(res.Contour[nc-1-k]), s)
 		}
 	}
-	if enclosed := fzNyqEnclosed(sys); res.RHPZerosCL != res.Encirclements+res.RHPPoles+enclosed {
-		t.Fatalf("Nyquist RHPZerosCL %d != Encirclements %d + RHPPoles %d + enclosed %d\n%s", res.RHPZerosCL, res.Encirclements, res.RHPPoles, enclosed, s)
+	if res.RHPZerosCL != res.Encirclements+res.RHPPoles {
+		t.Fatalf("Nyquist RHPZerosCL %d != Encirclements %d + RHPPoles %d\n%s", res.RHPZerosCL, res.Encirclements, res.RHPPoles, s)
 	}
 	auto, err := sys.Nyquist(nil, 0)
 	fzContract(t, s, "Nyquist(auto)", auto != nil, err)
@@ -208,26 +208,6 @@ func fzFRCheckNyquist(t *testing.T, s *fzSpec, sys *System, ws []float64, fr *Fr
 	if res.RHPZerosCL != z {
 		t.Fatalf("Nyquist RHPZerosCL %d (Encirclements %d, RHPPoles %d), exact closed-loop count %d\n%s", res.RHPZerosCL, res.Encirclements, res.RHPPoles, z, s)
 	}
-}
-
-// fzNyqEnclosed counts the uncovered boundary poles outside the stability
-// boundary that Nyquist encloses (PAOVL7), on the contour Nyquist settles on
-// (nyquistCount): the widened indentation after a singular narrower contour
-// or where the widened count differs.
-func fzNyqEnclosed(sys *System) int {
-	poles, _, err := nyquistPoles(sys)
-	if err != nil {
-		return 0
-	}
-	bd := classifyNyquistBoundary(poles, func() []float64 { return nyquistPoleErrors(sys, poles) }, sys.IsContinuous(), sys.Dt)
-	rhp := 0
-	for i, p := range poles {
-		if bd.cluster[i] < 0 && poleOutsideStabilityBoundary(p, sys.IsContinuous(), 0) {
-			rhp++
-		}
-	}
-	_, _, final, _, _ := nyquistCount(sys, poles, bd, rhp)
-	return final.uncoveredOutside(poles)
 }
 
 // fzNyqOnBoundary counts intended poles that Unstable counts as unstable

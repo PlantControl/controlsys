@@ -4,7 +4,6 @@ import (
 	"math"
 	"math/big"
 	"math/bits"
-	"slices"
 )
 
 // marginCountMaxOrder caps the order whose gain crossings exactCrossings
@@ -160,31 +159,6 @@ func ipolyExactQuo(a, b ipoly) ipoly {
 	return ipolyPrimitive(q.trim())
 }
 
-// signScratch holds signAtScratch's accumulators, reused across calls so
-// refinement's many evaluations stop reallocating multi-thousand-bit
-// integers.
-type signScratch struct{ acc, mul, t, mi big.Int }
-
-func (p ipoly) signAtScratch(num *big.Int, q int, s *signScratch) int {
-	if len(p) == 0 {
-		return 0
-	}
-	return p.scaledValue(num, q, s).Sign()
-}
-
-// scaledValue returns 2^(q·deg p) p(num/2^q) in s until the next evaluation.
-func (p ipoly) scaledValue(num *big.Int, q int, s *signScratch) *big.Int {
-	d := len(p) - 1
-	acc, mul := &s.acc, &s.mul
-	acc.SetInt64(0)
-	for i := d; i >= 0; i-- {
-		mul.Mul(acc, num)
-		acc, mul = mul, acc
-		acc.Add(acc, s.t.Lsh(p[i], uint(q*(d-i))))
-	}
-	return acc
-}
-
 func signVariations(p ipoly) int {
 	v, prev := 0, 0
 	for _, c := range p {
@@ -200,124 +174,12 @@ func signVariations(p ipoly) int {
 	return v
 }
 
-// taylorShift1 is p(y+1).
-func taylorShift1(p ipoly) ipoly {
-	q := p.clone()
-	n := len(q)
-	for i := range n {
-		for j := n - 2; j >= i; j-- {
-			q[j].Add(q[j], q[j+1])
-		}
-	}
-	return q
-}
-
 func ipolyReverse(p ipoly) ipoly {
 	q := make(ipoly, len(p))
 	for i, v := range p {
 		q[len(p)-1-i] = v
 	}
 	return q
-}
-
-// rootInterval is a root of a squarefree polynomial in (lo, hi)/2^q (open),
-// or exactly lo/2^q when exact.
-type rootInterval struct {
-	lo, hi *big.Int
-	q      int
-	exact  bool
-}
-
-// isolateSeparationBits caps the bisections isolatePositive spends below
-// the scale of the smallest root: roots closer than 2^-400 relative stay
-// unseparated.
-const isolateSeparationBits = 400
-
-// rootBoundBits is b with every root of p (p[len−1] ≠ 0) below 2^b in
-// modulus (Fujiwara-type bound, as max_k (|c_{d−k}|/|c_d|)^{1/k} + 1).
-func rootBoundBits(p ipoly) int {
-	d := len(p) - 1
-	lead := p[d].BitLen()
-	bnd := 0
-	for k := 1; k <= d; k++ {
-		if p[d-k].Sign() == 0 {
-			continue
-		}
-		bnd = max(bnd, (p[d-k].BitLen()-lead+k)/k+1)
-	}
-	return bnd
-}
-
-// isolatePositive isolates the positive roots of the squarefree p by
-// Descartes' rule of signs on Möbius-transformed bisections (VCA). ok is
-// false where the recursion does not separate the roots within
-// isolateSeparationBits of the scale of the smallest root: the depth
-// spans the roots' range, from the bound on their moduli down to the
-// reversed polynomial's bound on their reciprocals.
-func isolatePositive(p ipoly) ([]rootInterval, bool) {
-	p = p.trim()
-	for len(p) > 0 && p[0].Sign() == 0 {
-		p = p[1:]
-	}
-	d := len(p) - 1
-	if d <= 0 {
-		return nil, true
-	}
-	if signVariations(p) == 0 {
-		return nil, true
-	}
-	bnd := rootBoundBits(p) + 1
-	maxDepth := bnd + rootBoundBits(ipolyReverse(p)) + isolateSeparationBits
-	q := newIpoly(d + 1)
-	for i, v := range p {
-		q[i].Lsh(v, uint(bnd*i))
-	}
-	var out []rootInterval
-	type job struct {
-		q     ipoly
-		depth int
-		k     *big.Int
-	}
-	stack := []job{{q, 0, new(big.Int)}}
-	for len(stack) > 0 {
-		j := stack[len(stack)-1]
-		stack = stack[:len(stack)-1]
-		v := signVariations(taylorShift1(ipolyReverse(j.q)))
-		if v == 0 {
-			continue
-		}
-		den := j.depth - bnd
-		if v == 1 {
-			lo := new(big.Int).Set(j.k)
-			hi := new(big.Int).Add(j.k, big.NewInt(1))
-			out = append(out, rootInterval{lo: lo, hi: hi, q: den})
-			continue
-		}
-		if j.depth > maxDepth {
-			return nil, false
-		}
-		left := newIpoly(d + 1)
-		for i, c := range j.q {
-			left[i].Lsh(c, uint(d-i))
-		}
-		k2 := new(big.Int).Lsh(j.k, 1)
-		right := taylorShift1(left)
-		if right[0].Sign() == 0 {
-			out = append(out, rootInterval{lo: new(big.Int).Add(k2, big.NewInt(1)), q: den + 1, exact: true})
-		}
-		stack = append(stack, job{left, j.depth + 1, k2}, job{right, j.depth + 1, new(big.Int).Add(k2, big.NewInt(1))})
-	}
-	for i := range out {
-		if out[i].q < 0 {
-			s := uint(-out[i].q)
-			out[i].lo.Lsh(out[i].lo, s)
-			if out[i].hi != nil {
-				out[i].hi.Lsh(out[i].hi, s)
-			}
-			out[i].q = 0
-		}
-	}
-	return out, true
 }
 
 // floatScale is the least k ≥ 0 with v·2^k an integer for every v.
@@ -484,17 +346,6 @@ func ipolyBilinear(p ipoly, n int) ipoly {
 	return o
 }
 
-// crossingCounter holds the exact crossing polynomial of an explicit SISO
-// loop at level γ: P(X) = 2^{2kg}|N|² − g²|D|² with γ = g/2^kg, in X = τ²,
-// τ = 2^K·ω (continuous) or X = w², w = tan(ωΔt/2) (discrete), whose
-// positive roots of odd multiplicity are the gain crossings.
-type crossingCounter struct {
-	p  ipoly // empty where |L| ≡ γ: no isolated crossing
-	k  int
-	dt float64
-	s  signScratch
-}
-
 // loopPolys is the explicit SISO loop (a, b, c, d) as N/D of integer
 // polynomials, exactly: in t = 2^k·s (continuous) or in the bilinear v,
 // z = (1+v)/(1−v) (discrete), with numZ, denZ in z. num2 and den2 are
@@ -554,166 +405,6 @@ func newLoopPolys(n int, a, b, c []float64, d, dt float64) (*loopPolys, bool) {
 	}
 	lp.num2, lp.den2 = absSqIm(lp.num), absSqIm(lp.den)
 	return lp, true
-}
-
-func (cc *crossingCounter) pointInto(mi *big.Int, w float64) (*big.Int, int) {
-	var x float64
-	e := 0
-	if cc.dt > 0 {
-		x = math.Tan(w * cc.dt / 2)
-	} else {
-		x, e = w, cc.k
-	}
-	m, ex := math.Frexp(x)
-	mi.SetUint64(uint64(m * (1 << 53)))
-	ex += e - 53
-	mi.Mul(mi, mi)
-	ex *= 2
-	if ex >= 0 {
-		return mi.Lsh(mi, uint(ex)), 0
-	}
-	return mi, -ex
-}
-
-func (cc *crossingCounter) signAtOmega(w float64) int {
-	n, q := cc.pointInto(&cc.s.mi, w)
-	return cc.p.signAtScratch(n, q, &cc.s)
-}
-
-// omegaOf is the float ω whose X is nearest num/2^q.
-func (cc *crossingCounter) omegaOf(num *big.Int, q int) float64 {
-	f := new(big.Float).SetPrec(200).SetInt(num)
-	f.SetMantExp(f, -q)
-	f.Sqrt(f)
-	if cc.dt > 0 {
-		x, _ := f.Float64()
-		return 2 * math.Atan(x) / cc.dt
-	}
-	if f.Sign() == 0 {
-		return 0
-	}
-	x, _ := f.SetMantExp(f, -cc.k).Float64()
-	return x
-}
-
-// oddMultiplicityAt reports whether the root of P at num/2^q has odd
-// multiplicity.
-func (cc *crossingCounter) oddMultiplicityAt(num *big.Int, q int) bool {
-	p := cc.p
-	m := 0
-	for len(p) > 0 && p.signAtScratch(num, q, &cc.s) == 0 {
-		p = ipolyDeriv(p)
-		m++
-	}
-	return m%2 == 1
-}
-
-// crossings are the gain crossings in (0, wTop): the float ω at which the
-// exact sign of P changes from its float predecessor or, where the
-// crossings beside it leave no such float to itself, as for two crossings
-// one ulp apart, the float its root rounds to (roundRoot), which two
-// crossings may share. Discrete, wTop is the Nyquist frequency fl(π)/Dt:
-// every positive root of P lies below the exact Nyquist frequency, so one
-// rounding to wTop or above is a crossing at wTop. Continuous, a crossing
-// above math.MaxFloat64 is left out (gainBeyondFloat). ok is false where a
-// crossing is subnormal, P vanishes identically, or the isolation does not
-// converge. With first set it refines only the lowest crossing.
-func (cc *crossingCounter) crossings(wTop float64, first bool) (ws []float64, ok bool) {
-	P := cc.p
-	S := P
-	if len(P) > 0 && signVariations(P) == 0 {
-		return nil, true
-	}
-	if len(P) > 1 && !squarefreeModPrime(P) {
-		if g := ipolyGCD(P, ipolyDeriv(P)); len(g) > 1 {
-			S = ipolyExactQuo(P, g)
-		}
-	}
-	roots, ok := isolatePositive(S)
-	if !ok {
-		return nil, false
-	}
-	slices.SortFunc(roots, func(a, b rootInterval) int {
-		return new(big.Rat).SetFrac(a.lo, new(big.Int).Lsh(big.NewInt(1), uint(a.q))).Cmp(new(big.Rat).SetFrac(b.lo, new(big.Int).Lsh(big.NewInt(1), uint(b.q))))
-	})
-	for _, r := range roots {
-		if first && len(ws) > 0 {
-			break
-		}
-		var lo, hi float64
-		if r.exact {
-			if !cc.oddMultiplicityAt(r.lo, r.q) {
-				continue
-			}
-			w := cc.omegaOf(r.lo, r.q)
-			lo, hi = w, w
-		} else {
-			sl, sh := P.signAtScratch(r.lo, r.q, &cc.s), P.signAtScratch(r.hi, r.q, &cc.s)
-			if sl == sh {
-				continue
-			}
-			lo, hi = cc.omegaOf(r.lo, r.q), cc.omegaOf(r.hi, r.q)
-		}
-		w, ok := 0.0, false
-		if lo < wTop {
-			w, ok = cc.refine(lo, hi)
-		}
-		if !ok {
-			if w, ok = cc.roundRoot(S, r); !ok || w < 0x1p-1022 {
-				return nil, false
-			}
-		}
-		if cc.dt > 0 {
-			w = min(w, wTop)
-		} else if !(w < wTop) {
-			continue
-		}
-		ws = append(ws, w)
-	}
-	slices.Sort(ws)
-	return ws, true
-}
-
-// refine finds adjacent floats about [lo, hi] across which the exact sign
-// changes, returning the upper one.
-func (cc *crossingCounter) refine(lo, hi float64) (float64, bool) {
-	hi = min(hi, math.MaxFloat64)
-	if lo < 0x1p-1022 {
-		lo = 0x1p-1022
-		if s := cc.signAtOmega(lo); s == 0 || s == cc.signAtOmega(hi) {
-			return 0, false
-		}
-	}
-	sl := cc.signAtOmega(lo)
-	for range 64 {
-		if sl != 0 && sl != cc.signAtOmega(hi) {
-			break
-		}
-		lo = math.Nextafter(lo, 0)
-		hi = math.Nextafter(hi, math.Inf(1))
-		sl = cc.signAtOmega(lo)
-	}
-	sh := cc.signAtOmega(hi)
-	if sl == 0 || sh == 0 || sl == sh {
-		return 0, false
-	}
-	for {
-		m := lo + (hi-lo)/2
-		if hi > 2*lo {
-			m = math.Sqrt(lo) * math.Sqrt(hi)
-		}
-		if m <= lo || m >= hi {
-			break
-		}
-		if s := cc.signAtOmega(m); s == 0 {
-			return m, true
-		} else if s == sl {
-			lo = m
-		} else {
-			hi = m
-		}
-	}
-	return hi, true
 }
 
 // structuralCore is the SISO explicit sys restricted to the states that
@@ -873,38 +564,6 @@ func reduceModPrime(q ipoly) []uint64 {
 		o = o[:len(o)-1]
 	}
 	return o
-}
-
-// roundRoot is the float ω of the single root of the squarefree S in r:
-// r is bisected until omegaOf rounds both ends to one float.
-func (cc *crossingCounter) roundRoot(S ipoly, r rootInterval) (float64, bool) {
-	if r.exact {
-		return cc.omegaOf(r.lo, r.q), true
-	}
-	lo, hi, q := new(big.Int).Set(r.lo), new(big.Int).Set(r.hi), r.q
-	sl := S.signAtScratch(lo, q, &cc.s)
-	wl, wh := cc.omegaOf(lo, q), cc.omegaOf(hi, q)
-	m := new(big.Int)
-	for range 4096 {
-		if wl == wh {
-			return wl, true
-		}
-		m.Add(lo, hi)
-		lo.Lsh(lo, 1)
-		hi.Lsh(hi, 1)
-		q++
-		switch sm := S.signAtScratch(m, q, &cc.s); {
-		case sm == 0:
-			return cc.omegaOf(m, q), true
-		case sm == sl:
-			lo, m = m, lo
-			wl = cc.omegaOf(lo, q)
-		default:
-			hi, m = m, hi
-			wh = cc.omegaOf(hi, q)
-		}
-	}
-	return 0, false
 }
 
 // exactLoopPolys is the loopPolys of the structural core of the explicit

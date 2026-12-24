@@ -67,16 +67,11 @@ func TestNyquistDelayedDescriptorDiscrete(t *testing.T) {
 	}
 }
 
-func TestNyquistDelayedDescriptorUnverified(t *testing.T) {
-	for _, sys := range []*System{
-		nyquistDelayedPower(t, 1, -1, .25, 0, 1, 1), // 1+L = .25/z vanishes at infinity.
-		nyquistDelayedPower(t, 0, .5, 0, 0, 1, 1e6),
-	} {
-		for _, s := range nyquistDelayForms(t, sys) {
-			r, err := s.Nyquist([]float64{.25}, 0)
-			if r == nil || !errors.Is(err, ErrAccuracyUnverified) {
-				t.Fatalf("delay %g internal=%v: got %+v, %v", sisoLoopDelay(s), s.HasInternalDelay(), r, err)
-			}
+func TestNyquistDelayedDescriptorSingularAtInfinity(t *testing.T) {
+	// 1+L = .25/z vanishes at infinity.
+	for _, s := range nyquistDelayForms(t, nyquistDelayedPower(t, 1, -1, .25, 0, 1, 1)) {
+		if r, err := s.Nyquist([]float64{.25}, 0); r != nil || !errors.Is(err, ErrSingularTransform) {
+			t.Fatalf("internal=%v: got %+v, %v", s.HasInternalDelay(), r, err)
 		}
 	}
 }
