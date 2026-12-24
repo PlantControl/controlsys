@@ -39,7 +39,7 @@ func TestPidtuneRankFloorHiddenPole(t *testing.T) {
 				if err != nil || c == nil || c.Kp != 1 {
 					t.Errorf("d=%g stable witness got %v, %v", d, c, err)
 				}
-			} else if c != nil || !errors.Is(err, ErrAccuracyUnverified) {
+			} else if c != nil || !errors.Is(err, ErrPIDTuningTargetUnattainable) {
 				t.Errorf("d=%g unstable witness got %v, %v", d, c, err)
 			}
 		}

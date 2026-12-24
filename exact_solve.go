@@ -6,22 +6,6 @@ import (
 	"plantcontrol.org/v1/gonum/mat"
 )
 
-// zpkGEPPConstant is the constant γ_{3n+20}, at unit roundoff u, of the
-// backward error of complex GEPP and the two triangular solves as
-// cgeppFactor and cgeppSolve form them: (M + ΔM)x̂ = b with |ΔM| ≤
-// γ·Pᵀ|L_f||U_f|. Following Higham (Accuracy and Stability, Thms 9.3 and
-// 9.4) with complex arithmetic: a complex sum errs by u componentwise, a
-// product by √2·γ₂ ≤ γ₃ relative (Lemma 3.5), and crecip, the reciprocal
-// the multipliers and the back substitution use, by γ₄. An entry of U is
-// formed by at most n − 1 updates of a product and a difference, γ_{n+2};
-// a multiplier adds its reciprocal and product, γ₇, so LU has γ_{n+9};
-// the forward solve with unit L has γ_{n+2}, the back solve γ_{n+9}; and
-// (L + ΔL)(U + ΔU) = M + ΔM_LU + ΔL·U + L·ΔU + ΔL·ΔU gives γ_{3n+20}.
-func zpkGEPPConstant(n int, u float64) float64 {
-	k := float64(3*n+20) * u
-	return k / (1 - k)
-}
-
 // zpkExactCapBits caps the size of the rationals zpkExactResponse forms.
 const zpkExactCapBits = 1 << 15
 
@@ -174,12 +158,6 @@ func exactSolveAtSpend(A, B *mat.Dense, s complex128, spend func(int64) bool) (x
 		}
 	}
 	return x, chi, false, true
-}
-
-// gammaDD is γ_k at the double-double unit ddOpErr.
-func gammaDD(k int) float64 {
-	ku := float64(k) * ddOpErr
-	return ku / (1 - ku)
 }
 
 // exactBudget bounds the rational arithmetic of one exact solve, in units of

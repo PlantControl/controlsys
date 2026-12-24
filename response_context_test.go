@@ -115,7 +115,7 @@ func TestFreqResponseContext(t *testing.T) {
 }
 
 func TestFreqResponseContextKeepsUnverified(t *testing.T) {
-	sys, omega, want := unverifiedLaplacian(t)
+	sys, omega, want := unverifiedAtDC(t)
 	got, err := sys.FreqResponseContext(t.Context(), omega)
 	wantUnverified(t, "FreqResponseContext", got != nil, err)
 	if !slices.EqualFunc(got.Data, want.Data, sameComplexBits) {

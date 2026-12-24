@@ -1,16 +1,13 @@
 package controlsys
 
 import (
-	"encoding/binary"
 	"errors"
 	"fmt"
 	"math"
 	"math/big"
 	"math/cmplx"
 	"slices"
-	"sync/atomic"
 
-	"plantcontrol.org/v1/gonum/blas/blas64"
 	"plantcontrol.org/v1/gonum/mat"
 )
 
@@ -21,8 +18,7 @@ var poleResponse = complex(math.Inf(1), 0)
 
 const (
 	poleStepFraction = 1e-5
-	// poleResidueTol and poleResidueFloor are the tuned residue test of
-	// legacyPoleLimit, outside certifiedPoleLimit's scope.
+	// poleResidueTol and poleResidueFloor are the residue test of poleLimit.
 	poleResidueTol   = 1e-6
 	poleResidueFloor = 1e-10
 	poleRelativeTol  = 1e-3
@@ -33,38 +29,42 @@ const (
 )
 
 // evalWithPoleLimit sets dst to eval(pt), or where eval fails to the
-// response there: at a numerical pole of the realization its pole limit
-// (see poleLimitInto), and off every pole the double-double response of the
-// delay-free realization (ddResponseInto). A computed pole p is near pt
-// when it lies within poleRelativeTol of s relative to max(|s|, |p|) and
-// within the pole limit's step poleStepFraction·rho of s, where its samples
-// see p at s; farther out, as beside a lightly damped pair, they straddle p
-// and misread the finite response as a pole. At DC (s = 0, or z = 1 for a
-// discrete model) a near pole is a pole at pt, and for s = 0 so is one
-// within poleClusterTol of the spectral scale, the radius poleSpacing takes
-// as s itself: a computed integrator is of order eps·‖A‖ and a k-fold one
-// spreads by eps^{1/k}. Elsewhere a computed pole locates the realization's
-// own pole only to about eps over its separation from the next pole, which
-// beside a lightly damped pair exceeds the step, so the double-double
-// response decides: pt is a pole where that is singular too or its
-// simple-pole fit (ddAtPole) puts the pole within working precision of s.
-// Next to a pole cluster at the origin the double solve fails at |s| of the
-// cluster's size, where no pole is near s and the response is large but
-// finite. The pole limit's samples fail there too;
-// each failed sample is solved in double-double, and where that is singular
-// as well the step is taken past the cluster at s (poleSpacing's wide).
-// An internal-delay model off a near pole takes the LFT of its delay-free
-// plant solved in double-double (ddLFTSampler), as beside a pole far above
-// the others, where the double solve sees the rest of the pencil as
-// singular; where that fails it takes the pole limit, each failed sample
-// solved the same way.
-// A non-finite realization or NaN point (errNonFinitePencil) fails at once,
-// as does an unverified state underflow (errStateUnderflow), of the solve
-// or of the double-double response. Where the double-double response puts
-// a pole at pt but the pole limit is finite in every entry, the point
-// fails (errPoleUnresolved).
+// double-double response. Where that is singular too pt is a pole and dst the
+// pole limit (poleLimit), with samples eval cannot solve taken in
+// double-double, stepping past a pole cluster at pt where the first step
+// fails (poleSpacing's wide).
 func evalWithPoleLimit(eval func(frequencyPoint, []complex128) error, sys *System, pt frequencyPoint, dst []complex128) error {
-	return evalWithPoleLimitGated(eval, sys, pt, dst, ddGate{})
+	err := eval(pt, dst)
+	if err == nil || errors.Is(err, errNonFinitePencil) || errors.Is(err, errStateUnderflow) {
+		return err
+	}
+	s := pt.value()
+	sp, perr := poleSpacing(sys, s)
+	if perr != nil {
+		return perr
+	}
+	dd := func(pt frequencyPoint, dst []complex128) bool { return ddResponseInto(sys, pt, dst) }
+	if sys.internalDelayCount() > 0 {
+		sampler := newDDLFTSampler(sys)
+		if !sp.near && sampler.responseInto(pt, dst) {
+			return nil
+		}
+		dd = sampler.responseInto
+	} else if ddErr := ddResponseResolved(sys, pt, dst); errors.Is(ddErr, errStateUnderflow) {
+		return ddErr
+	} else if ddErr == nil {
+		return nil
+	}
+	sample := func(pt frequencyPoint, dst []complex128) error {
+		if err := eval(pt, dst); err == nil || !dd(pt, dst) {
+			return err
+		}
+		return nil
+	}
+	if lerr := poleLimit(sample, sys, s, sp.rho, dst, err); lerr == nil || sp.wide <= sp.rho {
+		return lerr
+	}
+	return poleLimit(sample, sys, s, sp.wide, dst, err)
 }
 
 // ddGate restricts the double-double fallback of evalWithPoleLimitGated off
@@ -155,50 +155,22 @@ func evalWithPoleLimitGated(eval func(frequencyPoint, []complex128) error, sys *
 			*gate.limited = v
 		}
 	}
-	exactHit := false
 	pl := func(ev func(frequencyPoint, []complex128) error, r float64) error {
-		lerr := poleLimitInto(ev, sys, pt, r, dst, err)
-		if lerr == errExactOffDC {
-			exactHit = true
-			return nil
-		}
-		return lerr
+		return poleLimit(ev, sys, s, r, dst, err)
 	}
 	limit := func(lerr error) error {
 		setLimited(true)
-		if exactHit {
-			return lerr
-		}
 		if lerr == nil && ddPole && finiteResponse(dst) == nil {
 			return errPoleUnresolved
 		}
 		return lerr
 	}
-	if !delayFree && !gate.limit && !gate.snap && gate.allow == nil {
-		dd := newDDLFTSampler(sys)
-		if !sp.near && dd.responseInto(pt, dst) {
-			return nil
-		}
-		sample := func(pt frequencyPoint, dst []complex128) error {
-			if err := eval(pt, dst); err == nil || !dd.responseInto(pt, dst) {
-				return err
-			}
-			return nil
-		}
-		setLimited(true)
-		return poleLimitInto(sample, sys, pt, rho, dst, err)
-	}
 	if !delayFree || gate.limit || gate.allow != nil {
 		lerr := limit(pl(eval, rho))
-		if lerr == nil && !exactHit && gate.limit && delayFree && sp.offDC && finiteResponse(dst) != nil {
+		if lerr == nil && gate.limit && delayFree && sp.offDC && finiteResponse(dst) != nil {
 			return verifyOffDCPole(sys, pt, sp, err)
 		}
 		return lerr
-	}
-	if s == 0 && sys.IsContinuous() && !gate.snap && !newDescriptorPolicy(sys).isDescriptor() {
-		if done, oerr := originResponseInto(sys, sp, dst); done {
-			return oerr
-		}
 	}
 	sample := func(pt frequencyPoint, dst []complex128) error {
 		if err := eval(pt, dst); err == nil || errors.Is(err, errStallUnresolved) || !ddResponseInto(sys, pt, dst) {
@@ -210,358 +182,6 @@ func evalWithPoleLimitGated(eval func(frequencyPoint, []complex128) error, sys *
 		return limit(lerr)
 	}
 	return limit(pl(sample, wide))
-}
-
-// originResponseInto sets dst to the response at s = 0 of the continuous
-// explicit sys, n ≤ exactDetMaxOrder, whose double solve failed there,
-// when no pole lies within its own rounding disk around s = 0: the pole
-// limit's snap to an integrator then has no rounding of A to rest on, and
-// its samples, past a slow pole far below ‖A‖, miss the response. No
-// cluster of the computed poles may reach s = 0 (originPoleCluster), and
-// as the computed poles err by the eigensolver's normwise backward error,
-// far beyond their componentwise disks, det(sI − A) must also have no
-// exact root in |s| ≤ c, c the largest first-order bound
-// ε·|y|ᵀ|A||x|/|yᴴx| on a pole's move (c as poleSpacing formed it where it
-// did). That Rouché test runs in double-double (originDiskRootBound), and
-// in exact arithmetic (originDiskRootFree) only where that does not decide
-// it. The order affects only the cost: the double-double Rouché test runs
-// first where poleSpacing formed c and no computed pole lies within the
-// single-pole scale of the cluster test (poleGeometry.originInside), the
-// cluster test first otherwise. A computed pole exactly at 0 keeps the snap at
-// once. The response
-// is then −CA⁻¹B + D as DCGain certifies it: solveDCRegular, else the
-// exact solve of the float model. done is false, leaving dst unchanged,
-// where those tests fail or A is exactly singular.
-func originResponseInto(sys *System, sp poleGeometry, dst []complex128) (done bool, err error) {
-	n, _, _ := sys.Dims()
-	if n > exactDetMaxOrder || sp.originZero {
-		return false, nil
-	}
-	cluster := func() bool {
-		reached, ok := originPoleReached(sys.A, n)
-		return ok && !reached
-	}
-	rouche := func() bool {
-		move := sp.originMove
-		if !(move > 0) {
-			pe, ok := newLegacyPoleEigen(sys.A)
-			if !ok {
-				return false
-			}
-			for k := range pe.poles {
-				move = max(move, pe.movement(sys.A, k))
-			}
-		}
-		free, decided := originDiskRootBound(sys.A, move)
-		return free || !decided && originDiskRootFree(sys.A, move)
-	}
-	if sp.originMove > 0 && !sp.originInside {
-		if !(rouche() && cluster()) {
-			return false, nil
-		}
-	} else if !(cluster() && rouche()) {
-		return false, nil
-	}
-	g := solveDCRegular(nil, sys.A, sys.B, sys.C, sys.D, 0, false)
-	if g.solveErr != nil || g.overflow || !g.certified {
-		strict, overflow, ok := exactDCGainAtNonsingular(nil, sys.A, sys.B, sys.C, sys.D, 0)
-		if !ok {
-			return false, nil
-		}
-		if overflow {
-			return true, fmt.Errorf("response at s = 0 overflows float64: %w", ErrOverflow)
-		}
-		g.g = strict
-	}
-	raw := g.g.RawMatrix()
-	for i := range raw.Rows {
-		for j, v := range raw.Data[i*raw.Stride : i*raw.Stride+raw.Cols] {
-			dst[i*raw.Cols+j] = complex(v, 0)
-		}
-	}
-	return true, nil
-}
-
-// originDiskRootBound decides originDiskRootFree in double-double where
-// it can: decided is false where it cannot, and free is then false. The
-// constant term of det(sI − A) is the determinant, far below the terms it
-// sums for a pole near s = 0 against ‖A‖, so a double recursion cannot
-// resolve it. The coefficients cᵢ of det(sI − Â), Â = 2^−p·A scaled
-// exactly to max|âᵢⱼ| < 1 (unscaled where that would leave the normal
-// range; where that or the bounds' range below fails, the test is retried
-// on D⁻¹AD, and runs on it at once where a product of n entries of Â may
-// already fall below 2⁻⁹⁰⁰, D the exact power-of-two balancing of
-// pow2Balance), come from Berkowitz's recursion in double-double (dd.add, the
-// accurate sum of Joldes, Muller and Popescu, Alg. 6, relative error
-// ≤ 3u²/(1 − 4u); dd.mul, their Alg. 10, ≤ 7u²; u = 2⁻⁵³), each with a
-// running bound eᵢ on its error: a product x̂ŷ adds |x̂|e_y + |ŷ|e_x +
-// e_x·e_y and each operation its own error, taken as 16u² of the computed
-// result's modulus bound |hi|(1 + 2u). Those bounds hold away from
-// underflow and overflow, so any intermediate magnitude outside
-// [2⁻⁹⁰⁰, 2⁹⁰⁰] leaves the test undecided; 4·2⁻¹⁰⁷⁴ per term covers
-// underflow of the bound's own products. A bound summed over k terms is
-// computed in at most 14k + 2 double roundings of nonnegative terms and is
-// scaled by 1 + (20k + 20)u. With
-// aᵢ = |ĉ_{n−i}|(1 + 2u) + e_{n−i} and R = 2^−p·r < 1, the Horner sum
-// S = Σ aᵢRⁱ, at most 6n + 6 roundings deep, is bounded above by
-// fl(S)(1 + (6n + 12)u) + (2n + 2)·2⁻¹⁰⁷⁴, and the same sum of
-// max(|ĉ|(1 − 2u) − e, 0) below by fl(S)(1 − (6n + 12)u) −
-// (2n + 2)·2⁻¹⁰⁷⁴. The disk is root-free where the lower bound on |c₀|
-// exceeds the upper one on S, and holds a root where the upper bound on
-// |c₀| is at most the lower one on S, which implies the outward-rounded
-// test of originDiskRootFree reaches the same answer; elsewhere, or where
-// R ≥ 1, it is undecided.
-func originDiskRootBound(A *mat.Dense, r float64) (free, decided bool) {
-	raw := A.RawMatrix()
-	n := raw.Rows
-	if n == 0 || !(r >= 0) {
-		return false, false
-	}
-	orig := func() []float64 {
-		a := make([]float64, n*n)
-		for i := range n {
-			copy(a[i*n:(i+1)*n], raw.Data[i*raw.Stride:i*raw.Stride+n])
-		}
-		return a
-	}
-	hi, lo := math.MinInt, math.MaxInt
-	for i := range n {
-		for _, v := range raw.Data[i*raw.Stride : i*raw.Stride+n] {
-			if v != 0 {
-				_, e := math.Frexp(v)
-				hi, lo = max(hi, e), min(lo, e)
-			}
-		}
-	}
-	if (lo-hi-1)*n >= -900 {
-		free, decided, wide := originDiskRootBoundOf(orig(), n, r)
-		if decided || !wide {
-			return free, decided
-		}
-	}
-	bal := orig()
-	pow2Balance(bal, n)
-	free, decided, _ = originDiskRootBoundOf(bal, n, r)
-	return free, decided
-}
-
-// pow2Balance balances the n×n row-major a in place by Osborne's
-// iteration with power-of-two factors: D⁻¹AD for d_i = 2^k, k half the
-// exponent difference of the off-diagonal row and column sums of i, taken
-// only where it lowers their total and every scaled entry stays normal, so
-// that each step is exact. The total strictly decreases over a finite set
-// of factors, so the iteration ends.
-func pow2Balance(a []float64, n int) {
-	normal := func(v float64) bool { return v == 0 || math.Abs(v) >= 0x1p-1022 && !math.IsInf(v, 0) }
-	for changed := true; changed; {
-		changed = false
-		for i := range n {
-			var c, r float64
-			for j := range n {
-				if j != i {
-					c += math.Abs(a[j*n+i])
-					r += math.Abs(a[i*n+j])
-				}
-			}
-			if c == 0 || r == 0 {
-				continue
-			}
-			_, ec := math.Frexp(c)
-			_, er := math.Frexp(r)
-			k := (er - ec) / 2
-			if k == 0 || !(math.Ldexp(c, k)+math.Ldexp(r, -k) < c+r) {
-				continue
-			}
-			ok := true
-			for j := range n {
-				if j != i {
-					ok = ok && normal(math.Ldexp(a[j*n+i], k)) && normal(math.Ldexp(a[i*n+j], -k))
-				}
-			}
-			if !ok {
-				continue
-			}
-			for j := range n {
-				if j != i {
-					a[j*n+i] = math.Ldexp(a[j*n+i], k)
-					a[i*n+j] = math.Ldexp(a[i*n+j], -k)
-				}
-			}
-			changed = true
-		}
-	}
-}
-
-// originDiskRootBoundOf is originDiskRootBound on the n×n row-major a;
-// wide reports a range the scaling or the double-double bounds could not
-// cover.
-func originDiskRootBoundOf(a []float64, n int, r float64) (free, decided, wide bool) {
-	const u, eta, opErr = 0x1p-53, 0x1p-1074, 16 * 0x1p-106
-	raw := blas64.General{Rows: n, Cols: n, Stride: n, Data: a}
-	hi, lo := math.MinInt, math.MaxInt
-	for i := range n {
-		for _, v := range raw.Data[i*raw.Stride : i*raw.Stride+n] {
-			if v != 0 {
-				_, e := math.Frexp(v)
-				hi, lo = max(hi, e), min(lo, e)
-			}
-		}
-	}
-	if hi == math.MinInt {
-		return false, false, false
-	}
-	p := hi
-	if lo-p < -1021 {
-		p, wide = 0, true
-	}
-	m := make([]float64, n*n)
-	for i := range n {
-		for j, v := range raw.Data[i*raw.Stride : i*raw.Stride+n] {
-			m[i*n+j] = math.Ldexp(v, -p)
-		}
-	}
-	R := math.Ldexp(r, -p)
-	if !(R < 1) {
-		return false, false, wide
-	}
-	type dde struct {
-		v dd
-		e float64
-	}
-	inRange := true
-	mag := func(x dd) float64 {
-		a := math.Abs(x.hi)
-		if a != 0 && !(a >= 0x1p-900 && a <= 0x1p900) {
-			inRange = false
-		}
-		return a * (1 + 2*u)
-	}
-	inflate := func(e float64, k int) float64 { return e * (1 + float64(20*k+20)*u) }
-	dot := func(a []float64, x []dde) dde {
-		var s dd
-		var es float64
-		for j, xj := range x {
-			aj := a[j]
-			pr := xj.v.mul(dd{aj, 0})
-			es += math.Abs(aj)*xj.e + opErr*mag(pr) + 4*eta
-			s = s.add(pr)
-			es += opErr * mag(s)
-		}
-		return dde{s, inflate(es, len(x))}
-	}
-	c := []dde{{dd{1, 0}, 0}, {dd{-m[0], 0}, 0}}
-	for r := 1; r < n; r++ {
-		col := make([]dde, r+2)
-		col[0], col[1] = dde{dd{1, 0}, 0}, dde{dd{-m[r*n+r], 0}, 0}
-		v := make([]dde, r)
-		for i := range v {
-			v[i] = dde{dd{m[i*n+r], 0}, 0}
-		}
-		w := make([]dde, r)
-		for k := range r {
-			sk := dot(m[r*n:r*n+r], v)
-			col[k+2] = dde{sk.v.neg(), sk.e}
-			if k == r-1 {
-				break
-			}
-			for i := range r {
-				w[i] = dot(m[i*n:i*n+r], v)
-			}
-			v, w = w, v
-		}
-		next := make([]dde, r+2)
-		for i := range next {
-			var s dd
-			var es float64
-			terms := 0
-			for j := max(0, i-r-1); j <= min(i, r); j++ {
-				x, y := col[i-j], c[j]
-				pr := x.v.mul(y.v)
-				es += mag(x.v)*y.e + mag(y.v)*x.e + x.e*y.e + opErr*mag(pr) + 4*eta
-				s = s.add(pr)
-				es += opErr * mag(s)
-				terms++
-			}
-			next[i] = dde{s, inflate(es, terms)}
-		}
-		c = next
-	}
-	if !inRange {
-		return false, false, true
-	}
-	for _, x := range c {
-		if math.IsInf(x.v.hi, 0) || math.IsNaN(x.v.hi) || math.IsNaN(x.v.lo) || math.IsInf(x.e, 0) || math.IsNaN(x.e) {
-			return false, false, wide
-		}
-	}
-	var sUp, sLo float64
-	for i := range n {
-		a := math.Abs(c[i].v.hi)
-		sUp = a*(1+2*u) + c[i].e + R*sUp
-		sLo = max(a*(1-2*u)-c[i].e, 0) + R*sLo
-	}
-	slack := float64(6*n+12) * u
-	sUp = R*sUp*(1+slack) + float64(2*n+2)*eta
-	sLo = R*sLo*(1-slack) - float64(2*n+2)*eta
-	a0 := math.Abs(c[n].v.hi)
-	c0Lo := max(a0*(1-2*u)-c[n].e, 0) * (1 - 4*u)
-	c0Up := (a0*(1+2*u) + c[n].e) * (1 + 4*u)
-	if math.IsInf(sUp, 0) || math.IsNaN(sUp) || math.IsInf(c0Up, 0) {
-		return false, false, wide
-	}
-	switch {
-	case c0Lo > sUp:
-		return true, true, wide
-	case c0Up <= sLo:
-		return false, true, wide
-	}
-	return false, false, wide
-}
-
-// originDiskRootFree reports whether det(sI − A), in exact arithmetic, has
-// no root in |s| ≤ r, by Rouché's theorem: its constant term exceeds the
-// sum of the other terms' moduli on |s| = r, bounded above. A is scaled
-// exactly to integers by 2^k, which scales the roots and r by 2^k too.
-func originDiskRootFree(A *mat.Dense, r float64) bool {
-	if !(r < math.Inf(1)) {
-		return false
-	}
-	raw := A.RawMatrix()
-	n := raw.Rows
-	e0 := math.MaxInt
-	for i := range n {
-		for _, v := range raw.Data[i*raw.Stride : i*raw.Stride+n] {
-			if v != 0 {
-				_, e := math.Frexp(v)
-				e0 = min(e0, e)
-			}
-		}
-	}
-	if e0 == math.MaxInt {
-		return false
-	}
-	m := make([][]*big.Int, n)
-	for i := range n {
-		m[i] = make([]*big.Int, n)
-		for j, v := range raw.Data[i*raw.Stride : i*raw.Stride+n] {
-			f, e := math.Frexp(v)
-			x := big.NewInt(int64(math.Ldexp(f, 53)))
-			m[i][j] = x.Lsh(x, uint(e-e0))
-		}
-	}
-	coef := intCharPoly(m)
-	const prec = 256
-	up := func() *big.Float { return new(big.Float).SetPrec(prec).SetMode(big.ToPositiveInf) }
-	rr := up().SetFloat64(r)
-	rr.SetMantExp(rr, 53-e0)
-	sum, pow, t := up(), up().SetInt64(1), up()
-	for i := n - 1; i >= 0; i-- {
-		pow.Mul(pow, rr)
-		t.SetInt(new(big.Int).Abs(coef[i]))
-		sum.Add(sum, t.Mul(t, pow))
-	}
-	c0 := new(big.Float).SetPrec(prec).SetMode(big.ToNegativeInf).SetInt(new(big.Int).Abs(coef[n]))
-	return c0.Cmp(sum) > 0
 }
 
 // errOffDCPoleUnverified rejects a pole limit off DC whose pole the
@@ -591,229 +211,10 @@ func verifyOffDCPole(sys *System, pt frequencyPoint, sp poleGeometry, singularEr
 	return fmt.Errorf("%w (%w)", errOffDCPoleUnverified, singularErr)
 }
 
-// legacyResidueCount and certifiedResidueCount count the pole limits
-// decided by the legacy residue test (legacyPoleLimit; tag legacy-residue,
-// 7BNFBQ) and by certifiedPoleLimit, for the census.
-var legacyResidueCount, certifiedResidueCount atomic.Int64
-
-// poleLimitTau is the documented accuracy of a finite pole-limit entry,
-// FreqResponse's "about 1e-12 relative accuracy (1e-9 at a repeated pole)"
-// (frequency.go), which certifiedPoleLimit requires of its bound.
-const (
-	poleLimitTauSimple   = 1e-12
-	poleLimitTauRepeated = 1e-9
-)
-
-// poleLimitInto sets dst to the response at s, a numerical pole of the
-// realization at which eval fails. Within the rounding disk of DC (s = 0,
-// or z = 1 discrete) of an explicit delay-free sys it is
-// certifiedPoleLimit where that decides every entry; everywhere else, and
-// where it leaves an entry undecided, it is legacyPoleLimit, counted in
-// legacyResidueCount. When eval also fails
-// off s the model is singular everywhere and singularErr is returned.
-// poleStepFraction sets the step only; on the certified path it decides
-// no value.
-func poleLimitInto(eval func(frequencyPoint, []complex128) error, sys *System, pt frequencyPoint, rho float64, dst []complex128, singularErr error) error {
-	s := pt.value()
-	if done, err := certifiedPoleLimit(eval, sys, pt, rho, dst, singularErr); done {
-		certifiedResidueCount.Add(1)
-		return err
-	}
-	legacyResidueCount.Add(1)
-	return legacyPoleLimit(eval, sys, s, rho, dst, singularErr)
-}
-
-// errExactOffDC is certifiedPoleLimit's success with the stored model's
-// exact response off DC (exactResponseAt): a solved value, which
-// evalWithPoleLimitGated returns without the double-double demotion.
-var errExactOffDC = errors.New("exact response off DC")
-
 var errPoleLimitDisk = fmt.Errorf("pole limit inside the DC rounding disk: %w", ErrAccuracyUnverified)
 
-// certifiedPoleLimit is the structured residue test (structuredResidue,
-// A2OX65) of an explicit delay-free sys with an eigenvalue inside its own
-// rounding disk of DC, at s within that disk (poleCluster.disk): DC itself
-// or a point the data cannot tell from it. Five samples at s + kδ,
-// δ = poleStepFraction·rho0 the scale of the residue at DC (growCluster),
-// make each entry a pole (poleResponse) or finite (the quadratic
-// extrapolation of its first three samples, within poleLimitTau of
-// itself), in double or else on double-double samples. Where the core
-// (eigenvalues samples cannot tell from DC) is nonempty and dc·I − A is
-// exactly nonsingular, the response at DC is instead the stored model's
-// exact one (exactDC). Off DC inside the disk, exactResponseAt evaluates a regular
-// point. At an exactly singular point, exactDiskPole computes the limit
-// entry by entry and the call retains ErrAccuracyUnverified. done is false, leaving dst unchanged, outside
-// that scope (n > exactDetMaxOrder included) or where any entry stays
-// undecided. A
-// finite entry beside a pole inside its own rounding disk, n ≤
-// exactDetMaxOrder, is checked against the stored model's response at DC
-// (dcPoleLimitCheck).
-func certifiedPoleLimit(eval func(frequencyPoint, []complex128) error, sys *System, pt frequencyPoint, rho float64, dst []complex128, singularErr error) (done bool, err error) {
-	s := pt.value()
-	if sys.internalDelayCount() > 0 {
-		return false, nil
-	}
-	ps, ok := cachedPoleSchur(sys)
-	if !ok || ps.n > exactDetMaxOrder {
-		return false, nil
-	}
-	dc := dcPoint(sys)
-	cl, ok := ps.dcCluster(dc)
-	if !ok || !(cmplx.Abs(s-dc) <= cl.disk) {
-		return false, nil
-	}
-	if s != dc {
-		g, _, ok := exactResponseAt(ps, pt)
-		if !ok {
-			exactDiskPole(ps, pt, dst)
-			return true, fmt.Errorf("%w (%w)", errPoleLimitDisk, singularErr)
-		}
-		copy(dst, g)
-		return true, errExactOffDC
-	}
-	if gain, overflow, _ := ps.exactDC(dc); exactDCScope(ps, cl, sys) {
-		if overflow {
-			return true, fmt.Errorf("response at DC overflows float64: %w", ErrOverflow)
-		}
-		raw := gain.RawMatrix()
-		for j := range dst {
-			dst[j] = complex(raw.Data[(j/raw.Cols)*raw.Stride+j%raw.Cols], 0)
-		}
-		return true, nil
-	}
-	tau := poleLimitTauSimple
-	if cl.q0 > 1 {
-		tau = poleLimitTauRepeated
-	}
-	k := len(dst)
-	delta := poleStepFraction * cl.rho0
-	g := make([]complex128, 5*k)
-	for i := range 5 {
-		if err := eval(pointAt(s+complex(float64(i+1)*delta, 0)), g[i*k:(i+1)*k]); err != nil {
-			return false, nil
-		}
-	}
-	key := dcLimitKey(s, delta, g)
-	if r, hit := ps.dcLimitMemo(key); hit {
-		if r.done {
-			copy(dst, r.dst)
-		}
-		return r.done, nil
-	}
-	done = certifiedDCLimit(ps, cl, sys, s, delta, tau, g, dst)
-	ps.storeDCLimit(key, done, dst)
-	return done, nil
-}
-
-// certifiedDCLimit is certifiedPoleLimit at DC from its double samples g,
-// a function of the model, s, δ and g alone, which ps memoizes
-// (dcLimitMemo); done is false where an entry stays undecided.
-func certifiedDCLimit(ps *poleSchurData, cl *poleCluster, sys *System, s complex128, delta, tau float64, g, dst []complex128) bool {
-	k := len(dst)
-	rt := structuredResidue(ps, cl, s, delta, g, unitRoundoff, tau)
-	if rt == nil {
-		return false
-	}
-	b3 := slices.Clone(rt.b3)
-	pole := make([]bool, k)
-	var gd []complex128
-	for j := range k {
-		if rt.pole[j] || rt.finite[j] {
-			pole[j] = rt.pole[j]
-			continue
-		}
-		if gd == nil {
-			gd = make([]complex128, 5*k)
-			for i := range 5 {
-				if ddResponse(sys, pointAt(s+complex(float64(i+1)*delta, 0)), gd[i*k:(i+1)*k]) != nil {
-					return false
-				}
-			}
-			if rt = structuredResidue(ps, cl, s, delta, gd, ddUnitRoundoff, tau); rt == nil {
-				return false
-			}
-		}
-		if !rt.pole[j] && !rt.finite[j] {
-			return false
-		}
-		pole[j] = rt.pole[j]
-		b3[j] = rt.b3[j]
-		for i := range 5 {
-			g[i*k+j] = gd[i*k+j]
-		}
-	}
-	for j := range dst {
-		if pole[j] {
-			dst[j] = poleResponse
-			continue
-		}
-		var v complex128
-		for i, w := range poleExtrap3 {
-			v += complex(w, 0) * g[i*k+j]
-		}
-		dst[j] = v
-	}
-	if slices.Contains(pole, false) {
-		dcPoleLimitCheck(ps, sys, s, b3, pole, dst)
-	}
-	return true
-}
-
-// dcLimitKey is certifiedDCLimit's memo key: the bits of s, δ and the
-// samples.
-func dcLimitKey(s complex128, delta float64, g []complex128) string {
-	b := make([]byte, 0, 8*(3+2*len(g)))
-	put := func(v float64) { b = binary.LittleEndian.AppendUint64(b, math.Float64bits(v)) }
-	put(real(s))
-	put(imag(s))
-	put(delta)
-	for _, v := range g {
-		put(real(v))
-		put(imag(v))
-	}
-	return string(b)
-}
-
-type dcLimitResult struct {
-	done bool
-	dst  []complex128
-}
-
-func (ps *poleSchurData) dcLimitMemo(key string) (dcLimitResult, bool) {
-	ps.mu.Lock()
-	defer ps.mu.Unlock()
-	r, ok := ps.dcLimit[key]
-	return r, ok
-}
-
-func (ps *poleSchurData) storeDCLimit(key string, done bool, dst []complex128) {
-	ps.mu.Lock()
-	defer ps.mu.Unlock()
-	if ps.dcLimit == nil {
-		ps.dcLimit = make(map[string]dcLimitResult)
-	}
-	ps.dcLimit[key] = dcLimitResult{done: done, dst: slices.Clone(dst)}
-}
-
-// exactDCScope reports whether certifiedPoleLimit takes the stored
-// model's exact response at DC: the core of cl is nonempty and dc·I − A
-// exactly nonsingular.
-func exactDCScope(ps *poleSchurData, cl *poleCluster, sys *System) bool {
-	_, _, singular := ps.exactDC(dcPoint(sys))
-	return cl.q0 > 0 && !singular
-}
-
-// diskResponseResolved reports whether certifiedPoleLimit's value at s,
-// off DC inside the dc rounding disk of the explicit delay-free sys of
-// order up to exactDetMaxOrder, is exactly solved (exactResponseAt)
-// rather than a pole limit.
-func diskResponseResolved(sys *System, s complex128) bool {
-	_, ok := inExactDiskScope(sys, s)
-	return ok
-}
-
-// legacyPoleLimit is the pole limit by the legacy residue test (tag
-// legacy-residue): each entry is the quadratic extrapolation to s of eval
+// poleLimit sets dst to the limit of the response at s, a pole of the
+// model where eval fails: each entry is the quadratic extrapolation to s of eval
 // at s+kδ, k = 1, 2, 3, δ = poleStepFraction·rho, unless kδ·G(s+kδ)
 // extrapolates to a nonzero residue, in which case the entry is
 // poleResponse. A residue below poleResidueFloor times the largest one is
@@ -821,9 +222,9 @@ func diskResponseResolved(sys *System, s complex128) bool {
 // not reach. Finite entries carry an extrapolation error of order (δ/rho)³
 // plus rounding of order eps·(rho/δ)^q from a pole of order q; for q > 1
 // they are instead quartic extrapolations from five points with
-// δ = rho·eps^{1/(q+5)}, which balances the two. It is base's rule
-// unchanged, internal-delay models included.
-func legacyPoleLimit(eval func(frequencyPoint, []complex128) error, sys *System, s complex128, rho float64, dst []complex128, singularErr error) error {
+// δ = rho·eps^{1/(q+5)}, which balances the two. When eval also fails off s
+// the model is singular everywhere and singularErr is returned.
+func poleLimit(eval func(frequencyPoint, []complex128) error, sys *System, s complex128, rho float64, dst []complex128, singularErr error) error {
 	k := len(dst)
 	g := make([]complex128, 5*k)
 	sample := func(points int, delta float64) error {
@@ -873,65 +274,6 @@ func legacyPoleLimit(eval func(frequencyPoint, []complex128) error, sys *System,
 		dst[j] = v
 	}
 	return nil
-}
-
-// dcPoleLimitCheck is step 2 of poleLimitInto: at DC, n ≤
-// exactDetMaxOrder and a pole inside its own rounding disk of DC, each
-// finite entry f̂ is replaced by the stored model's response v there where
-// |v − f̂| is within f̂'s bound b3 (residueTerms), and by poleResponse
-// otherwise. v is the double-double response, or where that is singular
-// or underflows the exact one; an exactly singular sE − A leaves the
-// entries.
-func dcPoleLimitCheck(ps *poleSchurData, sys *System, s complex128, b3 []float64, pole []bool, dst []complex128) {
-	n, _, _ := sys.Dims()
-	dc := s == 0 && sys.IsContinuous() || s == 1 && !sys.IsContinuous()
-	if !dc || n > exactDetMaxOrder {
-		return
-	}
-	v, ok := ps.dcCheckValue(sys, s)
-	if !ok {
-		return
-	}
-	for j := range dst {
-		if pole[j] {
-			continue
-		}
-		if cmplx.Abs(v[j]-dst[j]) <= b3[j] {
-			dst[j] = v[j]
-		} else {
-			dst[j] = poleResponse
-		}
-	}
-}
-
-// dcCheckValue is dcPoleLimitCheck's response v of the stored model at DC
-// s, computed once per model: ok is false where no pole lies inside its
-// own rounding disk of DC or the exact solve finds dc·I − A singular.
-func (ps *poleSchurData) dcCheckValue(sys *System, s complex128) (v []complex128, ok bool) {
-	ps.dcCheckOnce.Do(func() {
-		_, m, p := sys.Dims()
-		if _, inside := dcRoundingDisk(sys); !inside {
-			return
-		}
-		v := make([]complex128, p*m)
-		if ddResponse(sys, pointAt(s), v) != nil {
-			gain, overflow, ok := exactDCGainAtNonsingular(nil, sys.A, sys.B, sys.C, sys.D, real(s))
-			if !ok {
-				return
-			}
-			raw := gain.RawMatrix()
-			for i := range p {
-				for j := range m {
-					v[i*m+j] = complex(raw.Data[i*raw.Stride+j], 0)
-					if overflow {
-						v[i*m+j] = poleResponse
-					}
-				}
-			}
-		}
-		ps.dcCheck, ps.dcCheckOK = v, true
-	})
-	return ps.dcCheck, ps.dcCheckOK
 }
 
 // dcDiskCache memoizes dcRoundingDisk for one system.
@@ -1391,13 +733,6 @@ func (pe *poleEigen) coupling(A *mat.Dense, j, k int) (yax float64, yx complex12
 	return yax, yx
 }
 
-// movement is ε·|y|ᵀ|A||x| / |yᴴx|, the first-order bound on the move of
-// pole k under componentwise rounding of A.
-func (pe *poleEigen) movement(A *mat.Dense, k int) float64 {
-	yax, yx := pe.coupling(A, k, k)
-	return eps() * yax / cmplx.Abs(yx)
-}
-
 // ddResponseInto sets dst to the p×m response C(sE−A)⁻¹B + D of the
 // delay-free realization at pt as ddSISOResponse forms it, with the same
 // elimination for each input column. It reports false, leaving dst
@@ -1489,74 +824,24 @@ func ddResponseResolved(sys *System, pt frequencyPoint, dst []complex128) error 
 // block-triangular solve verifies componentwise. A model without states is
 // its D.
 func ddResponseVerified(sys *System, pt frequencyPoint, dst []complex128) bool {
-	_, ok := ddVerifiedInto(sys, pt, dst, false, nil)
-	return ok
-}
-
-// ddResponseCertified is ddResponseVerified whose value also passes the
-// within-terms certificate (certifyStates) with the I/O delay charges io
-// before it is accepted; a model without states is its D, charged as a
-// rounding (ioCharges.rounded). bar is the certificate's (termsCert.bar),
-// nil for the model without states.
-func ddResponseCertified(sys *System, pt frequencyPoint, dst []complex128, io *ioCharges) (bar []float64, ok bool) {
-	return ddVerifiedInto(sys, pt, dst, true, io)
-}
-
-func ddVerifiedInto(sys *System, pt frequencyPoint, dst []complex128, certify bool, io *ioCharges) (bar []float64, ok bool) {
 	n, m, p := sys.Dims()
 	if n == 0 {
-		return nil, ddResponse(sys, pt, dst) == nil && io.rounded(dst, 0)
+		return ddResponse(sys, pt, dst) == nil
 	}
-	if sys.internalDelayCount() > 0 || certify && sys.IsDescriptor() {
-		return nil, false
+	if sys.internalDelayCount() > 0 {
+		return false
 	}
 	verified := func(s *System) bool {
 		br := newBalancedRealization(s, n, m, p)
 		g := make([]complex128, p*m)
-		var x []complex128
-		if certify {
-			x = make([]complex128, n*m)
-		}
-		bad, err := ddRealizationInto(&br, pt, g, true, x)
-		if err != nil {
+		bad, err := ddRealizationInto(&br, pt, g, true, nil)
+		if err != nil || slices.ContainsFunc(bad, func(e error) bool { return e != nil }) {
 			return false
-		}
-		for _, e := range bad {
-			if e != nil {
-				return false
-			}
-		}
-		if certify {
-			if bar, ok = certifyStates(br, pt, x, g, io); !ok {
-				return false
-			}
 		}
 		copy(dst, g)
 		return true
 	}
-	ok = verified(sys) || verified(blockTriangularSystem(sys))
-	return bar, ok
-}
-
-// certifyStates reports whether g, the response at pt of the explicit
-// balanced realization br from its state solution x (row-major n×m),
-// passes termsCert with br's own double GEPP factors there: through their
-// comparison matrices, else the approximate-inverse tier, whose residual
-// against the stored pencil is compensated as x's rows are.
-func certifyStates(br balancedRealization, pt frequencyPoint, x, g []complex128, io *ioCharges) (bar []float64, ok bool) {
-	if br.e != nil {
-		return nil, false
-	}
-	bd := newBalancedDenseOf(br)
-	if !bd.factorAt(pt) {
-		return nil, false
-	}
-	bd.cert = newTermsCert(&bd.balancedRealization)
-	bd.cert.io = io
-	if _, ok = bd.cert.certify(&bd.balancedRealization, pt, x, br.m, 1, g, bd, nil); !ok {
-		ok = bd.certifyInverse(pt, x, g)
-	}
-	return bd.cert.bar, ok
+	return verified(sys) || verified(blockTriangularSystem(sys))
 }
 
 // errDDSingular is ddRealizationInto's failure other than a lost state: a

@@ -145,7 +145,7 @@ func TestPidtuneDCSignFailedSample(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, ok := eval.try(wc / 1000); ok && !diskResponseResolved(p, eval.td.frequencyPoint(wc/1000).value()) {
+		if _, ok := eval.try(wc / 1000); ok && !eval.diskExact {
 			t.Fatalf("%v/%v: precondition: sample at wc/1000 = %g resolves", c.num, c.den, wc/1000)
 		}
 		if s := pidTuningDCSign(p, eval.try, wc); s != 1 {

@@ -24,7 +24,7 @@ func TestMarginDDLostState(t *testing.T) {
 			pt := pointAt(0)
 			check := func(label string, h complex128, ok bool) {
 				t.Helper()
-				if !ok || !(cmplx.Abs(h-complex(tc.want, 0)) <= 8*termsEps*tc.want) {
+				if !ok || !(cmplx.Abs(h-complex(tc.want, 0)) <= 8*machineEps*tc.want) {
 					t.Errorf("%s got %v ok %t want %g", label, h, ok, tc.want)
 				}
 			}

@@ -17,12 +17,12 @@ import (
 func entryErrWithin(t *testing.T, name string, got, want complex128, tol float64) {
 	t.Helper()
 	if d := cmplx.Abs(got - want); !(d <= tol*cmplx.Abs(want)) {
-		t.Errorf("%s: got %v, want %v: %.3g ε relative, tolerance %g ε", name, got, want, d/cmplx.Abs(want)/termsEps, tol/termsEps)
+		t.Errorf("%s: got %v, want %v: %.3g ε relative, tolerance %g ε", name, got, want, d/cmplx.Abs(want)/machineEps, tol/machineEps)
 	}
 }
 
 func TestDelayFactorExact(t *testing.T) {
-	const tol = 4 * termsEps
+	const tol = 4 * machineEps
 	for _, c := range []struct {
 		name       string
 		sr, w, tau float64
@@ -50,14 +50,14 @@ func TestDelayFactorExact(t *testing.T) {
 
 func TestDelayFactorSumExact(t *testing.T) {
 	got := delayFactorSum(complex(0, 1e4), dd{0.1, 0}.addExact(0.2))
-	entryErrWithin(t, "τ=0.1+0.2", got, complex(-0.975682199885787, -0.21918997428265558), 4*termsEps)
-	if r := delayFactor(complex(0, 1e4), 0.1+0.2); cmplx.Abs(r-got) < 100*termsEps {
+	entryErrWithin(t, "τ=0.1+0.2", got, complex(-0.975682199885787, -0.21918997428265558), 4*machineEps)
+	if r := delayFactor(complex(0, 1e4), 0.1+0.2); cmplx.Abs(r-got) < 100*machineEps {
 		t.Errorf("rounded τ sum agrees with exact: %v", r)
 	}
 }
 
 func TestSampleDelayFactorExact(t *testing.T) {
-	const tol = 4 * termsEps
+	const tol = 4 * machineEps
 	p := complex(0.955336489125606, 0.29552020666133955)
 	pt := frequencyPoint{p: p, q: -cmplx.Conj(p)}
 	for _, c := range []struct {
@@ -72,7 +72,7 @@ func TestSampleDelayFactorExact(t *testing.T) {
 		entryErrWithin(t, "circle", pt.sampleDelayFactor(c.k), c.want, tol)
 	}
 	p1 := complex(0.43502975901051444, 0.900416075364747)
-	entryErrWithin(t, "circle k=1", frequencyPoint{p: p1, q: -cmplx.Conj(p1)}.sampleDelayFactor(1), complex(-0.6214982175505075, -0.7834155765502382), termsEps)
+	entryErrWithin(t, "circle k=1", frequencyPoint{p: p1, q: -cmplx.Conj(p1)}.sampleDelayFactor(1), complex(-0.6214982175505075, -0.7834155765502382), machineEps)
 	entryErrWithin(t, "plain 1.1+0.3i k=50", pointAt(complex(1.1, 0.3)).sampleDelayFactor(50), complex(0.0010405463803334664, -0.0009620710920014088), tol)
 	entryErrWithin(t, "plain 0.9-0.2i k=1000", pointAt(complex(0.9, -0.2)).sampleDelayFactor(1000), complex(6.293943394241835e+34, -1.8480186322344058e+35), tol)
 	if got := pointAt(1e-200).sampleDelayFactor(2); !cmplx.IsInf(got) {
@@ -139,7 +139,7 @@ func TestFreqResponseInputDelayExactPhase(t *testing.T) {
 		{1e12, complex(-9.286957191006998e-13, -3.7084263687450254e-13)},
 		{1e16, complex(-8.284774075401314e-17, 5.600224863303107e-17)},
 	} {
-		freqResponseWithinBar(t, "InputDelay 0.1", sys, c.w, []complex128{c.want}, 6*termsEps)
+		freqResponseWithinBar(t, "InputDelay 0.1", sys, c.w, []complex128{c.want}, 6*machineEps)
 	}
 }
 
@@ -147,7 +147,7 @@ func TestFreqResponseIODelaySumExactPhase(t *testing.T) {
 	sys := firstOrderLag(t, 0)
 	sys.InputDelay = []float64{0.1}
 	sys.OutputDelay = []float64{0.2}
-	freqResponseWithinBar(t, "InputDelay 0.1 OutputDelay 0.2", sys, 1e4, []complex128{complex(-2.1928754030976876e-05, 9.75660271131756e-05)}, 6*termsEps)
+	freqResponseWithinBar(t, "InputDelay 0.1 OutputDelay 0.2", sys, 1e4, []complex128{complex(-2.1928754030976876e-05, 9.75660271131756e-05)}, 6*machineEps)
 }
 
 func TestEvalFrIODelayOffAxisExact(t *testing.T) {
@@ -157,7 +157,7 @@ func TestEvalFrIODelayOffAxisExact(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	entryErrWithin(t, "s=0.5+1e4j", g[0][0], complex(-7.864718890473201e-05, -5.35069495874562e-05), 6*termsEps)
+	entryErrWithin(t, "s=0.5+1e4j", g[0][0], complex(-7.864718890473201e-05, -5.35069495874562e-05), 6*machineEps)
 }
 
 func TestFreqResponseIODelayMatrixExactPhase(t *testing.T) {
@@ -174,7 +174,7 @@ func TestFreqResponseIODelayMatrixExactPhase(t *testing.T) {
 		complex(0.05422628866008447, -0.08402088797064346),
 		complex(1.6169448800323142e-06, -4.0406315405905216e-07),
 		complex(4.163917952592307e-06, -5.206364540163044e-06),
-	}, 8*termsEps)
+	}, 8*machineEps)
 }
 
 // bigDiscreteDelayedLag is h(z)·z^{−k} for h = 1/(z − 0.5) at z = p/conj(p)
@@ -220,7 +220,7 @@ func TestFreqResponseDiscreteInputDelayExact(t *testing.T) {
 				t.Fatalf("k=%g ω=%g: %v", k, w, err)
 			}
 			pt := newTimeDomain(sys.Dt).frequencyPoint(w)
-			entryErrWithin(t, "discrete InputDelay", resp.At(0, 0, 0), bigDiscreteDelayedLag(pt.p, int64(k)), 8*termsEps)
+			entryErrWithin(t, "discrete InputDelay", resp.At(0, 0, 0), bigDiscreteDelayedLag(pt.p, int64(k)), 8*machineEps)
 		}
 	}
 }
@@ -240,11 +240,11 @@ func TestHugeSampleDelayFactor(t *testing.T) {
 	}
 	for _, w := range []float64{0x1p-1023, -0x1p-960} {
 		f := newTimeDomain(1).frequencyPoint(w).sampleDelayFactor(1e308)
-		entryErrWithin(t, "huge delay", f, cmplx.Rect(1, -1e308*w), 8*termsEps)
+		entryErrWithin(t, "huge delay", f, cmplx.Rect(1, -1e308*w), 8*machineEps)
 	}
 	p := complex(0x1p-1024, 1)
 	pt := frequencyPoint{p: p, q: -cmplx.Conj(p)}
-	entryErrWithin(t, "near z=-1", pt.delayFactor(0x1p1023), cmplx.Rect(1, 1), 8*termsEps)
+	entryErrWithin(t, "near z=-1", pt.delayFactor(0x1p1023), cmplx.Rect(1, 1), 8*machineEps)
 }
 
 func TestHugeSampleDelayResponse(t *testing.T) {
@@ -259,18 +259,18 @@ func TestHugeSampleDelayResponse(t *testing.T) {
 	omega := []float64{0x1p-1023, 2.5}
 	for _, s := range nyquistDelayForms(t, sys) {
 		fr, err := s.FreqResponse(omega)
-		if !errors.Is(err, ErrAccuracyUnverified) || fr == nil {
+		if err != nil {
 			t.Fatalf("FreqResponse internal=%v: got %+v, %v", s.HasInternalDelay(), fr, err)
 		}
-		entryErrWithin(t, "FreqResponse", fr.At(0, 0, 0), cmplx.Rect(.5, -1), 8*termsEps)
-		if v := fr.At(1, 0, 0); !(math.Abs(cmplx.Abs(v)-.5) <= 8*termsEps) {
+		entryErrWithin(t, "FreqResponse", fr.At(0, 0, 0), cmplx.Rect(.5, -1), 8*machineEps)
+		if v := fr.At(1, 0, 0); !(math.Abs(cmplx.Abs(v)-.5) <= 8*machineEps) {
 			t.Errorf("internal=%v: H(2.5)=%v, want modulus .5", s.HasInternalDelay(), v)
 		}
 		r, err := s.Nyquist(omega, 0)
-		if !errors.Is(err, ErrAccuracyUnverified) || r == nil || r.RHPPoles != 0 || r.Encirclements != 0 || r.RHPZerosCL != 0 {
+		if err != nil || r == nil || r.RHPPoles != 0 || r.Encirclements != 0 || r.RHPZerosCL != 0 {
 			t.Fatalf("Nyquist internal=%v: got %+v, %v", s.HasInternalDelay(), r, err)
 		}
-		entryErrWithin(t, "Nyquist", r.Contour[0], cmplx.Rect(.5, -1), 8*termsEps)
+		entryErrWithin(t, "Nyquist", r.Contour[0], cmplx.Rect(.5, -1), 8*machineEps)
 	}
 	sys.D.RawMatrix().Data[0] = 2
 	for _, s := range nyquistDelayForms(t, sys) {
@@ -295,7 +295,7 @@ func TestFreqResponseDiscreteIODelayMatrixExact(t *testing.T) {
 	}
 	p := newTimeDomain(sys.Dt).frequencyPoint(w).p
 	for k, d := range []int64{3, 3, 7, 1007} {
-		entryErrWithin(t, "discrete I/O delay matrix", resp.At(0, k/2, k%2), bigDiscreteDelayedLag(p, d), 8*termsEps)
+		entryErrWithin(t, "discrete I/O delay matrix", resp.At(0, k/2, k%2), bigDiscreteDelayedLag(p, d), 8*machineEps)
 	}
 }
 
@@ -389,7 +389,7 @@ func TestIODelayErrPropagatesOverflow(t *testing.T) {
 	}
 
 	sys := lag()
-	path := &nyquistPath{sys: sys, eval: newFrequencyEvaluator(sys).pointEval(), buf: make([]complex128, 1), ioDelay: effectiveIODelayMatrix(sys, 1, 1, true)}
+	path := &nyquistPath{sys: sys, eval: newFrequencyEvaluator(sys).pointEval(1), buf: make([]complex128, 1), ioDelay: effectiveIODelayMatrix(sys, 1, 1, true)}
 	if _, err := path.at(complex(0, w)); !errors.Is(err, ErrOverflow) {
 		t.Errorf("nyquistPath.at: %v; want ErrOverflow", err)
 	}

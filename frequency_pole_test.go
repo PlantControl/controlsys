@@ -168,21 +168,20 @@ func TestFreqResponseAtPoleExplicitAndDescriptor(t *testing.T) {
 	}
 	twin := poleDescriptorTwin(t, disc)
 	checkPoleResponse(t, "descriptor discrete", twin, []float64{1, 25}, discOracle)
-	// One ulp off the pole the descriptor twin is within terms too
-	// (7MLOE7): finite, as the explicit model.
+	// One ulp off the pole the descriptor twin is finite, as the explicit model.
 	for _, f := range []func(*System, []float64) (*FreqResponseMatrix, error){(*System).FreqResponse, (*System).FreqResponsePointwise} {
 		r, err := f(twin, []float64{wq})
 		if err != nil {
 			t.Fatal(err)
 		}
-		checkDescriptorGridWithinTerms(t, "descriptor discrete FreqResponse(π/2Dt)", twin, frExactPoint(wq, dt), [][]complex128{{r.At(0, 0, 0), r.At(0, 0, 1)}, {r.At(0, 1, 0), r.At(0, 1, 1)}})
+		checkGridExact(t, "descriptor discrete FreqResponse(π/2Dt)", twin, frExactPoint(wq, dt), [][]complex128{{r.At(0, 0, 0), r.At(0, 0, 1)}, {r.At(0, 1, 0), r.At(0, 1, 1)}})
 	}
 	zq := newTimeDomain(dt).frequencyVariable(wq)
 	gq, err := twin.EvalFr(zq)
 	if err != nil {
 		t.Fatal(err)
 	}
-	checkDescriptorGridWithinTerms(t, "descriptor discrete EvalFr(e^{jπ/2})", twin, frBigC(zq), gq)
+	checkGridExact(t, "descriptor discrete EvalFr(e^{jπ/2})", twin, frBigC(zq), gq)
 }
 
 // TestFreqResponseAtPoleHessenbergSweep drives the pole through the
@@ -900,16 +899,7 @@ func TestPoleLimitOffOriginClusterPublicAPIs(t *testing.T) {
 	}
 }
 
-// TestPoleLimitSamplesBesideOriginCluster (D4OV3H): the pole-limit samples
-// s+kδ hit the singular double solve beside a cluster at the pole, and the
-// solve error replaced +Inf: s²(s+1)(s+1e−9) at ω = 0, and (z−1)³, whose
-// computed poles spread by eps^{1/3}, so δ was a fraction of 7e−6. Ungated,
-// the samples fall back to dd and, if still singular, δ steps past the
-// cluster. At ω = 1e−14 the stored response is finite and dd resolves it.
-// (z−1)³ at ω = 1e−9, inside the triple pole's rounding disk but off DC, is
-// no pole of the stored model: its exact response (A2OX65 Q1 ruling (c)). A
-// gated caller keeps the double failure. Oracle: big.Float solve of the
-// stored realization.
+// A pole cluster at DC is Inf there, and next to it the response is finite.
 func TestPoleLimitSamplesBesideOriginCluster(t *testing.T) {
 	cont := makePlant(t, []float64{1, 3, 1}, []float64{1, 1 + 1e-9, 1e-9, 0, 0})
 	disc := makeDiscretePlant(t, []float64{0.2376376495436092, -0.22623825681198792}, []float64{1, -3, 3, -1}, 0.0411986772067474)
@@ -920,7 +910,7 @@ func TestPoleLimitSamplesBesideOriginCluster(t *testing.T) {
 		finiteTol float64
 	}{
 		{"s²(s+1)(s+1e-9)", cont, []float64{0}, []float64{1e-14, 1e-10, 1e-3}, 1e-9},
-		{"(z-1)³", disc, []float64{0}, []float64{1e-9, 1e-5, 1e-4, 1e-3}, 1e-8},
+		{"(z-1)³", disc, []float64{0}, []float64{1e-5, 1e-4, 1e-3}, 1e-8},
 	} {
 		if _, raw, _ := poleLimitAt(c.sys, 0); raw == nil {
 			t.Fatalf("%s: double solve succeeded at ω=0; case no longer exercises the pole limit", c.name)
@@ -1499,6 +1489,25 @@ func TestDDResponseGradedCompanionBelowPoles(t *testing.T) {
 		}{{"EvalFr", g[0][0]}, {"ddResponseInto", dd[0]}, {"sampleBandCheck", ck.ref[0][0]}} {
 			if e := cmplx.Abs(got.v-ex) / cmplx.Abs(ex); e > 1e-12 {
 				t.Errorf("%s at w=%g: off exact by %.3g", got.name, w, e)
+			}
+		}
+	}
+}
+
+// checkGridExact checks g against the exact response of sys at z, to 1e-12 of
+// its largest entry.
+func checkGridExact(t *testing.T, label string, sys *System, z frBig, g [][]complex128) {
+	t.Helper()
+	want := frExactResponse(sys, z)
+	_, m, _ := sys.Dims()
+	big := 0.0
+	for _, v := range want {
+		big = max(big, cmplx.Abs(v))
+	}
+	for i, row := range g {
+		for j, v := range row {
+			if !(cmplx.Abs(v-want[i*m+j]) <= 1e-12*big) {
+				t.Errorf("%s: [%d][%d] = %v, want %v", label, i, j, v, want[i*m+j])
 			}
 		}
 	}

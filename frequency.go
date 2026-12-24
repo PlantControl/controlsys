@@ -1,6 +1,7 @@
 package controlsys
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -131,114 +132,27 @@ func unwrapBodePhase(phase []float64, p, m, nw int) {
 }
 
 // FreqResponse evaluates the response at each omega (rad/s; z = e^{jωDt} for
-// discrete models). A discrete z is taken exactly on the unit circle, as
-// z = (1+jν)/(1−jν) with ν = tan(ωDt/2), rather than as e^{jωDt} rounded to
-// complex128, which lies up to ε off the circle and would move the response
-// by about ε/d relative at distance d from a lightly damped pole. Near such a
-// pole the solve is refined against the exact pencil.
+// discrete models, taken exactly on the unit circle). Each frequency is one
+// solve of the balanced pencil, refined where it is ill-conditioned and
+// repeated in double-double arithmetic where it is singular in double.
 //
-// For an explicit model without internal delays the response is within
-// terms: a nil error certifies each entry ĥ within the rounding of the
-// stored data's terms, |ĥ − h| ≤ δ/(1−η) for the stored model's exact
-// response h, with δ = u(|c||M||A||M||b| + |c||M||b| + |D|), M = (λI − A)⁻¹
-// at the exact point λ, η = u·ρ(|M||A|) < 1 and u = n·ε. The double solve's
-// value stands where an a posteriori certificate proves |ĥ − h| ≤ δ;
-// elsewhere the point takes the double-double response where it is
-// componentwise verified and passes the same certificate, then for n ≤ 16
-// the exact response. A point none of these settles keeps its best
-// estimate: the result is returned in full with ErrAccuracyUnverified,
-// naming the first such ω. At DC (ω = 0: s = 0, or z = 1) the response is
-// DCGain's gain where DCGain returns nil, DCGain's value and error where
-// DCGain is unverified and λI − A is exactly singular there, and otherwise
-// the chain above. An entry is infinite only at an exact pole of the
-// stored model, λI − A exactly singular (for n > 16 shown on a diagonal
-// block of order up to 16 of its block-triangular form): a pencil singular
-// only within rounding is no pole, and its response is finite.
+// As MATLAB freqresp and evalfr, a frequency at a pole of the model is not an
+// error: entries the pole reaches are infinite (cmplx.IsInf reports true;
+// their phase is meaningless) and the other entries keep their finite values,
+// to about 1e-12 relative accuracy (1e-9 at a repeated pole). A frequency
+// merely near a pole, as beside a lightly damped pair, gives large finite
+// values, and a pole of the delay-free plant that an internal delay loop
+// moves is not a pole of the model. At DC (s = 0, or z = 1) the response is
+// DCGain's, with its error. ErrSingularTransform remains for models singular
+// at every frequency near omega, such as det(sE-A) ≡ 0.
 //
-// As MATLAB freqresp and evalfr return Inf rather than failing at a pole, a
-// frequency at a pole of the model is not an error, for descriptor and
-// internal-delay realizations and at an exact pole of an explicit one:
-// entries the pole reaches are
-// infinite (cmplx.IsInf reports true; their phase is meaningless), and the
-// other entries keep their finite values, extrapolated from nearby points to
-// about 1e-12 relative accuracy (1e-9 at a repeated pole). A pole of the delay-free plant that an
-// internal delay loop moves, such as an integrator inside the loop, is not a
-// pole of the model and evaluates to its finite value. Where the pencil is
-// singular to working precision the delay-free response is solved in
-// double-double arithmetic, and the frequency is a pole where that is
-// singular too or puts a pole within about 2e-15 times the largest pole
-// magnitude of the frequency. A
-// frequency merely near a pole, as beside a lightly damped pair, gives large
-// finite values. ErrSingularTransform remains for models singular at every
-// frequency near omega, such as det(sE-A) ≡ 0.
+// Delays are exact: each factor e^{−sτ} (z^{−k} discrete) is formed for the
+// stored delay within a few ε at any ωτ, so the phase does not drift. A
+// factor that is not finite, as where ω·τ overflows or at ω = ±Inf, returns
+// ErrOverflow and no value.
 //
-// For a delay-free descriptor model the response is within terms as for a
-// model with internal delays (below) with N = 0: a nil error certifies
-// each entry ĥ within δ = u(|C||M||P_d||M||B| + |C||M||B| + |D|),
-// M = (λE − A)⁻¹ at the exact point λ, |P_d| = |λ||E| + |A|, u = 4(n+5)ε.
-// A point the double solve does not certify is solved again in
-// double-double, its error bounded through the computed inverse, and
-// certified there where that bound is within δ. An entry is infinite only
-// where λE − A is exactly singular (shown on a diagonal block of order up
-// to 16 of its block-triangular form), where it takes the pole limit. A
-// point none of these settles keeps its best estimate with
-// ErrAccuracyUnverified, and a sweep holding one is returned in full with
-// the error, naming the first such ω. At DC (s = 0, z = 1) it returns
-// DCGain's gain where DCGain returns nil; otherwise the pole-limit
-// evaluation, with ErrAccuracyUnverified unless the DC pencil is exactly
-// singular (n ≤ 16).
-//
-// For a model without internal delays, explicit or descriptor, off DC, an
-// entry whose modulus lies below float64's normal range (2⁻¹⁰²²), its I/O
-// delay applied, keeps a nil error only where its rounding bound
-// u·(terms) is itself normal, or where it is the exact response: D_ij
-// where output i reads no state input j reaches (for a descriptor model,
-// no perfect matching joins them), or a value proved equal to the exact
-// response by a solve of order up to 16. Otherwise it is returned with
-// ErrAccuracyUnverified: a rounding there errs by up to 2⁻¹⁰⁷⁴
-// absolutely, beyond a relative bound that underflows too. On an
-// I/O-delayed channel this check precedes multiplication, since a factor
-// that lifts a tiny entry into the normal range also lifts its rounding
-// error. A delayed product below the normal range is unverified unless
-// it is an exact zero.
-//
-// For a model with internal delays the response is the stored model's at
-// the exact point λ (jω, or the exact on-circle z) with each internal delay
-// factor Δ_k = e^{−λτ_k} (z^{−τ_k}) for the stored τ_k exactly, formed
-// within a few ε, at any ωτ: h = c·P⁻¹·b + D of the closed pencil
-// P = [λE − A, −B2·Δ; −C2, I − D22·Δ], b = [B; D21], c = [C, D12·Δ]. It is
-// within terms: a nil error certifies each entry ĥ within
-// δ = u(|c||M||P_d||M||b| + |c||M||b| + |D|), M = P⁻¹, u = 4(n+N+5)ε,
-// |P_d| = [|λ||E| + |A|, |B2||Δ|; |C2|, |D22||Δ|]: only stored entries get
-// room, and the delay loop's identity, a missing E's identity, λ and Δ are
-// exact. Where C2, D21 and D22 are zero the delays do not reach the
-// response, and it is the delay-free core's under the core's own promise.
-// At DC (s = 0, z = 1) the response is DCGain's value and Inf pattern where
-// DCGain returns nil, its value and error where DCGain is unverified, and,
-// where DCGain finds I − D22 singular and returns no value, the computed
-// response with ErrAccuracyUnverified. An entry is infinite only where the
-// closed pencil is exactly singular, shown on a diagonal block of order up
-// to 16 of its block-triangular form that no delay channel enters; a
-// pencil singular only within rounding, or near-singular where I − D22·Δ
-// nearly vanishes, is no pole, and its response is finite. A point not
-// certified keeps its best estimate: the result is returned in full with
-// ErrAccuracyUnverified, naming the first such ω. Margin, AllMargin,
-// HinfNorm, Nyquist's encirclement count and Pidtune's evaluator keep
-// their own route for internal-delay models and may differ from
-// FreqResponse by rounding there.
-//
-// I/O delays (InputDelay, OutputDelay, Delay) are exact: each channel's
-// factor e^{−sτ} (z^{−k} discrete) is formed within a few ε of its exact
-// value for the stored ω and the unrounded sum τ of its stored delays, at
-// any ωτ (z^{−k} for k < 2⁴⁵), so the phase does not drift by ε·ωτ. Where a
-// factor is not finite, as where ω·τ overflows or at ω = ±Inf, where
-// e^{−jωτ} has no limit, the call returns ErrOverflow and no value. For an
-// explicit or descriptor model a nil error also covers the delay. The
-// delayed entry is within |f|δ of its exact value. A point is unverified where
-// that charge does not fit δ, as for a summed delay at ωτ beyond about
-// 1e15, a factor of 2⁵² samples or more, or (EvalFr) a factor modulus
-// e^{−Re(s)τ} below the normal range. An overflowing product of finite
-// operands keeps its value with ErrAccuracyUnverified.
+// A point left with ErrAccuracyUnverified keeps its value: the response is
+// returned in full with the error, which names the first such ω.
 //
 // An empty omega returns ErrInvalidArgument. The result owns a copy of omega.
 func (sys *System) FreqResponse(omega []float64) (*FreqResponseMatrix, error) {
@@ -301,23 +215,10 @@ func (sys *System) Bode(omega []float64, nPoints int) (*BodeResult, error) {
 }
 
 // EvalFr evaluates the response at the complex point s (z for discrete
-// models), as given. At a pole it follows the FreqResponse contract, as it
-// does on an internal-delay model at any s, with |Δ_k| = e^{−Re(s)τ_k} in
-// δ: a value it does not certify comes with ErrAccuracyUnverified. For
-// continuous models EvalFr(jω) is bit-identical to FreqResponse at ω. A
-// discrete FreqResponse evaluates on the unit circle. EvalFr generally
-// receives a rounded z for e^{jωDt}, so agreement depends on the
-// conditioning of G at z. If a point off DC inside the DC rounding disk
-// makes the explicit state pencil exactly singular, EvalFr can return
-// channel limits with ErrAccuracyUnverified. A pole gives an infinite
-// response and a removable singularity keeps its finite limit.
-//
-// I/O delay factors are exact as in FreqResponse, including e^{−Re(s)τ}.
-// Where an I/O delay amplifies a response below the normal range, a
-// small exact solve can postpone rounding until after multiplication.
-// At z = 0, an exact pole of z^{−k}, each delayed entry is Inf with a nil
-// error. Any other non-finite factor, including at an infinite s, returns
-// ErrOverflow.
+// models), as given, under the contract of FreqResponse. For continuous
+// models EvalFr(jω) is bit-identical to FreqResponse at ω; a discrete z is a
+// rounded e^{jωDt}, so there agreement depends on the conditioning of G at z.
+// At z = 0, a pole of z^{−k}, each delayed entry is Inf.
 func (sys *System) EvalFr(s complex128) ([][]complex128, error) {
 	e, err := validFrequencyEvaluator(sys, "EvalFr")
 	if err != nil {
@@ -382,55 +283,37 @@ func unverifiedResponse[T any](resp *T, err error) (*T, error) {
 }
 
 func (e frequencyEvaluator) response(ctx context.Context, omega []float64) (*FreqResponseMatrix, error) {
-	if e.sys.HasInternalDelay() {
-		return e.lftResponse(ctx, omega, false)
-	}
-
-	data := make([]complex128, len(omega)*e.p*e.m)
-	if e.sys.IsDescriptor() {
-		unverified, first, err := e.descriptorSweepInto(ctx, omega, data)
-		if err != nil {
-			return nil, err
-		}
-		at, warning, err := applyIODelayPhase(ctx, e.sys, omega, data, e.p, e.m, true)
-		if err != nil {
-			return nil, err
-		}
-		if warning != nil && at < first {
-			unverified = sweepPointErr(omega[at], warning)
-		}
-		return e.matrix(data, omega), unverified
-	}
-	if err := e.sweepInto(ctx, omega, data, e.pointSolver(len(omega))); err != nil {
-		if errors.Is(err, ErrAccuracyUnverified) {
-			return e.matrix(data, omega), err
-		}
-		return nil, err
-	}
-	return e.matrix(data, omega), nil
+	return e.sweep(ctx, omega, len(omega))
 }
 
 // responsePointwise evaluates each frequency exactly as response would for
-// a one-element sweep: balanced dense solve, the pole limit where it is
-// singular, then the I/O delay phase.
+// a one-element sweep.
 func (e frequencyEvaluator) responsePointwise(omega []float64) (*FreqResponseMatrix, error) {
-	if e.sys.HasInternalDelay() {
-		return e.lftResponse(context.Background(), omega, true)
-	}
-	if e.sys.IsDescriptor() {
-		// This path already evaluates one frequency at a time with
-		// batch-size-independent arithmetic.
-		return e.response(context.Background(), omega)
-	}
+	return e.sweep(context.Background(), omega, 1)
+}
 
-	data := make([]complex128, len(omega)*e.p*e.m)
-	if err := e.sweepInto(context.Background(), omega, data, e.pointSolver(1)); err != nil {
-		if errors.Is(err, ErrAccuracyUnverified) {
-			return e.matrix(data, omega), err
+// sweep evaluates each frequency with the solver of an nw-point sweep. A
+// point left unverified keeps its value and the sweep goes on; its error
+// names the first such ω. Any other error ends the sweep.
+func (e frequencyEvaluator) sweep(ctx context.Context, omega []float64, nw int) (*FreqResponseMatrix, error) {
+	pm := e.p * e.m
+	data := make([]complex128, len(omega)*pm)
+	sp := e.sweepPoint(nw)
+	var unverified error
+	for k, w := range omega {
+		if err := ctx.Err(); err != nil {
+			return nil, err
 		}
-		return nil, err
+		if err := sp.into(w, data[k*pm:(k+1)*pm]); err != nil {
+			if !errors.Is(err, ErrAccuracyUnverified) {
+				return nil, err
+			}
+			if unverified == nil {
+				unverified = err
+			}
+		}
 	}
-	return e.matrix(data, omega), nil
+	return e.matrix(data, omega), unverified
 }
 
 // frequencyPointSolver evaluates the delay-free explicit response at one
@@ -439,136 +322,80 @@ type frequencyPointSolver interface {
 	evalInto(pt frequencyPoint, dst []complex128) error
 }
 
-// sweepInto evaluates each frequency with solver (sweepPoint). A point
-// left unverified (ErrAccuracyUnverified) keeps its estimate and the sweep
-// goes on: it returns the first such error, naming its ω, once every point
-// is filled, and any other error at once.
-func (e frequencyEvaluator) sweepInto(ctx context.Context, omega []float64, data []complex128, solver frequencyPointSolver) error {
-	pm := e.p * e.m
-	sp := e.sweepPoint(solver)
-	var unverified error
-	for k, w := range omega {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if err := sp.into(w, data[k*pm:(k+1)*pm]); err != nil {
-			if !errors.Is(err, ErrAccuracyUnverified) {
-				return err
-			}
-			if unverified == nil {
-				unverified = err
-			}
-		}
-	}
-	return unverified
-}
-
-// sweepPoint is FreqResponse's evaluation of one frequency of a model
-// without internal delays: DCGain's route at DC (dcResponseInto), else eval
-// with the pole limit where the pencil is singular, then the I/O delay
-// phase.
+// sweepPoint evaluates one frequency of a model: DCGain at DC, elsewhere a
+// refined solve with the pole limit where the pencil is singular, then the
+// I/O delays.
 type sweepPoint struct {
 	e     frequencyEvaluator
 	eval  func(frequencyPoint, []complex128) error
 	delay *mat.Dense
 }
 
-func (e frequencyEvaluator) sweepPoint(solver frequencyPointSolver) sweepPoint {
-	return sweepPoint{e: e, eval: e.withinTerms(solver), delay: effectiveIODelayMatrix(e.sys, e.p, e.m, true)}
+func (e frequencyEvaluator) sweepPoint(nw int) sweepPoint {
+	delay := effectiveIODelayMatrix(e.sys, e.p, e.m, true)
+	if core, ok := lftCore(e.sys); ok && e.sys.HasInternalDelay() {
+		e = newFrequencyEvaluator(core)
+	}
+	return sweepPoint{e: e, eval: e.pointEval(nw), delay: delay}
 }
 
-// into sets dst to the response at w. An unverified point keeps its
-// estimate in dst and returns its error naming ω; an I/O delay overflow
-// supersedes it.
+// into sets dst to the response at w. An unverified point keeps its value
+// in dst and returns its error naming ω.
 func (s sweepPoint) into(w float64, dst []complex128) error {
-	pt := s.e.pointAt(w)
-	if done, err := dcResponseInto(s.e.sys, pt, dst); done {
-		return sweepPointErr(w, err)
-	}
-	err := s.eval(pt, dst)
-	if err != nil && !errors.Is(err, ErrAccuracyUnverified) {
-		return atFrequency(w, err)
-	}
-	if s.delay != nil {
-		warning, derr := applyIODelayMatrixChecked(s.e.sys, pt, dst, s.e.p, s.e.m, s.delay)
-		if derr != nil {
-			return atFrequency(w, derr)
-		}
-		if err == nil {
-			err = warning
-		}
-	}
-	return sweepPointErr(w, err)
-}
-
-func sweepPointErr(w float64, err error) error {
-	if errors.Is(err, ErrAccuracyUnverified) {
+	if err := s.at(s.e.pointAt(w), dst); err != nil {
 		return fmt.Errorf("at ω = %g: %w", w, err)
 	}
-	return atFrequency(w, err)
+	return nil
+}
+
+func (s sweepPoint) at(pt frequencyPoint, dst []complex128) error {
+	if s.e.m == 0 || s.e.p == 0 {
+		return nil
+	}
+	dc, err := s.undelayed(pt, dst)
+	if err != nil && !errors.Is(err, ErrAccuracyUnverified) || dc || s.delay == nil {
+		return err
+	}
+	warning, derr := applyIODelayMatrixChecked(s.e.sys, pt, dst, s.e.p, s.e.m, s.delay)
+	return cmp.Or(derr, err, warning)
+}
+
+// undelayed is at without the I/O delays; dc reports the DC point, where
+// they have no effect.
+func (s sweepPoint) undelayed(pt frequencyPoint, dst []complex128) (dc bool, err error) {
+	if pt.value() == dcPoint(s.e.sys) {
+		g, err := s.e.sys.DCGain()
+		if g != nil || errors.Is(err, ErrOverflow) {
+			if g != nil {
+				for i := range s.e.p {
+					for j := range s.e.m {
+						dst[i*s.e.m+j] = complex(g.At(i, j), 0)
+					}
+				}
+			}
+			return true, err
+		}
+	}
+	return false, evalWithPoleLimit(s.eval, s.e.sys, pt, dst)
 }
 
 func (e frequencyEvaluator) eval(s complex128) ([][]complex128, error) {
-	if e.sys.HasInternalDelay() {
-		return e.lftEval(s)
-	}
-	return e.evalPoint(pointAt(s), true)
-}
-
-// evalPoint evaluates one frequency point. At a pole of the model it
-// returns the pole limit (see FreqResponse), or with poleLimit false the
-// solver's ErrSingularTransform.
-func (e frequencyEvaluator) evalPoint(pt frequencyPoint, poleLimit bool) ([][]complex128, error) {
 	data := make([]complex128, e.p*e.m)
-	if poleLimit && !e.sys.HasInternalDelay() && !e.sys.IsDescriptor() {
-		if done, err := dcResponseInto(e.sys, pt, data); done {
-			if err != nil && !errors.Is(err, ErrAccuracyUnverified) {
-				return nil, err
-			}
-			return complexFlatToGrid(data, e.p, e.m), err
-		}
-		err := e.withinTerms(e.pointSolver(1))(pt, data)
-		if err != nil && !errors.Is(err, ErrAccuracyUnverified) {
-			if errors.Is(err, errStateUnderflow) || errors.Is(err, errPoleUnresolved) {
-				err = fmt.Errorf("at s = %v: %w", pt.value(), err)
-			}
-			return nil, err
-		}
-		return e.delayedPoint(pt, data, err, true)
-	}
-	var unverified error
-	descriptor := poleLimit && e.sys.IsDescriptor() && !e.sys.HasInternalDelay()
-	switch {
-	case !poleLimit:
-		if err := e.pointEval()(pt, data); err != nil {
-			return nil, err
-		}
-	default:
-		var err error
-		if descriptor {
-			var dp descriptorPoint
-			err = dp.into(e, pt, data)
-		} else {
-			err = evalWithPoleLimit(e.pointEval(), e.sys, pt, data)
-		}
-		if errors.Is(err, ErrAccuracyUnverified) {
-			unverified, err = err, nil
-		}
-		if err != nil {
-			if errors.Is(err, errStateUnderflow) || errors.Is(err, errPoleUnresolved) {
-				err = fmt.Errorf("at s = %v: %w", pt.value(), err)
-			}
+	err := e.sweepPoint(1).at(pointAt(s), data)
+	if err != nil {
+		err = fmt.Errorf("at s = %v: %w", s, err)
+		if !errors.Is(err, ErrAccuracyUnverified) {
 			return nil, err
 		}
 	}
-	return e.delayedPoint(pt, data, unverified, descriptor)
+	return complexFlatToGrid(data, e.p, e.m), err
 }
 
-// pointEval returns a single-point evaluator of the response without I/O
-// delays; it fails at a pole.
-func (e frequencyEvaluator) pointEval() func(frequencyPoint, []complex128) error {
+// pointEval returns the evaluator of the response without I/O delays for an
+// nw-point sweep; it fails at a pole.
+func (e frequencyEvaluator) pointEval(nw int) func(frequencyPoint, []complex128) error {
 	if !e.sys.HasInternalDelay() {
-		return e.pointSolver(1).evalInto
+		return e.pointSolver(nw).evalInto
 	}
 	N := e.sys.internalDelayCount()
 	ws := newLFTWorkspace(e.sys, e.n, N, e.p, e.m)
@@ -578,20 +405,6 @@ func (e frequencyEvaluator) pointEval() func(frequencyPoint, []complex128) error
 		}
 		copy(dst, ws.g[:e.p*e.m])
 		return nil
-	}
-}
-
-// withinTerms returns the point evaluation of the sweep with solver:
-// evalWithinTerms for an explicit model without internal delays, else
-// evalWithPoleLimit.
-func (e frequencyEvaluator) withinTerms(solver frequencyPointSolver) func(frequencyPoint, []complex128) error {
-	if ts, ok := solver.(termsSolver); ok && !e.sys.HasInternalDelay() && !e.sys.IsDescriptor() {
-		return func(pt frequencyPoint, dst []complex128) error {
-			return evalWithinTerms(ts, e.sys, pt, dst)
-		}
-	}
-	return func(pt frequencyPoint, dst []complex128) error {
-		return evalWithPoleLimit(solver.evalInto, e.sys, pt, dst)
 	}
 }
 
@@ -644,102 +457,6 @@ func isUpperHessenberg(a *mat.Dense) bool {
 		}
 	}
 	return true
-}
-
-// descriptorSweepInto evaluates each frequency of a delay-free descriptor
-// model by descriptorPoint. A point left unverified keeps its value and
-// the sweep goes on; it returns as unverified, naming the first such ω, at
-// index first (len(omega) for none), once every point is filled. Any other
-// error is err, at once.
-func (e frequencyEvaluator) descriptorSweepInto(ctx context.Context, omega []float64, dst []complex128) (unverified error, first int, err error) {
-	pm := e.p * e.m
-	first = len(omega)
-	var dp descriptorPoint
-	for k, w := range omega {
-		if err := ctx.Err(); err != nil {
-			return nil, 0, err
-		}
-		derr := dp.into(e, e.pointAt(w), dst[k*pm:(k+1)*pm])
-		switch {
-		case derr == nil:
-		case !errors.Is(derr, ErrAccuracyUnverified):
-			return nil, 0, atFrequency(w, derr)
-		case unverified == nil:
-			unverified, first = sweepPointErr(w, derr), k
-		}
-	}
-	return unverified, first, nil
-}
-
-// descriptorPoint evaluates a delay-free descriptor model at one point: at
-// DC by descriptorDCInto, elsewhere by the closed-pencil certificate at
-// N = 0 (closedLFT.pointInto). Its solvers are built on first use and kept
-// across the points of a sweep.
-type descriptorPoint struct {
-	eval func(frequencyPoint, []complex128) error
-	cl   *closedLFT
-}
-
-func (dp *descriptorPoint) into(e frequencyEvaluator, pt frequencyPoint, dst []complex128) error {
-	if e.m == 0 || e.p == 0 {
-		return nil
-	}
-	if pt.value() == dcPoint(e.sys) {
-		if dp.eval == nil {
-			dp.eval = e.pointSolver(1).evalInto
-		}
-		_, err := e.descriptorDCInto(dp.eval, pt, dst)
-		return err
-	}
-	if dp.cl == nil {
-		dp.cl = newClosedLFT(e.sys)
-	}
-	_, err := dp.cl.pointInto(pt, dst)
-	if err == errOffDCSingular {
-		return offDCPoleLimit(dp.cl.valueAt, e.sys, pt, dst)
-	}
-	if err == errDescriptorUnverified && dp.cl.exactTinyResponse(pt, dst) {
-		return nil
-	}
-	if err == nil && dp.cl.belowRange(pt, dst) {
-		return errBelowNormalRange
-	}
-	return err
-}
-
-// descriptorDCInto sets dst to the response of a delay-free descriptor
-// model at its DC point (s = 0, or z = 1): DCGain's gain where DCGain
-// returns nil; otherwise the pole-limit evaluation, nil where the DC pencil
-// is exactly singular (a pole at DC, descriptorDCPencilSingular) and with
-// ErrAccuracyUnverified elsewhere, or its error where it has no value. done
-// is false off DC and for a model without inputs or outputs.
-func (e frequencyEvaluator) descriptorDCInto(eval func(frequencyPoint, []complex128) error, pt frequencyPoint, dst []complex128) (done bool, err error) {
-	if e.m == 0 || e.p == 0 || pt.value() != dcPoint(e.sys) {
-		return false, nil
-	}
-	g, gerr := e.sys.DCGain()
-	if gerr == nil {
-		raw := g.RawMatrix()
-		for i := range e.p {
-			for j := range e.m {
-				dst[i*e.m+j] = complex(raw.Data[i*raw.Stride+j], 0)
-			}
-		}
-		return true, nil
-	}
-	if err := evalWithPoleLimit(eval, e.sys, pt, dst); err != nil || descriptorDCPencilSingular(e.sys) {
-		return true, err
-	}
-	return true, fmt.Errorf("at DC, where %v: %w", gerr, ErrAccuracyUnverified)
-}
-
-// atFrequency names ω in an unverified state underflow (errStateUnderflow)
-// or pole (errPoleUnresolved), which fails the whole sweep.
-func atFrequency(w float64, err error) error {
-	if errors.Is(err, errStateUnderflow) || errors.Is(err, errPoleUnresolved) {
-		return fmt.Errorf("at ω = %g: %w", w, err)
-	}
-	return err
 }
 
 func (e frequencyEvaluator) matrix(data []complex128, omega []float64) *FreqResponseMatrix {
@@ -856,84 +573,6 @@ func ioDelayTotal(sys *System, i, j int) float64 {
 	return ioDelaySum(sys, i, j).hi
 }
 
-// applyIODelayPhase applies the delays to the entire sweep and records
-// the first unverified product. A nonfinite factor fails the sweep.
-func applyIODelayPhase(ctx context.Context, sys *System, omega []float64, data []complex128, p, m int, includeDelayMatrix bool) (first int, unverified, err error) {
-	first = len(omega)
-	delay := effectiveIODelayMatrix(sys, p, m, includeDelayMatrix)
-	if delay == nil {
-		return first, nil, nil
-	}
-	pm := p * m
-	td := newTimeDomain(sys.Dt)
-	for k, w := range omega {
-		if err := ctx.Err(); err != nil {
-			return 0, nil, err
-		}
-		warning, err := applyIODelayMatrixChecked(sys, td.frequencyPoint(w), data[k*pm:(k+1)*pm], p, m, delay)
-		if err != nil {
-			return 0, nil, atFrequency(w, err)
-		}
-		if warning != nil && unverified == nil {
-			first, unverified = k, warning
-		}
-	}
-	return first, unverified, nil
-}
-
-// dcResponseInto sets dst to the response at the DC point of an explicit
-// sys without internal delays (s = 0, or z = 1 discrete), where every
-// delay factor is exactly 1: DCGain's gain where DCGain returns nil, and
-// DCGain's value and error where it is unverified and pI + qA is exactly
-// singular there (for n > exactDetMaxOrder on a small diagonal block,
-// blockSingularAt); any other DCGain error is returned. done is false off
-// DC, for a model without inputs or outputs, for descriptor and
-// internal-delay models, and where DCGain is unverified at a pencil not
-// shown exactly singular: there FreqResponse runs its own chain
-// (evalWithinTerms).
-func dcResponseInto(sys *System, pt frequencyPoint, dst []complex128) (done bool, err error) {
-	_, m, p := sys.Dims()
-	if m == 0 || p == 0 || sys.internalDelayCount() > 0 || sys.IsDescriptor() || pt.value() != dcPoint(sys) {
-		return false, nil
-	}
-	g, err := sys.DCGain()
-	if errors.Is(err, ErrAccuracyUnverified) && !dcPencilSingular(sys, pt) {
-		return false, nil
-	}
-	if g == nil {
-		for i := range dst {
-			dst[i] = complex(math.NaN(), math.NaN())
-		}
-		return true, err
-	}
-	raw := g.RawMatrix()
-	for i := range p {
-		for j := range m {
-			dst[i*m+j] = complex(raw.Data[i*raw.Stride+j], 0)
-		}
-	}
-	return true, err
-}
-
-// dcPencilSingular reports whether pI + qA of the explicit sys is exactly
-// singular at the DC point pt.
-func dcPencilSingular(sys *System, pt frequencyPoint) bool {
-	n, _, _ := sys.Dims()
-	if n > exactDetMaxOrder {
-		return blockSingularAt(sys, pt)
-	}
-	_, _, ok := exactResponseOf(sys, pt)
-	return !ok
-}
-
-func applyIODelayChecked(sys *System, pt frequencyPoint, data []complex128, p, m int) (warning, err error) {
-	delay := effectiveIODelayMatrix(sys, p, m, true)
-	if delay == nil {
-		return nil, nil
-	}
-	return applyIODelayMatrixChecked(sys, pt, data, p, m, delay)
-}
-
 func applyIODelayAtS(sys *System, pt frequencyPoint, data []complex128, p, m int, includeDelayMatrix bool) error {
 	delay := effectiveIODelayMatrix(sys, p, m, includeDelayMatrix)
 	if delay == nil {
@@ -957,7 +596,6 @@ func applyIODelayMatrixAtS(sys *System, pt frequencyPoint, data []complex128, p,
 
 var (
 	errDelayProductOverflow = fmt.Errorf("I/O delay product overflow: %w", ErrAccuracyUnverified)
-	errDelayFactorTiny      = fmt.Errorf("I/O delay factor below float64's normal range: %w", ErrAccuracyUnverified)
 )
 
 // A warning keeps every entry, including a product that overflows
@@ -998,13 +636,6 @@ func applyIODelayMatrixChecked(sys *System, pt frequencyPoint, data []complex128
 				} else if cmplx.IsInf(x) && !cmplx.IsInf(v) {
 					v = cmplx.Inf()
 				}
-			case x != 0 && subnormalModulus(f):
-				v = tinyFactorProduct(sys, pt, i, j, x, v)
-				if warning == nil {
-					warning = errDelayFactorTiny
-				}
-			case x != 0 && subnormalModulus(v) && warning == nil:
-				warning = errBelowNormalRange
 			}
 			data[i*m+j] = v
 		}
@@ -1545,4 +1176,41 @@ func cInvertInto(dst, aug, src []complex128, n int) error {
 		copy(dst[i*n:(i+1)*n], aug[i*w+n:i*w+w])
 	}
 	return nil
+}
+
+// lftWFree reports whether no delay channel of sys reaches the response:
+// C2, D21 and D22 are zero.
+func lftWFree(sys *System) bool {
+	L := sys.LFT
+	return L == nil || (allZeroDense(L.C2) && allZeroDense(L.D21) && allZeroDense(L.D22))
+}
+
+// lftCore returns the delay-free core of a w-free sys (its I/O delays
+// kept), whose FreqResponse is sys's.
+func lftCore(sys *System) (*System, bool) {
+	if !lftWFree(sys) {
+		return nil, false
+	}
+	core := *sys
+	core.LFT = nil
+	return &core, true
+}
+
+// rawCopy returns the rows×cols src row-major, zeros for a nil or empty src.
+func rawCopy(src *mat.Dense, rows, cols int) []float64 {
+	dst := make([]float64, rows*cols)
+	if src != nil && !src.IsEmpty() && rows > 0 && cols > 0 {
+		r := src.RawMatrix()
+		copyStrided(dst, cols, r.Data, r.Stride, rows, cols)
+	}
+	return dst
+}
+
+func poleSubsystem(s *System, keep []int) *System {
+	a, b, c := structuralSubsystem(s, keep)
+	core := &System{A: a, B: b, C: c, D: s.D, Dt: s.Dt}
+	if s.E != nil {
+		core.E = selectDense(s.E, keep, keep)
+	}
+	return core
 }

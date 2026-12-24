@@ -80,7 +80,7 @@ func newDelayLFT(sys *System) (*delayLFT, error) {
 		lu:   make([]complex128, nd*nd),
 		piv:  make([]int, nd),
 		gbuf: make([]complex128, p*m),
-		g:    newFrequencyEvaluator(sys).pointEval(),
+		g:    newFrequencyEvaluator(sys).pointEval(1),
 	}
 	e.ioDelay = effectiveIODelayMatrix(sys, p, m, true)
 	var sn spectralNormer

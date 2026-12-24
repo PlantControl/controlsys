@@ -346,6 +346,16 @@ func BenchmarkFreqResponse_ShortSweep(b *testing.B) {
 	}
 }
 
+func sweepWith(solver frequencyPointSolver, omega []float64, data []complex128) error {
+	k := len(data) / len(omega)
+	for i, w := range omega {
+		if err := solver.evalInto(pointAt(complex(0, w)), data[i*k:(i+1)*k]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func BenchmarkFrequencySweepKernels(b *testing.B) {
 	tests := []struct {
 		n, m, p, nw int
@@ -359,14 +369,13 @@ func BenchmarkFrequencySweepKernels(b *testing.B) {
 	}
 	for _, test := range tests {
 		sys := benchDenseSys(b, test.n, test.m, test.p)
-		evaluator := newFrequencyEvaluator(sys)
 		omega := logspace(-2, 2, test.nw)
 		size := test.nw * test.p * test.m
 		name := fmt.Sprintf("N%d_M%d_W%d", test.n, test.m, test.nw)
 		b.Run(name+"/Dense", func(b *testing.B) {
 			for b.Loop() {
 				data := make([]complex128, size)
-				if err := evaluator.sweepInto(b.Context(), omega, data, newBalancedDense(sys, test.n, test.m, test.p)); err != nil {
+				if err := sweepWith(newBalancedDense(sys, test.n, test.m, test.p), omega, data); err != nil {
 					b.Fatal(err)
 				}
 			}
@@ -374,7 +383,7 @@ func BenchmarkFrequencySweepKernels(b *testing.B) {
 		b.Run(name+"/Hessenberg", func(b *testing.B) {
 			for b.Loop() {
 				data := make([]complex128, size)
-				if err := evaluator.sweepInto(b.Context(), omega, data, newHessenbergSweep(sys, test.n, test.m, test.p)); err != nil {
+				if err := sweepWith(newHessenbergSweep(sys, test.n, test.m, test.p), omega, data); err != nil {
 					b.Fatal(err)
 				}
 			}
@@ -415,14 +424,13 @@ func BenchmarkFrequencyDispatch(b *testing.B) {
 				clear(raw.Data[i*raw.Stride : i*raw.Stride+i-1])
 			}
 		}
-		evaluator := newFrequencyEvaluator(sys)
 		omega := logspace(-2, 2, tc.nw)
 		size := tc.nw * tc.m * tc.m
 		name := fmt.Sprintf("n=%d/m=%d/w=%d/a=%s", tc.n, tc.m, tc.nw, shape)
 		b.Run(name+"/path=dense", func(b *testing.B) {
 			for b.Loop() {
 				data := make([]complex128, size)
-				if err := evaluator.sweepInto(b.Context(), omega, data, newBalancedDense(sys, tc.n, tc.m, tc.m)); err != nil {
+				if err := sweepWith(newBalancedDense(sys, tc.n, tc.m, tc.m), omega, data); err != nil {
 					b.Fatal(err)
 				}
 			}
@@ -430,7 +438,7 @@ func BenchmarkFrequencyDispatch(b *testing.B) {
 		b.Run(name+"/path=hessenberg", func(b *testing.B) {
 			for b.Loop() {
 				data := make([]complex128, size)
-				if err := evaluator.sweepInto(b.Context(), omega, data, newHessenbergSweep(sys, tc.n, tc.m, tc.m)); err != nil {
+				if err := sweepWith(newHessenbergSweep(sys, tc.n, tc.m, tc.m), omega, data); err != nil {
 					b.Fatal(err)
 				}
 			}
