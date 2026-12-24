@@ -2883,7 +2883,7 @@ func closedLoopPencil(sys *System) (*System, error) {
 // of FreqResponse (descriptorPoint).
 // A fallback point left unverified keeps its value and sets p.unverified.
 func (p *nyquistPath) pointEval(e frequencyEvaluator) func(frequencyPoint, []complex128) error {
-	eval := e.pointEval()
+	eval := e.pointEval(1)
 	if e.sys.HasInternalDelay() {
 		return eval
 	}
@@ -2907,13 +2907,13 @@ func (p *nyquistPath) pointEval(e frequencyEvaluator) func(frequencyPoint, []com
 			return nil
 		}
 	}
-	var dp descriptorPoint
+	sp := e.sweepPoint(1)
 	return func(pt frequencyPoint, dst []complex128) error {
 		err := eval(pt, dst)
 		if !errors.Is(err, errSingularPencil) {
 			return err
 		}
-		err = dp.into(e, pt, dst)
+		_, err = sp.undelayed(pt, dst)
 		if errors.Is(err, ErrAccuracyUnverified) {
 			p.unverified = cmp.Or(p.unverified, fmt.Errorf("Nyquist: contour point s = %v: %w", pt.value(), err))
 			return nil

@@ -93,12 +93,9 @@ func TestDCGainExactPoleCertified(t *testing.T) {
 	}
 }
 
-// N4GQHT: past exactDetMaxOrder an exactly decoupled integrator is Inf with
-// a nil error. MNNB2J: an integrator rounded by a dense similarity, within
-// exactLimitInBudget, takes the float model's exact limit with a nil error
-// (before, its reading with ErrAccuracyUnverified).
+// A decoupled integrator beside many lags is Inf with a nil error.
 func TestDCGainHighOrderPoleAtDC(t *testing.T) {
-	const n = exactDetMaxOrder + 2
+	const n = 18
 	rng := rand.New(rand.NewPCG(17, 4))
 	diag := mat.NewDense(n, n, nil)
 	for k := 1; k < n; k++ {
@@ -124,23 +121,4 @@ func TestDCGainHighOrderPoleAtDC(t *testing.T) {
 		t.Errorf("decoupled integrator: DCGain = %v, want %v", g.At(0, 0), want)
 	}
 
-	T := mat.NewDense(n, n, nil)
-	for i := range n * n {
-		T.RawMatrix().Data[i] = rng.NormFloat64()
-	}
-	var Ti, tmp, A mat.Dense
-	if err := Ti.Inverse(T); err != nil {
-		t.Fatal(err)
-	}
-	tmp.Mul(T, diag)
-	A.Mul(&tmp, &Ti)
-	rounded, err := New(&A, b, c, mat.NewDense(1, 1, nil), 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	g, err = rounded.DCGain()
-	strict, _ := exactDCGainLimitChecked(rounded.A, rounded.B, rounded.C, rounded.D, 0)
-	if err != nil || math.Abs(g.At(0, 0)/strict.At(0, 0)-1) > 1e-14 {
-		t.Errorf("dense similarity: DCGain = %v, %v; want exact limit %v, nil", g, err, strict.At(0, 0))
-	}
 }

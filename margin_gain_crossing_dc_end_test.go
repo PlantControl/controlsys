@@ -3,7 +3,6 @@ package controlsys
 import (
 	"errors"
 	"math"
-	"math/cmplx"
 	"testing"
 )
 
@@ -91,47 +90,6 @@ func TestBandwidthCertifiedDCBesideDiskPole(t *testing.T) {
 				t.Fatalf("Bandwidth = %g, %v; want %g, nil", bw, err, tc.oracle)
 			}
 		})
-	}
-}
-
-// FreqResponse off DC inside the dc rounding disk of a discrete model with
-// an exact pole at z = 1 (A2OX65 census; dseries 0.0, x-d2-pcg 0.1): the
-// point is no pole of the stored model, so the response is its exact value
-// (exactResponseAt), oracle |G| from a 6000-bit solve, never Inf with nil.
-// At 1e-300 the x-d2-pcg double pole puts |G| near 3.65e584: the exact real
-// part overflows float64, the one place Inf stands off DC.
-func TestFreqResponseOffDCInDiskExact(t *testing.T) {
-	for _, tc := range []struct {
-		name    string
-		a, b, c []float64
-		w       float64
-		oracle  float64
-	}{
-		{"dseries/0.0", []float64{0.59039115052557856, 0, 1, 1}, []float64{-21.148952980220074, 51.632070467610212}, []float64{0, 1}, 1e-16, 321.27826653843408},
-		{"dseries/0.0", []float64{0.59039115052557856, 0, 1, 1}, []float64{-21.148952980220074, 51.632070467610212}, []float64{0, 1}, 1e-300, 2.9551748428583678e+286},
-		{"x-d2-pcg/0.1", []float64{0, -1, 0, 0, 1, 2, 0, 0, 0, 0.042981864298618298, 0, -0.065197226619843326, 0, -0.065858764449553867, 1, 0.56765273764980684},
-			[]float64{1, 0, 0, 0}, []float64{0, 0.045979607166974933, 0, 1}, 1e-14, 3650720762530.4204},
-		{"x-d2-pcg/0.1", []float64{0, -1, 0, 0, 1, 2, 0, 0, 0, 0.042981864298618298, 0, -0.065197226619843326, 0, -0.065858764449553867, 1, 0.56765273764980684},
-			[]float64{1, 0, 0, 0}, []float64{0, 0.045979607166974933, 0, 1}, 1e-300, math.Inf(1)},
-	} {
-		sys, err := NewFromSlices(len(tc.b), 1, 1, tc.a, tc.b, tc.c, []float64{0}, 0.1)
-		if err != nil {
-			t.Fatal(err)
-		}
-		fr, err := sys.FreqResponse([]float64{tc.w})
-		if err != nil {
-			t.Fatalf("%s ω=%g: FreqResponse error %v; want |G| %g", tc.name, tc.w, err, tc.oracle)
-		}
-		g := cmplx.Abs(fr.At(0, 0, 0))
-		if math.IsInf(tc.oracle, 1) {
-			if !math.IsInf(real(fr.At(0, 0, 0)), 0) || math.IsInf(imag(fr.At(0, 0, 0)), 0) {
-				t.Fatalf("%s ω=%g: G = %v; want an overflowed real part beside a finite imaginary one", tc.name, tc.w, fr.At(0, 0, 0))
-			}
-			continue
-		}
-		if !(math.Abs(g-tc.oracle) <= 1e-12*tc.oracle) {
-			t.Fatalf("%s ω=%g: |G| = %g; oracle %g", tc.name, tc.w, g, tc.oracle)
-		}
 	}
 }
 

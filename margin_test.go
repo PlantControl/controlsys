@@ -2510,7 +2510,7 @@ func TestSISOEval_MatchesFreqResponse(t *testing.T) {
 			got := e.at(w)
 			var want complex128
 			if internal {
-				g, err := newFrequencyEvaluator(l).evalPoint(pointAt(complex(0, w)), true)
+				g, err := newFrequencyEvaluator(l).eval(complex(0, w))
 				if err != nil {
 					t.Fatal(err)
 				}

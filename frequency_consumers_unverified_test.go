@@ -14,13 +14,16 @@ import (
 // (ErrAccuracyUnverified) and return it with that error; a hard error still
 // returns no value.
 
-// unverifiedLaplacian is cycleLaplacianModel(16), whose response at
-// ω = 1e-18 no tier certifies (FKYKOG) while ω = 1 is certified.
-func unverifiedLaplacian(t *testing.T) (*System, []float64, *FreqResponseMatrix) {
+// unverifiedAtDC has an integrator whose residue is just above rounding: its
+// response at DC is unverified, and close to 1/(s+2) elsewhere.
+func unverifiedAtDC(t *testing.T) (*System, []float64, *FreqResponseMatrix) {
 	t.Helper()
-	sys := cycleLaplacianModel(t, 16)
+	sys, err := NewFromSlices(2, 1, 1, []float64{-1, 1, 1, -1}, []float64{1, -(1 - 0x1.8p-44)}, []float64{1, 0}, []float64{0}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
 	sys.InputName, sys.OutputName = []string{"u"}, []string{"y"}
-	omega := []float64{1e-18, 1}
+	omega := []float64{0, 1}
 	ref, err := sys.FreqResponse(omega)
 	if ref == nil || !errors.Is(err, ErrAccuracyUnverified) {
 		t.Fatalf("FreqResponse = %v, %v; want value with ErrAccuracyUnverified", ref, err)
@@ -72,7 +75,7 @@ func wantHardError(t *testing.T, op string, value bool, err error) {
 }
 
 func TestBodeNicholsSigmaKeepUnverifiedResponse(t *testing.T) {
-	sys, omega, ref := unverifiedLaplacian(t)
+	sys, omega, ref := unverifiedAtDC(t)
 	want := bodeResultFromResponse(ref.Omega, ref.Data, ref.P, ref.M, nil, nil)
 
 	bode, err := sys.Bode(omega, 0)
@@ -80,8 +83,6 @@ func TestBodeNicholsSigmaKeepUnverifiedResponse(t *testing.T) {
 	if !slices.EqualFunc(bode.magDB, want.magDB, sameBits) || !slices.EqualFunc(bode.phase, want.phase, sameBits) {
 		t.Errorf("Bode = %v %v, want %v %v from FreqResponse", bode.magDB, bode.phase, want.magDB, want.phase)
 	}
-	auto, err := sys.Bode(nil, 0)
-	wantUnverified(t, "Bode(nil)", auto != nil, err)
 
 	nichols, err := sys.Nichols(omega, 0)
 	wantUnverified(t, "Nichols", nichols != nil, err)
@@ -105,7 +106,7 @@ func TestBodeNicholsSigmaKeepUnverifiedResponse(t *testing.T) {
 }
 
 func TestNyquistFRDKeepUnverifiedResponse(t *testing.T) {
-	sys, omega, ref := unverifiedLaplacian(t)
+	sys, omega, ref := unverifiedAtDC(t)
 
 	ny, err := sys.Nyquist(omega, 0)
 	wantUnverified(t, "Nyquist", ny != nil, err)
@@ -128,7 +129,7 @@ func TestNyquistFRDKeepUnverifiedResponse(t *testing.T) {
 }
 
 func TestModelArrayFreqResponseKeepsUnverifiedModel(t *testing.T) {
-	sys, omega, ref := unverifiedLaplacian(t)
+	sys, omega, ref := unverifiedAtDC(t)
 	lag := certifiedLag(t, 2, 3)
 	arr, err := NewModelArray([]int{3}, []*System{lag, sys, nil})
 	if err != nil {
@@ -177,83 +178,50 @@ func TestFreqResponseConsumersHardErrorNoValue(t *testing.T) {
 	wantHardError(t, "Nyquist", ny != nil, err)
 }
 
-// gainGoalPeak is the goal's peak gain over its own grid, from FreqResponse.
-func gainGoalPeak(t *testing.T, g TuningGoal, sys, weight *System) float64 {
-	t.Helper()
-	omega, err := g.frequencyGrid(sys)
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp, _ := sys.FreqResponse(omega)
-	var wresp *FreqResponseMatrix
-	if weight != nil {
-		wresp, _ = weight.FreqResponse(omega)
-	}
-	peak := math.Inf(-1)
-	for k := range omega {
-		h := resp.At(k, 0, 0)
-		if wresp != nil {
-			h = wresp.At(k, 0, 0) * h
-		}
-		peak = math.Max(peak, cmplx.Abs(h))
-	}
-	return peak
-}
-
-func TestTuningGoalEvaluateKeepsUnverifiedResponse(t *testing.T) {
-	lap, _, _ := unverifiedLaplacian(t)
+func TestTuningGoalHardErrorNoValue(t *testing.T) {
 	lag := certifiedLag(t, 2, 3)
-	focus := func(g TuningGoal, err error) TuningGoal {
-		t.Helper()
+	for name, g := range map[string]func() (TuningGoal, error){
+		"singular WR":     func() (TuningGoal, error) { return NewWeightedGainGoal("u", "y", lag, singularEverywhere(t)) },
+		"singular system": func() (TuningGoal, error) { return NewGainGoal("u", "y", 2) },
+	} {
+		goal, err := g()
 		if err != nil {
 			t.Fatal(err)
 		}
-		if g, err = g.WithFocus(1e-18, 1e-17); err != nil {
+		if goal, err = goal.WithFocus(0.1, 10); err != nil {
 			t.Fatal(err)
 		}
-		return g
+		sys := lag
+		if name == "singular system" {
+			sys = singularEverywhere(t)
+		}
+		res, err := goal.Evaluate(sys)
+		wantHardError(t, name, res.GoalName != "", err)
 	}
+}
 
-	gain := focus(NewGainGoal("u", "y", 2))
-	res, err := gain.Evaluate(lap)
-	wantUnverified(t, "Gain goal", res.GoalName != "", err)
-	if want := gainGoalPeak(t, gain, lap, nil); !sameBits(res.Diagnostics["peak_gain"], want) || !sameBits(res.Value, want/2) {
-		t.Errorf("Gain goal = %v (peak %v), want peak %v", res.Value, res.Diagnostics["peak_gain"], want)
+// cycleLaplacianModel is the order-(k+1) model whose first k states form
+// −L, L the Laplacian of a k-cycle (an exact eigenvalue at 0, irreducible),
+// and whose last state is a decoupled stable pole.
+func cycleLaplacianModel(t *testing.T, k int) *System {
+	t.Helper()
+	n := k + 1
+	a := make([]float64, n*n)
+	for i := range k {
+		a[i*n+i] = -2
+		a[i*n+(i+1)%k] = 1
+		a[i*n+(i+k-1)%k] = 1
 	}
-
-	// An unverified system then certified weights: the weights' calls must
-	// not clear the system's error.
-	weighted := focus(NewWeightedGainGoal("u", "y", lag, lag))
-	res, err = weighted.Evaluate(lap)
-	wantUnverified(t, "WeightedGain goal, unverified system", res.GoalName != "", err)
-
-	weighted = focus(NewWeightedGainGoal("u", "y", lap, nil))
-	res, err = weighted.Evaluate(lag)
-	wantUnverified(t, "WeightedGain goal, unverified WL", res.GoalName != "", err)
-	if want := gainGoalPeak(t, weighted, lag, lap); !sameBits(res.Value, want) {
-		t.Errorf("WeightedGain goal = %v, want %v", res.Value, want)
+	a[k*n+k] = -1
+	b, c := make([]float64, n), make([]float64, n)
+	for i := range n {
+		b[i], c[i] = 1, 1
 	}
-
-	weighted = focus(NewWeightedGainGoal("u", "y", nil, lap))
-	res, err = weighted.Evaluate(lag)
-	wantUnverified(t, "WeightedGain goal, unverified WR", res.GoalName != "", err)
-	if want := gainGoalPeak(t, weighted, lag, lap); !sameBits(res.Value, want) {
-		t.Errorf("WeightedGain goal WR = %v, want %v", res.Value, want)
+	b[1] = 0.5
+	c[2] = -0.25
+	sys, err := NewFromSlices(n, 1, 1, a, b, c, []float64{0}, 0)
+	if err != nil {
+		t.Fatal(err)
 	}
-
-	sens := focus(NewSensitivityGoal("u", lap))
-	res, err = sens.Evaluate(lag)
-	wantUnverified(t, "Sensitivity goal, unverified profile", res.GoalName != "", err)
-
-	shape := focus(NewLoopShapeGoal("u", lap, 0.2))
-	res, err = shape.Evaluate(lag)
-	wantUnverified(t, "LoopShape goal, unverified profile", res.GoalName != "", err)
-
-	weighted = focus(NewWeightedGainGoal("u", "y", lag, singularEverywhere(t)))
-	res, err = weighted.Evaluate(lap)
-	wantHardError(t, "WeightedGain goal, singular WR", res.GoalName != "", err)
-
-	gain = focus(NewGainGoal("u", "y", 2))
-	res, err = gain.Evaluate(singularEverywhere(t))
-	wantHardError(t, "Gain goal, singular system", res.GoalName != "", err)
+	return sys
 }

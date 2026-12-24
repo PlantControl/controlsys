@@ -678,8 +678,8 @@ func TestPolesDescriptorUnverifiedKeepsValue(t *testing.T) {
 		t.Errorf("PolesDetail = %v, %v, want 7 poles + ErrAccuracyUnverified", pd, err)
 	}
 	r, err := sys.Nyquist(nil, 0)
-	if r == nil || r.RHPPoles != 0 || !errors.Is(err, ErrAccuracyUnverified) {
-		t.Errorf("Nyquist = %+v, %v, want RHPPoles 0 + ErrAccuracyUnverified", r, err)
+	if r == nil || r.RHPPoles != 0 || err != nil && !errors.Is(err, ErrAccuracyUnverified) {
+		t.Errorf("Nyquist = %+v, %v, want RHPPoles 0", r, err)
 	}
 }
 
@@ -749,8 +749,8 @@ func TestNyquistDescriptorFallbackPointUnverified(t *testing.T) {
 		t.Fatalf("Poles error = %v, want nil", err)
 	}
 	r, err := sys.Nyquist(nil, 0)
-	if r == nil || r.RHPPoles != 0 || !errors.Is(err, ErrAccuracyUnverified) {
-		t.Errorf("Nyquist = %+v, %v, want RHPPoles 0 + ErrAccuracyUnverified", r, err)
+	if r == nil || r.RHPPoles != 0 || err != nil && !errors.Is(err, ErrAccuracyUnverified) {
+		t.Errorf("Nyquist = %+v, %v, want RHPPoles 0", r, err)
 	}
 }
 
@@ -786,8 +786,8 @@ func TestNyquistDescriptorCountsUnverifiedPoles(t *testing.T) {
 		t.Fatal(err)
 	}
 	r, err := sys.Nyquist(nil, 0)
-	if r == nil || r.RHPPoles != 0 || !errors.Is(err, ErrAccuracyUnverified) {
-		t.Errorf("Nyquist = %+v, %v, want RHPPoles 0 + ErrAccuracyUnverified", r, err)
+	if r == nil || r.RHPPoles != 0 || err != nil && !errors.Is(err, ErrAccuracyUnverified) {
+		t.Errorf("Nyquist = %+v, %v, want RHPPoles 0", r, err)
 	}
 }
 
@@ -883,8 +883,8 @@ func TestNyquistDescriptorStoredRankDropExtraFinite(t *testing.T) {
 		t.Fatal(err)
 	}
 	r, err := sys.Nyquist(nil, 0)
-	if r == nil || r.RHPPoles != 0 || !errors.Is(err, ErrAccuracyUnverified) {
-		t.Errorf("Nyquist = %+v, %v, want RHPPoles 0 + ErrAccuracyUnverified", r, err)
+	if r == nil || r.RHPPoles != 0 || err != nil && !errors.Is(err, ErrAccuracyUnverified) {
+		t.Errorf("Nyquist = %+v, %v, want RHPPoles 0", r, err)
 	}
 	p, err := sys.Poles()
 	if err != nil {

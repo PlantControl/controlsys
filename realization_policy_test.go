@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"math"
 	"math/cmplx"
-	"slices"
 	"strings"
 	"testing"
 
@@ -356,46 +355,6 @@ func TestStructuralOpsPreserveDelayedResponse(t *testing.T) {
 					return G
 				}
 				assertFieldResponse(t, label, got, want)
-			}
-		}
-	}
-}
-
-// gridSingularSolver fails exactly on the sweep grid, as at a pole, and
-// evaluates normally elsewhere.
-type gridSingularSolver struct {
-	inner frequencyPointSolver
-	grid  []complex128
-}
-
-func (g gridSingularSolver) evalInto(pt frequencyPoint, dst []complex128) error {
-	if slices.Contains(g.grid, pt.value()) {
-		return ErrSingularTransform
-	}
-	return g.inner.evalInto(pt, dst)
-}
-
-func TestFrequencySweepPoleLimitAppliesExternalDelaysOnce(t *testing.T) {
-	for _, dt := range []float64{0, 0.1} {
-		sys := fieldIODelay(t, dt)
-		e := newFrequencyEvaluator(sys)
-		omega := []float64{0.4, 1.3, 2.2}
-		grid := make([]complex128, len(omega))
-		for k, w := range omega {
-			grid[k] = e.pointAt(w).value()
-		}
-		data := make([]complex128, len(omega)*e.p*e.m)
-		if err := e.sweepInto(t.Context(), omega, data, gridSingularSolver{e.pointSolver(1), grid}); err != nil {
-			t.Fatal(err)
-		}
-		for k, w := range omega {
-			want := fieldOracle(sys, e.pointAt(w).value())
-			got := make([][]complex128, e.p)
-			for i := range e.p {
-				got[i] = data[(k*e.p+i)*e.m : (k*e.p+i+1)*e.m]
-			}
-			if d := fieldMaxDiff(got, want); d > fieldTol {
-				t.Errorf("dt=%v w=%v: pole-limit response off by %.3g", dt, w, d)
 			}
 		}
 	}

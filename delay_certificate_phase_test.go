@@ -29,7 +29,7 @@ func TestDelayCertificateStoredPhase(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	eval := newFrequencyEvaluator(plant).pointEval()
+	eval := newFrequencyEvaluator(plant).pointEval(1)
 	ddEval := newDDLFTSampler(plant)
 	tf := &TransferFunc{Num: [][][]float64{{{1}}}, Den: [][]float64{{1}}, Delay: [][]float64{{tau}}}
 	for _, tc := range []struct {
@@ -44,7 +44,7 @@ func TestDelayCertificateStoredPhase(t *testing.T) {
 		s := complex(0, w)
 		check := func(label string, got, want complex128) {
 			t.Helper()
-			if !(cmplx.Abs(got-want) < 32*termsEps) {
+			if !(cmplx.Abs(got-want) < 32*machineEps) {
 				t.Errorf("%s w=%g got %v want %v", label, w, got, want)
 			}
 		}
@@ -101,8 +101,8 @@ func TestDelayCertificateSum(t *testing.T) {
 	p := newExpPoly(mat.NewDense(2, 2, []float64{0, .5, .5, 0}), []float64{.1, .2})
 	f, df, _ := p.at(1e4i)
 	z := complex(-0.975682199885787, -0.21918997428265558)
-	entryErrWithin(t, "determinant", f, 1-z/4, 16*termsEps)
-	entryErrWithin(t, "derivative", df, .3*z/4, 16*termsEps)
+	entryErrWithin(t, "determinant", f, 1-z/4, 16*machineEps)
+	entryErrWithin(t, "derivative", df, .3*z/4, 16*machineEps)
 }
 
 func TestDelayCertificateCoupled(t *testing.T) {
@@ -130,7 +130,7 @@ func TestDelayCertificateCoupled(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := newExpPoly(h, tau)
-	eval := newFrequencyEvaluator(plant).pointEval()
+	eval := newFrequencyEvaluator(plant).pointEval(1)
 	ddEval := newDDLFTSampler(plant)
 	dst := make([]complex128, 1)
 	for _, tc := range []struct {
@@ -151,7 +151,7 @@ func TestDelayCertificateCoupled(t *testing.T) {
 		want := num / den
 		check := func(label string, got, ref complex128) {
 			t.Helper()
-			if !(cmplx.Abs(got-ref) < 64*termsEps) {
+			if !(cmplx.Abs(got-ref) < 64*machineEps) {
 				t.Errorf("%s w=%g got %v want %v", label, w, got, ref)
 			}
 		}

@@ -284,10 +284,10 @@ func evalFrAtPoint(sys *System, pt frequencyPoint) ([][]complex128, error) {
 	if pt.isPlain() {
 		return sys.EvalFr(pt.value())
 	}
-	if sys.HasInternalDelay() {
-		return newFrequencyEvaluator(sys).lftEvalAt(pt)
-	}
-	return newFrequencyEvaluator(sys).evalPoint(pt, true)
+	e := newFrequencyEvaluator(sys)
+	data := make([]complex128, e.p*e.m)
+	err := e.sweepPoint(1).at(pt, data)
+	return complexFlatToGrid(data, e.p, e.m), err
 }
 
 // Descriptor sweeps are held to the refined oracle on the well-scaled
@@ -358,8 +358,7 @@ func sweepWithinClosedBar(sys *System, pt frequencyPoint, got []complex128) bool
 	delta := make([]complex128, len(sys.LFT.Tau))
 	for k, tau := range sys.LFT.Tau {
 		if sys.IsDiscrete() {
-			dd, _ := sampleDelayFactorDD(pt, tau)
-			delta[k] = complex(dd.re.hi, dd.im.hi)
+			delta[k] = pt.sampleDelayFactor(tau)
 		} else {
 			delta[k] = delayFactor(pt.value(), tau)
 		}

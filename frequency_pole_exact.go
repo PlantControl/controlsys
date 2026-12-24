@@ -53,11 +53,6 @@ func exactPointAt(ps *poleSchurData, pt frequencyPoint) exactPointResponse {
 	return r
 }
 
-func solveExactAt(ps *poleSchurData, pt frequencyPoint) (g []complex128, overflow, ok bool) {
-	r := solveExactPoint(ps, pt)
-	return r.g, r.overflow, r.ok
-}
-
 func solveExactPoint(ps *poleSchurData, pt frequencyPoint) exactPointResponse {
 	n, m, p := ps.n, ps.m, ps.p
 	a, cHat, qr, qi, exp := exactPencilRows(ps, pt, false)
@@ -153,13 +148,6 @@ func exactConjugateSolve(a []*big.Int, n, m int) (y []*big.Int, den *big.Int, ok
 	return y, den, true
 }
 
-// exactPencilSystem is solveExactAt's integer system at pt: the real 2n×2n
-// embedding of pI + qA scaled to integers, with right side [B̂; 0], row-major
-// 2n×(2n+m), and the scaled Ĉ, q and the exponent that undoes the scaling.
-func exactPencilSystem(ps *poleSchurData, pt frequencyPoint) (a, cHat []*big.Int, qr, qi *big.Int, exp int) {
-	return exactPencilRows(ps, pt, true)
-}
-
 func exactPencilRows(ps *poleSchurData, pt frequencyPoint, full bool) (a, cHat []*big.Int, qr, qi *big.Int, exp int) {
 	n, m, p := ps.n, ps.m, ps.p
 	A := mat.NewDense(n, n, ps.a)
@@ -236,110 +224,9 @@ func exactPencilRows(ps *poleSchurData, pt frequencyPoint, full bool) (a, cHat [
 	return a, cHat, qr, qi, shift + max(k, 0)
 }
 
-// exactDiskPole fills channel limits at a singular pencil. Adding xI to
-// both diagonal blocks of the real embedding shifts the complex pencil
-// by the same real x. A pole in either component is a pole of the channel.
-func exactDiskPole(ps *poleSchurData, pt frequencyPoint, dst []complex128) {
-	n, m, p := ps.n, ps.m, ps.p
-	a, c, qr, qi, shift := exactPencilSystem(ps, pt)
-	h, w := 2*n, 2*n+m
-	pencil := exactLimitPencil{
-		n: h, m: m, p: 2 * p, shift: shift,
-		matrix: make([]*big.Int, h*h),
-		input:  make([]*big.Int, h*m),
-		output: make([]*big.Int, 2*p*h),
-	}
-	for i := range h {
-		copy(pencil.matrix[i*h:], a[i*w:i*w+h])
-		copy(pencil.input[i*m:], a[i*w+h:(i+1)*w])
-	}
-	// Multiplication by −qC in real and imaginary blocks.
-	for i := range p {
-		for j, v := range c[i*n : i*n+n] {
-			r := new(big.Int).Mul(qr, v)
-			r.Neg(r)
-			s := new(big.Int).Mul(qi, v)
-			pencil.output[i*h+j] = r
-			pencil.output[i*h+n+j] = s
-			pencil.output[(i+p)*h+j] = new(big.Int).Neg(s)
-			pencil.output[(i+p)*h+n+j] = r
-		}
-	}
-	d := mat.NewDense(2*p, m, nil)
-	copy(d.RawMatrix().Data, ps.d)
-	poles := make([]bool, 2*p*m)
-	values, _ := pencil.limit(d, poles)
-	for i := range p {
-		re, im := values.RawRowView(i), values.RawRowView(i+p)
-		for j := range m {
-			k := i*m + j
-			dst[k] = complex(re[j], im[j])
-			if poles[k] || poles[k+p*m] {
-				dst[k] = poleResponse
-			}
-		}
-	}
-}
-
-// exactNonsingularModP reports whether the leading n×n block of the
-// integer matrix a (row stride w) is nonsingular modulo the prime
-// modPPrime: its determinant is then a nonzero integer. false decides
-// nothing. det mod P is the image of det under the ring map ℤ → ℤ/P, so a
-// nonzero image proves det ≠ 0.
-func exactNonsingularModP(a []*big.Int, n, w int) bool {
-	pb := new(big.Int).SetUint64(modPPrime)
-	r := new(big.Int)
-	f := make([]uint64, n*n)
-	for i := range n {
-		for j := range n {
-			f[i*n+j] = r.Mod(a[i*w+j], pb).Uint64()
-		}
-	}
-	for k := range n {
-		piv := -1
-		for i := k; i < n; i++ {
-			if f[i*n+k] != 0 {
-				piv = i
-				break
-			}
-		}
-		if piv < 0 {
-			return false
-		}
-		if piv != k {
-			for j := k; j < n; j++ {
-				f[k*n+j], f[piv*n+j] = f[piv*n+j], f[k*n+j]
-			}
-		}
-		inv := modPInverse(f[k*n+k])
-		for i := k + 1; i < n; i++ {
-			c := f[i*n+k] * inv % modPPrime
-			if c == 0 {
-				continue
-			}
-			for j := k + 1; j < n; j++ {
-				f[i*n+j] = (f[i*n+j] + (modPPrime-c)*f[k*n+j]) % modPPrime
-			}
-		}
-	}
-	return true
-}
-
 // modPPrime is the largest prime below 2³², so a product of two residues
 // fits in a uint64.
 const modPPrime = 4294967291
-
-// modPInverse is x⁻¹ mod modPPrime, x ≠ 0, by Fermat.
-func modPInverse(x uint64) uint64 {
-	r, b := uint64(1), x
-	for e := uint64(modPPrime - 2); e > 0; e >>= 1 {
-		if e&1 != 0 {
-			r = r * b % modPPrime
-		}
-		b = b * b % modPPrime
-	}
-	return r
-}
 
 // inExactDiskScope reports whether s, off DC, lies within the dc rounding
 // disk of the cluster of the explicit delay-free sys of order up to

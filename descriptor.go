@@ -1372,7 +1372,7 @@ func reductionMatches(sys, red *System) bool {
 func reductionPolyMatches(sys, red *System, poly []*mat.Dense) bool {
 	_, m, p := sys.Dims()
 	w := mat.Norm(sys.A, 2) / mat.Norm(sys.E, 2)
-	direct, reduced := newFrequencyEvaluator(sys).pointEval(), polyResponse(red, poly)
+	direct, reduced := newFrequencyEvaluator(sys).pointEval(1), polyResponse(red, poly)
 	g, h := make([]complex128, p*m), make([]complex128, p*m)
 	for _, s := range [...]complex128{complex(0.6*w, 0.8*w), complex(0.24*w, 0.18*w)} {
 		if direct(pointAt(s), g) != nil || reduced(s, h) != nil {
@@ -1393,7 +1393,7 @@ func reductionPolyMatches(sys, red *System, poly []*mat.Dense) bool {
 // polyResponse returns the evaluator of red plus Σ poly[k−1]·s^k, which
 // writes the p×m response at s into dst, row-major.
 func polyResponse(red *System, poly []*mat.Dense) func(s complex128, dst []complex128) error {
-	eval := newFrequencyEvaluator(red).pointEval()
+	eval := newFrequencyEvaluator(red).pointEval(1)
 	_, m, p := red.Dims()
 	return func(s complex128, dst []complex128) error {
 		if err := eval(pointAt(s), dst); err != nil {
@@ -1966,7 +1966,7 @@ func pencilSampleSet(sys *System, poles []complex128, need int, below bool) (out
 	}
 	k0, k1 := math.Floor(math.Log10(lo))-1, math.Ceil(math.Log10(hi))+1
 	step := math.Max(1, math.Ceil((k1-k0)/pencilSampleDecades))
-	direct := newFrequencyEvaluator(sys).pointEval()
+	direct := newFrequencyEvaluator(sys).pointEval(1)
 	a, e, b, c := sys.A.RawMatrix(), sys.E.RawMatrix(), sys.B.RawMatrix(), sys.C.RawMatrix()
 	lu := make([]complex128, n*n)
 	piv := make([]int, n)

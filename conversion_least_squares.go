@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"math"
 	"math/cmplx"
-	"slices"
 
 	"plantcontrol.org/v1/gonum/blas/blas64"
 	"plantcontrol.org/v1/gonum/lapack"
@@ -704,14 +703,6 @@ func originUnresolvedPoles(A *mat.Dense, n int, dt float64) (int, bool) {
 // move. It reports false where the Schur factorization fails.
 func originPoleCluster(A *mat.Dense, n int) (int, []complex128, bool) {
 	return originPoleClusterScan(A, n, false)
-}
-
-// originPoleReached reports whether originPoleCluster is positive, or an
-// eigenvalue is exactly 0, stopping at the first cluster that passes. ok
-// is false where the Schur factorization fails.
-func originPoleReached(A *mat.Dense, n int) (reached, ok bool) {
-	cluster, evals, ok := originPoleClusterScan(A, n, true)
-	return cluster > 0 || slices.Contains(evals, 0), ok
 }
 
 func originPoleClusterScan(A *mat.Dense, n int, first bool) (int, []complex128, bool) {

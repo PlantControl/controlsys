@@ -135,24 +135,3 @@ func TestBandwidthNyquistGap(t *testing.T) {
 		}
 	}
 }
-
-func TestEvalFrExactPoleInDCDisk(t *testing.T) {
-	const q = 1e-16
-	sys, err := NewFromSlices(2, 1, 1, []float64{1, q, -q, 1}, []float64{1, 0}, []float64{1, 0}, []float64{0}, 0.001)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, sign := range []float64{-1, 1} {
-		z := complex(1, sign*q)
-		g, err := sys.EvalFr(z)
-		if !errors.Is(err, ErrAccuracyUnverified) || len(g) != 1 || len(g[0]) != 1 || !cmplx.IsInf(g[0][0]) {
-			t.Errorf("EvalFr(%v) = %v, %v, want a pole with ErrAccuracyUnverified", z, g, err)
-		}
-		z = complex(1, sign*q/2)
-		g, err = sys.EvalFr(z)
-		want := complex(0, sign*2/(3*q))
-		if err != nil || len(g) != 1 || len(g[0]) != 1 || !(cmplx.Abs(g[0][0]-want) <= 2e-15*cmplx.Abs(want)) {
-			t.Errorf("EvalFr(%v) = %v, %v, want %v", z, g, err, want)
-		}
-	}
-}

@@ -227,7 +227,9 @@ func TestPoleEigenGradedMovementMatchesBalanced(t *testing.T) {
 					j = i
 				}
 			}
-			got, want := pe.movement(a, k), ref.movement(ah, j)
+			yax, yx := pe.coupling(a, k, k)
+			rax, rx := ref.coupling(ah, j, j)
+			got, want := yax/cmplx.Abs(yx), rax/cmplx.Abs(rx)
 			if math.Abs(got-want) > 1e-8*want {
 				t.Errorf("%s λ=%v: movement %.6g, balanced %.6g", tc.name, lam, got, want)
 			}

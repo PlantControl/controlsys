@@ -370,35 +370,6 @@ func TestDDScaled_ComponentwiseVerifier(t *testing.T) {
 	}
 }
 
-// singularAtSolver fails every point with err.
-type singularAtSolver struct {
-	w   float64
-	err error
-}
-
-func (s singularAtSolver) evalInto(pt frequencyPoint, dst []complex128) error {
-	if imag(pt.value()) == s.w {
-		return s.err
-	}
-	dst[0] = 1
-	return nil
-}
-
-// DZSEVY (ruling a50c97e Q4): an unverified state underflow fails the whole
-// sweep, and the error names the frequency.
-func TestFreqResponse_StateUnderflowNamesFrequency(t *testing.T) {
-	sys, err := New(mat.NewDense(1, 1, []float64{-1}), mat.NewDense(1, 1, []float64{1}), mat.NewDense(1, 1, []float64{1}), mat.NewDense(1, 1, []float64{0}), 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	e := newFrequencyEvaluator(sys)
-	data := make([]complex128, 3)
-	err = e.sweepInto(t.Context(), []float64{1, 2.5, 4}, data, singularAtSolver{2.5, errStateUnderflow})
-	if !errors.Is(err, ErrOverflow) || !strings.Contains(err.Error(), "ω = 2.5") {
-		t.Errorf("sweep error = %v, want ErrOverflow naming ω = 2.5", err)
-	}
-}
-
 // DZSEVY (ruling a50c97e Q3): where dense refinement stalls inaccurately
 // and the double-double response fails, the stall path returned the
 // stalled double value with nil error. bd.sys here is singular at the

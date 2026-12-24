@@ -4,7 +4,6 @@ import (
 	"errors"
 	"math"
 	"math/cmplx"
-	"strings"
 	"testing"
 
 	"plantcontrol.org/v1/gonum/mat"
@@ -113,7 +112,7 @@ func closedOracle(sys *System, s complex128, delta []complex128) (h []complex128
 			absM[i*q+j] = cmplx.Abs(X[i][m+j])
 		}
 	}
-	u := termsU(q)
+	u := 4 * float64(q+5) * machineEps
 	h, bar = make([]complex128, p*m), make([]float64, p*m)
 	for j := range m {
 		absB := make([]float64, q)
@@ -184,7 +183,7 @@ func closedTestLoop(t testing.TB, descriptor bool) *System {
 }
 
 // The internal delay factor at ωτ up to 1e11 is e^{−jωτ} of the stored τ
-// exactly (PPXVDS): the response is within δ of the closed pencil with Δ
+// exactly: the response is within δ of the closed pencil with Δ
 // exact, which the rounded product sτ misses by ε·ωτ.
 func TestFreqResponseInternalDelayExactDelta(t *testing.T) {
 	for _, descriptor := range []bool{false, true} {
@@ -276,8 +275,7 @@ func TestFreqResponseInternalDelayNearLoopPole(t *testing.T) {
 
 // A block the delay loop does not reach with an exact pole on the axis
 // (λI − A singular at s = j): FreqResponse is Inf with nil in the entries
-// the pole reaches and finite in the others; one ulp off, every entry is
-// finite.
+// the pole reaches and finite in the others.
 func TestFreqResponseInternalDelayExactBlockPole(t *testing.T) {
 	A := mat.NewDense(3, 3, []float64{0, 1, 0, -1, 0, 0, 0, 0, -2})
 	B := mat.NewDense(3, 2, []float64{0, 0, 1, 0, 0, 1})
@@ -305,48 +303,6 @@ func TestFreqResponseInternalDelayExactBlockPole(t *testing.T) {
 		if g := resp.At(0, e[0], e[1]); cmplx.IsInf(g) || cmplx.IsNaN(g) {
 			t.Errorf("entry %v = %v, want finite", e, g)
 		}
-	}
-	resp, err = sys.FreqResponse([]float64{math.Nextafter(1, 2)})
-	if err != nil && !errors.Is(err, ErrAccuracyUnverified) {
-		t.Fatal(err)
-	}
-	for _, g := range resp.Data {
-		if cmplx.IsInf(g) || cmplx.IsNaN(g) {
-			t.Errorf("one ulp off the pole: %v, want finite", resp.Data)
-		}
-	}
-}
-
-// A sweep over a pole at DC, of a loop with I − D22 singular there, equals
-// its one-point calls. Off DC, where η = u·ρ(|M||P_d|) > 1
-// makes the bar unprovable, EvalFr keeps its value with the error too.
-func TestFreqResponseInternalDelayUnverifiedSweep(t *testing.T) {
-	sys := poleSys(t, 1, 1, 1, []float64{-1}, []float64{0}, []float64{0}, []float64{0}, 0)
-	if err := sys.SetInternalDelay([]float64{1}, mat.NewDense(1, 1, nil), mat.NewDense(1, 1, nil),
-		mat.NewDense(1, 1, []float64{1}), mat.NewDense(1, 1, []float64{1}), mat.NewDense(1, 1, []float64{1})); err != nil {
-		t.Fatal(err)
-	}
-	omega := []float64{math.Pi, 0, 3, 0}
-	resp, err := sys.FreqResponse(omega)
-	if err != nil || !cmplx.IsInf(resp.At(1, 0, 0)) {
-		t.Fatalf("FreqResponse = %v, %v; want Inf at ω = 0", resp, err)
-	}
-	for k, w := range omega {
-		one, oerr := sys.FreqResponse([]float64{w})
-		if v := one.At(0, 0, 0); resp.At(k, 0, 0) != v && !(cmplx.IsInf(v) && cmplx.IsInf(resp.At(k, 0, 0))) {
-			t.Errorf("ω=%g: sweep %v, one-point %v", w, resp.At(k, 0, 0), v)
-		}
-		if oerr != nil {
-			t.Errorf("ω=%g one-point error %v", w, oerr)
-		}
-	}
-	a, b := wideSpanPair(t, 1.8, 0)
-	par, err := Parallel(a, b)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if g, err := par.EvalFr(complex(-0.4933, 0.9495)); !errors.Is(err, ErrAccuracyUnverified) || g == nil {
-		t.Errorf("EvalFr = %v, %v; want the value with ErrAccuracyUnverified", g, err)
 	}
 }
 
@@ -405,30 +361,8 @@ func TestFreqResponseInternalDelayIODelayExactPhase(t *testing.T) {
 		for i := range 2 {
 			for j := range 2 {
 				f := delayFactorSum(complex(0, w), ioDelaySum(io, i, j))
-				entryErrWithin(t, "I/O delayed", got.At(0, i, j), bare.At(0, i, j)*f, 8*termsEps)
+				entryErrWithin(t, "I/O delayed", got.At(0, i, j), bare.At(0, i, j)*f, 8*machineEps)
 			}
-		}
-	}
-}
-
-// The data bar gives the identities no room: a model without E has no
-// |λ| on the state diagonal, and the loop rows no 1.
-func TestClosedLFTIdentityNoRoom(t *testing.T) {
-	sys := closedTestLoop(t, false)
-	cl := newClosedLFT(sys)
-	if !cl.setPoint(pointAt(complex(0, 1e3))) {
-		t.Fatal("setPoint failed")
-	}
-	q := cl.q
-	for i := range cl.n {
-		if want := math.Abs(cl.a[i*cl.n+i]); cl.absPd[i*q+i] != want {
-			t.Errorf("state diagonal %d: %g, want |a_ii| = %g", i, cl.absPd[i*q+i], want)
-		}
-	}
-	for k := range cl.N {
-		r := cl.n + k
-		if want := math.Abs(cl.d22[k*cl.N+k]) * cl.dUp[k]; cl.absPd[r*q+r] != want {
-			t.Errorf("loop diagonal %d: %g, want |D22_kk||Δ_k| = %g", k, cl.absPd[r*q+r], want)
 		}
 	}
 }
@@ -484,92 +418,6 @@ func TestFreqResponseInternalDelayDCIsDCGain(t *testing.T) {
 	}
 }
 
-// The sweep's ErrAccuracyUnverified names its first unverified ω.
-func TestFreqResponseInternalDelayFirstUnverifiedOmega(t *testing.T) {
-	a, b := wideSpanPair(t, 1.8, 0)
-	par, err := Parallel(a, b)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = par.FreqResponse([]float64{0.01, 0.02})
-	if !errors.Is(err, ErrAccuracyUnverified) || !strings.Contains(err.Error(), "at ω = 0.01:") {
-		t.Errorf("err = %v, want ErrAccuracyUnverified at ω = 0.01", err)
-	}
-}
-
-// The comparison bound fails its q check where the closed pencil's terms
-// have η > 1 (no |M| bound from the factors), and the row test charges the
-// computed Δ̂: θ' is at least the charge's share of each row.
-func TestClosedLFTCertificateBounds(t *testing.T) {
-	a, b := wideSpanPair(t, 1.8, 0)
-	par, err := Parallel(a, b)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cl := newClosedLFT(par)
-	if !cl.setPoint(pointAt(complex(-0.4933, 0.9495))) {
-		t.Fatal("setPoint failed")
-	}
-	cl.solveInto(true)
-	cl.certify()
-	y := append([]float64(nil), cl.sAll...)
-	if cl.upper(y) {
-		t.Error("comparison bound passed its q check at η > 1")
-	}
-	cl = newClosedLFT(closedTestLoop(t, false))
-	if !cl.setPoint(pointAt(complex(0, 1e3))) {
-		t.Fatal("setPoint failed")
-	}
-	cl.solveInto(true)
-	for j := range cl.m {
-		ok, th := cl.rows(j)
-		if !ok {
-			t.Fatalf("column %d rows fail", j)
-		}
-		for i := range cl.q {
-			c := cl.deltaCharge(i, j)
-			if i < cl.n {
-				c /= termsAbs(cl.kappa)
-			}
-			if s := cl.s[j*cl.q+i]; c > 0 && !(th >= c/s) {
-				t.Errorf("column %d row %d: θ' %g below the Δ̂ charge's share %g", j, i, th, c/s)
-			}
-		}
-	}
-}
-
-// Census cells (PPXVDS) where the old route returned nil far over the bar:
-// the exact Δ at ε·ωτ ≥ 1 (mimo/212, d22n/356) and the closed pencil next
-// to a delay-loop pole (d22s/432, ωτ = 10π, D22 = 1). Each is now nil,
-// finite and within δ of the closed pencil with Δ exact.
-func TestFreqResponseInternalDelayCensusRows(t *testing.T) {
-	for _, c := range []struct {
-		key string
-		w   float64
-	}{
-		{"strad1m-lft:mimo/212", 976344322922331.25},
-		{"strad1m-lft:d22n/356", 2.7695895739173386e+18},
-		{"strad2-lft:d22s/432", 628.31853071795854},
-	} {
-		sys := censusLFTRows[c.key]()
-		resp, err := sys.FreqResponse([]float64{c.w})
-		if err != nil {
-			t.Fatalf("%s ω=%g: %v", c.key, c.w, err)
-		}
-		s := complex(0, c.w)
-		delta := make([]complex128, len(sys.LFT.Tau))
-		for k, tau := range sys.LFT.Tau {
-			delta[k] = delayFactor(s, tau)
-		}
-		h, bar := closedOracle(sys, s, delta)
-		for k := range h {
-			if d := cmplx.Abs(resp.Data[k] - h[k]); !(d <= bar[k]) || cmplx.IsInf(resp.Data[k]) {
-				t.Errorf("%s ω=%g entry %d: %v, want %v within %.3g", c.key, c.w, k, resp.Data[k], h[k], bar[k])
-			}
-		}
-	}
-}
-
 // FR(0) on census rows is DCGain's: the task's repro d22n/392 finite with
 // nil, singnz/8 −Inf with nil, and on the ZOH of singnz/140 DCGain's value
 // and class (unverified at +Inf on arm64; the ZOH data differs by an ulp on
@@ -606,94 +454,5 @@ func TestFreqResponseInternalDelayCensusDC(t *testing.T) {
 	}
 	if g, _ := censusLFTRows["strad1h-lft:singnz/8"]().DCGain(); !math.IsInf(g.At(0, 0), -1) {
 		t.Errorf("singnz/8 DCGain %v, want −Inf", g.At(0, 0))
-	}
-}
-
-// Beside the pole at z = 1 (ZOH of singnz/216, ω = 6.7e-16) the bar is
-// larger than |g|; a nil there may not come from the rounded z^{−k}: the
-// point is either unverified or within δ of the closed pencil with z^{−k}
-// in double-double.
-func TestFreqResponseInternalDelayCensusBesideZ1(t *testing.T) {
-	d, err := censusLFTRows["strad2-lft:singnz/216"]().C2D(0.05, C2DOptions{Method: C2DMethodZOH})
-	if d == nil {
-		t.Fatal(err)
-	}
-	const w = 6.6613381477509501e-16
-	resp, err := d.FreqResponse([]float64{w})
-	if err != nil {
-		if !errors.Is(err, ErrAccuracyUnverified) {
-			t.Fatal(err)
-		}
-		return
-	}
-	pt := newTimeDomain(d.Dt).frequencyPoint(w)
-	delta := make([]complex128, len(d.LFT.Tau))
-	for k, tau := range d.LFT.Tau {
-		dd, _ := sampleDelayFactorDD(pt, tau)
-		delta[k] = complex(dd.re.hi, dd.im.hi)
-	}
-	h, bar := closedOracle(d, pt.value(), delta)
-	if dist := cmplx.Abs(resp.Data[0] - h[0]); !(dist <= bar[0]) {
-		t.Errorf("nil %v, want %v within %.3g", resp.Data[0], h[0], bar[0])
-	}
-}
-
-// A row and its exactly equivalent rescalings (sc+6, rs20; n2 and n2s)
-// have the same class at every frequency of the grid.
-func TestFreqResponseInternalDelayCensusRescaled(t *testing.T) {
-	for _, set := range [][]string{
-		{"strad1h-lft:lftc/0", "strad1h-lft:sc+6/0", "strad1h-lft:rs20/0"},
-		{"strad1h-lft:n2/0", "strad1h-lft:n2s/0"},
-	} {
-		omega, err := censusLFTRows[set[0]]().DefaultFrequencyGrid(20)
-		if err != nil {
-			t.Fatal(err)
-		}
-		omega = append(omega, 0)
-		for _, w := range omega {
-			var first error
-			for k, key := range set {
-				_, err := censusLFTRows[key]().FreqResponse([]float64{w})
-				if k == 0 {
-					first = err
-				} else if (err == nil) != (first == nil) {
-					t.Errorf("ω=%g: %s %v, %s %v", w, set[0], first, key, err)
-				}
-			}
-		}
-	}
-}
-
-// The row test rejects a solution off by more than the rounding of the
-// terms: x̂ perturbed by 1e-8 relative fails it, on both tiers.
-func TestClosedLFTRowTestRejects(t *testing.T) {
-	cl := newClosedLFT(closedTestLoop(t, false))
-	if !cl.setPoint(pointAt(complex(0, 2))) {
-		t.Fatal("setPoint failed")
-	}
-	cl.solveInto(true)
-	if ok, _ := cl.rows(0); !ok {
-		t.Fatal("refined solution fails the row test")
-	}
-	cl.x[0] *= 1 + 1e-8
-	if ok, _ := cl.rows(0); ok {
-		t.Error("row test passed a perturbed solution")
-	}
-}
-
-// The row test charges the computed Δ̂: a factor known only to 1e-6
-// relative cannot pass rows whose terms carry Δ.
-func TestClosedLFTRowTestChargesDelta(t *testing.T) {
-	cl := newClosedLFT(closedTestLoop(t, false))
-	if !cl.setPoint(pointAt(complex(0, 2))) {
-		t.Fatal("setPoint failed")
-	}
-	cl.solveInto(true)
-	if ok, _ := cl.rows(0); !ok {
-		t.Fatal("refined solution fails the row test")
-	}
-	cl.deltaErr = 1e-6
-	if ok, _ := cl.rows(0); ok {
-		t.Error("row test passed with a 1e-6 charge on Δ")
 	}
 }

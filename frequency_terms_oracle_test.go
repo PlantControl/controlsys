@@ -198,38 +198,6 @@ func frTermsBound(sys *System, pt frequencyPoint) (h []complex128, tb []float64,
 	return h, tb, false
 }
 
-// checkWithinTerms checks resp, FreqResponse of the explicit delay-free sys
-// at omega, against frTermsBound: each determined entry within δ/(1−η) of
-// h, and each undetermined one (η ≥ 1, where the contract bounds the
-// backward error only) finite and, for undeterminedTol > 0, within it
-// relative of h. Exactly singular points are skipped.
-func checkWithinTerms(t *testing.T, sys *System, omega []float64, resp *FreqResponseMatrix, undeterminedTol float64) {
-	t.Helper()
-	e := newFrequencyEvaluator(sys)
-	_, m, p := sys.Dims()
-	for k, w := range omega {
-		h, tb, sing := frTermsBound(sys, e.pointAt(w))
-		if sing {
-			continue
-		}
-		for i := range p {
-			for j := range m {
-				v, want, b := resp.At(k, i, j), h[i*m+j], tb[i*m+j]
-				d := cmplx.Abs(v - want)
-				if b < 0 {
-					if cmplx.IsInf(v) || cmplx.IsNaN(v) || undeterminedTol > 0 && !(d <= undeterminedTol*cmplx.Abs(want)) {
-						t.Errorf("ω=%v (%d,%d) undetermined: got %v, want %v", w, i, j, v, want)
-					}
-					continue
-				}
-				if !(d <= b) {
-					t.Errorf("ω=%v (%d,%d): got %v, want %v within %.3g (%.3g×)", w, i, j, v, want, b, d/b)
-				}
-			}
-		}
-	}
-}
-
 // checkGridWithinTerms checks g, the response of the explicit delay-free
 // sys at pt as EvalFr returns it, against frTermsBound: each entry finite,
 // within δ/(1−η) of h where η < 1.

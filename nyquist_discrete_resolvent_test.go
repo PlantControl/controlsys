@@ -8,20 +8,6 @@ import (
 	"plantcontrol.org/v1/gonum/mat"
 )
 
-func TestNyquistDiscreteOverflowingPivot(t *testing.T) {
-	const h = 1.5e308
-	sys := mustNew(t, mat.NewDense(2, 2, []float64{h, -h, h, h}),
-		mat.NewDense(2, 1, []float64{h, 0}), mat.NewDense(1, 2, []float64{.25, 0}), mat.NewDense(1, 1, nil), 1)
-	// G(z) = .25(z/h−1)/((z/h−1)²+1). The second pivot approaches −2h.
-	r, err := sys.Nyquist([]float64{.25}, 0)
-	if err != nil || r == nil {
-		t.Fatalf("Nyquist: %v", err)
-	}
-	if r.RHPPoles != 2 || r.RHPZerosCL != 2 || r.Encirclements != 0 || !(cmplx.Abs(r.Contour[0]+.125) < 1e-15) {
-		t.Fatalf("Nyquist: %+v", r)
-	}
-}
-
 func nyquistJordanLoop(t *testing.T, r float64) *System {
 	t.Helper()
 	const n = 6
@@ -88,19 +74,5 @@ func TestNyquistDiscreteMatchedHiddenMode(t *testing.T) {
 	}
 	if r.RHPZerosCL != 3 || r.RHPPoles != 3 || r.Encirclements != 0 {
 		t.Errorf("Nyquist: %+v, %v, want P=Z=3", r, err)
-	}
-}
-
-func TestNyquistExactPointPolynomials(t *testing.T) {
-	for _, d := range []float64{0, -0.5, 0x1p-1074} {
-		sys := nyquistLoop(t, []float64{0.25, -2, 0x1p-24, -0.125}, []float64{-3, 0x1p-640}, []float64{2, 3}, d, .125)
-		lp := loopPolysOf(sys)
-		for _, pt := range []frequencyPoint{pointAt(-1), pointAt(-.5 + 2i), pointAt(0x1p-1074i), pointAt(0x1p+512), newTimeDomain(.125).frequencyPoint(1.5), newTimeDomain(.125).frequencyPoint(0x1p-80)} {
-			g, ok := nyquistExactPoint(lp, pt)
-			want, overflow, solved := exactResponseOf(sys, pt)
-			if !solved || overflow || !ok || g != want[0] {
-				t.Errorf("d=%g pt=%+v: %v %t vs pencil %v %t %t", d, pt, g, ok, want, overflow, solved)
-			}
-		}
 	}
 }

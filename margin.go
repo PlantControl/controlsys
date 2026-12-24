@@ -146,7 +146,7 @@ func newSISOEval(sys *System) (*sisoEval, error) {
 	}
 	fe := newFrequencyEvaluator(sys)
 	if sys.internalDelayCount() > 0 {
-		e.eval = fe.pointEval()
+		e.eval = fe.pointEval(1)
 	} else {
 		if err := sys.validate(); err != nil {
 			return nil, err
@@ -164,7 +164,7 @@ func (e *sisoEval) at(w float64) complex128 {
 	pt := e.td.frequencyPoint(w)
 	e.atPole, e.limited, e.exactHit, e.diskExact = false, false, false, false
 	ps, inDisk := e.diskScope(pt)
-	if inDisk && e.exact {
+	if inDisk && (e.exact || e.eval(pt, e.dst) != nil) {
 		g, _, ok := exactResponseAt(ps, pt)
 		if !ok {
 			return e.fail(w, errPoleLimitDisk)
@@ -186,9 +186,6 @@ func (e *sisoEval) at(w float64) complex128 {
 			}
 		}
 		e.dst[0] = h
-	}
-	if e.limited && diskResponseResolved(e.sys, pt.value()) {
-		e.diskExact = true
 	}
 	if e.delay != nil {
 		if err := applyIODelayMatrixAtS(e.sys, pt, e.dst, 1, 1, e.delay); err != nil {
@@ -1667,9 +1664,7 @@ func (r *rationalLoop) gainCrossings(gamma float64) ([]float64, error) {
 // off DC. It is NaN, no bracket end, where L(ω) is not a solved response
 // (A2OX65): a pole limit or snap, also where resolve keeps it, or exactAt's
 // double-double response within the dc rounding disk (dcRoundingDisk) that
-// ddAtPole places at a pole. Off DC within the disk in exactResponseAt's
-// scope the response is exactly solved (diskResponseResolved), a plain
-// end (Q1 ruling (c)).
+// ddAtPole places at a pole.
 func (r *rationalLoop) gainLog(lg float64) func(float64) float64 {
 	return func(w float64) float64 {
 		h := r.eval.at(w)
@@ -1678,9 +1673,6 @@ func (r *rationalLoop) gainLog(lg float64) func(float64) float64 {
 			if g, ok := r.eval.resolve(w); ok {
 				h, limited, exact = g, r.eval.limited, r.eval.exactHit
 			}
-		}
-		if limited && diskResponseResolved(r.eval.sys, r.eval.td.frequencyPoint(w).value()) {
-			limited, exact = false, false
 		}
 		if limited || exact && r.exactVetoed(w, h) {
 			return math.NaN()

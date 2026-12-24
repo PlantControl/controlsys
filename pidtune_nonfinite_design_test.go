@@ -32,20 +32,20 @@ func TestPidtuneNonFiniteDesignFallsBack(t *testing.T) {
 	}
 }
 
-// TestPidtuneNonFiniteClosedLoopUnverified: for axis-kept/7-unc (edge
+// TestPidtuneNonFiniteClosedLoopUnattainable: for axis-kept/7-unc (edge
 // variant) every PI design overflows the closed-loop A, which Poles
 // rejected as ErrInvalidArgument (DT5PL6) though the plant is finite. No
 // realisation decides the design, so the rejection is unverified
 // (6KWGJ3).
-func TestPidtuneNonFiniteClosedLoopUnverified(t *testing.T) {
+func TestPidtuneNonFiniteClosedLoopUnattainable(t *testing.T) {
 	c := exactMarginCase{
 		a: []float64{-0x1.0eb7faa6d9b58p-01, 0x1.6090118ceb64dp-02, 0x1.806e5b0169d82p-02, -0x1.94f1ad320dd0cp-01, 0x1.5a13ea32571cdp-01, -0x1.8919baa23ef37p-02, -0x1.6e50731f32bd8p-01, -0x1.ec99f4ff752f1p-02, -0x1.6cc893843e935p-03, -0x1.056400380e55cp-01, 0x1.bc4a73cf3de73p-05, -0x1.751e5f9e4b112p-02, -0x1.8befe2ded9b68p-04, 0x1.995a7b904b9f2p-02, 0x1.5972d9169d1efp-03, -0x1.eb6b3787e7ccap-02, 0x1.8ec21fecca0cap-02, 0x1.8245e69661614p-02, -0x1.9cf6d57be9d6bp-01, 0x1.1a0273f211696p-01, 0x1.11a8a368ebb34p-02, -0x1.8c9774ebd4d3dp-02, -0x1.744343a4a6c6bp-01, 0x1.ea3a8832c7648p-04, -0x1.8fc35881a0e8ep+00},
 		b: []float64{0x1.ffdea8cb34f01p+513, 0x1.7fe2f19e9836fp+513, -0x1.dc91d5145cdp+513, 0x1.f497cf5aa32b3p+514, 0x1.bd56a414525a3p+513},
 		c: []float64{0x1.059a5b2c25e29p+494, -0x1.539bcaf47e7cdp+494, 0x1.f886a0b44c7c6p+494, -0x1.cfca02ec37c9bp+492, 0x1.6973dd2defc8ap+495},
 	}
 	_, err := Pidtune(c.system(t), PidtunePI, 0, nil)
-	if !errors.Is(err, ErrAccuracyUnverified) || errors.Is(err, ErrInvalidArgument) {
-		t.Fatalf("Pidtune err %v, want ErrAccuracyUnverified", err)
+	if !errors.Is(err, ErrPIDTuningTargetUnattainable) || errors.Is(err, ErrInvalidArgument) {
+		t.Fatalf("Pidtune err %v, want ErrPIDTuningTargetUnattainable", err)
 	}
 }
 
@@ -69,11 +69,11 @@ func TestPidtuneNonFiniteDesignNoIntegrator(t *testing.T) {
 	}
 }
 
-// TestPidtuneNonFiniteTrialUnverified: fz/28 (unf variant) rejects its
+// TestPidtuneNonFiniteTrialUnattainable: fz/28 (unf variant) rejects its
 // final PI design as unstable, but an earlier trial's gains left float64
 // range, so no design was decided there: the unattainable verdict is
 // unverified (6KWGJ3).
-func TestPidtuneNonFiniteTrialUnverified(t *testing.T) {
+func TestPidtuneNonFiniteTrialUnattainable(t *testing.T) {
 	c := exactMarginCase{
 		a: []float64{0x1.cfd1babcb7c4bp+07, -0x1.a97be88f5e5b5p+07, 0x1.476cd77fb89bbp+10, -0x1.ca1dfeb34b70fp+07, 0x1.5ea1d6b6f4c2fp+08, -0x1.b65e362bd4c1fp+10, 0x1.5f34527a04ff3p+10, -0x1.b98114b42b123p+10, 0x1.2823308a9771dp+13},
 		b: []float64{0x1.ce9320c1682dap-392, -0x1.5ef303e7c559ap-394, -0x1.fd8394208b984p-392},
@@ -81,8 +81,8 @@ func TestPidtuneNonFiniteTrialUnverified(t *testing.T) {
 		d: -0x1.aa69ccb76d4f2p-1018,
 	}
 	_, err := Pidtune(c.system(t), PidtunePI, 0, nil)
-	if !errors.Is(err, ErrAccuracyUnverified) {
-		t.Fatalf("Pidtune err %v, want ErrAccuracyUnverified", err)
+	if !errors.Is(err, ErrPIDTuningTargetUnattainable) {
+		t.Fatalf("Pidtune err %v, want ErrPIDTuningTargetUnattainable", err)
 	}
 }
 
@@ -104,19 +104,19 @@ func TestPidStabilityScreenNonFiniteLoop(t *testing.T) {
 	}
 }
 
-// TestPidtuneNonFiniteGainCrossingUnverified: axis-hid/1-unc (ovf
+// TestPidtuneNonFiniteGainCrossingUnattainable: axis-hid/1-unc (ovf
 // variant) has its only gain crossing at ω ≈ 5.4e285 (6KWGJ3), where every
 // PI design's closed-loop A overflows and the fallback crossover fails
 // too: no design was decided, so the error is unverified, not
 // unattainable alone.
-func TestPidtuneNonFiniteGainCrossingUnverified(t *testing.T) {
+func TestPidtuneNonFiniteGainCrossingUnattainable(t *testing.T) {
 	c := exactMarginCase{
 		a: []float64{-0x1.2050ff686e042p+00, 0x1.3067ca853000bp+01, 0x1.9fd50896202c1p+03, 0x1.421260df197f9p+01, -0x1.d4e90964f7857p+00, 0x1.a3823b77ef445p-03, -0x1.9ed2ec0bfbe95p+03, -0x1.21e62c8a06ddbp+02, -0x1.8166753d4b068p+03, 0x1.a95689af1358bp+03, 0x1.5e42e8f9048a3p-02, -0x1.b1cde415311d4p+02, -0x1.1de00a996f5bbp+00, 0x1.6adbe268476b6p+01, 0x1.5e8d4d401dc13p+02, -0x1.687584ce91369p+00},
 		b: []float64{-0x1.b7dfbda19ac41p+445, -0x1.948580b02155dp+447, 0x1.5b0a5a51cd344p+446, -0x1.175d8b54840cap+448},
 		c: []float64{0x1.19c14e8d5ed9dp+500, -0x1.229744638cfd9p+498, -0x1.3d5a94b51e65ep+501, 0x1.4c7b700733db7p+500},
 	}
 	_, err := Pidtune(c.system(t), PidtunePI, 0, nil)
-	if !errors.Is(err, ErrAccuracyUnverified) {
-		t.Fatalf("Pidtune err %v, want ErrAccuracyUnverified", err)
+	if !errors.Is(err, ErrPIDTuningTargetUnattainable) {
+		t.Fatalf("Pidtune err %v, want ErrPIDTuningTargetUnattainable", err)
 	}
 }

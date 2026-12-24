@@ -43,9 +43,8 @@ const (
 // loop delay τ so the delay lag leaves room for the margin. A plant gain
 // crossover above math.MaxFloat64, at or above the Nyquist frequency π/Ts,
 // or whose design has no finite float64 realisation is not a crossover to
-// design at; with none left Pidtune falls back as for a plant without one,
-// and a search resting on such a design returns ErrAccuracyUnverified
-// with no controller. A negative or
+// design at; with none left Pidtune falls back as for a plant without one.
+// A negative or
 // non-finite wc, or a phase margin outside (0, 180), returns
 // ErrInvalidArgument, as does a plant whose frequency response is
 // numerically singular where Pidtune evaluates it (the error also wraps
@@ -137,12 +136,6 @@ const (
 // A zero strictly inside the stability region can leave a pole within
 // the stability screen's tolerance of the boundary. TunePID offers bounded search with
 // achieved-target evidence.
-// Where the search finds no design and a rejection rests on evidence the
-// screen cannot resolve (every closed-loop pole of a continuous loop
-// within the tolerance's absolute floor, or a plant response beyond
-// float64 range), the result is ErrAccuracyUnverified, not
-// ErrPIDTuningTargetUnattainable. The same holds when the automatic
-// crossover rests on a frequency search and no design passes.
 // A design that passes on computed descriptor poles outside the exact
 // stability check's limits is returned with ErrAccuracyUnverified.
 // Within E's numerical rank tolerance the stability check accepts a
@@ -267,7 +260,7 @@ func pidtuneExplicit(plant *System, pidType PidtuneType, wc, pm float64, explici
 		if searched {
 			why = "the crossover rests on the frequency search's gain crossings of the plant, not exact ones"
 		}
-		return nil, fmt.Errorf("Pidtune: %v; %s: %w", first, why, ErrAccuracyUnverified)
+		return nil, fmt.Errorf("Pidtune: %w; %s", first, why)
 	}
 	return nil, fmt.Errorf("Pidtune: %w", first)
 }
@@ -2410,10 +2403,8 @@ func (p *pidtunePlantPoint) at(plant *System, w float64) (complex128, error) {
 	}
 	if p.calls == 1 && !plant.HasInternalDelay() && !plant.IsDescriptor() {
 		if fe, err := validFrequencyEvaluator(plant, "FreqResponse"); err == nil && fe.m == 1 && fe.p == 1 {
-			if bd, ok := fe.pointSolver(1).(*balancedDense); ok {
-				sp := fe.sweepPoint(bd)
-				p.point = &sp
-			}
+			sp := fe.sweepPoint(1)
+			p.point = &sp
 		}
 	}
 	p.calls++
