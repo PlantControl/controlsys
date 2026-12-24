@@ -9,8 +9,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-
-	"plantcontrol.org/v1/gonum/mat"
 )
 
 // PidtuneOptions holds the optional settings of Pidtune, as MATLAB
@@ -216,14 +214,16 @@ func (pidtuneIntegratorZeroError) Unwrap() error { return ErrPIDTuningTargetUnat
 // wc, phase margin pm (explicit when set by the options) and pidType.
 func pidtuneExplicit(plant *System, pidType PidtuneType, wc, pm float64, explicit bool) (*PID, error) {
 	_, hasI, _, _, _ := pidTuningTerms(pidType)
-	verifyIntegral := hasI && pidtuneZeroAtIntegrator(plant)
-	if verifyIntegral && !pidtuneResolvedDC(plant) {
+	if hasI && pidtuneZeroAtIntegrator(plant) {
 		return nil, fmt.Errorf("Pidtune: %s: a plant zero at the integrator cancels the integral term, leaving a closed-loop pole on the stability boundary: %w", pidType, pidtuneIntegratorZeroError{})
 	}
 	auto := wc == 0
-	wc, src, alt, err := autoCrossoverChoice(plant, wc, pm)
-	if err != nil {
-		return nil, fmt.Errorf("Pidtune: %w", err)
+	src := pidtuneCrossGain
+	if auto {
+		var err error
+		if wc, src, err = autoCrossover(plant, pm); err != nil {
+			return nil, fmt.Errorf("Pidtune: %w", err)
+		}
 	}
 
 	eval, err := newSISOEval(plant)
@@ -238,48 +238,13 @@ func pidtuneExplicit(plant *System, pidType PidtuneType, wc, pm float64, explici
 	if err != nil {
 		return nil, fmt.Errorf("Pidtune: %w", err)
 	}
-	screen.verifyIntegral = verifyIntegral
-	run := &pidtuneRun{plant: plant, screen: screen, loop: newPidtuneLoop(screen.model), eval: eval, pidType: pidType, pm: pm, explicit: explicit, auto: auto, wc: wc, src: src, fromPole: src != pidtuneCrossGain, mirror: rule != pidtuneSignFixed, rule: rule, pd: pidtunePDPlaced}
+	run := &pidtuneRun{plant: plant, screen: screen, eval: eval, pidType: pidType, pm: pm, explicit: explicit, auto: auto, wc: wc, src: src, fromPole: src != pidtuneCrossGain, mirror: rule != pidtuneSignFixed, rule: rule, pd: pidtunePDPlaced}
 
-	pid, first := run.pipeline(sign)
-	if first == nil {
-		return screen.pidtuneVerdict(pid)
+	pid, err := run.pipeline(sign)
+	if err != nil {
+		return nil, fmt.Errorf("Pidtune: %w", err)
 	}
-	// The selection's alternate crossover, tried only where the primary has
-	// no design that passes, under the same exact checks (A2OX65 ruling (c)).
-	if alt != nil && errors.Is(first, ErrPIDTuningTargetUnattainable) {
-		if w, s, ok := alt(screen.nonFinite); ok {
-			if pid, err := pidtuneAt(plant, eval, screen, pidType, pm, explicit, w, s, hasI); err == nil {
-				return screen.pidtuneVerdict(pid)
-			}
-		}
-	}
-	if errors.Is(first, ErrPIDTuningTargetUnattainable) && screen.uncertified {
-		why := "a rejection rests on poles all within the stability tolerance or a response beyond float64 range"
-		return nil, fmt.Errorf("Pidtune: %w; %s", first, why)
-	}
-	return nil, fmt.Errorf("Pidtune: %w", first)
-}
-
-// errPidtuneNonFiniteGain is a plant response at a trial crossover beyond
-// float64 range: no design there, and no evidence that none exists.
-var errPidtuneNonFiniteGain = fmt.Errorf("response beyond float64 range: %w", ErrPIDTuningTargetUnattainable)
-
-// errPidtuneNonFiniteLoop is a design whose gains or closed-loop state
-// matrix leave float64 range, as at a crossover ω ~ 1e290: no
-// realisation to decide, so no evidence that no design exists
-// (errPidtuneNonFiniteGain).
-var errPidtuneNonFiniteLoop = fmt.Errorf("closed loop: %w", errPidtuneNonFiniteGain)
-
-// pidtuneAt is pidtune's automatic design at the crossover wc from src.
-func pidtuneAt(plant *System, eval *sisoEval, screen *pidStabilityScreen, pidType PidtuneType, pm float64, explicit bool, wc float64, src pidtuneCrossover, hasI bool) (*PID, error) {
-	eval.err = nil
-	sign, rule := pidtuneGainSign(plant, eval.resolve, wc, hasI)
-	if eval.err != nil {
-		return nil, eval.err
-	}
-	run := &pidtuneRun{plant: plant, screen: screen, loop: newPidtuneLoop(screen.model), eval: eval, pidType: pidType, pm: pm, explicit: explicit, auto: true, wc: wc, src: src, fromPole: src != pidtuneCrossGain, mirror: rule != pidtuneSignFixed, rule: rule, pd: pidtunePDPlaced}
-	return run.pipeline(sign)
+	return pid, nil
 }
 
 // pipeline designs at r.wc, backing an automatic crossover off as
@@ -476,7 +441,6 @@ func pidtuneIntegratorTol(plant *System, poles []complex128, wc float64) (comple
 type pidtuneRun struct {
 	plant   *System
 	screen  *pidStabilityScreen
-	loop    *pidtuneLoop
 	at      pidtunePlantPoint
 	eval    *sisoEval
 	pidType PidtuneType
@@ -603,9 +567,6 @@ func (r *pidtuneRun) mirrorUnstable(pid *PID) bool {
 // screened returns whether checkPidtuneStability tests designs at wc: an
 // unscreened design against the unforced sign may be certainly unstable.
 func (r *pidtuneRun) screened(wc float64) bool {
-	if r.loop != nil {
-		return true
-	}
 	stable, _, err := r.screen.at(wc, r.pidType)
 	return err == nil && stable != nil
 }
@@ -636,9 +597,6 @@ func (r *pidtuneRun) signed(wc, sign float64, gated, lagFloor bool) (*PID, error
 func (r *pidtuneRun) checked(wc, sign float64, gated, stableFilter, lagFloor bool) (*PID, error) {
 	pd := r.pd
 	pid, err := pidtuneGains(r.plant, &r.at, r.pidType, wc, r.pm, sign, stableFilter, lagFloor, pd, pidtunePIDFIterate)
-	if errors.Is(err, errPidtuneNonFiniteGain) {
-		r.screen.uncertified = true
-	}
 	if err == nil {
 		r.keepFirst(pid, wc)
 		err = r.check(pid, wc, gated)
@@ -701,7 +659,7 @@ func (r *pidtuneRun) check(pid *PID, wc float64, gated bool) error {
 			return err
 		}
 	}
-	if err := checkPidtuneStability(r.screen, r.loop, r.eval, pid, r.pidType, wc); err != nil {
+	if err := checkPidtuneStability(r.screen, pid, r.pidType, wc); err != nil {
 		return err
 	}
 	if gated && !gateFirst {
@@ -920,29 +878,6 @@ func pidtuneNearIntegrator(plant *System, wc float64) bool {
 		}
 	}
 	return near > 0
-}
-
-func pidtuneResolvedDC(plant *System) bool {
-	if n := plant.n(); n == 0 || n >= pidTuningExactOrder || plant.HasDelay() || plant.IsDescriptor() {
-		return false
-	}
-	x := 0.0
-	if plant.IsDiscrete() {
-		x = 1
-	}
-	r := solveDCRegular(nil, plant.A, plant.B, plant.C, plant.D, x, false)
-	if r.certified && !r.overflow && r.solveErr == nil {
-		g := r.g.At(0, 0)
-		return g != 0 && dcZeroRule(g, r.tau[0])
-	}
-	return pidtuneNonzeroDC(plant)
-}
-
-// Compute both constants before cancelling common factors or rounding
-// their ratio to float64. In the bilinear variable, z = 1 maps to 0.
-func pidtuneNonzeroDC(plant *System) bool {
-	lp := loopPolysOf(plant)
-	return lp != nil && len(lp.num) != 0 && lp.num[0].Sign() != 0 && len(lp.den) != 0 && lp.den[0].Sign() != 0
 }
 
 // pidtuneZeroAtIntegrator returns whether plant has more zeros than poles at
@@ -1599,59 +1534,25 @@ func pidtuneControllerAt(pid *PID, w, dt float64) complex128 {
 	return c
 }
 
-// checkPidtuneStability rejects a design whose closed loop is certifiably
-// unstable; loops outside the screen's scope pass unchecked.
-// A non-nil loop, whose model has no delay, stands for screen's
-// closed-loop pole test.
-func checkPidtuneStability(screen *pidStabilityScreen, loop *pidtuneLoop, eval *sisoEval, pid *PID, pidType PidtuneType, wc float64) error {
-	var ok bool
-	var err error
-	if loop != nil {
-		loop.c = PID2{Kp: pid.Kp, Ki: pid.Ki, Kd: pid.Kd, Tf: pid.Tf, Dt: pid.Dt, IFormula: pid.IFormula, DFormula: pid.DFormula}
-		ok, err = loop.stable(screen, &loop.c)
-	} else {
-		var stable func(*PID2) (bool, error)
-		stable, _, err = screen.at(wc, pidType)
-		if errors.Is(err, ErrContinuousInternalDelay) {
-			return nil
-		}
-		if err != nil || stable == nil {
-			return err
-		}
-		ok, err = stable(&PID2{Kp: pid.Kp, Ki: pid.Ki, Kd: pid.Kd, Tf: pid.Tf, Dt: pid.Dt, IFormula: pid.IFormula, DFormula: pid.DFormula})
+// checkPidtuneStability rejects a design whose closed loop is unstable; loops
+// outside the screen's scope pass unchecked.
+func checkPidtuneStability(screen *pidStabilityScreen, pid *PID, pidType PidtuneType, wc float64) error {
+	stable, _, err := screen.at(wc, pidType)
+	if errors.Is(err, ErrContinuousInternalDelay) {
+		return nil
 	}
-	if err == nil {
-		err = eval.err
-	}
-	if err != nil {
+	if err != nil || stable == nil {
 		return err
 	}
-	if ok && screen.verifyIntegral {
-		var known bool
-		ok, known = pidtuneExactIntegralStable(screen.model, pid)
-		if !known {
-			return fmt.Errorf("closed-loop stability near a rounded integrator zero: %w", ErrAccuracyUnverified)
-		}
+	c := pidtuneGateController(pid)
+	ok, err := stable(&c)
+	if err := cmp.Or(err, screen.eval.err); err != nil {
+		return err
 	}
 	if !ok {
 		return &pidtuneUnstableError{pidType: pidType, wc: wc}
 	}
 	return nil
-}
-
-func pidtuneExactIntegralStable(plant *System, pid *PID) (bool, bool) {
-	if pid.Ki == 0 {
-		return false, false
-	}
-	if pid.Dt == 0 && pid.Kd != 0 && pid.Tf == 0 {
-		c := pidtuneGateController(pid)
-		return pidTuningIdealExact(plant, &c, 0)
-	}
-	c, err := pid.explicitSystem()
-	if err != nil {
-		return false, false
-	}
-	return pidTuningExactStable(plant, c)
 }
 
 // pidtuneUnstableError reports an unstable closed loop; most are dropped
@@ -1666,168 +1567,6 @@ func (e *pidtuneUnstableError) Error() string {
 }
 
 func (e *pidtuneUnstableError) Unwrap() error { return ErrPIDTuningTargetUnattainable }
-
-// pidtuneLoop is pidStabilityScreen.closedLoopPoles for a standard SISO
-// model without delays, with buffers reused across designs: the controller
-// realization, I−D1·D2 solve and closed-loop A take PID.System's and
-// Feedback's operations in their order, so the poles are bit for bit those
-// of Feedback(model, C, −1) and the verdict is closedLoopPoles'; for SISO
-// Feedback's two feedthrough solves agree, so one serves both. Anything
-// else, errors included, goes to closedLoopPoles.
-type pidtuneLoop struct {
-	model *System
-	n1    int
-	c     PID2
-	// p, i are the realizations controller returns.
-	p, i System
-	// ca, cb, cc, cd realize a continuous controller without derivative.
-	ca, cb, cc, cd        *mat.Dense
-	eye, ill, e21         *mat.Dense
-	lu                    mat.LU
-	b1e12, b1e12d2, block *mat.Dense
-	byOrder               map[int]*pidtuneLoopBuffers
-	eig                   mat.Eigen
-	poles                 []complex128
-}
-
-// pidtuneLoopBuffers holds the blocks for an n2-state controller.
-type pidtuneLoopBuffers struct {
-	a, block2, b2e21, b2e21c1, b2e21d1, block3 *mat.Dense
-}
-
-func newPidtuneLoop(model *System) *pidtuneLoop {
-	if model.HasDelay() || model.E != nil || model.validate() != nil {
-		return nil
-	}
-	n1, m1, p1 := model.Dims()
-	if m1 != 1 || p1 != 1 || !pidtuneLoopShaped(model, n1) {
-		return nil
-	}
-	scalar := func() *mat.Dense { return mat.NewDense(1, 1, nil) }
-	l := &pidtuneLoop{
-		model: model, n1: n1, byOrder: map[int]*pidtuneLoopBuffers{},
-		ca: scalar(), cb: scalar(), cc: scalar(), cd: scalar(),
-		eye: eyeDense(1), ill: scalar(), e21: scalar(),
-	}
-	l.p = System{A: &mat.Dense{}, B: &mat.Dense{}, C: &mat.Dense{}, D: l.cd}
-	l.i = System{A: l.ca, B: l.cb, C: l.cc, D: l.cd}
-	if n1 > 0 {
-		l.b1e12, l.b1e12d2, l.block = mat.NewDense(n1, 1, nil), mat.NewDense(n1, 1, nil), mat.NewDense(n1, n1, nil)
-	}
-	return l
-}
-
-// pidtuneLoopShaped reports whether sys's matrices are stored at their
-// SISO n-state dimensions, so no product meets mulDims's empty operands.
-func pidtuneLoopShaped(sys *System, n int) bool {
-	shaped := func(m *mat.Dense, r, c int) bool {
-		if r == 0 || c == 0 {
-			return true
-		}
-		mr, mc := m.Dims()
-		return mr == r && mc == c
-	}
-	return sys.A != nil && sys.B != nil && sys.C != nil && sys.D != nil &&
-		shaped(sys.A, n, n) && shaped(sys.B, n, 1) && shaped(sys.C, 1, n) && shaped(sys.D, 1, 1)
-}
-
-func (l *pidtuneLoop) buffers(n2 int) *pidtuneLoopBuffers {
-	if b, ok := l.byOrder[n2]; ok {
-		return b
-	}
-	n1 := l.n1
-	b := &pidtuneLoopBuffers{a: newDense(n1+n2, n1+n2)}
-	if n2 > 0 {
-		b.b2e21, b.b2e21d1, b.block3 = mat.NewDense(n2, 1, nil), mat.NewDense(n2, 1, nil), mat.NewDense(n2, n2, nil)
-		if n1 > 0 {
-			b.block2, b.b2e21c1 = mat.NewDense(n1, n2, nil), mat.NewDense(n2, n1, nil)
-		}
-	}
-	l.byOrder[n2] = b
-	return b
-}
-
-// controller returns c's realization as PID.System gives it, the
-// derivative-free continuous ones (whose entries are copies of gains) in
-// l's buffers.
-func (l *pidtuneLoop) controller(c *PID2) (*System, error) {
-	if c.Dt != 0 || c.Kd != 0 || validatePID(c.Kp, c.Ki, c.Kd, c.Tf, c.Dt, c.IFormula, c.DFormula) != nil {
-		return (&PID{Kp: c.Kp, Ki: c.Ki, Kd: c.Kd, Tf: c.Tf, Dt: c.Dt, IFormula: c.IFormula, DFormula: c.DFormula}).explicitSystem()
-	}
-	l.cd.Set(0, 0, c.Kp)
-	if c.Ki == 0 {
-		return &l.p, nil
-	}
-	l.ca.Set(0, 0, 0)
-	l.cb.Set(0, 0, 1)
-	l.cc.Set(0, 0, c.Ki)
-	return &l.i, nil
-}
-
-func (l *pidtuneLoop) stable(screen *pidStabilityScreen, c *PID2) (bool, error) {
-	cs, err := l.controller(c)
-	if err != nil {
-		return screen.closedLoopPoles(c)
-	}
-	n2, m2, p2 := cs.Dims()
-	if m2 != 1 || p2 != 1 || cs.E != nil || cs.HasDelay() || cs.Dt != l.model.Dt || !pidtuneLoopShaped(cs, n2) {
-		return screen.closedLoopPoles(c)
-	}
-	plant := l.model
-	l.ill.Mul(plant.D, cs.D)
-	l.ill.Scale(-1, l.ill)
-	l.ill.Sub(l.eye, l.ill)
-	l.lu.Factorize(l.ill)
-	if nearSingularCondition(l.lu.Cond()) || l.lu.SolveTo(l.e21, false, l.eye) != nil {
-		return screen.closedLoopPoles(c)
-	}
-	e21 := l.e21
-	n1, n := l.n1, l.n1+n2
-	if n == 0 {
-		return true, nil
-	}
-	const sign = 1.0
-
-	b := l.buffers(n2)
-	if n1 > 0 {
-		l.b1e12.Mul(plant.B, e21)
-		l.b1e12d2.Mul(l.b1e12, cs.D)
-		l.block.Mul(l.b1e12d2, plant.C)
-		l.block.Scale(sign, l.block)
-		setBlock(b.a, 0, 0, plant.A)
-		subBlock(b.a, 0, 0, l.block)
-		if n2 > 0 {
-			b.block2.Mul(l.b1e12, cs.C)
-			b.block2.Scale(-sign, b.block2)
-			setBlock(b.a, 0, n1, b.block2)
-		}
-	}
-	if n2 > 0 {
-		b.b2e21.Mul(cs.B, e21)
-		if n1 > 0 {
-			b.b2e21c1.Mul(b.b2e21, plant.C)
-			setBlock(b.a, n1, 0, b.b2e21c1)
-		}
-		setBlock(b.a, n1, n1, cs.A)
-		b.b2e21d1.Mul(b.b2e21, plant.D)
-		b.block3.Mul(b.b2e21d1, cs.C)
-		b.block3.Scale(sign, b.block3)
-		subBlock(b.a, n1, n1, b.block3)
-	}
-
-	if !allFiniteDense(b.a) {
-		screen.uncertified, screen.nonFinite = true, true
-		return false, errPidtuneNonFiniteLoop
-	}
-	if !l.eig.Factorize(b.a, mat.EigenNone) {
-		return false, fmt.Errorf("Poles: eigenvalue decomposition failed to converge: %w", ErrSchurFailed)
-	}
-	if cap(l.poles) < n {
-		l.poles = make([]complex128, n)
-	}
-	l.poles = l.eig.Values(l.poles[:n])
-	return screen.polesStable(l.poles, b.a, cs), nil
-}
 
 const pidtuneMarginTol = 0.5
 
@@ -1854,30 +1593,13 @@ func checkPidtuneMargin(plant *System, pid *PID, wc, pm float64) error {
 	return nil
 }
 
-// findCrossoverFreq returns wcTarget, or when it is 0 a crossover from the
-// plant magnitude capped at (180°−pm)/(2τ) for a total loop delay τ, so the
-// delay lag spends at most half the phase left after the margin.
-func findCrossoverFreq(plant *System, wcTarget, pm float64) (float64, error) {
-	wc, _, err := autoCrossoverFreq(plant, wcTarget, pm)
-	return wc, err
-}
-
-// autoCrossoverFreq is findCrossoverFreq, also reporting whether the
-// crossover came from plantCrossoverFreq's pole fallback.
-func autoCrossoverFreq(plant *System, wcTarget, pm float64) (float64, bool, error) {
-	wc, src, err := autoCrossoverSource(plant, wcTarget, pm)
-	return wc, src != pidtuneCrossGain, err
-}
-
-// pidtuneCrossover names where plantCrossoverFreq took its crossover from.
+// pidtuneCrossover names where autoCrossover took its crossover from.
 type pidtuneCrossover int
 
 const (
 	// pidtuneCrossGain: a gain crossover, the bandwidth, an integrating
 	// plant's pick, or an explicit wc.
 	pidtuneCrossGain pidtuneCrossover = iota
-	// pidtuneCrossRolloff: pidtuneRolloffCrossover below the bandwidth.
-	pidtuneCrossRolloff
 	// pidtuneCrossPole: half the slowest pole of a plant without bandwidth.
 	pidtuneCrossPole
 	// pidtuneCrossZeroDC: half the slowest pole of a plant with zero DC
@@ -1885,120 +1607,38 @@ const (
 	pidtuneCrossZeroDC
 )
 
-func autoCrossoverSource(plant *System, wcTarget, pm float64) (float64, pidtuneCrossover, error) {
-	wc, src, _, err := autoCrossoverChoice(plant, wcTarget, pm)
-	return wc, src, err
-}
-
-// autoCrossoverChoice is autoCrossoverSource with plantCrossoverChoice's
-// alternate, nil for an explicit wcTarget, both capped by the delay alike.
-func autoCrossoverChoice(plant *System, wcTarget, pm float64) (float64, pidtuneCrossover, pidtuneAltCrossover, error) {
-	if wcTarget > 0 {
-		return wcTarget, pidtuneCrossGain, nil, nil
-	}
-	wc, src, alt, err := plantCrossoverChoice(plant)
-	if err != nil {
-		return 0, pidtuneCrossGain, nil, err
-	}
-	tau := sisoLoopDelay(plant)
-	if plant.Dt > 0 {
-		tau *= plant.Dt
-	}
-	capped := func(w float64) float64 {
-		if tau > 0 {
-			return math.Min(w, (180-pm)*math.Pi/180/(2*tau))
-		}
-		return w
-	}
-	var capAlt pidtuneAltCrossover
-	if alt != nil {
-		capAlt = func(nonFinite bool) (float64, pidtuneCrossover, bool) {
-			w, s, ok := alt(nonFinite)
-			if w = capped(w); ok && w == capped(wc) {
-				ok = false
-			}
-			return w, s, ok
-		}
-	}
-	return capped(wc), src, capAlt, nil
-}
-
-// pidtuneMinCrossover is the lowest usable gain crossover of plant: a design
-// crossing at or below it cannot pass pidTuningPolesStable's exact
-// |z| < 1 − poleStabilityTolerance(1) test.
-func pidtuneMinCrossover(plant *System) float64 {
-	tol := poleStabilityTolerance(1)
-	if plant.Dt > 0 {
-		tol /= plant.Dt
-	}
-	return tol
-}
-
-// pidtuneAltCrossover is the alternate crossover of plantCrossoverChoice,
-// given whether the primary's designs had no finite float64 realisation
-// (pidStabilityScreen.nonFinite),
-// ok false where there is none.
-type pidtuneAltCrossover func(nonFinite bool) (wc float64, src pidtuneCrossover, ok bool)
-
-// plantCrossoverChoice is plantCrossoverSource with, where the selection
-// had a choice, the alternate: for a gain crossing at or below
-// pidtuneMinCrossover that the fallback replaced, that true crossing; for
-// a usable crossing beside a pole cluster or a displaced integrator at the
-// integrator (pidtuneIntegratorCluster, pidtuneDisplacedIntegrator), the
-// fallback pidtuneNoCrossoverSource gives. Pidtune designs at the
-// alternate only where the primary has no design passing its exact checks
-// (A2OX65 ruling (c)), so a primary that passes is unchanged.
-//
-// A gain crossing whose designs have no finite float64 realisation
-// (pidStabilityScreen.nonFinite), as one at ω ~ 1e290, is no crossover to
-// design at either: its alternate is the fallback.
-//
-// A discrete crossing reported at the Nyquist frequency is not one either:
-// the design needs wc below it.
-func plantCrossoverChoice(plant *System) (float64, pidtuneCrossover, pidtuneAltCrossover, error) {
+// autoCrossover infers a design crossover: the plant's first gain crossover
+// below the Nyquist frequency, else its bandwidth, else half its slowest
+// pole. A total loop delay τ caps it at (180°−pm)/(2τ), so the delay lag
+// spends at most half the phase left after the margin.
+func autoCrossover(plant *System, pm float64) (float64, pidtuneCrossover, error) {
 	all, err := allMargin(plant)
 	if err != nil {
-		return 0, pidtuneCrossGain, nil, err
+		return 0, pidtuneCrossGain, err
 	}
+	lo, hi := poleStabilityTolerance(1), math.Inf(1)
 	if plant.Dt > 0 {
-		all.GainCrossFreqs = slices.DeleteFunc(slices.Clone(all.GainCrossFreqs), func(w float64) bool { return !(w < math.Pi/plant.Dt) })
+		lo, hi = lo/plant.Dt, math.Pi/plant.Dt
 	}
-	wcMin := pidtuneMinCrossover(plant)
-	for _, w := range all.GainCrossFreqs {
-		if w > wcMin {
-			alt := func(nonFinite bool) (float64, pidtuneCrossover, bool) {
-				if nonFinite {
-					wc, src, err := pidtuneNoCrossoverSource(plant)
-					return wc, src, err == nil && wc != w
-				}
-				poles, err := plant.timeResponsePoles()
-				if err != nil {
-					return 0, pidtuneCrossGain, false
-				}
-				at, tol := pidtuneIntegratorCluster(plant, poles)
-				if !(tol > 0) && pidtuneDisplacedIntegrator(plant, poles, at) == 0 {
-					return 0, pidtuneCrossGain, false
-				}
-				wc, src, err := pidtuneNoCrossoverSource(plant)
-				return wc, src, err == nil && wc != w
-			}
-			return w, pidtuneCrossGain, alt, nil
+	wc, src := 0.0, pidtuneCrossGain
+	if k := slices.IndexFunc(all.GainCrossFreqs, func(w float64) bool { return w > lo && w < hi }); k >= 0 {
+		wc = all.GainCrossFreqs[k]
+	} else if wc, src, err = noGainCrossover(plant); err != nil {
+		return 0, src, err
+	}
+	if tau := sisoLoopDelay(plant); tau > 0 {
+		if plant.Dt > 0 {
+			tau *= plant.Dt
 		}
+		wc = math.Min(wc, (180-pm)*math.Pi/180/(2*tau))
 	}
-	wc, src, err := pidtuneNoCrossoverSource(plant)
-	var alt pidtuneAltCrossover
-	if len(all.GainCrossFreqs) > 0 && err == nil {
-		w := all.GainCrossFreqs[0]
-		alt = func(bool) (float64, pidtuneCrossover, bool) { return w, pidtuneCrossGain, w > 0 && w != wc }
-	}
-	return wc, src, alt, err
+	return wc, src, nil
 }
 
-// pidtuneNoCrossoverSource is plantCrossoverSource's crossover for a plant
-// without a usable gain crossover.
-func pidtuneNoCrossoverSource(plant *System) (float64, pidtuneCrossover, error) {
+// noGainCrossover is autoCrossover for a plant without a gain crossover.
+func noGainCrossover(plant *System) (float64, pidtuneCrossover, error) {
 	dc, err := plant.integratingDCGain()
-	if err == nil && (math.IsInf(dc.At(0, 0), 0) || dc.At(0, 0) == 0 && pidtuneRoundedIntegrator(plant)) {
+	if err == nil && math.IsInf(dc.At(0, 0), 0) {
 		wc, err := pidtuneIntegratingCrossover(plant)
 		return wc, pidtuneCrossGain, err
 	}
@@ -2010,11 +1650,6 @@ func pidtuneNoCrossoverSource(plant *System) (float64, pidtuneCrossover, error) 
 			return 0, pidtuneCrossGain, err
 		}
 		if bw > 0 && !math.IsInf(bw, 0) {
-			if stable, err := plant.isStable(polesLegacy); err == nil && stable && !(plant.Dt == 0 && plant.HasDelay()) {
-				if wc, ok := pidtuneRolloffCrossover(plant, bw); ok {
-					return wc, pidtuneCrossRolloff, nil
-				}
-			}
 			return bw, pidtuneCrossGain, nil
 		}
 	}
@@ -2039,82 +1674,6 @@ func pidtuneNoCrossoverSource(plant *System) (float64, pidtuneCrossover, error) 
 	return 0, pidtuneCrossGain, fmt.Errorf("no gain crossover, bandwidth or nonzero pole to infer a crossover from; pass wc > 0: %w", ErrInvalidArgument)
 }
 
-// A -3 dB bandwidth beyond pidtuneRolloffFactor times every finite pole and
-// zero natural frequency lies on G's c/s^r asymptote, where G falls to
-// 0.708·|G(0)| only because zeros attenuate G(0). When |G| also peaks more
-// than pidtuneRolloffGain times above its value there, as for a zero near
-// the integrator, gains placing the crossover at the bandwidth exceed the
-// plant's scale by as much, up to 1e18, leaving a closed-loop pole at the
-// zero; a milder rise, as from a mid-band or non-minimum-phase zero, keeps
-// the bandwidth.
-const (
-	pidtuneRolloffFactor = 10
-	pidtuneRolloffGain   = 1e3
-)
-
-// pidtuneRolloffCrossover returns the crossover for a plant whose -3 dB
-// bandwidth bw is set by DC attenuation, as pidtuneRolloffFactor describes:
-// the first back-off step bw·10^(−k/pidtuneBackoffPerDecade) at or below
-// pidtuneRolloffFactor times the fastest root, so the back-off from there
-// visits the crossovers a back-off from bw would below it. ok is false when
-// bw is a passband edge, or when FreqResponse fails, ErrAccuracyUnverified
-// included: the crossover is moved only on certified samples.
-func pidtuneRolloffCrossover(plant *System, bw float64) (wc float64, ok bool) {
-	limit := pidtuneRolloffFactor * pidtuneFastestRoot(plant)
-	if !(bw > limit) || limit == 0 {
-		return 0, false
-	}
-	const decades, perDecade = 9, 20
-	omega := make([]float64, decades*perDecade+2)
-	for i := range len(omega) - 1 {
-		omega[i] = limit * math.Pow(10, -float64(i)/perDecade)
-	}
-	omega[len(omega)-1] = bw
-	resp, err := plant.FreqResponse(omega)
-	if err != nil {
-		return 0, false
-	}
-	edge, peak := cmplx.Abs(resp.At(len(omega)-1, 0, 0)), 0.0
-	for i := range len(omega) - 1 {
-		peak = max(peak, cmplx.Abs(resp.At(i, 0, 0)))
-	}
-	if !(peak > pidtuneRolloffGain*edge) {
-		return 0, false
-	}
-	k := math.Ceil(pidtuneBackoffPerDecade*math.Log10(bw/limit) - 1e-9)
-	return bw * math.Pow(10, -k/pidtuneBackoffPerDecade), true
-}
-
-// pidtuneFastestRoot returns the largest natural frequency (|ln z|/Dt for
-// discrete plants) of a finite pole or zero of plant, +Inf for a root at
-// z = 0 or when the roots are unavailable.
-func pidtuneFastestRoot(plant *System) float64 {
-	model, err := finiteDimensionalModel(plant, "Pidtune")
-	if err != nil {
-		return math.Inf(1)
-	}
-	poles, err := model.timeResponsePoles()
-	if err != nil {
-		return math.Inf(1)
-	}
-	zeros, err := model.zerosValueOpt(true)
-	if err != nil {
-		return math.Inf(1)
-	}
-	fast := 0.0
-	for _, r := range slices.Concat(poles, zeros) {
-		w := cmplx.Abs(r)
-		if plant.Dt > 0 {
-			w = cmplx.Abs(cmplx.Log(r)) / plant.Dt
-		}
-		if math.IsNaN(w) {
-			return math.Inf(1)
-		}
-		fast = max(fast, w)
-	}
-	return fast
-}
-
 // pidtuneIntegratingCrossover picks the crossover of an integrating plant
 // with no gain crossover, whose bandwidth is undefined: half the slowest
 // natural frequency of a pole, else of a zero, away from s = 0 (z = 1),
@@ -2130,12 +1689,6 @@ func pidtuneIntegratingCrossover(plant *System) (float64, error) {
 		return 0, err
 	}
 	at, tol := pidtuneIntegratorCluster(plant, poles)
-	if tol == 0 {
-		tol = pidtuneDisplacedIntegrator(plant, poles, at)
-	}
-	if tol == 0 {
-		tol = pidtuneIsolatedIntegrator(plant, poles, at)
-	}
 	w := pidtuneSlowestRoot(plant, poles, at, tol)
 	if math.IsInf(w, 1) {
 		zeros, err := model.zerosValueOpt(true)
@@ -2174,90 +1727,6 @@ func pidtuneIntegratorCluster(plant *System, roots []complex128) (complex128, fl
 		return at, 0
 	}
 	return at, pidtuneClusterRadius(m, scale)
-}
-
-// pidtuneDisplacedIntegrator returns, for the poles of a plant whose DC
-// gain is infinite but which have no pidtuneIntegratorCluster at at, the
-// distance of the pole nearest at when it lies within
-// pidtuneClusterRadius(2, scale), else 0: an ill-conditioned eigenproblem
-// moves a simple integrator pole beyond 100·ε·scale.
-func pidtuneDisplacedIntegrator(plant *System, poles []complex128, at complex128) float64 {
-	scale, near := 0.0, math.Inf(1)
-	if plant.Dt > 0 {
-		scale = 1
-	}
-	for _, p := range poles {
-		if plant.Dt == 0 {
-			scale = max(scale, cmplx.Abs(p))
-		}
-		near = min(near, cmplx.Abs(p-at))
-	}
-	if near <= pidtuneClusterRadius(2, scale) {
-		return near
-	}
-	return 0
-}
-
-// pidtuneIsolationRatio is how much farther from the integrator than the
-// nearest pole every other pole must lie for pidtuneIsolatedIntegrator.
-const pidtuneIsolationRatio = 10
-
-// pidtuneIsolatedIntegrator returns, for the poles of a plant whose DC gain
-// is infinite, the distance of the pole nearest at when it lies within
-// 1e-2·scale and every other pole lies pidtuneIsolationRatio times farther,
-// else 0. Rounding moves a simple integrator by about δ/∏|at−pᵢ|, so slow
-// poles clustered near it, as of ∏(z−e^(−aᵢ·Dt)) at small Dt, push it
-// beyond any fixed radius (2.9e-6 for 1.35e-15/((z−1)·∏(z−pᵢ)), pᵢ down to
-// 0.998), and taking it as the slowest pole gave a crossover 600 times
-// below half the slowest one. An isolated pole that close is the integrator
-// DCGain found; a conjugate pair or poles at comparable distances is a
-// cluster rounding scattered, whose slowest root is kept.
-func pidtuneIsolatedIntegrator(plant *System, poles []complex128, at complex128) float64 {
-	scale, near, second := 0.0, math.Inf(1), math.Inf(1)
-	if plant.Dt > 0 {
-		scale = 1
-	}
-	for _, p := range poles {
-		if plant.Dt == 0 {
-			scale = max(scale, cmplx.Abs(p))
-		}
-		switch d := cmplx.Abs(p - at); {
-		case d < near:
-			near, second = d, near
-		case d < second:
-			second = d
-		}
-	}
-	if near <= 1e-2*scale && pidtuneIsolationRatio*near <= second {
-		return near
-	}
-	return 0
-}
-
-// pidtuneRoundedIntegrator reports whether a discrete plant whose DCGain is
-// 0 is an integrating plant: no zero at the integrator and a pole displaced
-// from z = 1 beyond pidtuneIntegratorCluster but within
-// pidtuneDisplacedIntegrator. Its true DC gain is infinite; an
-// ill-conditioned (z−1)·∏(z−pᵢ) realization rounds C(I−A)⁻¹B to 0, and the
-// pole fallback would take the displaced pole as the slowest, a crossover
-// ~1e-8 where (zI−A) is singular. A clustered integrator is already
-// excluded there.
-func pidtuneRoundedIntegrator(plant *System) bool {
-	if plant.Dt == 0 || pidtuneZeroAtIntegrator(plant) {
-		return false
-	}
-	model, err := finiteDimensionalModel(plant, "Pidtune")
-	if err != nil {
-		return false
-	}
-	poles, err := model.timeResponsePoles()
-	if err != nil {
-		return false
-	}
-	if _, tol := pidtuneIntegratorCluster(plant, poles); tol > 0 {
-		return false
-	}
-	return pidtuneDisplacedIntegrator(plant, poles, 1) > 0
 }
 
 // pidtuneClusterSize returns the largest m such that the m roots nearest at
@@ -2433,10 +1902,7 @@ func computePIDGainsPositive(plant *System, at *pidtunePlantPoint, pidType Pidtu
 	magP := cmplx.Abs(h)
 	phaseP := cmplx.Phase(h) * 180 / math.Pi
 
-	if math.IsNaN(magP) || math.IsInf(magP, 0) {
-		return nil, fmt.Errorf("plant has zero or infinite gain at wc=%g: %w", wc, errPidtuneNonFiniteGain)
-	}
-	if magP == 0 {
+	if !finitePID(magP) || magP == 0 {
 		return nil, fmt.Errorf("plant has zero or infinite gain at wc=%g: %w", wc, ErrPIDTuningTargetUnattainable)
 	}
 

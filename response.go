@@ -708,18 +708,6 @@ func (sys *System) dcGainBalancedCertified(x0 float64) (*mat.Dense, bool) {
 	return r.g, r.certified && r.solveErr == nil && !r.overflow
 }
 
-// dcZeroRule reports that a certified gain g with certificate term tau
-// (dcRegularSolve.tau) is no 0 within its bound: g = 0 with tau = 0, or
-// |g| beyond tau and its own half ulp. A value whose bound reaches 0 has
-// no correct digit and asserts a zero gain, which only the exact solve
-// decides.
-func dcZeroRule(g, tau float64) bool {
-	if g == 0 {
-		return tau == 0
-	}
-	return math.Abs(g)*(1-0x1p-52) > tau
-}
-
 func absDense(m *mat.Dense) *mat.Dense {
 	r := mat.DenseCopyOf(m)
 	raw := r.RawMatrix()
