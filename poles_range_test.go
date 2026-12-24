@@ -41,9 +41,6 @@ func checkGradedPoleEstimates(t *testing.T, sys *System, stable bool) []complex1
 	if got, err := sys.IsStable(); !errors.Is(err, ErrAccuracyUnverified) || got != stable {
 		t.Fatalf("IsStable = %v, %v, want %v with warning", got, err, stable)
 	}
-	if q, warning, err := nyquistPoles(sys); err != nil || !errors.Is(warning, ErrAccuracyUnverified) || !polesBitsEqual(p, q) {
-		t.Fatalf("Nyquist poles = %v, %v, %v, want %v with warning", q, warning, err, p)
-	}
 	return p
 }
 

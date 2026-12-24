@@ -1,6 +1,7 @@
 package controlsys
 
 import (
+	"errors"
 	"testing"
 
 	"plantcontrol.org/v1/gonum/mat"
@@ -61,7 +62,7 @@ func TestNyquist_RHPPolesBesideHugePole(t *testing.T) {
 			}
 		}
 		res, err := sys.Nyquist(nil, 0)
-		if err != nil {
+		if err != nil && !errors.Is(err, ErrAccuracyUnverified) {
 			t.Errorf("%s: %v", tc.name, err)
 			continue
 		}

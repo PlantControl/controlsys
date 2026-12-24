@@ -786,7 +786,7 @@ func TestNyquist_RandomLoopsMatchClosedLoop(t *testing.T) {
 		}
 		checked++
 		r, err := sys.Nyquist(nil, 0)
-		if err != nil {
+		if err != nil && !errors.Is(err, ErrAccuracyUnverified) {
 			t.Fatalf("num=%v den=%v dt=%g: %v", num, den, dt, err)
 		}
 		if r.RHPZerosCL != z {

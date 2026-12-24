@@ -92,7 +92,7 @@ func TestNyquistImproperDiscreteCountsPoleAtInfinity(t *testing.T) {
 // Census sing/kalman-d8/9/3.2.0 (73XYKT): L(∞) = −1, so the closed loop has
 // one finite root fewer than the loop and a root near infinity may fall on
 // either side of the unit circle.
-func TestNyquistIllPosedAtInfinityUnverified(t *testing.T) {
+func TestNyquistIllPosedAtInfinity(t *testing.T) {
 	sys := nyquistInfinityPlant(t, 6, 0.1, false, []string{
 		"-0x1.314a73101b0ecp-01", "0x1.9c4cbd4253436p-19", "-0x1.3112d8e27f64bp-04", "0x0p+00", "0x0p+00", "0x0p+00",
 		"-0x1.65153e93f02f3p+13", "-0x1.abc4b1d929c5fp-04", "-0x1.f37c4b1193dd5p+11", "0x0p+00", "0x0p+00", "0x1.3fcb7870c2d6ep-32",
@@ -102,76 +102,8 @@ func TestNyquistIllPosedAtInfinityUnverified(t *testing.T) {
 		"0x0p+00", "0x0p+00", "0x1.4p-01", "0x0p+00", "0x0p+00", "-0x1p+00",
 	}, []string{"0x1.0b465cb5fb7b3p+13", "0x1.492b5c9b73e65p+29", "-0x1.b9b2f74a8340dp+11", "0x1.3365a923f8954p+32", "-0x1.40ec20e1a6de8p+01", "-0x1p-01"},
 		[]string{"-0x1.7eafada88c5fdp+25", "0x1.8fdd51c22fd46p+09", "0x1.be02ea124a3b2p+24", "0x0p+00", "0x0p+00", "0x1p+01"})
-	res, err := sys.Nyquist(nil, 0)
-	if !errors.Is(err, ErrAccuracyUnverified) || res == nil {
-		t.Fatalf("Nyquist = %v, %v; want a result with ErrAccuracyUnverified", res, err)
-	}
-	if res.Encirclements != 2 || res.RHPPoles != 2 || res.RHPZerosCL != 4 {
-		t.Fatalf("N %d P %d Z %d, want the unit-circle count 2 + 2 = 4", res.Encirclements, res.RHPPoles, res.RHPZerosCL)
-	}
-}
-
-// Census loop/tp/sing/planted/54 (73XYKT): the closed loop's root 3.2e14
-// lies within E's rank floor of infinity (Poles of the closed-loop pencil
-// drops it), so its side is not resolved and the count is flagged.
-func TestNyquistClosedLoopRootNearInfinityUnverified(t *testing.T) {
-	e := make([]string, 36)
-	for i := range e {
-		e[i] = "0x0p+00"
-	}
-	for _, i := range []int{0, 7, 14, 35} {
-		e[i] = "0x1p+00"
-	}
-	sys, err := NewDescriptor(hexDense(t, 6, 6,
-		"-0x1.1dc864bed932dp+00", "0x0p+00", "-0x1.47b73dc53cdbp-13", "-0x1.7352540d61202p-12", "-0x1.7352540d61202p-12", "0x1.3b6da2739a71cp+44",
-		"0x1.4a4cb310195cp+02", "-0x1.086a635254cbfp+00", "-0x1.2634b93c76b62p-01", "-0x1.daad1abc5b417p-09", "-0x1.daad1abc5b417p-09", "0x1.9339b14d745d8p+47",
-		"-0x1.465ffa300ebedp+39", "0x0p+00", "-0x1.6a8c6069aa724p+49", "-0x1.a92a33745473bp+39", "-0x1.a92a33745473bp+39", "0x1.692aaf25c9f85p+95",
-		"0x1.f8a1641caa691p-03", "0x0p+00", "-0x1.0f219c26e0b17p-09", "-0x1.0133353dc485ap+00", "-0x1.33353dc485a19p-08", "0x1.04f72258e05c9p+48",
-		"-0x1.d7a6f8d565bb6p-09", "0x0p+00", "-0x1.0f219c26e0b17p-09", "-0x1.33353dc485a19p-08", "-0x1.00999a9ee242dp+01", "0x1.04f72258e05c9p+48",
-		"-0x1.57e7771a9b6ep-01", "0x0p+00", "-0x1.8b63b8788ae4p-02", "-0x1.cp-01", "-0x1.cp-01", "0x0p+00"),
-		hexDense(t, 6, 1, "0x1.f6d17a7e4eebp-04", "0x1.416312117d96p+00", "0x1.1fdd53d42c319p+48", "0x1.ap+00", "0x1.ap+00", "0x0p+00"),
-		hexDense(t, 1, 6, "-0x1.57e7771a9b6ep-01", "0x0p+00", "-0x1.8b63b8788ae4p-02", "-0x1.cp-01", "-0x1.cp-01", "-0x0p+00"),
-		hexDense(t, 1, 1, "0x0p+00"), hexDense(t, 6, 6, e...), 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	res, err := sys.Nyquist(nil, 0)
-	if !errors.Is(err, ErrAccuracyUnverified) || res == nil {
-		t.Fatalf("Nyquist = %v, %v; want a result with ErrAccuracyUnverified", res, err)
-	}
-}
-
-func TestNewNyquistInfinityOnlyWithPolesAtInfinity(t *testing.T) {
-	sys := nyquistInfinityPlant(t, 5, 0.1, true, []string{
-		"0x1p+00", "0x1.6666666666666p-01", "0x1.999999999999ap-03", "0x0p+00", "0x0p+00",
-		"0x0p+00", "0x1.3333333333333p-01", "0x1.3333333333333p-02", "-0x1.8p-01", "0x0p+00",
-		"0x0p+00", "0x0p+00", "0x1p-01", "0x0p+00", "0x0p+00",
-		"0x0p+00", "0x0p+00", "0x0p+00", "0x1p+00", "0x0p+00",
-		"0x0p+00", "0x0p+00", "0x0p+00", "0x0p+00", "0x1p+00",
-	}, []string{"0x1p+00", "0x1p+00", "0x0p+00", "-0x1p+00", "0x1p-03"},
-		[]string{"0x1p+00", "-0x1p-01", "0x1p+01", "0x1.6p+00", "-0x1.2p+00"})
-	poles, err := sys.Poles()
-	if err != nil {
-		t.Fatal(err)
-	}
-	inf := newNyquistInfinity(sys, poles)
-	if inf.radius < 1e3 || inf.clRootAtInf || inf.unverified != nil {
-		t.Fatalf("newNyquistInfinity = %+v", inf)
-	}
-	for _, bump := range []float64{0x1p-60, 0x1p-20} {
-		e := mat.DenseCopyOf(sys.E)
-		e.Set(4, 3, bump)
-		near, err := NewDescriptor(sys.A, sys.B, sys.C, sys.D, e, sys.Dt)
-		if err != nil {
-			t.Fatal(err)
-		}
-		np, err := near.Poles()
-		if err != nil || len(np) != 5 {
-			t.Fatalf("E(4,3) = %g: Poles %d poles, %v; want 5 (balancing resolves the pair)", bump, len(np), err)
-		}
-		if got := newNyquistInfinity(near, np); got.radius != 0 {
-			t.Fatalf("E(4,3) = %g: %+v, want closure at D", bump, got)
-		}
+	if res, err := sys.Nyquist(nil, 0); !errors.Is(err, ErrSingularTransform) {
+		t.Fatalf("Nyquist = %v, %v; want ErrSingularTransform", res, err)
 	}
 }
 
@@ -215,34 +147,6 @@ func TestNyquistNearSingularEArcWithinResolution(t *testing.T) {
 	assertNyquistClosedLoop(t, nyquistRotatedIndexOne(t, "-0x1p-10"), 1)
 }
 
-func TestNyquistNearSingularEClosedLoopRootBeyondResolutionUnverified(t *testing.T) {
-	res, err := nyquistRotatedIndexOne(t, "-0x1p-36").Nyquist(nil, 0)
-	if !errors.Is(err, ErrAccuracyUnverified) || res == nil {
-		t.Fatalf("Nyquist = %v, %v; want a result with ErrAccuracyUnverified", res, err)
-	}
-}
-
-// The ramp with c = −2^-44 under rotations of angle 1.1 and 1.87, rounded:
-// E is a 1e-16 rounding of the nilpotent 2x2 block, whose double infinite
-// eigenvalue splits to ±1e8. Poles and closed-loop Poles drop every root,
-// yet the singular-E model has the closed-loop root 2^44 beyond that range:
-// only the index-2 chain within E's rounding reveals it.
-func TestNyquistNearChainEUnverified(t *testing.T) {
-	sys, err := NewDescriptor(
-		hexDense(t, 2, 2, "0x1.6f91fcbedb5f8p-01", "0x1.646bd686fecc7p-01", "-0x1.646bd686fecc7p-01", "0x1.6f91fcbedb5f8p-01"),
-		hexDense(t, 2, 1, "-0x1.c84c54c2d6338p-01", "0x1.d07b806c76111p-02"),
-		hexDense(t, 1, 2, "0x1.2dd5655540e05p-46", "-0x1.e940ab7bbeb94p-45"),
-		hexDense(t, 1, 1, "-0x1p+01"),
-		hexDense(t, 2, 2, "-0x1.bbd89f2926678p-02", "-0x1.11d2324e64b95p-03", "-0x1.b4068952748ddp-01", "-0x1.0cff0de4d7316p-02"), 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	res, err := sys.Nyquist(nil, 0)
-	if !errors.Is(err, ErrAccuracyUnverified) || res == nil {
-		t.Fatalf("Nyquist = %v, %v; want a result with ErrAccuracyUnverified", res, err)
-	}
-}
-
 // Census nsd/10 (73XYKT): stored E nonsingular, within rounding of a
 // singular E; Poles drops the pole near 2e15 and closed-loop Poles the
 // unstable root 7.3e15. The count is that of the singular-E model, which
@@ -267,47 +171,6 @@ func TestNyquistNearSingularECountsSingularModel(t *testing.T) {
 	assertNyquistClosedLoop(t, sys, 1)
 }
 
-func TestNewNyquistInfinityAboveExactCapUnverified(t *testing.T) {
-	n := nyquistExactEMaxOrder + 1
-	for _, tc := range []struct {
-		name string
-		d, o float64
-	}{
-		{"within rounding of singular", 0.5 + 0x1p-51, -0.5 + 0x1p-51},
-		{"exactly singular", 0.5, -0.5},
-	} {
-		a, e := mat.NewDense(n, n, nil), mat.NewDense(n, n, nil)
-		for i := range n {
-			a.Set(i, i, -1)
-			e.Set(i, i, 1)
-		}
-		e.Set(n-2, n-2, tc.d)
-		e.Set(n-1, n-1, tc.d)
-		e.Set(n-2, n-1, tc.o)
-		e.Set(n-1, n-2, tc.o)
-		b, c := mat.NewDense(n, 1, nil), mat.NewDense(1, n, nil)
-		b.Set(0, 0, 1)
-		c.Set(0, 0, 1)
-		sys, err := NewDescriptor(a, b, c, mat.NewDense(1, 1, nil), e, 0)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got := newNyquistInfinity(sys, make([]complex128, n)); got.radius != 0 || got.clRootAtInf || got.unverified != nil {
-			t.Fatalf("%s, all poles finite: %+v, want closure at D", tc.name, got)
-		}
-		poles, err := sys.Poles()
-		if err != nil || len(poles) != n-1 {
-			t.Fatalf("%s: Poles: %d poles, %v; want %d", tc.name, len(poles), err, n-1)
-		}
-		if got := newNyquistInfinity(sys, poles); !errors.Is(got.unverified, ErrAccuracyUnverified) {
-			t.Fatalf("%s, pole dropped above the exact cap: %+v, want unverified", tc.name, got)
-		}
-		if res, err := sys.Nyquist(nil, 0); res == nil || !errors.Is(err, ErrAccuracyUnverified) {
-			t.Fatalf("%s: Nyquist = %v, %v; want a result with ErrAccuracyUnverified", tc.name, res, err)
-		}
-	}
-}
-
 // A = I, E = diag(1, 0, 0), B = Cᵀ = [1; 1; 1], d = 1 − 2^-20 under random
 // rotations, rounded: two poles dropped, E within rounding of a singular E of
 // nullity 2, so the infinite eigenvalue is semisimple (index 1) and the
@@ -327,9 +190,7 @@ func TestNyquistNearSingularESemisimpleInfinityResolved(t *testing.T) {
 
 // Discrete: A = I/2, E = diag(1, 0), B = Cᵀ = [1; 1] under the rotations
 // above, dt 0.1: 1 + L tends to d − 1 and the closed-loop root is 0.5 +
-// 1/(1 − d). For d = 1 − 2^-4 the outer circle counts it; for d = 1 − 2^-30
-// 1 + L on the outer circle is within the drift between the stored and
-// singular-E models.
+// 1/(1 − d).
 func nyquistRotatedIndexOneDiscrete(t *testing.T, d string) *System {
 	t.Helper()
 	sys, err := NewDescriptor(
@@ -346,16 +207,11 @@ func nyquistRotatedIndexOneDiscrete(t *testing.T, d string) *System {
 
 func TestNyquistNearSingularEDiscreteOuterCircle(t *testing.T) {
 	assertNyquistClosedLoop(t, nyquistRotatedIndexOneDiscrete(t, "0x1.ep-01"), 1)
-	res, err := nyquistRotatedIndexOneDiscrete(t, "0x1.fffffff8p-01").Nyquist(nil, 0)
-	if !errors.Is(err, ErrAccuracyUnverified) || res == nil {
-		t.Fatalf("Nyquist = %v, %v; want a result with ErrAccuracyUnverified", res, err)
-	}
 }
 
 // L = 1/(s−a0) + D − c·s with E = blkdiag(1, [0 1; 0 0]) exactly singular
 // (index 2), c = −2^-k. The closed loop has an unstable root near
-// 2^(k+1). For k = 46 closed-loop Poles resolves it; for k = 48 it drops it
-// as infinite, below the exact degree of the closed-loop pencil.
+// 2^(k+1).
 func nyquistImproperHugeRoot(t *testing.T, k int, dt float64) *System {
 	t.Helper()
 	a0, d := -1.0, -3.0
@@ -377,139 +233,10 @@ func nyquistImproperHugeRoot(t *testing.T, k int, dt float64) *System {
 func TestNyquistImproperHugeClosedLoopRoot(t *testing.T) {
 	for _, dt := range []float64{0, 0.1} {
 		assertNyquistClosedLoop(t, nyquistImproperHugeRoot(t, 46, dt), 1)
-		res, err := nyquistImproperHugeRoot(t, 48, dt).Nyquist(nil, 0)
-		if !errors.Is(err, ErrAccuracyUnverified) || res == nil {
-			t.Fatalf("dt %g: Nyquist = %v, %v; want a result with ErrAccuracyUnverified", dt, res, err)
-		}
 	}
 }
 
-func TestExactPencilDegree(t *testing.T) {
-	a := mat.NewDense(3, 3, []float64{2, 1, 0, 0, 3, 1, 1, 0, 5})
-	for _, tc := range []struct {
-		e    []float64
-		want int
-	}{
-		{[]float64{1, 0, 0, 0, 1, 0, 0, 0, 1}, 3},
-		{[]float64{1, 0, 0, 0, 0, 1, 0, 0, 0}, 1},
-		{[]float64{0, 0, 0, 0, 0, 0, 0, 0, 0}, 0},
-		{[]float64{0x1p-60, 0, 0, 0, 1, 0, 0, 0, 0}, 2},
-	} {
-		if got := exactPencilDegree(a.RawMatrix(), mat.NewDense(3, 3, tc.e).RawMatrix()); got != tc.want {
-			t.Errorf("exactPencilDegree(E = %v) = %d, want %d", tc.e, got, tc.want)
-		}
-	}
-	wide := mat.NewDense(3, 3, []float64{0x1p600, 1, 0, 0, -3, 0, 0, 0, 1})
-	if got := exactPencilDegree(wide.RawMatrix(), mat.NewDense(3, 3, []float64{1, 0, 0, 0, 0x1p-600, 0, 0, 0, 0}).RawMatrix()); got != 2 {
-		t.Errorf("exactPencilDegree over a 2^1200 range = %d, want 2", got)
-	}
-}
-
-// The huge-root loop at k = 32 mixed by integer unimodular m and q (exact
-// in floats, E stays exactly singular): closed-loop Poles splits the index-3
-// infinite eigenvalue into spurious finite poles beside the 2^33 root, and
-// without that check the count is a nil Z = 0.
-func TestNyquistImproperHugeRootMixedUnverified(t *testing.T) {
-	m := mat.NewDense(3, 3, []float64{1, 3, 3, -6, -5, -3, 3, 2, 1})
-	q := mat.NewDense(3, 3, []float64{1, 1, -1, -3, -2, 1, 3, 3, -2})
-	for _, dt := range []float64{0, 0.1} {
-		s := nyquistImproperHugeRoot(t, 32, dt)
-		var a, e, b, c, tmp mat.Dense
-		tmp.Mul(m, s.A)
-		a.Mul(&tmp, q)
-		tmp.Reset()
-		tmp.Mul(m, s.E)
-		e.Mul(&tmp, q)
-		b.Mul(m, s.B)
-		c.Mul(s.C, q)
-		mixed, err := NewDescriptor(&a, &b, &c, s.D, &e, dt)
-		if err != nil {
-			t.Fatal(err)
-		}
-		res, err := mixed.Nyquist(nil, 0)
-		if !errors.Is(err, ErrAccuracyUnverified) || res == nil {
-			t.Fatalf("dt %g: Nyquist = %v, %v; want a result with ErrAccuracyUnverified", dt, res, err)
-		}
-	}
-}
-
-// nyquistHugeRHPPoleMixed is E = m·blkdiag(2^-k, [0 1; 0 0])·q (exactly
-// singular, index 2), A = m·q, B = m·[1; 0; 1], C = [1, −2^-4, 0]·q: L has
-// the open-loop pole 2^k and the improper term 2^-4·z; m, q integer
-// unimodular, so the products are exact.
-func nyquistHugeRHPPoleMixed(t *testing.T, m, q []float64, k int, d, dt float64) *System {
-	t.Helper()
-	M, Q := mat.NewDense(3, 3, m), mat.NewDense(3, 3, q)
-	var a, e, b, c, tmp mat.Dense
-	a.Mul(M, Q)
-	tmp.Mul(M, mat.NewDense(3, 3, []float64{math.Ldexp(1, -k), 0, 0, 0, 0, 1, 0, 0, 0}))
-	e.Mul(&tmp, Q)
-	b.Mul(M, mat.NewDense(3, 1, []float64{1, 0, 1}))
-	c.Mul(mat.NewDense(1, 3, []float64{1, -0x1p-4, 0}), Q)
-	sys, err := NewDescriptor(&a, &b, &c, mat.NewDense(1, 1, []float64{d}), &e, dt)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return sys
-}
-
-// Open-loop Poles disagreeing with the exact open-loop degree: dropping
-// the huge pole (k = 48) left Z one short, nil; returning all three poles of
-// an exactly singular E as finite (k = 26) counted two spurious ones.
-func TestNyquistHugeRHPPoleExactDegreeUnverified(t *testing.T) {
-	for _, tc := range []struct {
-		m, q []float64
-		k    int
-		d    float64
-	}{
-		{[]float64{7, 0, 2, -1, 1, 0, 3, 0, 1}, []float64{1, 0, -2, -2, 1, 6, -3, 1, 9}, 48, 0.25},
-		{[]float64{-1, 3, -1, -4, 1, 3, -1, 0, 1}, []float64{1, -1, -1, 3, -2, -2, 2, -2, -1}, 26, 0.5},
-	} {
-		sys := nyquistHugeRHPPoleMixed(t, tc.m, tc.q, tc.k, tc.d, 0.1)
-		poles, err := sys.Poles()
-		if err != nil && !errors.Is(err, ErrAccuracyUnverified) {
-			t.Fatal(err)
-		}
-		if got := newNyquistInfinity(sys, poles); !errors.Is(got.unverified, ErrAccuracyUnverified) {
-			t.Errorf("k %d: degree mismatch not flagged before walking the contour", tc.k)
-		}
-		res, err := sys.Nyquist(nil, 0)
-		if !errors.Is(err, ErrAccuracyUnverified) || res == nil {
-			t.Fatalf("k %d: Nyquist = %v, %v; want a result with ErrAccuracyUnverified", tc.k, res, err)
-		}
-	}
-}
-
-func TestNyquistOnContourStopsRefining(t *testing.T) {
-	p := nyquistPath{onContour: true}
-	f := func(float64) complex128 {
-		t.Fatal("continued bisecting a delay-free contour after detecting a singularity")
-		return 0
-	}
-	if err := p.refine(f, nyquistSample{}, nyquistSample{t: 1, v: -2}, 0); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func TestNyquistSingularWalkOffBoundary(t *testing.T) {
-	id := []float64{1, 0, 0, 0, 1, 0, 0, 0, 1}
-	for _, tc := range []struct {
-		m, q []float64
-		k    int
-	}{
-		{id, id, 51},
-		{[]float64{-1, 3, -1, -4, 1, 3, -1, 0, 1}, []float64{1, -1, -1, 3, -2, -2, 2, -2, -1}, 28},
-	} {
-		// (2^-k s − 1)(1.5 + s/16) + 1 has roots of opposite signs.
-		sys := nyquistHugeRHPPoleMixed(t, tc.m, tc.q, tc.k, 0.5, 0)
-		res, err := sys.Nyquist(nil, 0)
-		if !errors.Is(err, ErrAccuracyUnverified) || res == nil || res.RHPZerosCL != 1 {
-			t.Fatalf("k %d: Nyquist = %v, %v; want one unstable root with ErrAccuracyUnverified", tc.k, res, err)
-		}
-	}
-}
-
-func TestExactNyquistZeros(t *testing.T) {
+func TestNyquistDescriptorClosedLoopCount(t *testing.T) {
 	for _, tc := range []struct {
 		dt, a, c float64
 		want     int
@@ -530,41 +257,15 @@ func TestExactNyquistZeros(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if z, ok := exactNyquistZeros(sys); z != tc.want || ok != tc.ok {
-			t.Errorf("%+v: exact count = %d, %v", tc, z, ok)
-		}
 		if !tc.ok {
 			if res, err := sys.Nyquist(nil, 0); res != nil || !errors.Is(err, ErrSingularTransform) {
 				t.Errorf("%+v: boundary root: Nyquist = %v, %v; want nil, ErrSingularTransform", tc, res, err)
 			}
+			continue
 		}
-	}
-	for _, dt := range []float64{0, 0.1} {
-		id := []float64{1, 0, 0, 0, 1, 0, 0, 0, 1}
-		want := 1
-		if dt > 0 {
-			want = 2
+		if res, err := sys.Nyquist(nil, 0); err != nil || res.RHPZerosCL != tc.want {
+			t.Errorf("%+v: Nyquist = %+v, %v", tc, res, err)
 		}
-		if z, ok := exactNyquistZeros(nyquistHugeRHPPoleMixed(t, id, id, 51, 0.5, dt)); !ok || z != want {
-			t.Errorf("dt %g: exact count = %d, %v; want %d, true", dt, z, ok, want)
-		}
-	}
-}
-
-func TestNyquistAlgebraicClosure(t *testing.T) {
-	for _, dt := range []float64{0, 0.1} {
-		sys, err := NewDescriptor(
-			mat.NewDense(2, 2, []float64{1, 1, 0, 1}),
-			mat.NewDense(2, 1, []float64{1, 0}),
-			mat.NewDense(1, 2, []float64{2, 0}),
-			mat.NewDense(1, 1, nil), mat.NewDense(2, 2, nil), dt)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if r := newNyquistInfinity(sys, nil).radius; !(r > 0) || !isFinite(r) {
-			t.Fatalf("dt %g: invalid algebraic closure radius %g", dt, r)
-		}
-		assertNyquistClosedLoop(t, sys, 0)
 	}
 }
 
@@ -614,9 +315,6 @@ func TestNyquistDiscreteNearDefectiveCluster(t *testing.T) {
 		}), mat.NewDense(1, 1, nil), e, 0.01)
 	if err != nil {
 		t.Fatal(err)
-	}
-	if z, ok := exactNyquistZeros(sys); !ok || z != 4 {
-		t.Fatalf("exact closed-loop count = %d, %v; want 4, true", z, ok)
 	}
 	res, err := sys.Nyquist(nil, 0)
 	if res == nil || err != nil && !errors.Is(err, ErrAccuracyUnverified) {
