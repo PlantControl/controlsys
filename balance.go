@@ -2,7 +2,6 @@ package controlsys
 
 import (
 	"cmp"
-	"errors"
 	"fmt"
 	"math"
 
@@ -55,9 +54,9 @@ type BalrealResult struct {
 // to diag(σ₁, σ₂, …, σₙ), σᵢ the Hankel singular values.
 //
 // Unlike MATLAB, which balances the stable part and reports Inf for unstable
-// modes, an unstable model returns ErrUnstable. The balancing transformation
-// divides by the Hankel singular values, so a model with one at or below
-// n·ε·σ₁, which is not minimal to working precision, returns ErrNotMinimal;
+// modes, an unstable model returns ErrUnstable. A Hankel singular value below
+// about n·ε·σ₁ is only known to rounding; when no balancing transformation
+// exists because of it, the model is not minimal and returns ErrNotMinimal.
 // Balred can still reduce it. A model with no states returns
 // ErrDimensionMismatch, and a result entry beyond float64 range ErrOverflow.
 // The result comes with ErrAccuracyUnverified when HSV's values do or when
@@ -66,9 +65,6 @@ func Balreal(sys *System) (*BalrealResult, error) {
 	b, unverified := newBalancing("Balreal", sys)
 	if b == nil {
 		return nil, unverified
-	}
-	if b.minimal < b.n {
-		return nil, fmt.Errorf("Balreal: only %d of %d Hankel singular values above rounding: %w", b.minimal, b.n, ErrNotMinimal)
 	}
 	br, err := b.head(b.n)
 	if err != nil {
@@ -143,12 +139,18 @@ func newBalancing(op string, sys *System) (*balancing, error) {
 	return b, unverified
 }
 
-// head returns the leading k balanced states, k at most b.minimal.
+// balancingMaxCond bounds the condition of TL·TR before it is restored to I.
+const balancingMaxCond = 1e6
+
+// head returns the leading k balanced states.
 func (b *balancing) head(k int) (*BalrealResult, error) {
 	n, h := b.n, b.h
 	tl, tr := mat.NewDense(k, n, nil), mat.NewDense(n, k, nil)
 	u, v := mat.NewDense(n, k, nil), mat.NewDense(k, n, nil)
 	for j := range k {
+		if !(h.s[j] > 0) {
+			return nil, fmt.Errorf("%s: Hankel singular value %d of %d is zero: %w", b.op, j+1, n, ErrNotMinimal)
+		}
 		inv := 1 / math.Sqrt(h.s[j])
 		for i := range n {
 			u.Set(i, j, h.u[i*n+j]*inv)
@@ -163,11 +165,11 @@ func (b *balancing) head(k int) (*BalrealResult, error) {
 	pairing.Mul(tl, tr)
 	var lu mat.LU
 	lu.Factorize(&pairing)
+	if !(lu.Cond() < balancingMaxCond) {
+		return nil, fmt.Errorf("%s: Hankel singular value %d of %d is only rounding: %w", b.op, k, n, ErrNotMinimal)
+	}
 	if err := lu.SolveTo(tl, false, mat.DenseCopyOf(tl)); err != nil {
-		var cond mat.Condition
-		if !errors.As(err, &cond) || math.IsInf(float64(cond), 0) {
-			return nil, fmt.Errorf("%s: balancing transformation: %w", b.op, ErrSingularTransform)
-		}
+		return nil, fmt.Errorf("%s: balancing transformation: %w", b.op, ErrNotMinimal)
 	}
 	// TR carries the factor 2^((wc.e−wo.e)/2) and TL its inverse.
 	e := h.wc.e - h.wo.e
@@ -204,10 +206,10 @@ func (b *balancing) head(k int) (*BalrealResult, error) {
 // [0, n]; order n returns the balanced realization of Balreal, with its
 // error, and order 0 a static gain. opts.StateProjection selects MatchDC
 // (the zero value, MATLAB default) or Truncate. sys must be stable, but need
-// not be minimal: an order above the number of Hankel singular values
-// exceeding n·ε·σ₁ returns ErrSingularTransform, as SLICOT AB09AD caps the
-// order there, and MatchDC drops the remaining states, which carry no more
-// than rounding of the response, before it residualizes.
+// not be minimal: MatchDC first drops the states whose Hankel singular values
+// are at most n·ε·σ₁, which carry no more than rounding of the response. An
+// order that needs a state without a balancing transformation returns
+// ErrNotMinimal, as Balreal does.
 //
 // A reduced model is stable for σ_order > σ_order+1. When the two are nearly
 // equal it can have a pole at the stability boundary to rounding and is then
@@ -225,10 +227,7 @@ func Balred(sys *System, order int, opts BalredOptions) (*System, []float64, err
 	if order < 0 || order > b.n {
 		return nil, nil, fmt.Errorf("Balred: order %d outside [0,%d]: %w", order, b.n, ErrInvalidOrder)
 	}
-	if order > b.minimal {
-		return nil, nil, fmt.Errorf("Balred: order %d above numerically minimal order %d: %w", order, b.minimal, ErrSingularTransform)
-	}
-	keep := b.minimal
+	keep := max(order, b.minimal)
 	if opts.StateProjection == Truncate {
 		keep = max(order, 1)
 	}

@@ -480,8 +480,38 @@ func maxDiff(a, b mat.Matrix) float64 {
 	return mat.Norm(&d, math.Inf(1))
 }
 
-// TestBalancingNonMinimal: a hidden mode leaves a Hankel singular value at
-// rounding, which Balreal cannot balance and Balred drops.
+// TestBalrealTinyHankelValues: Hankel singular values far below rounding of
+// the largest still give a realization of the same response.
+func TestBalrealTinyHankelValues(t *testing.T) {
+	sys := benchSys(t, 20, 2, 3)
+	br, err := Balreal(sys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if spread := br.HSV[19] / br.HSV[0]; spread > 1e-20 {
+		t.Fatalf("σ₂₀/σ₁ = %g, too large for this test", spread)
+	}
+	for _, w := range []float64{0, 1, 30} {
+		want, err := sys.EvalFr(complex(0, w))
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := br.Sys.EvalFr(complex(0, w))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i := range want {
+			for j := range want[i] {
+				if cmplx.Abs(got[i][j]-want[i][j]) > 1e-12 {
+					t.Errorf("response at %g: %v, want %v", w, got[i][j], want[i][j])
+				}
+			}
+		}
+	}
+}
+
+// TestBalancingNonMinimal: an uncontrollable mode leaves a zero Hankel
+// singular value, which Balreal cannot balance and Balred drops.
 func TestBalancingNonMinimal(t *testing.T) {
 	sys, err := New(
 		mat.NewDense(3, 3, []float64{-1, 0.5, 0.25, 0, -2, 0.5, 0, 0, -3}),
@@ -493,8 +523,8 @@ func TestBalancingNonMinimal(t *testing.T) {
 	if _, err := Balreal(sys); !errors.Is(err, ErrNotMinimal) {
 		t.Errorf("Balreal: %v, want ErrNotMinimal", err)
 	}
-	if _, _, err := Balred(sys, 3, BalredOptions{}); !errors.Is(err, ErrSingularTransform) {
-		t.Errorf("Balred(3): %v, want ErrSingularTransform", err)
+	if _, _, err := Balred(sys, 3, BalredOptions{}); !errors.Is(err, ErrNotMinimal) {
+		t.Errorf("Balred(3): %v, want ErrNotMinimal", err)
 	}
 	red, _, err := Balred(sys, 2, BalredOptions{})
 	if err != nil {
