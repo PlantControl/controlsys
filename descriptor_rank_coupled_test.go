@@ -9,10 +9,10 @@ import (
 func TestDescriptorRecoveredCoupledInput(t *testing.T) {
 	// The balanced right-hand side is normal. The off-diagonal
 	// product in the first row of the solve rounds to zero.
-	b := mat.NewDense(2, 1, []float64{0, 0x1p-540})
+	b := mat.NewDense(2, 1, []float64{0, 0x1p-340})
 	sys, err := NewDescriptor(
 		mat.NewDense(2, 2, []float64{-0x1p-90, 0x1p630, 0, -0x1p-10}), b,
-		mat.NewDense(1, 2, []float64{0x1p1004, 0}), mat.NewDense(1, 1, nil),
+		mat.NewDense(1, 2, []float64{0x1p804, 0}), mat.NewDense(1, 1, nil),
 		mat.NewDense(2, 2, []float64{0x1p-70, 0x1p-550, 0, 0x1p10}), 0)
 	if err != nil {
 		t.Fatal(err)
@@ -20,7 +20,7 @@ func TestDescriptorRecoveredCoupledInput(t *testing.T) {
 	if !descriptorERankDeficient(sys.E) || sys.recoveredPencil() == nil {
 		t.Fatal("expected full rank only after balancing")
 	}
-	want := mat.NewDense(2, 1, []float64{-0x1p-1030, 0x1p-550})
+	want := mat.NewDense(2, 1, []float64{-0x1p-830, 0x1p-350})
 	check := func(name string, internal bool) {
 		t.Helper()
 		got, err := sys.ToExplicit()

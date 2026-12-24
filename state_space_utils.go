@@ -66,25 +66,14 @@ func (sys *System) DescriptorE() *mat.Dense {
 }
 
 // ToExplicit returns the equivalent explicit model (E⁻¹A, E⁻¹B, C, D) of a
-// descriptor model, or a copy of an explicit one. An E⁻¹B that overflows
-// or underflows is balanced against C by the exact state scaling x̄ = 2ᵏ·x,
-// when possible, giving
-// (E⁻¹A, E⁻¹B·2ᵏ, C·2⁻ᵏ, D) with the same transfer function, as MATLAB
-// ss(sys,'explicit') returns some equivalent explicit realization.
-// An underflow retry applies the same scaling to B₂ and C₂. If a tiny
-// right-hand side cannot be resolved or E⁻¹A underflows, the explicit
-// model is returned with ErrAccuracyUnverified. A
-// stored E below MATLAB's rank tolerance is folded in the balanced
-// coordinates of Poles when Ê has full rank and Poles certifies n finite
-// poles. The balanced solve rescales tiny inputs before restoring
-// the original state coordinates. It returns ErrAccuracyUnverified if
-// the input range or solve is unresolved, cond₁(Ê) ≥ 1e4, or a
-// stored-pencil reduction certifies a polynomial part.
-// Otherwise a numerically singular E returns ErrDescriptorSingular.
-// An E⁻¹A, internal-delay E⁻¹B₂ or balanced
-// model beyond float64 range returns ErrOverflow.
+// descriptor model, or a copy of an explicit one. An E⁻¹B that overflows is
+// balanced against C by a power-of-two scaling of the states. A stored E below
+// MATLAB's rank tolerance whose balanced form (that of Poles) has full rank is
+// inverted in the balanced coordinates, with ErrAccuracyUnverified when that
+// form is ill-conditioned; otherwise a numerically singular E returns
+// ErrDescriptorSingular. A model beyond float64 range returns ErrOverflow.
 func (sys *System) ToExplicit() (*System, error) {
-	out, _, err := sys.checkedExplicit()
+	out, err := sys.storedExplicit()
 	if errors.Is(err, ErrDescriptorSingular) {
 		if bp := sys.recoveredPencil(); bp != nil {
 			return bp.explicit(sys)
@@ -93,62 +82,33 @@ func (sys *System) ToExplicit() (*System, error) {
 	return out, err
 }
 
-// storedExplicit keeps the stored E rank test for consumers whose
-// singular-model or error contracts depend on it.
+// storedExplicit is ToExplicit by the rank of the stored E alone.
 func (sys *System) storedExplicit() (*System, error) {
 	if err := requireFiniteSystem("ToExplicit", sys); err != nil {
 		return nil, err
 	}
-	out, _, err := sys.explicitForm("ToExplicit")
-	return out, err
+	return sys.explicitForm("ToExplicit")
 }
 
-// explicitForm is the stored-coordinate fold of ToExplicit, also
-// returning the exponent k of the state scaling x̄ = 2ᵏ·x of the result;
-// k = 0 keeps the state coordinates. A
-// model with a non-finite entry is folded unchecked.
-func (sys *System) explicitForm(context string) (*System, int, error) {
-	return sys.storedFold(context, false, nil)
-}
-
-// A checked fold can return an estimate with ErrAccuracyUnverified.
-// Other consumers retain their previous fallback on an unresolved retry.
-// restore holds any remaining row shifts to original state coordinates.
-func (sys *System) storedFold(context string, checked bool, restore []int) (*System, int, error) {
+// explicitForm is storedExplicit for a model that may have non-finite entries,
+// folded unchecked.
+func (sys *System) explicitForm(context string) (*System, error) {
 	out, err := sys.foldExplicit(context)
-	if err != nil {
-		return nil, 0, err
-	}
-	if !sys.IsDescriptor() || finiteSystemMatrices(context, sys, ErrOverflow) != nil {
-		return out, 0, nil
+	if err != nil || !sys.IsDescriptor() || finiteSystemMatrices(context, sys, ErrOverflow) != nil {
+		return out, err
 	}
 	if err := finiteDense(context, "E⁻¹A", out.A, ErrOverflow); err != nil {
-		return nil, 0, err
+		return nil, err
 	}
 	if out.LFT != nil && out.LFT.B2 != nil {
 		if err := finiteDense(context, "E⁻¹B2", out.LFT.B2, ErrOverflow); err != nil {
-			return nil, 0, err
+			return nil, err
 		}
 	}
-	if finiteDense(context, "E⁻¹B", out.B, ErrOverflow) == nil {
-		return out, 0, nil
+	if !allFiniteDense(out.B) {
+		return balancedExplicitForm(sys, context)
 	}
-	out, k, err := balancedExplicitForm(sys, context)
-	if err != nil || k >= 0 {
-		return out, k, err
-	}
-	x, shift, ok := sys.retryOverflowInputs(out, k, restore)
-	if x != nil && (ok || checked) {
-		out.B = x
-		if shift != k && !out.C.IsEmpty() {
-			ldexpInPlace(out.C, k-shift)
-		}
-		k = shift
-	}
-	if checked && !ok {
-		return out, k, fmt.Errorf("%s: input scaling lost precision: %w", context, ErrAccuracyUnverified)
-	}
-	return out, k, nil
+	return out, nil
 }
 
 // foldExplicit is the unbalanced fold (E⁻¹A, E⁻¹B, C, D) of ToExplicit.
@@ -206,8 +166,7 @@ func eRankDeficient(E *mat.Dense, lu *mat.LU) bool {
 	if !(sv[n-1] >= 0) || math.IsInf(sv[0], 1) {
 		return true
 	}
-	r, _, _ := descriptorRank(sv, sv[0], n, true)
-	return r < n
+	return matlabRank(sv) < n
 }
 
 // fullRankSolve is lu.SolveTo for an E that eRankDeficient found full rank:

@@ -109,7 +109,17 @@ func compareForm(sys *System, form func(complex128) [][]complex128, roots, poles
 		}
 		return 16 * eps() / d1 * math.Max(one, scale*(scale/d2))
 	}
-	count := 0
+	// Rounding may have moved a pole here from the origin.
+	var originErrs []float64
+	if !explicit && slices.ContainsFunc(poles, func(z complex128) bool { return dist(z) <= 1e3*eps()*hi }) {
+		originErrs = descriptorPoleErrors(sys.A, sys.E, poles)
+		for i, z := range poles {
+			if dist(z) > 1e3*eps()*hi {
+				originErrs[i] = 0
+			}
+		}
+	}
+	count, reach := 0, 0.0
 	for k, s := range pts {
 		if !r.ok[k] {
 			continue
@@ -117,6 +127,11 @@ func compareForm(sys *System, form func(complex128) [][]complex128, roots, poles
 		rel := rounding(s)
 		if w := dist(s); !(rel < 1) || w > 0 && w < 16*eps()*lo {
 			continue
+		}
+		for i, e := range originErrs {
+			if e > 0 {
+				rel += e / cmplx.Abs(s-poles[i])
+			}
 		}
 		f := form(s)
 		if f == nil {
@@ -132,6 +147,11 @@ func compareForm(sys *System, form func(complex128) [][]complex128, roots, poles
 			}
 		}
 		count++
+		reach = math.Max(reach, dist(s))
+	}
+	// A pole far above every determined point is one the data do not fix.
+	if !explicit && count > 0 && hi > 1e3*reach && descriptorERankDeficient(sys.E) {
+		return false, true
 	}
 	return count > 0 && (slack > 0 || 2*count >= len(pts)), count > 0
 }

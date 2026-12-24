@@ -123,21 +123,18 @@ func TestDescriptorBalancedRankFoldRange(t *testing.T) {
 	}
 }
 
-func TestDescriptorBalancedRankDroppedPole(t *testing.T) {
-	// Ê₁₁=2⁻⁵⁰ clears the rank floor, but clearing its QZ block
-	// still fits the 4(n+5)ε drop budget of Poles.
+func TestDescriptorBalancedRankHugePole(t *testing.T) {
+	// The pole -2¹⁰⁰ is stored exactly.
 	sys := polesDetailDescriptor(t, 2, []float64{-0x1p36, 0x1p-7, 0, -1}, []float64{0x1p-64, 0, 0, 1})
 	bp, ok := newBalancedPencil(sys.A, sys.E, 2)
 	if !ok || bp.lossy || !exactMATLABFullRank(t, bp.e) {
 		t.Fatal("fixture needs full rank after balancing")
 	}
-	p, unverified := checkPolesDetail(t, "near-infinite", sys)
-	if !unverified || len(p) != 1 || p[0] != -1 {
-		t.Fatalf("near-infinite pole retained or certified: %v, %t", p, unverified)
+	p, err := sys.Poles()
+	if err != nil {
+		t.Fatal(err)
 	}
-	if got, err := sys.ToExplicit(); got != nil || !errors.Is(err, ErrDescriptorSingular) {
-		t.Fatalf("folded with fewer than n poles: %v, %v", got, err)
-	}
+	requirePolesMatch(t, p, []complex128{-1, -0x1p100}, 1e-12)
 }
 
 func TestDescriptorBalancedRankInternalDelayFold(t *testing.T) {

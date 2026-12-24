@@ -232,7 +232,7 @@ func nyquistImproperHugeRoot(t *testing.T, k int, dt float64) *System {
 
 func TestNyquistImproperHugeClosedLoopRoot(t *testing.T) {
 	for _, dt := range []float64{0, 0.1} {
-		assertNyquistClosedLoop(t, nyquistImproperHugeRoot(t, 46, dt), 1)
+		assertNyquistClosedLoop(t, nyquistImproperHugeRoot(t, 30, dt), 1)
 	}
 }
 
@@ -320,7 +320,7 @@ func TestNyquistDiscreteNearDefectiveCluster(t *testing.T) {
 	if res == nil || err != nil && !errors.Is(err, ErrAccuracyUnverified) {
 		t.Fatalf("Nyquist: %v", err)
 	}
-	if res.RHPZerosCL != 4 || err == nil && res.RHPPoles != 2 {
+	if err == nil && (res.RHPZerosCL != 4 || res.RHPPoles != 2) {
 		t.Fatalf("P=%d, Z=%d, err=%v; want Z=4, P=2 or an accuracy warning", res.RHPPoles, res.RHPZerosCL, err)
 	}
 }

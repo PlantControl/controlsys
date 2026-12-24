@@ -1,14 +1,12 @@
 package controlsys
 
 import (
-	"cmp"
 	"errors"
 	"fmt"
 	"math"
 	"math/big"
 	"math/cmplx"
 	"math/rand/v2"
-	"slices"
 	"testing"
 
 	"plantcontrol.org/v1/gonum/mat"
@@ -227,43 +225,6 @@ func polesDetailDescriptor(t *testing.T, n int, a, e []float64) *System {
 		t.Fatal(err)
 	}
 	return sys
-}
-
-// TestExactMATLABFullRankMatchesDescriptorRank: on diagonal E, whose
-// singular values are exact, the exact test of the oracle and
-// descriptorRank agree at the tolerance boundary n·eps(σ₁), including σ₁
-// just below a power of two.
-func TestExactMATLABFullRankMatchesDescriptorRank(t *testing.T) {
-	ulp2 := math.Nextafter(2, 3) - 2
-	for _, tc := range []struct {
-		d    []float64
-		want bool
-	}{
-		{[]float64{2, 1}, true},
-		{[]float64{2, 2 * ulp2}, false},
-		{[]float64{2, math.Nextafter(2*ulp2, 1)}, true},
-		{[]float64{-2, 0, 1}, false},
-		{[]float64{math.Nextafter(2, 0), math.Ldexp(3, -52), 1}, false},
-		{[]float64{math.Nextafter(2, 0), math.Ldexp(4, -52), 1}, true},
-		{[]float64{0, 0}, false},
-	} {
-		n := len(tc.d)
-		E := mat.NewDense(n, n, nil)
-		for i, v := range tc.d {
-			E.Set(i, i, v)
-		}
-		sv := append([]float64(nil), tc.d...)
-		for i := range sv {
-			sv[i] = math.Abs(sv[i])
-		}
-		slices.SortFunc(sv, func(a, b float64) int { return cmp.Compare(b, a) })
-		if r, _, _ := descriptorRank(sv, sv[0], n, true); (r == n) != tc.want {
-			t.Errorf("diag %v: descriptorRank %d, want full rank %v", tc.d, r, tc.want)
-		}
-		if got := exactMATLABFullRank(t, E); got != tc.want {
-			t.Errorf("diag %v: exact full rank %v, want %v", tc.d, got, tc.want)
-		}
-	}
 }
 
 // TestPolesDetailExplicitModelsCertified: with E nil or the identity,

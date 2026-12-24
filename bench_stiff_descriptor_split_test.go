@@ -43,7 +43,7 @@ func benchStiffClusterDescriptor(b *testing.B, delta float64) *System {
 	kap := 0.3
 	for range 80 {
 		eq := equilibrateDescriptor(build(kap))
-		kap = 1 / qzLargeRatio * mat.Norm(eq.A, 2) / mat.Norm(eq.E, 2) * 1e-4 / (1 + delta/2)
+		kap = 1e3 * mat.Norm(eq.A, 2) / mat.Norm(eq.E, 2) * 1e-4 / (1 + delta/2)
 	}
 	return build(kap)
 }

@@ -16,7 +16,7 @@ func TestD2CDescriptorFoldBoundary(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		ref, _, err := sys.explicitForm("reference")
+		ref, err := sys.explicitForm("reference")
 		if err != nil {
 			t.Fatal(err)
 		}

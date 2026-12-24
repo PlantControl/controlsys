@@ -67,7 +67,7 @@ var largeAChainLowBand7 = descriptorLiteral{
 func TestTransferFunctionDescriptorVerifiedBelowRoots(t *testing.T) {
 	sys := largeAChainLowBand7.system(t)
 	res, err := sys.TransferFunction(nil)
-	if err != nil {
+	if valueErr(err) != nil {
 		t.Fatalf("TransferFunction: %v", err)
 	}
 	or := newStepOraclePencil(sys)

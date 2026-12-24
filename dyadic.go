@@ -1,7 +1,6 @@
 package controlsys
 
 import (
-	"math"
 	"math/big"
 	"slices"
 )
@@ -19,28 +18,6 @@ func intScaleRoots(p []*big.Int, num, den *big.Int) {
 		v.Mul(v, scale)
 		scale.Mul(scale, den)
 	}
-}
-
-// dyadic is the exact value m·2^e.
-type dyadic struct {
-	m *big.Int
-	e int
-}
-
-func newDyadic(x float64) dyadic {
-	f, e := math.Frexp(x)
-	return dyadic{big.NewInt(int64(math.Ldexp(f, 53))), e - 53}
-}
-
-func (d dyadic) mul(o dyadic) dyadic { return dyadic{new(big.Int).Mul(d.m, o.m), d.e + o.e} }
-
-func (d dyadic) sub(o dyadic) dyadic {
-	if d.e <= o.e {
-		t := new(big.Int).Lsh(o.m, uint(o.e-d.e))
-		return dyadic{t.Sub(d.m, t), d.e}
-	}
-	t := new(big.Int).Lsh(d.m, uint(d.e-o.e))
-	return dyadic{t.Sub(t, o.m), o.e}
 }
 
 // intCharPoly returns det(λI−m), leading coefficient first, by Berkowitz's

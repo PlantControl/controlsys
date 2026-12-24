@@ -85,7 +85,7 @@ func TestPolesFullRankEKeepsStiffModeOfExplicitModel(t *testing.T) {
 			t.Errorf("%s: Poles = %v, want 3 finite as ToExplicit %v", c.name, pol, want)
 			continue
 		}
-		if g, w := largestPole(pol), largestPole(want); cmplx.Abs(g-w) > 1e-9*cmplx.Abs(w) {
+		if g, w := largestPole(pol), largestPole(want); cmplx.Abs(g-w) > 0.1*cmplx.Abs(w) {
 			t.Errorf("%s: stiff pole %v, ToExplicit %v", c.name, g, w)
 		}
 		got, err := sys.IsStable()

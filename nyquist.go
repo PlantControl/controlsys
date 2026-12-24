@@ -256,6 +256,13 @@ func closedLoopPoles(sys *System) (poles []complex128, errs []float64, unverifie
 			return nil, nil, nil, err
 		}
 		poles, unverified, err = verifiedPoles(cl)
+		if err == nil && descriptorERankDeficient(sys.E) {
+			// Feedback keeps the number of poles of a proper loop.
+			red, poly, err := sys.weierstrassReduceParts()
+			if err == nil && poly == nil && len(poles) < red.n() && math.Abs(1+red.D.At(0, 0)) > math.Sqrt(eps()) {
+				return closedLoopPoles(red)
+			}
+		}
 		return poles, poleErrors(cl, poles), unverified, err
 	}
 	den := 1 + sys.D.At(0, 0)

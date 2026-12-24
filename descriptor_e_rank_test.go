@@ -139,7 +139,7 @@ func checkERankAgreement(t *testing.T, label string, sys, oracle *System) {
 	if recovered {
 		if !errors.Is(xerr, ErrAccuracyUnverified) || ex == nil || ex.E != nil || finiteSystemMatrices("test", ex, ErrOverflow) != nil {
 			t.Errorf("%s: recovered ToExplicit: model %t, err %v, want finite estimate with warning", label, ex != nil, xerr)
-		} else if !mat.Equal(ex.C, sys.C) || !mat.Equal(ex.D, sys.D) || !pencilInputSolveOK(sys.E, ex.A, sys.A) || !pencilInputSolveOK(sys.E, ex.B, sys.B) {
+		} else if !mat.Equal(ex.C, sys.C) || !mat.Equal(ex.D, sys.D) || !solvesRows(sys.E, ex.A, sys.A) || !solvesRows(sys.E, ex.B, sys.B) {
 			t.Errorf("%s: recovered fold changed the output or fails E·[A′ B′] = [A B]", label)
 		}
 	}
@@ -250,4 +250,24 @@ func TestDescriptorNearSingularEModelsAgreeAcrossAPIs(t *testing.T) {
 			}
 		}
 	}
+}
+
+// solvesRows reports whether E·X = B holds in every entry within rounding of
+// the terms summed.
+func solvesRows(e, x, b *mat.Dense) bool {
+	r, c := b.Dims()
+	_, n := e.Dims()
+	for i := range r {
+		for j := range c {
+			sum, scale := -b.At(i, j), math.Abs(b.At(i, j))
+			for l := range n {
+				sum = math.FMA(e.At(i, l), x.At(l, j), sum)
+				scale += math.Abs(e.At(i, l) * x.At(l, j))
+			}
+			if !(math.Abs(sum) <= float64(n+1)*eps()*scale) {
+				return false
+			}
+		}
+	}
+	return true
 }
