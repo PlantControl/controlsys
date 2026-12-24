@@ -2528,3 +2528,11 @@ func refitSide(red *System, poly []*mat.Dense, samples []pencilSample, basis [][
 	}
 	return true
 }
+
+func cFrobenius(g []complex128) float64 {
+	var s float64
+	for _, v := range g {
+		s += real(v)*real(v) + imag(v)*imag(v)
+	}
+	return math.Sqrt(s)
+}

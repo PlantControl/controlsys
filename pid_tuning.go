@@ -4681,6 +4681,7 @@ func pidTuningDelayStabilityBudget(plant *System, eval *sisoEval, wc float64, id
 		return nil, false, err
 	}
 	base.maxPoints = maxPoints
+	base.countOnly()
 	plantTail, plantLimit := base.tail, base.tailLimit
 	var derivTail func(float64) float64
 	if !plant.HasInternalDelay() {
@@ -4695,6 +4696,17 @@ func pidTuningDelayStabilityBudget(plant *System, eval *sisoEval, wc float64, id
 	}
 	leastZero := sync.OnceValue(func() float64 { return pidTuningLeastZero(plant) })
 	origin := sync.OnceValue(func() pidTuningOrigin { return newPIDTuningOrigin(plant, wc) })
+	samples := map[float64]complex128{}
+	plantAt := func(w float64) complex128 {
+		g, ok := samples[w]
+		if !ok {
+			g = eval.at(w)
+			if eval.err == nil && len(samples) < 1<<16 {
+				samples[w] = g
+			}
+		}
+		return g
+	}
 	return func(c *PID2) (bool, error) {
 		if c.Ki != 0 && leastZero() <= 1e-9*wc {
 			return false, nil
@@ -4718,37 +4730,30 @@ func pidTuningDelayStabilityBudget(plant *System, eval *sisoEval, wc float64, id
 			if cand.Kd != 0 {
 				c += complex(cand.Kd, 0) * s / (1 + complex(cand.Tf, 0)*s)
 			}
-			return eval.at(w) * c
+			return plantAt(w) * c
 		}
 		switch {
 		case kd == 0 || c.Tf > 0:
 			gain := kp
 			if kd != 0 {
 				gain += kd / c.Tf
-				l.scales = append(l.scales, 1/c.Tf)
+				// A power of two keeps the grid, and so the samples, across candidates.
+				l.scales = append(l.scales, math.Exp2(math.Round(-math.Log2(c.Tf))))
 			}
 			l.tail = func(w float64) float64 { return (gain + ki/w) * plantTail(w) }
 			l.tailLimit = gain * plantLimit
 		case derivTail != nil:
 			l.tail = func(w float64) float64 { return (kp+ki/w)*plantTail(w) + kd*derivTail(w) }
 			l.tailLimit = kp*plantLimit + kd*derivTail(math.Inf(1))
-			if l.tailLimit > maxTail {
-				return false, nil
-			}
 		default:
+			return false, nil
+		}
+		if l.tailLimit > maxTail {
 			return false, nil
 		}
 		if l.tailLimit < 1 && origin().unstable(c) {
 			return false, nil
 		}
-		cert, err := pidLoopCertifier(plant, &cand)
-		if errors.Is(err, errDelayLoopUnsupported) {
-			return false, nil
-		}
-		if err != nil {
-			return false, err
-		}
-		l.cert = cert
 		stable, err := l.stableClosedLoop()
 		if errors.Is(err, errDelayLoopUnsupported) {
 			return false, nil
