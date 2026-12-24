@@ -66,7 +66,7 @@ func newGramian(op string, A, F *mat.Dense, discrete bool) (*gramian, error) {
 	symmetrize(g.x, n, n)
 	corr := schur.estimate(A, q, n, g.x)
 	g.xCorr = corr
-	if !(corr <= lyapunovTau) {
+	if !(corr <= lyapunovEasyTau) {
 		g.xCorr = schur.refine(A, q, n, g.x)
 	}
 	for i, di := range d {

@@ -81,6 +81,11 @@ func NewLyapunovWorkspace(n int) *LyapunovWorkspace {
 // with a nil error.
 const lyapunovTau = 1e-10
 
+// lyapunovEasyTau is the estimated error below which a solution is accepted
+// without refinement. It is well under lyapunovTau because the estimate can
+// be low by two digits on an ill-conditioned equation.
+const lyapunovEasyTau = 1e-12
+
 // lyapunovSingularCorrection is the relative correction of X from which the
 // rounding of A alone decides the solution.
 const lyapunovSingularCorrection = 0.1
@@ -158,7 +163,7 @@ func solveRefined(op string, A, Q *mat.Dense, opts *LyapunovOpts, discrete bool)
 	}
 	qRaw := Q.RawMatrix()
 	x := X.RawMatrix().Data
-	if s.estimate(A, qRaw.Data, qRaw.Stride, x) <= lyapunovTau {
+	if s.estimate(A, qRaw.Data, qRaw.Stride, x) <= lyapunovEasyTau {
 		return X, nil
 	}
 	corr := s.refine(A, qRaw.Data, qRaw.Stride, x)
