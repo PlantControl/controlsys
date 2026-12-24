@@ -71,7 +71,7 @@ func (r *DiskMarginResult) PeakFreq() (w float64, ok bool) { return r.peakFreq, 
 // sisoEval evaluates a SISO loop on the boundary of the stability region.
 // It reuses one point evaluator, the state-space solver or the internal-delay
 // LFT workspace, so refinement loops pay its setup once and high-order loops
-// keep state-space accuracy. Each value is bit-identical to FreqResponse at
+// keep state-space accuracy. Values match a long FreqResponse sweep at
 // the same ω.
 //
 // at keeps the signature func(float64) complex128 so it can be passed as a
@@ -103,7 +103,7 @@ func newSISOEval(sys *System) (*sisoEval, error) {
 		if err := sys.Validate(); err != nil {
 			return nil, err
 		}
-		e.eval = fe.pointSolver(1).evalInto
+		e.eval = fe.pointSolver(math.MaxInt).evalInto
 	}
 	e.delay = effectiveIODelayMatrix(sys, 1, 1, true)
 	return e, nil
