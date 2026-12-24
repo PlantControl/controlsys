@@ -9,6 +9,11 @@ import (
 	"plantcontrol.org/v1/gonum/mat"
 )
 
+const (
+	exactMaxStates = 12
+	exactBitBudget = 4800
+)
+
 // closedLoopStateMatrix returns the state matrix, states [x; xk], of the
 // plant of gp closed with u = K·y, K = (Ak, Bk, Ck, Dk):
 //
@@ -148,13 +153,13 @@ func exactStable(M [][]*big.Rat, discrete bool) bool {
 }
 
 // exactWithinBudget applies the exact root-locus path's size gates to the
-// integer matrix m: order at most rlExactMaxStates and n·(s+64) at most
-// rlExactBitBudget, s the largest entry's bit length, which bounds the
+// integer matrix m: order at most exactMaxStates and n·(s+64) at most
+// exactBitBudget, s the largest entry's bit length, which bounds the
 // binary spread of the scaled entries and so the integer size of
 // intCharPoly.
 func exactWithinBudget(m [][]*big.Int) bool {
 	n := len(m)
-	if n > rlExactMaxStates {
+	if n > exactMaxStates {
 		return false
 	}
 	s := 0
@@ -163,7 +168,7 @@ func exactWithinBudget(m [][]*big.Int) bool {
 			s = max(s, v.BitLen())
 		}
 	}
-	return n*(s+64) <= rlExactBitBudget
+	return n*(s+64) <= exactBitBudget
 }
 
 func ratMat(m *mat.Dense) [][]*big.Rat {

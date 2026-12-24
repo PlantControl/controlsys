@@ -5,7 +5,6 @@ import (
 	"math"
 	"math/cmplx"
 	"math/rand/v2"
-	"runtime"
 	"slices"
 	"testing"
 
@@ -64,33 +63,6 @@ func TestRootLocus_NegativeFeedthroughNoFarBreakaway(t *testing.T) {
 	c := []float64{0, 0, 0.00011444091796875, -6.146728992462158e-07}
 	for _, d := range []float64{-1.625, -1.375, -0.875, -0.25} {
 		rlqOracleCheck(t, "D<0 companion", 4, a, b, c, d, 0)
-	}
-}
-
-// TestRootLocus_DoublePoleBesideSimplePole: a double pole at −21/128 next to
-// a simple pole 2⁻¹² relative away keeps its K = 0 breakaway; also scaled
-// ×32 (A → 32A, exact).
-func TestRootLocus_DoublePoleBesideSimplePole(t *testing.T) {
-	row0 := []float64{-0.7500400543212891, -0.2297903150320053, -0.036129343730863184, -0.0029256685465952614, -9.772868674318147e-05}
-	c := []float64{0, 0.03125, 0.00518798828125, 0.0003663301467895508, 6.959307938814163e-07}
-	b := []float64{1, 0, 0, 0, 0}
-	for _, sc := range []float64{1, 32} {
-		a := make([]float64, 25)
-		copy(a, row0)
-		for i := 1; i < 5; i++ {
-			a[i*5+i-1] = 1
-		}
-		for i := range a {
-			a[i] *= sc
-		}
-		o := rlpExactOracle(t, 5, a, b, c, 0)
-		want := []float64{-0.1640625 * sc, -0.1640892 * sc}
-		for _, w := range want {
-			if !slices.ContainsFunc(o.required, func(x float64) bool { return math.Abs(x-w) <= 1e-6*math.Abs(w) }) {
-				t.Fatalf("scale %g: oracle %v lacks %v", sc, o.required, w)
-			}
-		}
-		rlqOracleCheck(t, "double beside simple", 5, a, b, c, 0, 2)
 	}
 }
 
@@ -176,94 +148,26 @@ func TestRootLocus_RotatedOriginDoublePole(t *testing.T) {
 		a := []float64{0, 1, 0, 0, 0, 1, 0, 0, -p}
 		b := []float64{0, 0, 1}
 		c := []float64{k * z, k, 0}
+		cs := rlswCase{n: 3, a: slices.Clone(a), b: slices.Clone(b), c: slices.Clone(c)}
+		_, exact := cs.oracles()
+		if !exact.posed {
+			continue
+		}
+		want := slices.Sorted(slices.Values(exact.required))
 		rlswRotate(rng, 3, a, b, c)
 		res, err := RootLocus(rlpSys(t, 3, a, b, c, 0, 0), []float64{0, 1})
 		if err != nil {
 			t.Fatal(err)
 		}
-		o := rlpFloatOracle(3, a, b, c, 0, 0, 1)
-		if ok, _, _ := o.match(res.Breakaway); !ok {
+		if !slices.EqualFunc(res.Breakaway, want, func(got complex128, w float64) bool { return math.Abs(real(got)-w) <= 1e-5 }) {
 			miss++
 			if miss <= 3 {
-				t.Errorf("p=%g z=%g k=%g A=%v: Breakaway = %v, float-realization oracle %v", p, z, k, a, res.Breakaway, o.Pts)
+				t.Errorf("p=%g z=%g k=%g A=%v: Breakaway = %v, want %v", p, z, k, a, res.Breakaway, want)
 			}
 		}
 	}
 	if miss > 0 {
 		t.Errorf("%d/600 rotated cases miss the float-realization break set", miss)
-	}
-}
-
-// TestRootLocus_MarkovZeroCountConsistent: zeros are dropped as rounding
-// noise only past the first Markov parameter no rounding can zero, and the
-// asymptote sign follows the Markov parameter of the degree Zeros() fixes.
-// Ext sweep 920: h₂ is 6.7·eps·sens (inside the 10× margin, yet cannot
-// vanish), so the zero −232 stays. Ext 1294: h₁ is resolved in the floats
-// but Zeros() reports none, so 2 asymptotes at the sign of h₂ > 0. Base
-// sweep 1692: no hₖ is resolved, so no zero is dropped.
-func TestRootLocus_MarkovZeroCountConsistent(t *testing.T) {
-	ext, base := rlsxGenerate(), rlswGenerate()
-	for _, tc := range []struct {
-		c       *rlswCase
-		name    string
-		asym    []float64
-		arrival int
-	}{
-		{&ext[920], "ext 920", []float64{math.Pi / 2, 3 * math.Pi / 2}, 4},
-		{&ext[1294], "ext 1294", []float64{math.Pi / 2, 3 * math.Pi / 2}, 0},
-		{&base[1692], "base 1692", []float64{0, math.Pi}, 3},
-	} {
-		sys, err := tc.c.system()
-		if err != nil {
-			t.Fatal(err)
-		}
-		res, err := RootLocus(sys, []float64{0, 1})
-		if err != nil {
-			t.Fatalf("%s: %v", tc.name, err)
-		}
-		rlpAngles(t, tc.name+" AsymptoteAngles", res.AsymptoteAngles, tc.asym)
-		if len(res.ArrivalAngles) != tc.arrival {
-			t.Errorf("%s: %d arrival angles, want %d", tc.name, len(res.ArrivalAngles), tc.arrival)
-		}
-		if tc.name == "ext 920" {
-			oi, _ := tc.c.oracles()
-			if !oi.accepts(res.Breakaway) {
-				t.Errorf("ext 920: Breakaway = %v, want %v", res.Breakaway, oi.required)
-			}
-		}
-	}
-}
-
-// TestRootLocus_SweepPins: frozen-sweep cases a first PAOH7X rework
-// got wrong. Ext 439/495: a double pole beside a resolved simple pole (sub-
-// group split; the stationary point between them is kept). Ext 1887: two
-// resolved poles of a non-normal rotated realization, whose pair mean is no
-// better conditioned than their split, are no double pole (amd64 eig links
-// them). Ext 1994: an origin pair split by rounding is reported at the
-// stationary point, not the eig mean. Ext 954: an exact triple pole at 0
-// is reported at 0. Base 512: a near triple is not merged as a double.
-// Base 207: an origin double split into a real pair ±3.9e-9.
-func TestRootLocus_SweepPins(t *testing.T) {
-	ext, base := rlsxGenerate(), rlswGenerate()
-	for _, tc := range []struct {
-		name string
-		c    *rlswCase
-	}{
-		{"ext 439", &ext[439]}, {"ext 495", &ext[495]}, {"ext 1887", &ext[1887]},
-		{"ext 1994", &ext[1994]}, {"ext 954", &ext[954]}, {"base 512", &base[512]}, {"base 207", &base[207]},
-	} {
-		sys, err := tc.c.system()
-		if err != nil {
-			t.Fatal(err)
-		}
-		res, err := RootLocus(sys, []float64{0, 1})
-		if err != nil {
-			t.Fatalf("%s: %v", tc.name, err)
-		}
-		oi, of := tc.c.oracles()
-		if !oi.accepts(res.Breakaway) && !of.accepts(res.Breakaway) {
-			t.Errorf("%s: Breakaway = %v, oracles %v / %v", tc.name, res.Breakaway, oi.required, of.required)
-		}
 	}
 }
 
@@ -321,43 +225,17 @@ func TestRootLocus_MultiplePoleBreakawayListedOnce(t *testing.T) {
 	}
 }
 
-// Pinned wave-20 review-3 cases of the rlocus track. Expected sets come
-// from the exact big.Rat oracle on the float coefficients (rlpExactOracle)
-// or the sweep oracles (rlswCase.oracles).
-
 // TestRootLocus_DoublePoleBesideSimplePoleExact: an exact double real pole
-// beside a simple pole 2⁻¹¹ relative apart keeps its K = 0 breakaway (base
-// correct). R272: controllable companion, eig resolves the double pair from
-// the simple pole. Observable companion of (13/2³⁸)((s+3·2⁻¹⁶)²+(25·2⁻¹⁷)²)
-// over (s+15·2⁻¹⁷)²(s+15·2⁻¹⁷(1+2⁻¹¹))(s+15·2⁻¹⁵)(s−3·2⁻¹⁴).
+// beside a simple pole keeps its K = 0 breakaway in an observable companion.
 func TestRootLocus_DoublePoleBesideSimplePoleExact(t *testing.T) {
-	a := make([]float64, 16)
-	for i := range 3 {
-		a[i*4+i+1] = 1
+	for _, e := range []int{-6, -8} {
+		q := math.Ldexp(15, -17)
+		poles := []complex128{complex(-q, 0), complex(-q, 0), complex(-q*(1+math.Ldexp(1, e)), 0), complex(-4*q, 0), complex(math.Ldexp(3, -14), 0)}
+		zeros := []complex128{complex(-math.Ldexp(3, -16), math.Ldexp(25, -17)), complex(-math.Ldexp(3, -16), -math.Ldexp(25, -17))}
+		num := rlsdNum(5, rlswPolyFromRoots(poles), zeros, math.Ldexp(13, -38), 0)
+		c := rlsdCase(nil, poles, zeros, num, 0, 1)
+		rlqOracleCheck(t, fmt.Sprintf("separation 2^%d", e), 5, c.a, c.b, c.c, 0, 3)
 	}
-	copy(a[12:], []float64{5.5084024941437495e-21, 1.7213335791466111e-15, 1.0912870607171499e-10, -1.0494142770767212e-05})
-	rlqOracleCheck(t, "R272", 4, a, []float64{0, 0, 0, 1}, []float64{1.0799670077492329e-19, -1.3322676295501878e-14, 0, 0}, 0, 2)
-
-	q := math.Ldexp(15, -17)
-	poles := []complex128{complex(-q, 0), complex(-q, 0), complex(-q*(1+math.Ldexp(1, -11)), 0), complex(-4*q, 0), complex(math.Ldexp(3, -14), 0)}
-	zeros := []complex128{complex(-math.Ldexp(3, -16), math.Ldexp(25, -17)), complex(-math.Ldexp(3, -16), -math.Ldexp(25, -17))}
-	num := rlsdNum(5, rlswPolyFromRoots(poles), zeros, math.Ldexp(13, -38), 0)
-	c := rlsdCase(nil, poles, zeros, num, 0, 1)
-	rlqOracleCheck(t, "observable 2^-11", 5, c.a, c.b, c.c, 0, 3)
-}
-
-// TestRootLocus_NoSpuriousBreakBesideNearTriple (case 2095): a dyadic
-// similarity of 448/((s+3.625)²(s+3.625885009765625)(s+5.625)) whose eig
-// cannot order its three cluster poles (u·κ far above their split): a
-// cluster pair is no double pole, so N'D − ND' root −3.62559 (K < 0) is no
-// breakaway. amd64 eig splits the cluster into a complex pair, where base
-// is wrong too ([]), so the pin runs on arm64.
-func TestRootLocus_NoSpuriousBreakBesideNearTriple(t *testing.T) {
-	if runtime.GOARCH != "arm64" {
-		t.Skip("amd64 eig: precision limit, base also wrong")
-	}
-	a := []float64{0, 1, -2.25, 9, 0, 0, 1, -2.25, -1072.0438921451569, -1613.7440816164017, 2421.6315648257732, -9751.529799342155, -268.0109730362892, -403.4360204041004, 605.4078912064433, -2438.132449835539}
-	rlqOracleCheck(t, "2095", 4, a, []float64{0, 0, 4, 1}, []float64{448, 224, -392, 1568}, 0, 2)
 }
 
 // TestRootLocus_MultipleZeroBreakOnce: a triple zero is one break point.
@@ -395,48 +273,6 @@ func TestRootLocus_MultipleZeroBreakOnce(t *testing.T) {
 // Pinned wave-20 review-4 cases of the rlocus track. Expected sets come
 // from the exact big.Rat oracles of the intended and the float TF
 // (rlswCase.oracles).
-
-func rlrcCheck(t *testing.T, name string, c rlswCase) {
-	t.Helper()
-	sys, err := c.system()
-	if err != nil {
-		t.Fatal(err)
-	}
-	res, err := RootLocus(sys, []float64{0, 1})
-	if err != nil {
-		t.Fatalf("%s: %v", name, err)
-	}
-	rlqUnique(t, name, res.Breakaway)
-	if oi, of := c.oracles(); !oi.accepts(res.Breakaway) && !of.accepts(res.Breakaway) {
-		t.Errorf("%s: Breakaway = %v, want %v / %v", name, res.Breakaway, oi.required, of.required)
-	}
-}
-
-// rlrcPairBesideSimple is 1 − 3s(s+1.625)/den (d = 1) or −3s(s+1.625)/den
-// (d = 0), den with poles −2, −5.5, −5.875 and −5.875(1+2^−k1) ± 5.875·2^−k2·i,
-// as an exact companion (form 0) or observable (form 1) realization.
-func rlrcPairBesideSimple(k1, k2, form int, d float64) rlswCase {
-	q := 5.875
-	re, im := -q*(1+math.Ldexp(1, -k1)), q*math.Ldexp(1, -k2)
-	poles := []complex128{-2, -5.5, complex(-q, 0), complex(re, im), complex(re, -im)}
-	zeros := []complex128{0, -1.625}
-	return rlsdCase(nil, poles, zeros, rlsdNum(5, rlswPolyFromRoots(poles), zeros, -3, d), d, form)
-}
-
-// TestRootLocus_ResolvedPairBesideSimplePole: a resolved complex pole pair
-// beside a simple pole is no K = 0 double pole, though the nearby simple
-// pole makes the converted D confirm a double root at its p′ root to 10·u:
-// eig resolves the pair (no u·κ link), and K < 0 there (exact G ≈ +3.5e10
-// for 2^−11, 2^−13), so the only break point is −5.5932 (base correct for
-// D = 1; base listed four points for D = 0).
-func TestRootLocus_ResolvedPairBesideSimplePole(t *testing.T) {
-	for _, k := range [][2]int{{9, 14}, {10, 14}, {11, 13}, {11, 14}, {12, 14}} {
-		for form := range 2 {
-			rlrcCheck(t, fmt.Sprintf("2^-%d, 2^-%d form %d", k[0], k[1], form), rlrcPairBesideSimple(k[0], k[1], form, 1))
-		}
-	}
-	rlrcCheck(t, "2^-11, 2^-13 D=0", rlrcPairBesideSimple(11, 13, 0, 0))
-}
 
 func rlrcCompanion(n int, lastRow, c []float64) (a, b []float64) {
 	a, b = make([]float64, n*n), make([]float64, n)

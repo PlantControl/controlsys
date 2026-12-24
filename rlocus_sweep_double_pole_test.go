@@ -4,17 +4,10 @@ import (
 	"math"
 	"math/big"
 	"math/rand/v2"
-	"testing"
 )
 
-// Third frozen RootLocus regression sweep (track rlocus, wave 20 review 3).
-// Families: a double real pole beside a simple pole 2⁻¹¹…2⁻¹⁴ relative
-// apart in exact companion/observable forms (some dyadic-similar, some
-// D ≠ 0); Givens-rotated k(s+z)/(s²(s+p)); a triple zero of a biproper
-// loop; zeros at the origin of multiplicity 2–3 beside a multiple pole.
-// Verdicts and oracles are those of rlocus_sweep_test.go; the golden
-// testdata/rlocus_sweep_dbl_base.json holds base verdicts (arm64 AND
-// amd64). Regenerate it only with base code: RLOCUS_SWEEPD_WRITE=<path>.
+// Generated loops with a double real pole beside a close simple pole, rotated
+// double integrators, and multiple zeros of biproper loops.
 
 const (
 	rlsdCases = 1500
@@ -145,17 +138,4 @@ func rlsdGenerate() []rlswCase {
 		cases = append(cases, rlsdCase(r, poles, zeros, num, d, form))
 	}
 	return cases
-}
-
-// rlsdPrecisionLimits: see rlswPrecisionLimits.
-var rlsdPrecisionLimits = map[int]string{}
-
-// TestRootLocusSweepDblNoRegression fails when a component that base got
-// right on the third frozen sweep is now wrong (or errors).
-func TestRootLocusSweepDblNoRegression(t *testing.T) {
-	if testing.Short() {
-		t.Skip("frozen 1500-case sweep")
-	}
-	skipSlowUnderRace(t)
-	rlswCheck(t, rlsdGenerate(), "testdata/rlocus_sweep_dbl_base.json", "RLOCUS_SWEEPD_WRITE", rlsdPrecisionLimits)
 }

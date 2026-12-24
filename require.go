@@ -116,11 +116,6 @@ func newDerivedGain(D *mat.Dense, dt float64) (*System, error) {
 	return finiteDerived(newGain(D, dt))
 }
 
-// newDerivedFromSlices is newDerived for NewFromSlices.
-func newDerivedFromSlices(n, m, p int, a, b, c, d []float64, dt float64) (*System, error) {
-	return finiteDerived(newFromSlices(n, m, p, a, b, c, d, dt))
-}
-
 // newDerivedDescriptor is newDerived for NewDescriptor.
 func newDerivedDescriptor(A, B, C, D, E *mat.Dense, dt float64) (*System, error) {
 	return finiteDerived(newDescriptor(A, B, C, D, E, dt))

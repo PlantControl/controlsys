@@ -168,16 +168,16 @@ func TestLyapunovStableAndExactStable(t *testing.T) {
 	}
 }
 
-// Beyond the exact path's size gates (rlExactMaxStates, rlExactBitBudget)
+// Beyond the exact path's size gates (exactMaxStates, rlExactBitBudget)
 // exactStable fails closed: stable matrices are reported uncertified.
 func TestExactStableSizeGateFailsClosed(t *testing.T) {
-	n := rlExactMaxStates + 1
+	n := exactMaxStates + 1
 	A := mat.NewDense(n, n, nil)
 	for i := range n {
 		A.Set(i, i, -float64(i+1))
 	}
 	if exactStable(ratMat(A), false) {
-		t.Errorf("order %d > rlExactMaxStates: exactStable true, want false", n)
+		t.Errorf("order %d > exactMaxStates: exactStable true, want false", n)
 	}
 	if !lyapunovStable(A, false) {
 		t.Errorf("order %d diagonal Hurwitz: lyapunovStable false", n)

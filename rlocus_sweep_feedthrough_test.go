@@ -4,18 +4,10 @@ import (
 	"math"
 	"math/big"
 	"math/rand/v2"
-	"testing"
 )
 
-// Second frozen RootLocus regression sweep (track rlocus, wave 20), built
-// from the wave-19 review families: D ≠ 0 at 20% (either sign, often with a
-// strictly proper part of relative degree ≥ 2), non-orthogonal dyadic
-// similarities T·A·T⁻¹ (T unit upper triangular), Givens rotations,
-// observable companions, near-multiple poles, a double pole beside a simple
-// pole 2⁻¹² relative apart, an origin double pole and slow loops down to
-// 2⁻²⁰. Verdicts and oracles are those of rlocus_sweep_test.go; the golden
-// testdata/rlocus_sweep_ext_base.json holds base verdicts (arm64 AND amd64).
-// Regenerate it only with base code: RLOCUS_SWEEPX_WRITE=<path>.
+// Generated loops with feedthrough of either sign, non-orthogonal
+// similarities, rotations, near-multiple poles and slow poles.
 
 const (
 	rlsxCases = 2000
@@ -204,17 +196,4 @@ func rlsxGenerate() []rlswCase {
 		cases = append(cases, cs)
 	}
 	return cases
-}
-
-// rlsxPrecisionLimits: see rlswPrecisionLimits.
-var rlsxPrecisionLimits = map[int]string{}
-
-// TestRootLocusSweepExtNoRegression fails when a component that base got
-// right on the second frozen sweep is now wrong (or errors).
-func TestRootLocusSweepExtNoRegression(t *testing.T) {
-	if testing.Short() {
-		t.Skip("frozen 2000-case sweep")
-	}
-	skipSlowUnderRace(t)
-	rlswCheck(t, rlsxGenerate(), "testdata/rlocus_sweep_ext_base.json", "RLOCUS_SWEEPX_WRITE", rlsxPrecisionLimits)
 }

@@ -89,21 +89,6 @@ func intCharPoly(m [][]*big.Int) []*big.Int {
 	return c
 }
 
-// intShift returns the coefficients of p(x+h), leading first.
-func intShift(p []*big.Int, h *big.Int) []*big.Int {
-	q := make([]*big.Int, len(p))
-	for i, v := range p {
-		q[i] = new(big.Int).Set(v)
-	}
-	t := new(big.Int)
-	for i := 1; i < len(q); i++ {
-		for j := 1; j <= len(q)-i; j++ {
-			q[j].Add(q[j], t.Mul(q[j-1], h))
-		}
-	}
-	return q
-}
-
 // intContent divides p by the gcd of its coefficients.
 func intContent(p []*big.Int) {
 	stripCommonTwos(p)
