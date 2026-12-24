@@ -172,8 +172,8 @@ func TestHinfNormContinuousInternalDelayPeakAtInfinity(t *testing.T) {
 	// and tends to 0.5, so |S| approaches its supremum 2 only as ω → ∞.
 	_, S := delayedSensitivity(t, 1, []float64{-1}, []float64{1}, []float64{-0.4}, []float64{0.5}, 1, 1)
 	got, w, err := HinfNorm(S)
-	if !errors.Is(err, ErrAccuracyUnverified) {
-		t.Fatalf("err = %v, want ErrAccuracyUnverified", err)
+	if err != nil {
+		t.Fatal(err)
 	}
 	if math.Abs(got-2) > 1e-9 || !math.IsInf(w, 1) {
 		t.Fatalf("HinfNorm = (%.15g, %g), want (2, +Inf)", got, w)
@@ -310,19 +310,13 @@ func sensitivityOf(_, s *System) *System { return s }
 
 func TestHinfNormContinuousInternalDelayUnstableDifferenceOperator(t *testing.T) {
 	// |D22| = 1.2: the difference operator is unstable (neutral type), so
-	// H∞ is +Inf. S = 1/(1 + c(ω)e^{−jωτ}) with c = 1.2 + 1/(1+jω), and
-	// |c|² = (2.2² + 1.44ω²)/(1 + ω²) >= 1.44, so |S| <= 1/(|c| − 1) <= 5,
-	// approached as ω → ∞ at e^{−jωτ} = −1: L∞ = 5 at ω = +Inf.
+	// H∞ is +Inf, and L∞ is not supported.
 	_, S := delayedSensitivity(t, 1, []float64{-1}, []float64{1}, []float64{1}, []float64{1.2}, 0.5, 1)
 	if n, _, err := HinfNorm(S); err != nil || !math.IsInf(n, 1) {
 		t.Fatalf("HinfNorm = %g, %v; want +Inf", n, err)
 	}
-	n, w, err := linfNormDelayed(S)
-	if !errors.Is(err, ErrAccuracyUnverified) || math.Abs(n-5) > 1e-9*5 || !math.IsInf(w, 1) {
-		t.Fatalf("L∞ = %.15g at ω = %g, %v; want 5 at +Inf", n, w, err)
-	}
-	if n, err := Norm(S, math.Inf(1)); !errors.Is(err, ErrAccuracyUnverified) || math.Abs(n-5) > 1e-9*5 {
-		t.Fatalf("Norm(Inf) = %.15g, %v; want 5", n, err)
+	if _, err := Norm(S, math.Inf(1)); !errors.Is(err, ErrDelayUnsupported) {
+		t.Fatalf("Norm(Inf): %v, want ErrDelayUnsupported", err)
 	}
 }
 
@@ -543,160 +537,6 @@ func TestHinfNormInternalDelayPinned(t *testing.T) {
 		}
 		if math.Abs(norm-tc.norm) > 1e-12*tc.norm || math.Abs(omega-tc.omega) > 1e-6*tc.omega {
 			t.Errorf("%s: HinfNorm = (%.17g, %.17g), want (%.17g, %.17g)", tc.name, norm, omega, tc.norm, tc.omega)
-		}
-	}
-}
-
-// refHFAt is highFrequencyGain.at before its phase factors were hoisted.
-func refHFAt(h *highFrequencyGain, theta []float64) float64 {
-	h.samples++
-	nd, p, m := h.e.nd, h.e.p, h.e.m
-	for i := range nd {
-		for j := range nd {
-			h.lu[i*nd+j] = -h.d22[i*nd+j] * cmplx.Exp(complex(0, -theta[j]))
-		}
-		h.lu[i*nd+i]++
-	}
-	if !cLUFactor(h.lu, h.piv, nd) {
-		return math.Inf(1)
-	}
-	copy(h.x, h.d21)
-	cLUSolve(h.lu, h.piv, h.x, nd, m)
-	copy(h.g, h.d11)
-	for i := range p {
-		for k := range nd {
-			c := h.d12[i*nd+k] * cmplx.Exp(complex(0, -theta[k]))
-			if c == 0 {
-				continue
-			}
-			for j := range m {
-				h.g[i*m+j] += c * h.x[k*m+j]
-			}
-		}
-	}
-	sv, err := h.e.svd.maximumFromFlat(h.g, 0, p, m)
-	if err != nil {
-		return math.NaN()
-	}
-	return sv
-}
-
-// refTorusGrid is torusGrid before its cells were packed into one slice.
-func refTorusGrid(nd int) ([][]float64, float64) {
-	n0 := max(2, int(math.Pow(4096, 1/float64(nd))))
-	r := math.Pi / float64(n0)
-	var cells [][]float64
-	idx := make([]int, nd)
-	for {
-		c := make([]float64, nd)
-		for i, k := range idx {
-			c[i] = (2*float64(k) + 1) * r
-		}
-		cells = append(cells, c)
-		i := 0
-		for ; i < nd; i++ {
-			idx[i]++
-			if idx[i] < n0 {
-				break
-			}
-			idx[i] = 0
-		}
-		if i == nd {
-			return cells, r
-		}
-	}
-}
-
-// refHFBelow is highFrequencyGain.below before its cells were packed.
-func refHFBelow(h *highFrequencyGain, level float64, budget int) bool {
-	nd := h.e.nd
-	cells, r := refTorusGrid(nd)
-	for len(cells) > 0 {
-		var next [][]float64
-		for _, c := range cells {
-			v := refHFAt(h, c)
-			if !(v <= level) {
-				return false
-			}
-			if v+h.lip*r <= level {
-				continue
-			}
-			for mask := range 1 << nd {
-				child := make([]float64, nd)
-				for i := range nd {
-					child[i] = c[i] - r/2
-					if mask&(1<<i) != 0 {
-						child[i] = c[i] + r/2
-					}
-				}
-				next = append(next, child)
-			}
-		}
-		if h.samples+len(next) > budget {
-			return false
-		}
-		cells, r = next, r/2
-	}
-	return true
-}
-
-// TestHighFrequencyGainMatchesReference checks, on the torus of one phase
-// per delay (the delays here are commensurate up to rounding), that the
-// packed torus grid
-// and hoisted phase factors reproduce the reference estimate bit for bit,
-// and that below, pruning also by localBound and quadBound, agrees with the
-// reference sweep pruning by lip alone in no more samples, or certifies a
-// level the reference certifies given a larger budget.
-func TestHighFrequencyGainMatchesReference(t *testing.T) {
-	skipSlowUnderRace(t)
-	mimo1, _ := mimoDelayedSensitivity(t, 1)
-	mimo2, _ := mimoDelayedSensitivity(t, 1.8)
-	for _, tc := range []struct {
-		name string
-		sys  *System
-	}{
-		{"mimo", mimo1}, {"mimo-gain1.8", mimo2}, {"mimo3", mimo3DelayedSensitivity(t)},
-	} {
-		e, err := newDelayLFT(tc.sys)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !e.directFeedthrough || e.nd < 2 {
-			t.Fatalf("%s: want delayed feedthrough with ≥ 2 delays, nd = %d", tc.name, e.nd)
-		}
-		perDelay := func() *highFrequencyGain {
-			grp, ones := make([]int, e.nd), make([]int, e.nd)
-			for i := range grp {
-				grp[i], ones[i] = i, 1
-			}
-			return newHighFrequencyGainOn(e, grp, ones, e.nd)
-		}
-		h, ref := perDelay(), perDelay()
-		est := h.estimate()
-		cells, _ := refTorusGrid(e.nd)
-		want := math.Inf(-1)
-		for _, c := range cells {
-			want = max(want, refHFAt(ref, c))
-		}
-		if math.Float64bits(est) != math.Float64bits(want) || h.samples != ref.samples {
-			t.Errorf("%s: estimate = %.17g (%d samples), want %.17g (%d)", tc.name, est, h.samples, want, ref.samples)
-		}
-		for _, f := range []float64{0.5, 0.999, 1.001, 1.05, 1.5} {
-			for _, budget := range []int{5000, 1 << 16} {
-				h.samples, ref.samples = 0, 0
-				got, want := h.below(f*est, budget), refHFBelow(ref, f*est, budget)
-				if got == want && h.samples <= ref.samples {
-					continue
-				}
-				if got && !want {
-					ref.samples = 0
-					if refHFBelow(ref, f*est, 1<<22) {
-						continue
-					}
-				}
-				t.Errorf("%s: below(%g·est, %d) = %v after %d samples, reference %v after %d",
-					tc.name, f, budget, got, h.samples, want, ref.samples)
-			}
 		}
 	}
 }

@@ -8,67 +8,6 @@ import (
 	"plantcontrol.org/v1/gonum/mat"
 )
 
-func TestStaticDelayModularRank(t *testing.T) {
-	const k = 18
-	tau := make([]float64, k)
-	d22 := mat.NewDense(k, k, nil)
-	for i := range k {
-		tau[i] = 1
-		if i < k-1 {
-			d22.Set(i, (i+1)%(k-1), 1)
-		}
-	}
-	d22.Set(0, k-1, modPPrime*0x1p-80)
-	d22.Set(k-1, 2, 4294967279.0*0x1p-80)
-	sys, err := NewGain(mat.NewDense(1, 1, []float64{1}), 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := sys.SetInternalDelay(tau, nil, nil, mat.NewDense(1, k, nil), mat.NewDense(k, 1, nil), d22); err != nil {
-		t.Fatal(err)
-	}
-	if p, err := sys.Poles(); err != nil || len(p) != 0 {
-		t.Errorf("Poles = %v, %v", p, err)
-	}
-	if z, err := sys.ZeroDelayApprox(); err != nil || z == nil || z.D.At(0, 0) != 1 {
-		t.Errorf("ZeroDelayApprox = %v, %v", z, err)
-	}
-	left, right := mat.NewDense(1, k, nil), mat.NewDense(k, 1, nil)
-	left.Set(0, 0, 1)
-	right.Set(0, 0, 1)
-	if err := sys.SetInternalDelay(tau, nil, nil, left, right, d22); err != nil {
-		t.Fatal(err)
-	}
-	want := 1 - 0x1p160/float64(modPPrime)/4294967279.0
-	if z, err := sys.ZeroDelayApprox(); err != nil || z == nil || !(math.Abs(z.D.At(0, 0)/want-1) < 1e-14) {
-		t.Errorf("driven closure = %v, %v, want %g", z, err, want)
-	}
-	if ps, err := sys.PolesDetail(); err != nil || len(ps) != 0 {
-		t.Errorf("pole details = %v, %v", ps, err)
-	}
-	if damp, err := Damp(sys); err != nil || len(damp) != 0 {
-		t.Errorf("damping = %v, %v", damp, err)
-	}
-	// [1,...,1,0] now lies in the null space of the same loop.
-	d22.Set(k-1, 3, -d22.At(k-1, 2))
-	if err := sys.SetInternalDelay(tau, nil, nil, left, right, d22); err != nil {
-		t.Fatal(err)
-	}
-	if z, err := sys.ZeroDelayApprox(); z != nil || !errors.Is(err, ErrAlgebraicLoop) {
-		t.Errorf("singular closure = %v, %v", z, err)
-	}
-	if p, err := sys.Poles(); p != nil || !errors.Is(err, ErrAlgebraicLoop) {
-		t.Errorf("singular poles = %v, %v", p, err)
-	}
-	if p, err := sys.PolesDetail(); p != nil || !errors.Is(err, ErrAlgebraicLoop) {
-		t.Errorf("singular pole details = %v, %v", p, err)
-	}
-	if damp, err := Damp(sys); damp != nil || !errors.Is(err, ErrAlgebraicLoop) {
-		t.Errorf("singular damping = %v, %v", damp, err)
-	}
-
-}
-
 func TestStaticDelayLongPath(t *testing.T) {
 	const k = 4 + zpkExactCapBits/1000 + 1
 	tau := make([]float64, k)

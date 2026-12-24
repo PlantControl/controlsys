@@ -70,63 +70,6 @@ func notStronglyStable(d22 []float64) bool {
 	return eig.Factorize(theta, mat.EigenNone) && maxAbs(eig.Values(nil)) > 1
 }
 
-// TestNeutralCommensurateDelays also takes τ_2 one ulp off 2·τ_1, a
-// multiple up to rounding, which is the same commensurate model.
-func TestNeutralCommensurateDelays(t *testing.T) {
-	for _, tc := range []struct {
-		name   string
-		d22    []float64
-		stable bool
-		tau    []float64
-	}{
-		// det(I − D22·diag(z, z²)) = 1 − 0.54z + 0.54z² + 0.0684z³ has all
-		// zeros outside the unit disk.
-		{"stable", []float64{0.54, 0.6, -0.6, -0.54}, true, []float64{0.7, 1.4}},
-		{"unstable", []float64{0.6, 1, -1, -0.9}, false, []float64{0.7, 1.4}},
-		{"stable-rounded", []float64{0.54, 0.6, -0.6, -0.54}, true, []float64{0.7, math.Nextafter(1.4, 2)}},
-		{"unstable-rounded", []float64{0.6, 1, -1, -0.9}, false, []float64{0.7, math.Nextafter(1.4, 2)}},
-	} {
-		tau := tc.tau
-		t.Run(tc.name, func(t *testing.T) {
-			if got := maxAbs(reciprocalRoots(tc.d22)) < 1; got != tc.stable {
-				t.Fatalf("companion reference stable = %v, want %v", got, tc.stable)
-			}
-			if !notStronglyStable(tc.d22) {
-				t.Fatal("case must not be strongly stable")
-			}
-			sys, gain := constantDifferenceLoop(t, tc.d22, tau)
-			e, err := newDelayLFT(sys)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if l := e.tail(math.Inf(1)); l < 1 {
-				t.Fatalf("tail(∞) = %g; the case must defeat the norm and permanent bounds", l)
-			}
-			if d := e.difference(); !math.IsInf(d.polydisk, 1) || math.IsInf(d.rhp, 1) == tc.stable {
-				t.Fatalf("bounds %+v", *d)
-			}
-			got, err := sys.IsStable()
-			if err != nil || got != tc.stable {
-				t.Fatalf("IsStable = %v, %v; want %v", got, err, tc.stable)
-			}
-			n, _, err := HinfNorm(sys)
-			if err != nil {
-				t.Fatalf("HinfNorm: %v", err)
-			}
-			if !tc.stable {
-				if !math.IsInf(n, 1) {
-					t.Fatalf("HinfNorm = %g, want +Inf", n)
-				}
-				return
-			}
-			want, _ := oraclePeak(gain, 80, 1e-3)
-			if math.Abs(n-want) > 1e-8*want {
-				t.Fatalf("HinfNorm = %.12g, want %.12g", n, want)
-			}
-		})
-	}
-}
-
 // feedthroughDifferenceLoop returns G = D11 + C1(sI−A)⁻¹B1 +
 // (D12 + C1(sI−A)⁻¹B2)·Δ(I − D22Δ)⁻¹·D21 with C2 = 0, so H22 = D22; gain
 // evaluates |G(jω)| and gInf |G∞(φ)| with Δ_i = e^{−j·k_i·φ} in closed form.
@@ -183,6 +126,51 @@ func feedthroughDifferenceResponse(t testing.TB, d22, d12, d21, tau []float64, k
 	return sys, resp, gInf
 }
 
+func TestNeutralCommensurateDelays(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		d22    []float64
+		stable bool
+		tau    []float64
+	}{
+		// det(I − D22·diag(z, z²)) = 1 − 0.54z + 0.54z² + 0.0684z³ has all
+		// zeros outside the unit disk.
+		{"stable", []float64{0.54, 0.6, -0.6, -0.54}, true, []float64{0.7, 1.4}},
+		{"unstable", []float64{0.6, 1, -1, -0.9}, false, []float64{0.7, 1.4}},
+		{"stable-rounded", []float64{0.54, 0.6, -0.6, -0.54}, true, []float64{0.7, math.Nextafter(1.4, 2)}},
+		{"unstable-rounded", []float64{0.6, 1, -1, -0.9}, false, []float64{0.7, math.Nextafter(1.4, 2)}},
+	} {
+		tau := tc.tau
+		t.Run(tc.name, func(t *testing.T) {
+			if got := maxAbs(reciprocalRoots(tc.d22)) < 1; got != tc.stable {
+				t.Fatalf("companion reference stable = %v, want %v", got, tc.stable)
+			}
+			if !notStronglyStable(tc.d22) {
+				t.Fatal("case must not be strongly stable")
+			}
+			sys, gain := constantDifferenceLoop(t, tc.d22, tau)
+			got, err := sys.IsStable()
+			if err != nil || got != tc.stable {
+				t.Fatalf("IsStable = %v, %v; want %v", got, err, tc.stable)
+			}
+			n, _, err := HinfNorm(sys)
+			if err != nil {
+				t.Fatalf("HinfNorm: %v", err)
+			}
+			if !tc.stable {
+				if !math.IsInf(n, 1) {
+					t.Fatalf("HinfNorm = %g, want +Inf", n)
+				}
+				return
+			}
+			want, _ := oraclePeak(gain, 80, 1e-3)
+			if math.Abs(n-want) > 1e-8*want {
+				t.Fatalf("HinfNorm = %.12g, want %.12g", n, want)
+			}
+		})
+	}
+}
+
 func TestNeutralOnePhaseFeedthrough(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -190,8 +178,7 @@ func TestNeutralOnePhaseFeedthrough(t *testing.T) {
 		tau  []float64
 		k    [2]float64
 	}{
-		// Equal delays: ρ(D22) = √0.19, so the Stein bound alone certifies
-		// (I − zD22)⁻¹ on |z| <= 1.
+		// Equal delays: ρ(D22) = √0.19.
 		{"equal-stein", []float64{0.9, 1, -1, -0.9}, []float64{0.7, 0.7}, [2]float64{1, 1}},
 		{"commensurate", []float64{0.54, 0.6, -0.6, -0.54}, []float64{0.7, 1.4}, [2]float64{1, 2}},
 	} {
@@ -200,33 +187,10 @@ func TestNeutralOnePhaseFeedthrough(t *testing.T) {
 				t.Fatal("case must not be strongly stable")
 			}
 			sys, gain, gInf := feedthroughDifferenceLoop(t, tc.d22, []float64{1, -1}, []float64{1, -1}, tc.tau, tc.k)
-			e, err := newDelayLFT(sys)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if !e.directFeedthrough {
-				t.Fatal("case must have a delayed feedthrough")
-			}
-			if d := e.difference(); !math.IsInf(d.polydisk, 1) || math.IsInf(d.rhp, 1) {
-				t.Fatalf("bounds %+v, want rhp", *d)
-			}
 			const k = 1 << 18
 			hi := 0.0
 			for i := range k {
 				hi = max(hi, gInf(2*math.Pi*float64(i)/k))
-			}
-			hf := newHighFrequencyGain(e)
-			if hf.dim != 1 || math.IsInf(hf.lip, 1) {
-				t.Fatalf("dim = %d, lip = %g; want one phase, finite", hf.dim, hf.lip)
-			}
-			if est := hf.estimate(); math.Abs(est-hi) > 1e-6*hi {
-				t.Fatalf("estimate = %.12g, want %.12g", est, hi)
-			}
-			if !hf.below(hi*(1+1e-3), 1<<21) {
-				t.Fatal("below(sup·(1+1e-3)) = false")
-			}
-			if hf.below(hi*(1-1e-4), 1<<21) {
-				t.Fatal("below(sup·(1−1e-4)) = true")
 			}
 			if got, err := sys.IsStable(); err != nil || !got {
 				t.Fatalf("IsStable = %v, %v; want true", got, err)

@@ -61,19 +61,6 @@ func TestNyquistDelayedDescriptorProperTransportGain(t *testing.T) {
 	}
 }
 
-func TestDelayTailBoundProductRangeRelay(t *testing.T) {
-	// The relay product 2^-1075 rounds to zero, but the last
-	// channel amplifies it to 2^-52. One subnormal ulp suffices.
-	r := rationalTailBound{nd: 2, d: []float64{
-		0, 0x1p1023, 0,
-		0, 0, 0x1p-538,
-		0x1p-537, 0, 0,
-	}}
-	if got := r.at(math.Inf(1)); !(0x1p-52 <= got && got <= 0x1p-50) {
-		t.Fatalf("relay bound %g, want a finite upper bound near 2^-52", got)
-	}
-}
-
 func TestNyquistDiscreteDelayScalarArc(t *testing.T) {
 	for _, sign := range []float64{1, -1} {
 		a := sign * (1 - 0x1p-16)

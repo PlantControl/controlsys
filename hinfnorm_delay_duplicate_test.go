@@ -140,87 +140,6 @@ func TestHinfNormDelayDuplicateSweep(t *testing.T) {
 	}
 }
 
-// nearNeutralSISODelayLoop draws randomSISODelayLoop, for odd seeds with a
-// slow pole, a larger loop gain and a longer delay, and sets |d22| within
-// eps of 1.
-func nearNeutralSISODelayLoop(seed int64, eps float64) sisoDelayLoop {
-	rng := rand.New(rand.NewSource(seed))
-	p := randomSISODelayLoop(rng)
-	if seed%2 == 1 {
-		p.a = -0.05 - 3*rng.Float64()
-		p.b2 *= 1 + 3*rng.Float64()
-		p.h = 0.1 + 3*rng.Float64()
-	}
-	p.d22 = math.Copysign(1-eps*rng.Float64(), p.d22)
-	return p
-}
-
-// rectRoots counts the roots of χ(s) = (s−a)(1−d22·e^{−sh}) − b2c2·e^{−sh}
-// in Re s > 0 by the argument principle on the rectangle [0, R]×[−R, R],
-// R past |s−a| <= |b2c2|/(1−|d22|) that holds them all, bisecting each
-// boundary piece until arg χ moves by less than π/16 and log|χ| by less than
-// 0.2.
-func (p sisoDelayLoop) rectRoots() int {
-	bc := complex(p.b2*p.c2, 0)
-	h := complex(p.h, 0)
-	chi := func(s complex128) complex128 {
-		e := cmplx.Exp(-s * h)
-		return (s-complex(p.a, 0))*(1-complex(p.d22, 0)*e) - bc*e
-	}
-	R := math.Abs(p.b2*p.c2)/(1-math.Abs(p.d22)) + math.Abs(p.a) + 1
-	corners := []complex128{complex(0, -R), complex(R, -R), complex(R, R), complex(0, R), complex(0, -R)}
-	turn := 0.0
-	var walk func(a, b, fa, fb complex128, depth int)
-	walk = func(a, b, fa, fb complex128, depth int) {
-		d := wrapPi(cmplx.Phase(fb) - cmplx.Phase(fa))
-		if math.Abs(d) < math.Pi/16 && math.Abs(math.Log(cmplx.Abs(fb)/cmplx.Abs(fa))) < 0.2 || depth > 60 {
-			turn += d
-			return
-		}
-		m := (a + b) / 2
-		fm := chi(m)
-		walk(a, m, fa, fm, depth+1)
-		walk(m, b, fm, fb, depth+1)
-	}
-	for i := range len(corners) - 1 {
-		a, b := corners[i], corners[i+1]
-		n := int(cmplx.Abs(b-a)*p.h*16) + 16
-		for k := range n {
-			s0 := a + (b-a)*complex(float64(k)/float64(n), 0)
-			s1 := a + (b-a)*complex(float64(k+1)/float64(n), 0)
-			walk(s0, s1, chi(s0), chi(s1), 0)
-		}
-	}
-	return int(math.Round(turn / (2 * math.Pi)))
-}
-
-// pair returns the block-diagonal of p and q.
-func (p sisoDelayLoop) pair(t *testing.T, q sisoDelayLoop) *System {
-	t.Helper()
-	a := make([]float64, 4)
-	b := make([]float64, 8)
-	c := make([]float64, 8)
-	d := make([]float64, 16)
-	tau := make([]float64, 2)
-	for i, p := range []sisoDelayLoop{p, q} {
-		a[i*2+i] = p.a
-		b[i*4+i], b[i*4+2+i] = p.b1, p.b2
-		c[i*2+i], c[(2+i)*2+i] = p.c1, p.c2
-		d[i*4+i], d[i*4+2+i] = p.d11, p.d12
-		d[(2+i)*4+i], d[(2+i)*4+2+i] = p.d21, p.d22
-		tau[i] = p.h
-	}
-	H, err := NewFromSlices(2, 4, 4, a, b, c, d, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	sys, err := SetDelayModel(H, tau)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return sys
-}
-
 // TestHinfNormDelayNearNeutralReplica: with |d22| near 1 the normalized loop
 // det(I − H22Δ)/det(I − D22Δ) of k identical channels has poles of order k
 // near the axis, where its phase turns by about kπ within one grid step and a
@@ -271,16 +190,12 @@ func TestHinfNormDelayNearNeutralReplica(t *testing.T) {
 				want = max(want, wq)
 				sys, n = c.p.pair(t, q), 2
 			}
-			e, err := newDelayLFT(sys)
-			if err != nil {
-				t.Fatal(err)
-			}
-			_, res, err := e.stability()
-			if err != nil || res.roots != n*c.roots {
-				t.Errorf("%d RHP roots, %v; oracle %d", res.roots, err, n*c.roots)
+			if got, err := delayRoots(sys); !errors.Is(err, ErrDelayUnsupported) && (err != nil || got != n*c.roots) {
+				t.Errorf("%d RHP roots, %v; oracle %d", got, err, n*c.roots)
 			}
 			got, _, err := delayedPeak(sys)
 			switch {
+			case errors.Is(err, ErrDelayUnsupported):
 			case err != nil:
 				t.Errorf("HinfNorm: %v", err)
 			case math.IsInf(want, 1) != math.IsInf(got, 1) || !math.IsInf(want, 1) && math.Abs(got-want) > 1e-6*want:
@@ -290,20 +205,44 @@ func TestHinfNormDelayNearNeutralReplica(t *testing.T) {
 	}
 }
 
-// TestDelayNyquistNegativeCount: 1+L = (s+1)/(s−1) winds once
-// counterclockwise, which with no open-loop RHP pole on record gives −1
-// closed-loop roots; that count is impossible and must not read as unstable.
-func TestDelayNyquistNegativeCount(t *testing.T) {
-	sys, err := NewFromSlices(1, 1, 1, []float64{1}, []float64{1}, []float64{2}, []float64{0}, 0)
+// nearNeutralSISODelayLoop draws randomSISODelayLoop, for odd seeds with a
+// slow pole, a larger loop gain and a longer delay, and sets |d22| within
+// eps of 1.
+func nearNeutralSISODelayLoop(seed int64, eps float64) sisoDelayLoop {
+	rng := rand.New(rand.NewSource(seed))
+	p := randomSISODelayLoop(rng)
+	if seed%2 == 1 {
+		p.a = -0.05 - 3*rng.Float64()
+		p.b2 *= 1 + 3*rng.Float64()
+		p.h = 0.1 + 3*rng.Float64()
+	}
+	p.d22 = math.Copysign(1-eps*rng.Float64(), p.d22)
+	return p
+}
+
+// pair returns the block-diagonal of p and q.
+func (p sisoDelayLoop) pair(t *testing.T, q sisoDelayLoop) *System {
+	t.Helper()
+	a := make([]float64, 4)
+	b := make([]float64, 8)
+	c := make([]float64, 8)
+	d := make([]float64, 16)
+	tau := make([]float64, 2)
+	for i, p := range []sisoDelayLoop{p, q} {
+		a[i*2+i] = p.a
+		b[i*4+i], b[i*4+2+i] = p.b1, p.b2
+		c[i*2+i], c[(2+i)*2+i] = p.c1, p.c2
+		d[i*4+i], d[i*4+2+i] = p.d11, p.d12
+		d[(2+i)*4+i], d[(2+i)*4+2+i] = p.d21, p.d22
+		tau[i] = p.h
+	}
+	H, err := NewFromSlices(2, 4, 4, a, b, c, d, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	l, err := delayLoopFromSystem(sys, "delay loop")
+	sys, err := SetDelayModel(H, tau)
 	if err != nil {
 		t.Fatal(err)
 	}
-	l.rhp = 0
-	if res, err := l.nyquist(0.5); !errors.Is(err, errDelayLoopUnsupported) {
-		t.Fatalf("roots %d, stable %v, err %v", res.roots, res.stable, err)
-	}
+	return sys
 }

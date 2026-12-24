@@ -4,46 +4,10 @@ import (
 	"errors"
 	"math"
 	"math/cmplx"
-	"slices"
 	"testing"
 
 	"plantcontrol.org/v1/gonum/mat"
 )
-
-func TestCommensurateClasses(t *testing.T) {
-	r2, r3 := math.Sqrt2, math.Sqrt(3)
-	for _, tc := range []struct {
-		tau     []float64
-		grp, k  []int
-		wantDim int
-	}{
-		{[]float64{0.7}, []int{0}, []int{1}, 1},
-		{[]float64{0.7, 1.4}, []int{0, 0}, []int{1, 2}, 1},
-		{[]float64{1, 1}, []int{0, 0}, []int{1, 1}, 1},
-		{[]float64{1, 2, r2}, []int{0, 0, 1}, []int{1, 2, 1}, 2},
-		{[]float64{r2, 1, 2}, []int{0, 1, 1}, []int{1, 1, 2}, 2},
-		{[]float64{1, r2, 2, 2 * r2, 3}, []int{0, 1, 0, 1, 0}, []int{1, 1, 2, 2, 3}, 2},
-		{[]float64{1, r2, r3}, []int{0, 1, 2}, []int{1, 1, 1}, 3},
-		{[]float64{1, r2, 1}, []int{0, 1, 0}, []int{1, 1, 1}, 2},
-		// fl(3·0.1) ≠ 0.3 ≠ 3·0.1: commensurate up to rounding.
-		{[]float64{0.1, r2, 0.3}, []int{0, 1, 0}, []int{1, 1, 3}, 2},
-		{[]float64{0.1, 0.1 * r2, 0.3, 0.3 * r2}, []int{0, 1, 0, 1}, []int{1, 1, 3, 3}, 2},
-		// Commensurate but past maxLiftedOrder: separate classes.
-		{[]float64{1, 64}, []int{0, 1}, []int{1, 1}, 2},
-	} {
-		grp, k, dim := commensurateClasses(tc.tau)
-		if !slices.Equal(grp, tc.grp) || !slices.Equal(k, tc.k) || dim != tc.wantDim {
-			t.Errorf("commensurateClasses(%v) = %v, %v, %d; want %v, %v, %d", tc.tau, grp, k, dim, tc.grp, tc.k, tc.wantDim)
-		}
-		for i := range tc.tau {
-			for j := range tc.tau {
-				if grp[i] == grp[j] && !nearProductsEqual(tc.tau[i], float64(k[j]), tc.tau[j], float64(k[i])) {
-					t.Errorf("%v: τ_%d/τ_%d != %d/%d", tc.tau, i, j, k[i], k[j])
-				}
-			}
-		}
-	}
-}
 
 // partlyCommensurateLoop returns delayResonanceLoop with τ = (1, 2, 3, √2).
 func partlyCommensurateLoop(t *testing.T, kr float64, c, d []float64) (*System, func(float64) float64) {
@@ -91,11 +55,37 @@ func delayResonanceLoop(t *testing.T, tau []float64, kr float64, c, d []float64)
 	return sys, gain
 }
 
-// TestHinfNormPartlyCommensurateDelays checks τ = (1, 2, 3, √2): the limit
-// G∞ lives on a 2-torus, one phase for {1, 2, 3} and one for √2. For
-// c = (1, 1, −1, 1), d = 0, sup |G∞| = max|1 + z − z²| + 1 = √5 + 1, below
-// the 4 of one phase per delay, so a resonance peaking between the two is
-// certified as the norm.
+// TestDelayModelsRejectZeroInternalDelay pins that a zero internal delay
+// never reaches the delay LFT: validate (via requireSystem) rejects it in
+// HinfNorm, Norm and IsStable before HasInternalDelay, which counts only
+// nonzero delays, routes the model there.
+func TestDelayModelsRejectZeroInternalDelay(t *testing.T) {
+	for _, tau := range [][]float64{{0, 1}, {math.Copysign(0, -1), 1}, {1, 0}} {
+		sys := &System{
+			A: mat.NewDense(1, 1, []float64{-1}), B: mat.NewDense(1, 1, []float64{1}),
+			C: mat.NewDense(1, 1, []float64{1}), D: mat.NewDense(1, 1, []float64{0.1}),
+			LFT: &LFTDelay{
+				Tau: tau,
+				B2:  mat.NewDense(1, 2, []float64{0.5, 0.2}), C2: mat.NewDense(2, 1, []float64{1, -1}),
+				D12: mat.NewDense(1, 2, []float64{1, 0.5}), D21: mat.NewDense(2, 1, []float64{1, 1}),
+				D22: mat.NewDense(2, 2, []float64{0.3, 0.1, -0.2, 0.4}),
+			},
+		}
+		if !sys.HasInternalDelay() {
+			t.Fatalf("%v: HasInternalDelay = false", tau)
+		}
+		if _, _, err := delayedPeak(sys); !errors.Is(err, ErrZeroInternalDelay) {
+			t.Errorf("%v: HinfNorm err = %v, want ErrZeroInternalDelay", tau, err)
+		}
+		if _, err := Norm(sys, math.Inf(1)); !errors.Is(err, ErrZeroInternalDelay) {
+			t.Errorf("%v: Norm err = %v, want ErrZeroInternalDelay", tau, err)
+		}
+		if _, err := sys.IsStable(); !errors.Is(err, ErrZeroInternalDelay) {
+			t.Errorf("%v: IsStable err = %v, want ErrZeroInternalDelay", tau, err)
+		}
+	}
+}
+
 func TestHinfNormPartlyCommensurateDelays(t *testing.T) {
 	skipSlowUnderRace(t)
 	for _, tc := range []struct {
@@ -110,14 +100,6 @@ func TestHinfNormPartlyCommensurateDelays(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			sys, gain := partlyCommensurateLoop(t, tc.kr, tc.c, tc.d)
-			e, err := newDelayLFT(sys)
-			if err != nil {
-				t.Fatal(err)
-			}
-			hf := newHighFrequencyGain(e)
-			if hf.dim != 2 || !slices.Equal(hf.grp, []int{0, 0, 0, 1}) || !slices.Equal(hf.k, []float64{1, 2, 3, 1}) || hf.kmax != 3 {
-				t.Fatalf("dim = %d, grp = %v, k = %v, kmax = %g; want 2, [0 0 0 1], [1 2 3 1], 3", hf.dim, hf.grp, hf.k, hf.kmax)
-			}
 			gInf := func(p, q float64) float64 {
 				var v complex128
 				for i, ph := range []float64{p, 2 * p, 3 * p, q} {
@@ -135,15 +117,6 @@ func TestHinfNormPartlyCommensurateDelays(t *testing.T) {
 			}
 			if tc.hfWant > 0 && math.Abs(hi-tc.hfWant) > 1e-5 {
 				t.Fatalf("oracle sup |G∞| = %.12g, want %.12g", hi, tc.hfWant)
-			}
-			if est := hf.estimate(); est > hi*(1+1e-9) || est < hi*(1-1e-2) {
-				t.Fatalf("estimate = %.12g, oracle %.12g", est, hi)
-			}
-			if !hf.below(hi*(1+1e-3), 1<<21) {
-				t.Fatal("below(sup·(1+1e-3)) = false")
-			}
-			if hf.below(hi*(1-1e-3), 1<<21) {
-				t.Fatal("below(sup·(1−1e-3)) = true")
 			}
 			want, wWant := oraclePeak(gain, 60, 1e-3)
 			if !(want > hi*(1+1e-2)) {
@@ -250,16 +223,6 @@ func TestHinfNormOnePhasePeakAtInfinity(t *testing.T) {
 			hi = max(hi, gInf((a+b)/2))
 			phiStar = (a + b) / 2
 
-			e, err := newDelayLFT(sys)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if !e.directFeedthrough || e.nd != 2 {
-				t.Fatalf("want delayed feedthrough with nd = 2, nd = %d", e.nd)
-			}
-			if hf := newHighFrequencyGain(e); hf.dim != 1 {
-				t.Fatalf("dim = %d, want 1", hf.dim)
-			}
 			fin, _ := oraclePeak(gain, 80, 1e-3)
 			if !(fin < hi) {
 				t.Fatalf("finite peak %.12g must stay below sup %.12g", fin, hi)
@@ -287,37 +250,6 @@ func TestHinfNormOnePhasePeakAtInfinity(t *testing.T) {
 	}
 }
 
-// TestDelayModelsRejectZeroInternalDelay pins that a zero internal delay
-// never reaches the delay LFT: validate (via requireSystem) rejects it in
-// HinfNorm, Norm and IsStable before HasInternalDelay, which counts only
-// nonzero delays, routes the model there.
-func TestDelayModelsRejectZeroInternalDelay(t *testing.T) {
-	for _, tau := range [][]float64{{0, 1}, {math.Copysign(0, -1), 1}, {1, 0}} {
-		sys := &System{
-			A: mat.NewDense(1, 1, []float64{-1}), B: mat.NewDense(1, 1, []float64{1}),
-			C: mat.NewDense(1, 1, []float64{1}), D: mat.NewDense(1, 1, []float64{0.1}),
-			LFT: &LFTDelay{
-				Tau: tau,
-				B2:  mat.NewDense(1, 2, []float64{0.5, 0.2}), C2: mat.NewDense(2, 1, []float64{1, -1}),
-				D12: mat.NewDense(1, 2, []float64{1, 0.5}), D21: mat.NewDense(2, 1, []float64{1, 1}),
-				D22: mat.NewDense(2, 2, []float64{0.3, 0.1, -0.2, 0.4}),
-			},
-		}
-		if !sys.HasInternalDelay() {
-			t.Fatalf("%v: HasInternalDelay = false", tau)
-		}
-		if _, _, err := delayedPeak(sys); !errors.Is(err, ErrZeroInternalDelay) {
-			t.Errorf("%v: HinfNorm err = %v, want ErrZeroInternalDelay", tau, err)
-		}
-		if _, err := Norm(sys, math.Inf(1)); !errors.Is(err, ErrZeroInternalDelay) {
-			t.Errorf("%v: Norm err = %v, want ErrZeroInternalDelay", tau, err)
-		}
-		if _, err := sys.IsStable(); !errors.Is(err, ErrZeroInternalDelay) {
-			t.Errorf("%v: IsStable err = %v, want ErrZeroInternalDelay", tau, err)
-		}
-	}
-}
-
 // TestHinfNormLargeMultipleClass checks τ = (1, K, √2) with K up to 63: the
 // class {1, K} moves K times faster along its phase, so cells are scaled by
 // K_c rather than the whole torus by k_max, and a coarse first estimate is
@@ -337,23 +269,6 @@ func TestHinfNormLargeMultipleClass(t *testing.T) {
 		{63, 0.3, 3.893320594, 1.31121},
 	} {
 		sys, gain := delayResonanceLoop(t, []float64{1, tc.k, math.Sqrt2}, tc.kr, c, d)
-		e, err := newDelayLFT(sys)
-		if err != nil {
-			t.Fatal(err)
-		}
-		hf := newHighFrequencyGain(e)
-		if hf.dim != 2 || !slices.Equal(hf.scale, []float64{tc.k, 1}) {
-			t.Fatalf("K=%g: dim = %d, scale = %v; want 2, [%g 1]", tc.k, hf.dim, hf.scale, tc.k)
-		}
-		if !hf.below(sup*1.01, 1<<21) || hf.samples > 1<<17 {
-			t.Errorf("K=%g: below(sup·1.01) needs %d samples", tc.k, hf.samples)
-		}
-		if hf.below(sup*0.999, 1<<21) {
-			t.Errorf("K=%g: below(sup·0.999) = true", tc.k)
-		}
-		if lvl, ok := newHighFrequencyGain(e).levelBelow(0, sup*1.02); !ok || !(lvl > sup && lvl < sup*1.02) {
-			t.Errorf("K=%g: levelBelow(0, sup·1.02) = %g, %v", tc.k, lvl, ok)
-		}
 		got, w, err := delayedPeak(sys)
 		if err != nil {
 			t.Fatalf("K=%g kr=%g: HinfNorm: %v", tc.k, tc.kr, err)
@@ -367,64 +282,5 @@ func TestHinfNormLargeMultipleClass(t *testing.T) {
 		if peak, _ := oraclePeak(gain, 20, 1e-3); peak > got*(1+1e-9) {
 			t.Errorf("K=%g kr=%g: oracle peak %.12g above HinfNorm %.12g", tc.k, tc.kr, peak, got)
 		}
-	}
-}
-
-// TestHinfNormManyLargeMultipleClasses checks that the grid stays near 4096
-// cells when several classes hold a large multiple: τ = h_c·(1, 63) for
-// h = (1, √2/2, √3/2), the last two rounded to 30 bits so 63·h_c is exact.
-func TestHinfNormManyLargeMultipleClasses(t *testing.T) {
-	skipSlowUnderRace(t)
-	h1 := math.Ldexp(math.Round(math.Ldexp(math.Sqrt2/2, 30)), -30)
-	h2 := math.Ldexp(math.Round(math.Ldexp(math.Sqrt(3)/2, 30)), -30)
-	tau := []float64{1, 63, h1, 63 * h1, h2, 63 * h2}
-	c := []float64{1, 0.3, 1, 0.3, 1, 0.3}
-	d := []float64{0.3, 0.3, 0.3, 0.3, 0.3, 0.3}
-	sys, gain := delayResonanceLoop(t, tau, 1, c, d)
-	e, err := newDelayLFT(sys)
-	if err != nil {
-		t.Fatal(err)
-	}
-	hf := newHighFrequencyGain(e)
-	if hf.dim != 3 || !slices.Equal(hf.scale, []float64{63, 63, 63}) {
-		t.Fatalf("dim = %d, scale = %v; want 3, [63 63 63]", hf.dim, hf.scale)
-	}
-	if cells, _ := hf.torusGrid(); len(cells)/hf.dim > 2*4096 {
-		t.Fatalf("torusGrid has %d cells", len(cells)/hf.dim)
-	}
-	got, w, err := delayedPeak(sys)
-	if err != nil {
-		t.Fatalf("HinfNorm: %v", err)
-	}
-	want, wWant := oraclePeak(gain, 20, 1e-3)
-	if !(want > 3.9/0.7) || math.Abs(got-want) > 1e-9*want || math.Abs(w-wWant) > 1e-5 {
-		t.Errorf("HinfNorm = (%.12g, %.8g), oracle (%.12g, %.8g)", got, w, want, wWant)
-	}
-}
-
-// TestHighFrequencyGainDistinctDelays checks the fallback torus of one
-// phase per distinct delay: a superset of the class torus, so it certifies
-// only levels above the class sup, and nil when the two coincide.
-func TestHighFrequencyGainDistinctDelays(t *testing.T) {
-	c, d := []float64{1, 0.3, 1}, []float64{0.3, 0.3, 0.3}
-	sys, _ := delayResonanceLoop(t, []float64{1, 8, 1}, 0.1, c, d)
-	e, err := newDelayLFT(sys)
-	if err != nil {
-		t.Fatal(err)
-	}
-	dd := newHighFrequencyGain(e).distinctDelays()
-	if dd == nil || dd.dim != 2 || dd.k != nil || !slices.Equal(dd.grp, []int{0, 1, 0}) {
-		t.Fatalf("distinctDelays = %+v; want dim 2, grp [0 1 0], k nil", dd)
-	}
-	const sup = 2.3 / 0.7
-	if !dd.below(sup*1.01, 1<<21) || dd.below(sup*0.999, 1<<21) {
-		t.Error("distinct torus does not bracket sup |G∞|")
-	}
-	sys, _ = delayResonanceLoop(t, []float64{1, math.Sqrt2, math.Sqrt(3)}, 0.1, c, d)
-	if e, err = newDelayLFT(sys); err != nil {
-		t.Fatal(err)
-	}
-	if dd := newHighFrequencyGain(e).distinctDelays(); dd != nil {
-		t.Errorf("distinctDelays of rationally independent delays = %+v, want nil", dd)
 	}
 }

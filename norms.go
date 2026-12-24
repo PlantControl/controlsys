@@ -251,31 +251,20 @@ func newHankelSVD(op string, sys *System, vectors bool) (*hankelSVD, error) {
 //
 // Continuous internal delays leave infinitely many poles, the roots of the
 // entire function χ(s) = det(sI−A)·det(I − H22(s)Δ(s)), with
-// H22 = D22 + C2(sI−A)⁻¹B2 and Δ = diag(e^{−sτ}). Stability is decided
-// exactly by counting the right-half-plane roots of χ with the argument
-// principle on a delay-aware adaptive grid (the Nyquist test of DiskMargin),
-// and an unstable model, including a root on the imaginary axis, returns
-// +Inf as above. The peak of a stable model is searched on that grid with
-// the exact delay factors e^{−jωτ}, each local maximum refined by
-// golden-section search; past the grid a resolvent bound on the delay LFT
-// certifies that the gain stays below the peak. Between grid points the peak
-// is certified to a relative 1e-9: second-order Taylor bounds from the
-// descriptor form of the delay LFT, with Neumann-series bounds on its
-// resolvent that hold for non-normal A, are bisected until no interval can
-// exceed it, so a resonance narrower than the grid spacing is not missed.
-// When a delayed feedthrough keeps the gain from settling as ω → ∞ and a
-// higher peak further out cannot be ruled out, the larger of the peak found
-// and the high-frequency gain, the latter at omega = +Inf, is returned with
-// ErrAccuracyUnverified. A neutral-type
-// model is decided when its difference operator I − D22·Δ(s) is certified
-// stable (strongly, or for equal delays ρ(D22) < 1) or is shown to have a root
-// in Re s > 0, which gives +Inf. Other neutral-type models, whose difference
-// operator is not provably stable or unstable, and cases the grid cannot
-// resolve or certify within its point budget, return ErrDelayUnsupported
-// rather than an approximate answer. The MathWorks pages define the norm of
-// an unstable model as Inf but say nothing specific about delays; this
-// follows the exact-delay frequency response that MATLAB's frequency
-// analysis of delay models uses.
+// H22 = D22 + C2(sI−A)⁻¹B2 and Δ = diag(e^{−sτ}). Those in the right
+// half-plane are counted by following the phase of χ along the imaginary axis,
+// and an unstable model, including a root on that axis, returns +Inf as above.
+// The peak of a stable model is searched on a grid that follows the delays
+// and the poles, each local maximum refined by golden-section search, with a
+// bound on the gain past the grid. When a delayed feedthrough keeps the gain
+// from settling as ω → ∞, omega is +Inf if the limit is the larger gain, and
+// a possibly higher peak further out gives ErrAccuracyUnverified; with delays
+// that are not commensurate a far peak may exceed the result by about 1e-6
+// relative. A
+// neutral-type model is decided when its difference operator I − D22·Δ(s) is
+// strongly stable, has commensurate delays or has a real root in Re s > 0,
+// which gives +Inf. Others, and cases that need more than 2^21 points, return
+// ErrDelayUnsupported.
 func HinfNorm(sys *System) (norm float64, omega float64, err error) {
 	if err := requireFiniteSystem("HinfNorm", sys); err != nil {
 		return 0, 0, err
@@ -285,7 +274,7 @@ func HinfNorm(sys *System) (norm float64, omega float64, err error) {
 		return 0, 0, err
 	}
 	if sys.IsContinuous() && sys.HasInternalDelay() {
-		norm, omega, _, err = hinfNormDelayed(sys)
+		norm, omega, err = hinfNormDelayed(sys)
 		if err != nil {
 			return norm, omega, fmt.Errorf("HinfNorm: %w", err)
 		}

@@ -6,10 +6,6 @@ import (
 	"testing"
 )
 
-// TestDelayNyquistReplicatedAxisRoot: χ = (s−a)(1−d22·e^{−sh}) − b2c2·e^{−sh}
-// vanishes at s = 2j (a = −1, d22 = 0, b2c2 = −√5, h = (π − atan 2)/2) and
-// at s = 0 (b2c2 = −a(1−d22)); every replica keeps that axis root and must
-// be reported unstable, not resolved by the direct determinant.
 func TestDelayNyquistReplicatedAxisRoot(t *testing.T) {
 	for _, c := range []struct {
 		p sisoDelayLoop
@@ -29,13 +25,8 @@ func TestDelayNyquistReplicatedAxisRoot(t *testing.T) {
 				ks[i] = 1
 			}
 			sys := p.replicate(t, ks...)
-			lft, err := newDelayLFT(sys)
-			if err != nil {
-				t.Fatal(err)
-			}
-			_, res, err := lft.stability()
-			if err != nil || res.stable || !res.axisRoot || math.Abs(res.axisW-c.w) > 1e-2 {
-				t.Errorf("ω=%g r=%d: stable %v, axis root %v at %g, %v", c.w, r, res.stable, res.axisRoot, res.axisW, err)
+			if got, err := sys.IsStable(); err != nil || got {
+				t.Errorf("ω=%g r=%d: IsStable = %v, %v", c.w, r, got, err)
 			}
 			if got, _, err := HinfNorm(sys); err != nil || !math.IsInf(got, 1) {
 				t.Errorf("ω=%g r=%d: HinfNorm = %g, %v", c.w, r, got, err)
@@ -44,10 +35,6 @@ func TestDelayNyquistReplicatedAxisRoot(t *testing.T) {
 	}
 }
 
-// TestDelayNyquistSixfoldNearAxisPerturbed: scaling b2 of the pcg3-1530
-// loop by 1 ± 1e-2 moves its root pair at −7.4e-4 ± 1.19j to either side of
-// the axis; the 6-fold replica must count six times the RHP roots of
-// rectRoots, the unstable side included.
 func TestDelayNyquistSixfoldNearAxisPerturbed(t *testing.T) {
 	p0 := sisoDelayLoop{a: -0.4434243465876844, b1: 0.18119827899774696, b2: 0.7413873232125012,
 		c1: -1.2555390938558657, c2: -1.4544758552057484, d11: 0.24405386530661488, d12: -0.7104932753569169,
@@ -61,13 +48,8 @@ func TestDelayNyquistSixfoldNearAxisPerturbed(t *testing.T) {
 			unstable++
 		}
 		sys := p.replicate(t, 1, 1, 1, 1, 1, 1)
-		e, err := newDelayLFT(sys)
-		if err != nil {
-			t.Fatal(err)
-		}
-		_, res, err := e.stability()
-		if err != nil || res.axisRoot || res.roots != 6*oracle {
-			t.Errorf("b2·%g: %d RHP roots, axis root %v, %v; oracle 6·%d", f, res.roots, res.axisRoot, err, oracle)
+		if got, err := delayRoots(sys); err != nil || got != 6*oracle {
+			t.Errorf("b2·%g: %d RHP roots, %v; oracle 6·%d", f, got, err, oracle)
 		}
 		got, _, err := HinfNorm(sys)
 		if err != nil || math.IsInf(got, 1) != (oracle > 0) {
@@ -77,4 +59,43 @@ func TestDelayNyquistSixfoldNearAxisPerturbed(t *testing.T) {
 	if unstable != 1 {
 		t.Fatalf("%d of 2 perturbations unstable; want one on each side", unstable)
 	}
+}
+
+// rectRoots counts the roots of χ(s) = (s−a)(1−d22·e^{−sh}) − b2c2·e^{−sh}
+// in Re s > 0 by the argument principle on the rectangle [0, R]×[−R, R],
+// R past |s−a| <= |b2c2|/(1−|d22|) that holds them all, bisecting each
+// boundary piece until arg χ moves by less than π/16 and log|χ| by less than
+// 0.2.
+func (p sisoDelayLoop) rectRoots() int {
+	bc := complex(p.b2*p.c2, 0)
+	h := complex(p.h, 0)
+	chi := func(s complex128) complex128 {
+		e := cmplx.Exp(-s * h)
+		return (s-complex(p.a, 0))*(1-complex(p.d22, 0)*e) - bc*e
+	}
+	R := math.Abs(p.b2*p.c2)/(1-math.Abs(p.d22)) + math.Abs(p.a) + 1
+	corners := []complex128{complex(0, -R), complex(R, -R), complex(R, R), complex(0, R), complex(0, -R)}
+	turn := 0.0
+	var walk func(a, b, fa, fb complex128, depth int)
+	walk = func(a, b, fa, fb complex128, depth int) {
+		d := math.Remainder(cmplx.Phase(fb)-cmplx.Phase(fa), 2*math.Pi)
+		if math.Abs(d) < math.Pi/16 && math.Abs(math.Log(cmplx.Abs(fb)/cmplx.Abs(fa))) < 0.2 || depth > 60 {
+			turn += d
+			return
+		}
+		m := (a + b) / 2
+		fm := chi(m)
+		walk(a, m, fa, fm, depth+1)
+		walk(m, b, fm, fb, depth+1)
+	}
+	for i := range len(corners) - 1 {
+		a, b := corners[i], corners[i+1]
+		n := int(cmplx.Abs(b-a)*p.h*16) + 16
+		for k := range n {
+			s0 := a + (b-a)*complex(float64(k)/float64(n), 0)
+			s1 := a + (b-a)*complex(float64(k+1)/float64(n), 0)
+			walk(s0, s1, chi(s0), chi(s1), 0)
+		}
+	}
+	return int(math.Round(turn / (2 * math.Pi)))
 }

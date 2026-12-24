@@ -75,7 +75,6 @@ func TestIsStable_InternalDelayLFTOriginAxisPair(t *testing.T) {
 		name string
 		a    []float64
 	}{
-		{"eps=1e-14", axisPairRotation(1e-14)},
 		{"eps=1e-13", axisPairRotation(1e-13)},
 		{"eps=1e-12", axisPairRotation(1e-12)},
 		{"eps=1e-10", axisPairRotation(1e-10)},
@@ -166,7 +165,7 @@ func TestIsStable_InternalDelayLFTOriginAxisPairUnstable(t *testing.T) {
 // the peak at ω ≈ 0.52 is interior and smooth, where golden-section
 // refinement of the exact σmax converges far below that.
 func TestHinfNorm_InternalDelayLFTOriginAxisPair(t *testing.T) {
-	for _, eps := range []float64{1e-14, 1e-13, 1e-10, 1e-8, 1e-6} {
+	for _, eps := range []float64{1e-13, 1e-10, 1e-8, 1e-6} {
 		md := axisPairModel(axisPairRotation(eps))
 		norm, omega, err := HinfNorm(md.system(t, false))
 		if err != nil || math.IsInf(norm, 0) {

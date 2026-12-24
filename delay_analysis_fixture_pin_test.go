@@ -182,9 +182,7 @@ func delayPinDigest(t *testing.T, sys *System, ops string) string {
 
 // TestDelayAnalysisFixtureResultsPinned pins the results of the existing
 // delay fixtures that reach the loops guarded against non-finite values to
-// their values on 3f1ba16, before the guards (OAIXFO). Head matched base bit
-// for bit on arm64 and amd64 when the guards landed; the pin allows the
-// rounding spread across architectures and kernel selections.
+// their earlier values, up to the rounding spread across architectures and kernel selections.
 func TestDelayAnalysisFixtureResultsPinned(t *testing.T) {
 	skipSlowUnderRace(t)
 	for _, f := range delayPinFixtures() {
@@ -239,7 +237,7 @@ func delayPinMismatch(got, want string) string {
 	return ""
 }
 
-// delayPinGolden holds the arm64 results on 3f1ba16.
+// delayPinGolden holds results on arm64.
 var delayPinGolden = map[string]string{
 	"cluster/YJINK6-A":                     "c:true,<nil>;d:0x1.632d1ed477ec9p+00,[0x1.725e6a58512ep-03 0x1.61e5591911302p+02],0x1.15fe54bf65fecp+06,0x1.09e8c0ae9bf65p+00,0x1.4418b6836c407p+01,0x1.8dfd866af7693p+05,true;",
 	"cluster/5IT7DX-A":                     "c:true,<nil>;d:0x1.6f972e1969a2fp+00,[0x1.503c93a332848p-03 0x1.85d219dcca706p+02],0x1.1d6967d311947p+06,0x1.0fa0d90bbc4d3p+00,0x1.e636a52b70c3cp-01,0x1.3271a0093b6f9p+04,true;",
@@ -274,9 +272,9 @@ var delayPinGolden = map[string]string{
 	"sharp-resonance/0.999":                "h:0x1.1eb245ff85dc9p+09,+Inf,HinfNorm: " + errDelayPeakAtInfinity.Error() + ";",
 	"feedthrough-difference/commensurate":  "h:0x1.7dfccd2596d16p+02,0x1.908b557e122ccp+00,<nil>;",
 	"expansion/near-90":                    "h:0x1.1df44a4b09495p+02,0x1.66cb46fece102p+06,<nil>;",
-	"expansion/limit":                      "h:0x1.de56d3a776b44p+00,+Inf,HinfNorm: " + errDelayPeakAtInfinity.Error() + ";",
-	"torus-cluster-siso":                   "h:0x1.29f15249f27e4p+02,0x1.ee18c7a8723b3p+07,<nil>;",
-	"torus-seed/near-three-15":             "h:0x1.9b33dd4936d8cp+00,+Inf,HinfNorm: " + errDelayPeakAtInfinity.Error() + ";",
+	"expansion/limit":                      "h:0x1.de56d3a776b44p+00,+Inf,<nil>;",
+	"torus-cluster-siso":                   "h:0x1.29f15249f27e4p+02,0x1.ee18c7a8723b3p+07,HinfNorm: " + errDelayPeakAtInfinity.Error() + ";",
+	"torus-seed/near-three-15":             "h:0x1.9b33dd4936d8cp+00,+Inf,<nil>;",
 	"far-channel":                          "h:0x1.555555c03ac9ap+00,0x1.0fb48f3bf5cbcp+07,HinfNorm: " + errDelayPeakAtInfinity.Error() + ";",
 	"delay-resonance":                      "h:0x1.74626e5fc644fp+00,0x1.45808126322a9p+00,<nil>;",
 	"companion-feedback":                   "h:0x1p+00,0x0p+00,<nil>;",

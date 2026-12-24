@@ -361,7 +361,7 @@ func checkZeroDelayLoop(op string, d22 *mat.Dense) error {
 // shift-register states before the pole test. A continuous model with
 // internal delays has the infinitely many roots of
 // χ(s) = det(sI−A)·det(I − H22(s)·diag(e^{−sτ})) as poles; they are counted
-// exactly by the Nyquist test of HinfNorm, where MATLAB pole sets the
+// as HinfNorm describes, where MATLAB pole sets the
 // internal delays to zero
 // (https://www.mathworks.com/help/control/ref/dynamicsystem.pole.html). A
 // difference operator I − D22·Δ(s) with a root in Re s > 0 makes the model

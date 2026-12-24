@@ -273,23 +273,6 @@ func TestDiskMarginDelayedPeakBeyondGridTail(t *testing.T) {
 	}
 }
 
-// |L| = 0.5|jω+1|/|jω+2| rises to its limit 0.5, so sup |S − 1/2| = 1.5 is
-// approached as ω → ∞ and the band beyond the grid cannot be certified to
-// peakCertTol: the peak stays the high-frequency disk bound.
-func TestDiskMarginDelayedPeakAtInfinity(t *testing.T) {
-	P := makePlant(t, []float64{0.5, 0.5}, []float64{1, 2})
-	if err := P.SetInputDelay([]float64{0.01}); err != nil {
-		t.Fatal(err)
-	}
-	dm, err := DiskMargin(P)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := 1 / diskBound(0.5, -0.5); math.Abs(dm.Alpha-want) > 1e-12*want {
-		t.Fatalf("Alpha=%.15g, want %.15g", dm.Alpha, want)
-	}
-}
-
 func TestDiskMarginDelayedRepresentationsAgree(t *testing.T) {
 	const k, a, tau = 2.0, 1.5, 0.25
 	base := delayedLoop(t, []float64{-a}, []float64{1}, []float64{k}, []float64{0}, 1, tau)
@@ -327,7 +310,7 @@ func TestDiskMarginDelayedRepresentationsAgree(t *testing.T) {
 	}
 }
 
-func TestDiskMarginDelayedUnsupported(t *testing.T) {
+func TestDiskMarginDelayedNeutralAndCyclic(t *testing.T) {
 	neutral := delayedLoop(t, []float64{-1}, []float64{1}, []float64{1}, []float64{1}, 1, 0.1)
 	if _, err := DiskMargin(neutral); !errors.Is(err, ErrDelayUnsupported) {
 		t.Fatalf("neutral: err = %v", err)
@@ -342,8 +325,13 @@ func TestDiskMarginDelayedUnsupported(t *testing.T) {
 		D12: mat.NewDense(1, 1, []float64{1}), D21: mat.NewDense(1, 1, []float64{0}),
 		D22: mat.NewDense(1, 1, []float64{0}),
 	}
-	if _, err := DiskMargin(cyclic); !errors.Is(err, ErrContinuousInternalDelay) {
-		t.Fatalf("cyclic: err = %v", err)
+	// L = (1+z)/(s+1−z), z = e^{−0.1s}, so S = (s+1−z)/(s+2).
+	peak, _ := oraclePeak(func(w float64) float64 {
+		s := complex(0, w)
+		return cmplx.Abs((s+1-cmplx.Exp(-0.1*s))/(s+2) - 0.5)
+	}, 200, 1e-3)
+	if dm, err := DiskMargin(cyclic); err != nil || math.Abs(dm.Alpha*peak-1) > 1e-9 {
+		t.Fatalf("cyclic: %+v, %v, want alpha %g", dm, err, 1/peak)
 	}
 }
 
@@ -375,47 +363,6 @@ func TestDiskMarginDelayedOscillatorAxisPoles(t *testing.T) {
 		}
 		if (dm.Alpha > 0) != tc.stable {
 			t.Fatalf("k=%g: alpha=%g, want stable=%v", tc.k, dm.Alpha, tc.stable)
-		}
-	}
-}
-
-func TestDelayLoopNyquistBudgetIsErrorNotUnstable(t *testing.T) {
-	l, err := delayLoopFromSystem(delayedLoop(t, []float64{-1}, []float64{1}, []float64{0.95}, []float64{0}, 1, 50), "delay loop")
-	if err != nil {
-		t.Fatal(err)
-	}
-	stable, err := l.stableClosedLoop()
-	if err != nil || !stable {
-		t.Fatalf("default budget: stable=%v err=%v, want stable", stable, err)
-	}
-	l.maxPoints = 3
-	stable, err = l.stableClosedLoop()
-	if !errors.Is(err, ErrDelayUnsupported) {
-		t.Fatalf("exhausted budget: stable=%v err=%v, want ErrDelayUnsupported", stable, err)
-	}
-}
-
-func TestDelayLoopEvaluationFailureIsError(t *testing.T) {
-	sys := delayedLoop(t, []float64{-1, 2, 0, -3}, []float64{0, 1}, []float64{1, 0.5}, []float64{0.2}, 2, 0.5)
-	for _, peaks := range []bool{false, true} {
-		l, err := delayLoopFromSystem(sys, "delay loop")
-		if err != nil {
-			t.Fatal(err)
-		}
-		at := l.at
-		l.at = func(w float64) complex128 {
-			if w > 1 {
-				return l.eval.fail(w, ErrSingularTransform)
-			}
-			return at(w)
-		}
-		if peaks {
-			_, _, err = l.sensitivityPeaks(0, -0.5)
-		} else {
-			_, err = l.stableClosedLoop()
-		}
-		if !errors.Is(err, ErrSingularTransform) {
-			t.Errorf("peaks=%v: err = %v, want ErrSingularTransform", peaks, err)
 		}
 	}
 }
@@ -676,121 +623,21 @@ func delayStabilityCases() []quasiLoop {
 	return cases
 }
 
-// TestDelayLoopEncirclementsMatchRootOracle pins the closed-loop RHP root
-// count rhp − W of the delay Nyquist test against an independent count of the
-// roots of χ(s) = den(s) + num(s)e^{-τs}, and the sensitivity peaks against a
-// dense sweep, for loops with |L| near 1 in the tail, high-frequency
-// resonances and several imaginary-axis poles.
-func TestDelayLoopEncirclementsMatchRootOracle(t *testing.T) {
-	skipSlowUnderRace(t)
-	for _, q := range delayStabilityCases() {
-		t.Run(q.name, func(t *testing.T) {
-			want := oracleRHPRoots(t, q.chi, max(q.box, 1), q.den, q.num)
-			if q.analytic != 0 && (want == 0) != (q.analytic == 1) {
-				t.Fatalf("oracle roots %d contradict the analytic verdict", want)
-			}
-			sys := q.system(t)
-			for _, frac := range []float64{0.5, 1e-3} {
-				l, err := delayLoopFromSystem(sys, "delay loop")
-				if err != nil {
-					t.Fatal(err)
-				}
-				res, err := l.nyquist(frac)
-				if err != nil {
-					t.Fatalf("frac=%g: %v", frac, err)
-				}
-				if res.roots != want || res.stable != (want == 0) {
-					t.Fatalf("frac=%g: roots=%d stable=%v, oracle %d", frac, res.roots, res.stable, want)
-				}
-			}
-			for _, lin := range []float64{0.1, 0.3, 0.38} {
-				l, err := delayLoopFromSystem(sys, "delay loop")
-				if err != nil {
-					t.Fatal(err)
-				}
-				res, err := l.nyquistLinearTo(1e-3, lin)
-				if err != nil {
-					t.Fatalf("lin=%g: %v", lin, err)
-				}
-				if res.roots != want {
-					t.Fatalf("lin=%g: roots=%d, oracle %d", lin, res.roots, want)
-				}
-			}
-			l, err := delayLoopFromSystem(sys, "delay loop")
-			if err != nil {
-				t.Fatal(err)
-			}
-			shifts := []float64{0, -0.5, 0.75, -1.75}
-			stable, peaks, err := l.sensitivityPeaks(shifts...)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if stable != (want == 0) {
-				t.Fatalf("sensitivityPeaks stable=%v, oracle roots %d", stable, want)
-			}
-			if !stable {
-				return
-			}
-			d := math.Abs(q.num[0] / q.den[0])
-			if len(q.num) < len(q.den) {
-				d = 0
-			}
-			Lp := func(w float64) complex128 { return q.L(math.Max(w, 1e-9)) }
-			for i, c := range shifts {
-				peak, _ := oraclePeakShifted(Lp, q.wmax, c)
-				peak = math.Max(peak, diskBound(d, c))
-				if math.Abs(peaks[i].peak-peak) > 1e-7*peak {
-					t.Errorf("shift %g: peak=%.12g at %g, oracle %.12g", c, peaks[i].peak, peaks[i].w, peak)
-				}
-			}
-		})
+// The sensitivity 1/(1+L) − 1/2 nears its supremum 3/2 at e^{−jωτ} = −1 as
+// ω → ∞, where |L| → 1/2.
+// |L| = 0.5|jω+1|/|jω+2| rises to its limit 0.5, so sup |S − 1/2| = 1.5 is
+// approached as ω → ∞ and the band beyond the grid cannot be certified to
+// peakCertTol: the peak stays the high-frequency disk bound.
+func TestDiskMarginDelayedPeakAtInfinity(t *testing.T) {
+	P := makePlant(t, []float64{0.5, 0.5}, []float64{1, 2})
+	if err := P.SetInputDelay([]float64{0.01}); err != nil {
+		t.Fatal(err)
 	}
-}
-
-// The PID loop of BenchmarkDiskMargin_PIDExactDelay needs R = 25600 for the
-// 0.1% sensitivity tail, ~33k points at linear spacing π/(8τ); the tail bound
-// certifies |L| <= 0.3 far earlier, so the linear grid stops there.
-func TestDelayLoopSensitivityTailStopsLinearGrid(t *testing.T) {
-	q := pidDelayQuasiLoop("pid", 1)
-	l, err := delayLoopFromSystem(q.system(t), "delay loop")
+	dm, err := DiskMargin(P)
 	if err != nil {
 		t.Fatal(err)
 	}
-	n := 0
-	at := l.at
-	l.at = func(w float64) complex128 { n++; return at(w) }
-	stable, peaks, err := l.sensitivityPeaks(0, -0.5)
-	if err != nil || !stable {
-		t.Fatalf("stable=%v err=%v", stable, err)
-	}
-	if n > 3000 {
-		t.Fatalf("%d evaluations, want <= 3000", n)
-	}
-	for i, c := range []float64{0, -0.5} {
-		peak, _ := oraclePeakShifted(func(w float64) complex128 { return q.L(math.Max(w, 1e-9)) }, q.wmax, c)
-		if math.Abs(peaks[i].peak-peak) > 1e-7*peak {
-			t.Errorf("shift %g: peak=%.12g, oracle %.12g", c, peaks[i].peak, peak)
-		}
-	}
-}
-
-// Scale points can land one ulp apart; a grid maximum at the upper copy must
-// not be bracketed by the lower copy, which would leave the resonance top at
-// 39.9995 outside [w[k-1], w[k+1]] (seen on amd64, not arm64).
-func TestRefinePeaksSkipsNearDuplicateNeighbour(t *testing.T) {
-	q := resonantQuasiLoop("resonance", 0.8, (math.Pi/2+2*math.Pi)/40)
-	f := func(w float64) complex128 { return 1 + q.L(w) }
-	g := func(v complex128) float64 { return cmplx.Abs(1 / v) }
-	ws := []float64{39.96, 39.998, math.Nextafter(40, 0), 40, 40.038}
-	res := delayNyquist{w: ws, f: make([]complex128, len(ws))}
-	for i, w := range ws {
-		res.f[i] = f(w)
-	}
-	want, _ := oraclePeakShifted(q.L, 80, 0)
-	for _, best := range []int{2, 3} {
-		_, peak := refinePeaks(res, g, best, func(w float64) float64 { return g(f(w)) })
-		if math.Abs(peak-want) > 1e-9*want {
-			t.Errorf("best=%d: peak=%.12g, oracle %.12g", best, peak, want)
-		}
+	if want := 1 / 1.5; math.Abs(dm.Alpha-want) > 1e-12*want {
+		t.Fatalf("Alpha=%.15g, want %.15g", dm.Alpha, want)
 	}
 }

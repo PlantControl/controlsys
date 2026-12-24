@@ -724,18 +724,11 @@ func DiskMargin(sys *System) (*DiskMarginResult, error) {
 // loop gives Alpha 0, GainMargin [1 1] and PhaseMargin 0, as MATLAB
 // diskmargin does.
 //
-// Discrete loop delays are absorbed exactly. For continuous loops with delays
-// closed-loop stability comes from a Nyquist encirclement count of 1+L on a
-// delay-aware adaptive frequency grid, and the peaks from the exact frequency
-// response, certified between grid samples to 1e-9 relative; see
-// delayLoop.nyquist for the resolution limits. With direct feedthrough the
-// limit as ω → ∞ is the sup over the high-frequency limit set of L, from the
-// delay H∞ peak of S + c. Loops whose internal delays
-// form a feedback cycle return ErrContinuousInternalDelay; loops whose
-// high-frequency gain may reach 1 (neutral type), whose delay grid or peak
-// certification would exceed 2^21 points, or whose encirclement count does
-// not resolve return ErrDelayUnsupported. Descriptor loops return
-// ErrDescriptorUnsupported, as HinfNorm does.
+// Discrete loop delays are absorbed exactly. A continuous loop with delays is
+// closed as a model with internal delays, whose stability and peak gain are
+// found as HinfNorm describes; loops it cannot decide return
+// ErrDelayUnsupported. Descriptor loops return ErrDescriptorUnsupported, as
+// HinfNorm does.
 func DiskMarginSkew(sys *System, sigma float64) (*DiskMarginResult, error) {
 	if err := requireFinite("DiskMarginSkew", "skew", sigma); err != nil {
 		return nil, err
@@ -752,10 +745,6 @@ func DiskMarginSkew(sys *System, sigma float64) (*DiskMarginResult, error) {
 
 func diskMargin(sys *System, sigma float64) (*DiskMarginResult, error) {
 	shift := (sigma - 1) / 2
-	if sys.IsContinuous() && sys.HasDelay() {
-		return diskMarginDelayed(sys, sigma, shift)
-	}
-
 	eye, err := newGain(mat.NewDense(1, 1, []float64{1}), sys.Dt)
 	if err != nil {
 		return nil, err
@@ -797,21 +786,6 @@ func unstableDiskMargin(sigma float64) *DiskMarginResult {
 		PhaseMargin:     0,
 		PeakSensitivity: math.Inf(1),
 	}
-}
-
-func diskMarginDelayed(sys *System, sigma, shift float64) (*DiskMarginResult, error) {
-	loop, err := delayLoopFromSystem(sys, "delay loop")
-	if err != nil {
-		return nil, err
-	}
-	stable, peaks, err := loop.sensitivityPeaks(0, shift)
-	if err != nil {
-		return nil, err
-	}
-	if !stable {
-		return unstableDiskMargin(sigma), nil
-	}
-	return diskMarginFromPeak(sigma, peaks[1].peak, peaks[1].w, peaks[0].peak, peaks[0].w), nil
 }
 
 func diskMarginFromPeak(sigma, peak, wPeak, Ms, wMs float64) *DiskMarginResult {

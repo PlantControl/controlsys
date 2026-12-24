@@ -345,26 +345,11 @@ func countContinuousDelay(sys *System) (c nyquistCount, unverified, err error) {
 		return c, nil, err
 	}
 	c.classifyOpenPoles(poleErrors(sys, c.poles), true)
-	loop, err := delayLoopFromSystem(sys, "delay loop")
-	switch {
-	case errors.Is(err, ErrContinuousInternalDelay):
+	if sys.HasInternalDelay() && delayPathMayRepeat(sys) {
 		// With a delay feedback cycle the loop itself has infinitely many poles.
 		if c.open, err = delayRoots(sys); err != nil {
 			return c, nil, fmt.Errorf("open loop: %w", err)
 		}
-	case err != nil:
-		return c, nil, err
-	case loop.tailLimit < 1:
-		loop.countOnly()
-		res, err := loop.nyquist(0.5)
-		switch {
-		case err == nil && res.axisRoot:
-			err = errNyquistOnBoundary
-		case err != nil && c.open == 0 && !sys.HasInternalDelay() && delayFreeGainBelowOne(sys):
-			return c, unverified, nil
-		}
-		c.closed = res.roots
-		return c, unverified, err
 	}
 	eye, err := newGain(mat.NewDense(1, 1, []float64{1}), sys.Dt)
 	if err != nil {
@@ -378,17 +363,8 @@ func countContinuousDelay(sys *System) (c nyquistCount, unverified, err error) {
 	return c, unverified, err
 }
 
-// delayFreeGainBelowOne reports whether |L| < 1 on the whole axis, whatever
-// the transport delay.
-func delayFreeGainBelowOne(sys *System) bool {
-	free := sys.Copy()
-	free.Delay, free.InputDelay, free.OutputDelay = nil, nil, nil
-	norm, _, err := HinfNorm(free)
-	return err == nil && norm < 1-math.Sqrt(eps())
-}
-
-// delayRoots counts the characteristic roots of a continuous model with
-// internal delays in the open right half-plane.
+// delayRoots counts the poles of a continuous model with internal delays in
+// the open right half-plane.
 func delayRoots(sys *System) (int, error) {
 	if sys.LFT == nil {
 		return 0, errNeutralDelayTail
@@ -397,12 +373,12 @@ func delayRoots(sys *System) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	if e.unstableDifferenceOperator() || math.IsInf(e.difference().rhp, 1) {
+	res, unlimited, err := e.roots(0)
+	switch {
+	case unlimited:
 		return 0, errNeutralDelayTail
-	}
-	_, res, err := e.stability()
-	if err == nil && res.axisRoot {
-		err = errNyquistOnBoundary
+	case err == nil && res.axisRoot:
+		return 0, errNyquistOnBoundary
 	}
 	return res.roots, err
 }
@@ -436,58 +412,28 @@ func (c *nyquistCount) circleCount(sys *System, errs []float64) (int, error) {
 		}
 	}
 	slices.Sort(thetas)
-	// sample leaves out the points where the rounding of a boundary pole
-	// decides the phase; F is smooth across them.
-	sample := func(theta float64) (f complex128, ok bool) {
-		z := cmplx.Rect(1, theta)
-		f = 1
+	// The rounding of a boundary pole decides the phase beside it; F is
+	// smooth across.
+	walk := phaseWalk{budget: nyquistMaxCirclePoints, at: func(theta float64) (phasePoint, error) {
+		z, f := cmplx.Rect(1, theta), complex(1, 0)
 		for i, p := range c.poles {
 			if c.boundary[i] {
 				if cmplx.Abs(z-p) <= 10*max(errs[i], 1e-9) {
-					return 0, false
+					return phasePoint{w: theta}, nil
 				}
 				f *= (z - p) / z
 			}
 		}
-		return f * (1 + eval.at(theta/sys.Dt)), true
+		f *= 1 + eval.at(theta/sys.Dt)
+		return phasePoint{w: theta, f: f, ok: true, zero: f == 0}, eval.err
+	}}
+	if err := walk.run(thetas); err != nil {
+		return 0, err
 	}
-	var turn func(a, b float64, fa, fb complex128, depth int) (float64, error)
-	turn = func(a, b float64, fa, fb complex128, depth int) (float64, error) {
-		if fa == 0 || fb == 0 || depth > 40 || cmplx.IsNaN(fa) || cmplx.IsNaN(fb) {
-			return 0, errNyquistOnBoundary
-		}
-		step := cmplx.Phase(fb / fa)
-		m := (a + b) / 2
-		fm, ok := sample(m)
-		// A multiple root beside the circle can turn F by 2π between a and b,
-		// but not without a dip at the middle.
-		if !ok || math.Abs(step) <= math.Pi/4 && cmplx.Abs(fm-(fa+fb)/2) <= min(cmplx.Abs(fa), cmplx.Abs(fb))/4 {
-			return step, nil
-		}
-		l, err := turn(a, m, fa, fm, depth+1)
-		if err != nil {
-			return 0, err
-		}
-		r, err := turn(m, b, fm, fb, depth+1)
-		return l + r, err
+	if walk.root {
+		return 0, errNyquistOnBoundary
 	}
-	total, prev, started := 0.0, 0.0, false
-	var fp complex128
-	for _, theta := range thetas {
-		f, ok := sample(theta)
-		if !ok {
-			continue
-		}
-		if started {
-			d, err := turn(prev, theta, fp, f, 0)
-			if err != nil {
-				return 0, cmp.Or(eval.err, err)
-			}
-			total += d
-		}
-		prev, fp, started = theta, f, true
-	}
-	return c.open - int(math.Round(total/math.Pi)), eval.err
+	return c.open - int(math.Round(walk.turn/math.Pi)), nil
 }
 
 func autoNyquistFreqs(sys *System, poles []complex128, boundary []bool, nPoints int) []float64 {
