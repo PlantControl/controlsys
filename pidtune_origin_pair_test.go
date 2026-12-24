@@ -9,13 +9,6 @@ import (
 	"plantcontrol.org/v1/gonum/mat"
 )
 
-// XCAAKT/4PHRFF: the Nyquist count of a PI loop on a plant with an
-// undamped pair at ω0 < 1e-6, judged without the real-axis sign
-// certificate of the PID screen. addAxisPole counted the pair at the origin
-// as one pole beside the integrator, so the indentation passed a slow real
-// closed-loop root and stableClosedLoop certified the loop stable. Oracle:
-// P(s) = s·D(s) + (Kp·s + Ki)·N(s)·e^{−sτ} has P(+∞) > 0 for monic D, so
-// P(0) = Ki·N(0) < 0 is a real RHP root.
 func TestDelayLoop_PIOriginAxisPairSlowRealRoot(t *testing.T) {
 	check := func(name string, p *System, kp, ki float64) {
 		t.Helper()
@@ -27,11 +20,11 @@ func TestDelayLoop_PIOriginAxisPairSlowRealRoot(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		l, err := delayLoopFromSystem(loop, "loop")
+		cl, err := Feedback(loop, nil, -1)
 		if err != nil {
-			t.Fatalf("%s: %v", name, err)
+			t.Fatal(err)
 		}
-		stable, err := l.stableClosedLoop()
+		stable, err := cl.IsStable()
 		if err == nil && stable {
 			t.Errorf("%s: Kp %g Ki %g: P(0) < 0 certified stable", name, kp, ki)
 		}

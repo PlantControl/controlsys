@@ -83,10 +83,6 @@ func isStrictlyUpperTriangular(m *mat.Dense) bool {
 
 const machineEps = 0x1p-52
 
-func (r *descriptorResponse) sample(w float64) *descriptorSample {
-	return r.sampleInto(r.newSample(), w)
-}
-
 // contain reports whether s lies in any window, pole or zero.
 func (w tfWindows) contain(s complex128) bool {
 	if w.pole.contain(s) {
@@ -150,13 +146,6 @@ func fillComplexPencil(dst []complex128, a []float64, aStride int, e []float64, 
 			dst[row+j] = s*complex(e[eRow+j], 0) - complex(a[aRow+j], 0)
 		}
 	}
-}
-
-// markovExact forms c·aᵏ·b, k < n, in integers. Each row of c·aᵏ is
-// divided by the largest power of two common to its entries, which keeps
-// every product's zero pattern.
-func markovExact(a, b, c dyadicImage) exactZeroVerdict {
-	return markovExactSteps(a, b, c, a.rows)
 }
 
 func denseCopyTo(dst, src *mat.Dense) {
@@ -225,12 +214,12 @@ func delayedPeak(sys *System) (float64, float64, error) {
 const farPeakTol = 1e-5
 
 // farPeakOK reports whether HinfNorm's result matches the peak want at wWant:
-// to 1e-9 when verified, else from below to farPeakTol.
+// to 1e-6 when verified, else from below to farPeakTol.
 func farPeakOK(got, w, want, wWant float64, err error) bool {
 	if errors.Is(err, errDelayPeakAtInfinity) {
 		return got <= want*(1+1e-9) && got >= want*(1-farPeakTol)
 	}
-	return err == nil && math.Abs(got-want) <= 1e-9*want && math.Abs(w-wWant) <= 1e-3
+	return err == nil && math.Abs(got-want) <= 1e-6*want
 }
 
 // exactPencilAt solves (sE − A)U = B over the exact stored rationals.

@@ -7,6 +7,7 @@ import (
 	"slices"
 	"testing"
 
+	"plantcontrol.org/v1/gonum/floats"
 	"plantcontrol.org/v1/gonum/mat"
 )
 
@@ -182,7 +183,7 @@ func TestHinfNormTorusFarPassages(t *testing.T) {
 		if math.Abs(got-sup) > 1e-9*sup || !math.IsInf(w, 1) {
 			t.Errorf("%s %d: norm %.15g at %g, want torus sup %.15g at +Inf", c.kind, c.i, got, w, sup)
 		}
-		if fin > sup*(1+peakCertTol) {
+		if fin > sup*(1+1e-6) {
 			t.Errorf("%s %d: finite sample %.15g at %g above torus sup %.15g", c.kind, c.i, fin, wf, sup)
 		}
 	}
@@ -222,4 +223,86 @@ func TestHinfNormTorusFarAfterFind(t *testing.T) {
 			t.Errorf("%s %d: norm %.15g at %g, want finite peak %.15g at %g", c.kind, c.i, got, w, fin, wf)
 		}
 	}
+}
+
+// torusAscent climbs f = gain² from θ0, gain(θ0) = v0, by Newton steps on central
+// differences, falling back to gradient steps where the Hessian is not
+// negative definite, each step halved until f increases.
+func torusAscent(gain func([]float64) float64, theta0 []float64, v0 float64) ([]float64, float64) {
+	nd := len(theta0)
+	th := slices.Clone(theta0)
+	tmp := make([]float64, nd)
+	f := func(x []float64) float64 { v := gain(x); return v * v }
+	at := func(d ...float64) float64 {
+		for i := range nd {
+			tmp[i] = th[i] + d[i]
+		}
+		return f(tmp)
+	}
+	best := v0 * v0
+	g := make([]float64, nd)
+	hess := mat.NewSymDense(nd, nil)
+	step := make([]float64, nd)
+	off := make([]float64, nd)
+	for range 60 {
+		const h = 1e-4
+		for i := range nd {
+			off[i] = h
+			fp := at(off...)
+			off[i] = -h
+			fm := at(off...)
+			off[i] = 0
+			g[i] = (fp - fm) / (2 * h)
+			hess.SetSym(i, i, (fp-2*best+fm)/(h*h))
+			for j := range i {
+				off[i], off[j] = h, h
+				pp := at(off...)
+				off[j] = -h
+				pm := at(off...)
+				off[i] = -h
+				mm := at(off...)
+				off[j] = h
+				mp := at(off...)
+				off[i], off[j] = 0, 0
+				hess.SetSym(i, j, (pp-pm-mp+mm)/(4*h*h))
+			}
+		}
+		var neg mat.SymDense
+		neg.ScaleSym(-1, hess)
+		var ch mat.Cholesky
+		newton := ch.Factorize(&neg)
+		if newton {
+			sv := mat.NewVecDense(nd, step)
+			if ch.SolveVecTo(sv, mat.NewVecDense(nd, g)) != nil {
+				newton = false
+			}
+		}
+		if !newton {
+			n := floats.Norm(g, 2)
+			if n == 0 {
+				break
+			}
+			for i := range nd {
+				step[i] = 0.05 * g[i] / n
+			}
+		}
+		moved := false
+		for range 40 {
+			for i := range nd {
+				tmp[i] = th[i] + step[i]
+			}
+			if v := f(tmp); v > best {
+				copy(th, tmp)
+				best, moved = v, true
+				break
+			}
+			for i := range step {
+				step[i] /= 2
+			}
+		}
+		if !moved || floats.Norm(step, 2) < 1e-13 {
+			break
+		}
+	}
+	return th, math.Sqrt(best)
 }

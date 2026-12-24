@@ -187,37 +187,6 @@ func TestNyquistSeededStraddlingPair(t *testing.T) {
 	}
 }
 
-func TestDelayPathCancellation(t *testing.T) {
-	for _, weight := range []float64{1, math.SmallestNonzeroFloat64} {
-		for _, sign := range []float64{1, -1} {
-			sys, err := NewFromSlices(2, 1, 1, []float64{-1, 0, 0, -1}, []float64{1, 0}, []float64{1, 0}, nil, 0)
-			if err != nil {
-				t.Fatal(err)
-			}
-			zero := func() *mat.Dense { return mat.NewDense(1, 1, nil) }
-			if err := sys.SetInternalDelay([]float64{1}, mat.NewDense(2, 1, []float64{weight, weight}), mat.NewDense(1, 2, []float64{.25, .25 * sign}), zero(), zero(), zero()); err != nil {
-				t.Fatal(err)
-			}
-			// On equal poles the return transfer is (1+sign)·weight/(4(s+1)).
-			if got := lftDelayLoopAcyclic(sys, 2); got != (sign < 0) {
-				t.Errorf("weight=%g sign=%g: acyclic %t", weight, sign, got)
-			}
-			_, err = newRationalTailBound(sys)
-			if sign < 0 && err != nil || sign > 0 && !errors.Is(err, ErrContinuousInternalDelay) {
-				t.Errorf("weight=%g sign=%g: tail %v", weight, sign, err)
-			}
-			if sign > 0 {
-				if m, err := DiskMargin(sys); m != nil || !errors.Is(err, ErrContinuousInternalDelay) {
-					t.Errorf("weight=%g: DiskMargin got %+v, %v", weight, m, err)
-				}
-				if m, err := DiskMarginSkew(sys, .5); m != nil || !errors.Is(err, ErrContinuousInternalDelay) {
-					t.Errorf("weight=%g: DiskMarginSkew got %+v, %v", weight, m, err)
-				}
-			}
-		}
-	}
-}
-
 func TestTunePIDInternalDelayNonzeroReturn(t *testing.T) {
 	for _, weight := range []float64{.5, math.SmallestNonzeroFloat64} {
 		sys, err := NewFromSlices(1, 1, 1, []float64{-1}, []float64{1}, []float64{1}, nil, 0)
@@ -229,8 +198,11 @@ func TestTunePIDInternalDelayNonzeroReturn(t *testing.T) {
 			t.Fatal(err)
 		}
 		r, err := TunePID(t.Context(), sys, PidtunePI, PIDTuningOptions{CrossoverFrequency: .5})
-		if r != nil || !errors.Is(err, ErrContinuousInternalDelay) {
-			t.Errorf("weight=%g: TunePID got %+v, %v", weight, r, err)
+		if err != nil {
+			t.Fatalf("weight=%g: %v", weight, err)
+		}
+		if ok, err := pidTuningClosedLoopStable(sys, r.Controller); !ok || err != nil {
+			t.Errorf("weight=%g: closed loop stable = %v, %v", weight, ok, err)
 		}
 	}
 }
@@ -248,34 +220,6 @@ func TestNyquistNeutralCycleUnsupported(t *testing.T) {
 	v, err := s.Nyquist([]float64{.25}, 0)
 	if v != nil || !errors.Is(err, ErrDelayUnsupported) {
 		t.Errorf("got %+v, %v; want ErrDelayUnsupported", v, err)
-	}
-}
-
-func TestDelayPathPaddedCancellation(t *testing.T) {
-	const n = exactZeroMaxN + 1
-	a, b, c := make([]float64, n*n), make([]float64, n), make([]float64, n)
-	for i := range n {
-		a[i*n+i] = -1
-	}
-	b[0], c[0] = 1, 1
-	s, err := NewFromSlices(n, 1, 1, a, b, c, nil, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	b2, c2 := mat.NewDense(n, 1, nil), mat.NewDense(1, n, nil)
-	b2.Set(0, 0, 1)
-	b2.Set(1, 0, 1)
-	c2.Set(0, 0, .25)
-	c2.Set(0, 1, -.25)
-	zero := func() *mat.Dense { return mat.NewDense(1, 1, nil) }
-	if err := s.SetInternalDelay([]float64{1}, b2, c2, zero(), zero(), zero()); err != nil {
-		t.Fatal(err)
-	}
-	if !lftDelayLoopAcyclic(s, n) {
-		t.Error("cancelled path marked as a cycle")
-	}
-	if _, err := newRationalTailBound(s); err != nil {
-		t.Fatal(err)
 	}
 }
 

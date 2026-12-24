@@ -841,3 +841,7 @@ func subDense(m *mat.Dense, r0, c0, rows, cols int) *mat.Dense {
 	}
 	return extractBlock(m, r0, c0, rows, cols)
 }
+
+func allFiniteComplex(z []complex128) bool {
+	return !slices.ContainsFunc(z, func(v complex128) bool { return cmplx.IsNaN(v) || cmplx.IsInf(v) })
+}

@@ -239,7 +239,7 @@ func (z torusRiseCase) torusSup() float64 {
 // where passages rise above S*, by κ > 0, only by O(1/ω²) and only where
 // they come within O(1/ω) of θ*: the norm is S* at ω = +Inf, against a
 // dense torus-grid oracle, with no sample of a dense scan of the
-// closed-form response to ω = 1e5 above it by more than peakCertTol. The
+// closed-form response to ω = 1e5 above it by more than 1e-6. The
 // search for a finite sample above S* used to give up unsupported.
 func TestHinfNormTorusFixedPointRise(t *testing.T) {
 	t.Parallel()
@@ -288,7 +288,7 @@ func TestHinfNormTorusFixedPointRise(t *testing.T) {
 		if math.Abs(got-c.sup) > 1e-9*c.sup || !math.IsInf(w, 1) {
 			t.Errorf("%d %s: norm %.15g at %g, want torus sup %.15g at +Inf", i, c.name, got, w, c.sup)
 		}
-		if fin, wf := denseScanMax(c.sigma, 1e5, math.Pi/(8*c.tmax)); fin > c.sup*(1+peakCertTol) {
+		if fin, wf := denseScanMax(c.sigma, 1e5, math.Pi/(8*c.tmax)); fin > c.sup*(1+1e-6) {
 			t.Errorf("%d %s: finite sample %.15g at %g above torus sup %.15g", i, c.name, fin, wf, c.sup)
 		}
 	}

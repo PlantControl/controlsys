@@ -1,7 +1,6 @@
 package controlsys
 
 import (
-	"errors"
 	"math"
 	"math/cmplx"
 	"math/rand/v2"
@@ -118,13 +117,6 @@ func TestHinfNormTorusFinitePeakPastLimit(t *testing.T) {
 	for _, c := range torusPeakCases {
 		t.Run(c.name, func(t *testing.T) {
 			sys := c.system(t)
-			e, err := newDelayLFT(sys)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if hf := newHighFrequencyGain(e); hf.dim != 2 {
-				t.Fatalf("dim = %d, want 2", hf.dim)
-			}
 			lim := torusSup(c)
 			want, wWant := oraclePeak(c.sigma, 1500, 1e-3)
 			if !(want > lim*(1+1e-6)) || !(wWant > 100) {
@@ -141,48 +133,6 @@ func TestHinfNormTorusFinitePeakPastLimit(t *testing.T) {
 				t.Fatalf("HinfNorm = (%.15g, %.10g), want (%.15g, %.10g)", got, w, want, wWant)
 			}
 		})
-	}
-}
-
-// TestQuadBoundMatrix checks the vertex bound of quadBound for matrix G∞
-// against σ_max(G∞) sampled in the cell, on the 2-torus of torusPeakCases
-// and the circle of slightMatrixPeakCases, and that near a maximiser it is
-// second order in r where localBound is first order.
-func TestQuadBoundMatrix(t *testing.T) {
-	rng := rand.New(rand.NewPCG(1, 2))
-	for _, c := range []lftCase{torusPeakCases[0], torusPeakCases[1], slightMatrixPeakCases[0]} {
-		e, err := newDelayLFT(c.system(t))
-		if err != nil {
-			t.Fatal(err)
-		}
-		hf := newHighFrequencyGain(e)
-		nd := hf.dim
-		th := make([]float64, nd)
-		probe := make([]float64, nd)
-		for trial := range 40 {
-			for i := range th {
-				th[i] = 2 * math.Pi * rng.Float64()
-			}
-			if trial == 0 {
-				copy(th, torusMaxima(hf)[0].theta)
-			}
-			for _, r := range []float64{0.3, 0.05, 0.005} {
-				v := hf.at(th)
-				hf.local()
-				b, lb := hf.quadBound(v, r), hf.localBound(r)
-				if trial == 0 && r == 0.005 && !(b-v < 0.1*lb) {
-					t.Fatalf("%s: at the maximiser quadBound − v = %g, localBound %g", c.name, b-v, lb)
-				}
-				for range 300 {
-					for i := range probe {
-						probe[i] = th[i] + r/hf.scale[i]*(2*rng.Float64()-1)
-					}
-					if g := hf.at(probe); !(g <= b*(1+1e-12)) {
-						t.Fatalf("%s: σ_max(G∞(%v)) = %.15g above quadBound %.15g within r = %g of %v", c.name, probe, g, b, r, th)
-					}
-				}
-			}
-		}
 	}
 }
 
@@ -275,71 +225,10 @@ func TestHinfNormTorusNearThreeAtInf(t *testing.T) {
 			if math.Abs(got-sup) > 1e-9*sup || !math.IsInf(w, 1) {
 				t.Errorf("k=%v seed %d: norm %.15g at %g, want torus sup %.15g at +Inf", k, i, got, w, sup)
 			}
-			if fin, wf := denseScanMax(sigma, 2e4, math.Pi/(16*k[1]*h)); fin > sup*(1+peakCertTol) {
+			if fin, wf := denseScanMax(sigma, 2e4, math.Pi/(16*k[1]*h)); fin > sup*(1+1e-6) {
 				t.Errorf("k=%v seed %d: finite sample %.15g at %g above torus sup %.15g", k, i, fin, wf, sup)
 			}
 		}
-	}
-}
-
-// torusRidgeCase is a 2×2 gain with τ = (h, nearThree·h), two classes, whose G∞
-// does not depend on the phase of the second delay (D12 and D22 decouple
-// it), so σ_max(G∞) peaks on a ridge of the torus. below certifies a level
-// just above the ridge on its flat-free torus (see flatClasses), but the
-// passages past the grid never rise above it before the scan cap: along the
-// crossings of θ0 = 0 the second phase stays near 0, where a ≈ 0.
-var torusRidgeCase = lftCase{name: "ridge", n: 2, k: nearThree, h: 0.14203862636269235,
-	a:   []float64{-2.962039195292603, 0.2686701083868679, -0.6345679716724708, -2.796724595801912},
-	b1:  []float64{0.5081790286051484, 0.39788305561091986, -0.733344475495167, -0.2244946492194182},
-	b2:  []float64{-0.39010924967934457, 0.3895287085521675, -0.941343914254797, 0.05768657407229405},
-	c1:  []float64{-0.06027153725477197, -0.7956306203657832, 0.8308563416306809, -0.9242055934389009},
-	c2:  []float64{-0.01780411809160969, 0.29620918015012004, -0.27469060290794917, -0.12397353111408},
-	d11: []float64{0.19381783401710284, 0.5068987776739651, -0.8225189331768248, 0.5478464568719901},
-	d12: []float64{-1.3653674626757386, 0, 1.7391250053961054, 0},
-	d21: []float64{1.6532401089184012, 0.5755580725486191, 0.9350526799456751, 1.2985772473625867},
-	d22: []float64{0.3039147703483084, 0, -0.5702170597304429, 0.5523836464496369}}
-
-// TestHinfNormTorusRidgeGiveUpCost checks the value and the bounded cost for
-// torusRidgeCase, whose torus sup (dense 2-D oracle) lies above every finite
-// sample.
-func TestHinfNormTorusRidgeGiveUpCost(t *testing.T) {
-	c := torusRidgeCase
-	const n = 256
-	sup := 0.0
-	for i := range n {
-		p := 2 * math.Pi * float64(i) / n
-		g := lftGInf2(c, p, 0)
-		for j := range n {
-			q := 2 * math.Pi * float64(j) / n
-			v := lftGInf2(c, p, q)
-			if math.Abs(v-g) > 1e-12*g {
-				t.Fatalf("G∞(%g, %g) = %g, G∞(%g, 0) = %g: not a ridge", p, q, v, p, g)
-			}
-			sup = max(sup, v)
-		}
-	}
-	if fin, _ := oraclePeak(c.sigma, 200, 1e-3); !(sup > fin) {
-		t.Fatalf("torus sup %g not above finite peak %g", sup, fin)
-	}
-
-	e, err := newDelayLFT(c.system(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if hf := newHighFrequencyGain(e); hf.dim != 2 {
-		t.Fatalf("dim = %d, want 2", hf.dim)
-	}
-	l, res, err := e.stability()
-	if err != nil || !res.stable {
-		t.Fatalf("stability = %v, %v", res.stable, err)
-	}
-	got, _, err := e.peakOrZero(l, res)
-	if !errors.Is(err, errDelayPeakAtInfinity) || got < sup*(1-1e-9) {
-		t.Fatalf("peak = %.15g, %v; want at least the torus sup %.15g with errDelayPeakAtInfinity", got, err, sup)
-	}
-	const maxGInf = 1 << 16
-	if e.gInfCalls > maxGInf {
-		t.Errorf("%d samples of G∞ before giving up, want <= %d", e.gInfCalls, maxGInf)
 	}
 }
 

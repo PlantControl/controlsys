@@ -595,54 +595,42 @@ func pidTuningDelayStability(plant *System, eval *sisoEval, wc float64, idealDer
 	if !plant.IsContinuous() {
 		return nil, false, nil
 	}
-	base, err := delayLoopFromSystem(plant, "delay loop")
-	if errors.Is(err, errDelayLoopUnsupported) {
-		return nil, false, nil
+	leastZero := sync.OnceValue(func() float64 { return pidTuningLeastZero(plant) })
+	if plant.HasInternalDelay() {
+		if idealDerivative {
+			return nil, false, nil
+		}
+		return func(c *PID2) (bool, error) {
+			if c.Ki != 0 && leastZero() <= 1e-9*wc {
+				return false, nil
+			}
+			return pidTuningClosedLoopStable(plant, c)
+		}, true, nil
 	}
+	if err := newDescriptorPolicy(plant).requireStandard("delay loop"); err != nil {
+		return nil, false, err
+	}
+	poles, err := plant.storedPencilPoles()
 	if err != nil {
 		return nil, false, err
 	}
-	base.countOnly()
-	plantTail, plantLimit := base.tail, base.tailLimit
-	var derivTail func(float64) float64
-	if !plant.HasInternalDelay() {
-		markov, d := newPIDMarkovTail(plant), math.Abs(plant.D.At(0, 0))
-		plantTail = func(w float64) float64 { return min(base.tail(w), d+markov.at(w, 0)) }
-		if d == 0 {
-			derivTail = func(w float64) float64 { return markov.at(w, 1) }
-		}
-	}
-	if idealDerivative && plant.HasInternalDelay() {
-		return nil, false, nil
-	}
-	leastZero := sync.OnceValue(func() float64 { return pidTuningLeastZero(plant) })
+	base := newDelayLoop(plant, poles)
+	base.tau = sisoLoopDelay(plant)
+	markov, d := newPIDMarkovTail(plant), math.Abs(plant.D.At(0, 0))
 	origin := sync.OnceValue(func() pidTuningOrigin { return newPIDTuningOrigin(plant, wc) })
 	samples := map[float64]complex128{}
-	plantAt := func(w float64) complex128 {
-		g, ok := samples[w]
-		if !ok {
-			g = eval.at(w)
-			if eval.err == nil && len(samples) < 1<<16 {
-				samples[w] = g
-			}
-		}
-		return g
-	}
 	return func(c *PID2) (bool, error) {
 		if c.Ki != 0 && leastZero() <= 1e-9*wc {
 			return false, nil
 		}
 		l := *base
-		l.atS, l.clusters = nil, nil
-		l.axis = slices.Clone(base.axis)
-		l.scales = append(slices.Clone(base.scales), wc)
+		l.scales = []float64{wc}
 		if c.Ki != 0 {
-			l.addAxisPole(0)
+			l.poles, l.errs = append(slices.Clone(base.poles), 0), append(slices.Clone(base.errs), 0)
 		}
 		kp, ki, kd := math.Abs(c.Kp), math.Abs(c.Ki), math.Abs(c.Kd)
 		cand := *c
-		l.eval = eval
-		l.at = func(w float64) complex128 {
+		l.at = func(w float64) (complex128, float64, error) {
 			s := complex(0, w)
 			c := complex(cand.Kp, 0)
 			if cand.Ki != 0 {
@@ -651,7 +639,18 @@ func pidTuningDelayStability(plant *System, eval *sisoEval, wc float64, idealDer
 			if cand.Kd != 0 {
 				c += complex(cand.Kd, 0) * s / (1 + complex(cand.Tf, 0)*s)
 			}
-			return plantAt(w) * c
+			g, ok := samples[w]
+			if !ok {
+				g = eval.at(w)
+				if err := eval.err; err != nil {
+					eval.err = nil
+					return 0, 0, err
+				}
+				if len(samples) < 1<<16 {
+					samples[w] = g
+				}
+			}
+			return 1 + g*c, cmplx.Abs(g * c), nil
 		}
 		switch {
 		case kd == 0 || c.Tf > 0:
@@ -661,26 +660,51 @@ func pidTuningDelayStability(plant *System, eval *sisoEval, wc float64, idealDer
 				// A power of two keeps the grid, and so the samples, across candidates.
 				l.scales = append(l.scales, math.Exp2(math.Round(-math.Log2(c.Tf))))
 			}
-			l.tail = func(w float64) float64 { return (gain + ki/w) * plantTail(w) }
-			l.tailLimit = gain * plantLimit
-		case derivTail != nil:
-			l.tail = func(w float64) float64 { return (kp+ki/w)*plantTail(w) + kd*derivTail(w) }
-			l.tailLimit = kp*plantLimit + kd*derivTail(math.Inf(1))
+			l.tail = func(w float64) float64 { return (gain + ki/w) * (d + markov.at(w, 0)) }
+		case d == 0:
+			l.tail = func(w float64) float64 { return (kp+ki/w)*markov.at(w, 0) + kd*markov.at(w, 1) }
 		default:
 			return false, nil
 		}
-		if l.tailLimit > maxTail {
+		limit := l.tail(math.Inf(1))
+		if limit > maxTail {
 			return false, nil
 		}
-		if l.tailLimit < 1 && origin().unstable(c) {
+		if limit < 1 && origin().unstable(c) {
 			return false, nil
 		}
-		stable, err := l.stableClosedLoop()
+		res, err := l.count()
 		if errors.Is(err, errDelayLoopUnsupported) {
 			return false, nil
 		}
-		return stable, err
+		return err == nil && res.stable(), err
 	}, true, nil
+}
+
+// pidTuningClosedLoopStable decides the loop of c with a plant that has
+// internal delays, false where the delay test cannot decide.
+func pidTuningClosedLoopStable(plant *System, c *PID2) (bool, error) {
+	ctrl, err := pidFeedbackController(c).System()
+	if err != nil {
+		return false, err
+	}
+	loop, err := Series(ctrl, plant)
+	if err != nil {
+		return false, err
+	}
+	eye, err := newGain(mat.NewDense(1, 1, []float64{1}), plant.Dt)
+	if err != nil {
+		return false, err
+	}
+	cl, err := Feedback(loop, eye, -1)
+	if err != nil {
+		return false, err
+	}
+	stable, err := internalDelayStable(cl)
+	if errors.Is(err, ErrDelayUnsupported) {
+		return false, nil
+	}
+	return stable, err
 }
 
 // pidTuningOrigin holds N(0) and D(0) of a continuous plant G = N/D without

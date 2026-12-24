@@ -173,8 +173,6 @@ func TestD2DRejectsMatched(t *testing.T) {
 	}
 }
 
-// An exactly zero transfer function has no root set to refute: matched
-// returns the zero model with a nil error (SWKJW4 ruling, 2026-11-25).
 func TestC2DMatchedExactZeroModel(t *testing.T) {
 	zeroGain, err := NewGain(mat.NewDense(1, 1, []float64{0}), 0)
 	if err != nil {
@@ -195,7 +193,7 @@ func TestC2DMatchedExactZeroModel(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
-		if g, _ := matchedDC320(t, &System{A: d.A, B: d.B, C: d.C, D: d.D, Dt: 1}, 1); g != 0 || !zeroDense(d.D) {
+		if g, _ := matchedDC320(t, &System{A: d.A, B: d.B, C: d.C, D: d.D, Dt: 1}, 1); g != 0 || d.D.At(0, 0) != 0 {
 			t.Errorf("%s: discrete model not zero: DC %g, D %v", name, g, d.D.At(0, 0))
 		}
 	}
@@ -207,7 +205,7 @@ func TestC2DMatchedExactZeroModel(t *testing.T) {
 	if err != nil {
 		t.Fatalf("D2C: %v", err)
 	}
-	if !zeroDense(c.D) {
+	if c.D.At(0, 0) != 0 {
 		t.Errorf("D2C: D = %v, want 0", c.D.At(0, 0))
 	}
 }

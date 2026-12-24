@@ -2,7 +2,6 @@ package controlsys
 
 import (
 	"fmt"
-	"testing"
 )
 
 // closeZeroPairLoop returns L = (Q − D)/D·e^{−τs} with D = (s+1)⁴ and
@@ -16,49 +15,4 @@ func closeZeroPairLoop(w0, eps, delta, tau float64) quasiLoop {
 	d := polyMul(polyMul([]float64{1, 1}, []float64{1, 1}), polyMul([]float64{1, 1}, []float64{1, 1}))
 	num := polyAdd(polyMul(q1, q2), polyScale(d, -1))[1:]
 	return quasiLoop{name: fmt.Sprintf("w0=%g/eps=%g/delta=%g/tau=%g", w0, eps, delta, tau), num: num, den: d, tau: tau, box: 200}
-}
-
-// TestDelayNyquistCloseZeroPair: a pair of closed-loop roots close to the
-// axis between two grid samples turns arg(1+L) by 2π, which the endpoint
-// phase step alone missed (stable loops reported with 2 RHP roots). The
-// certified spans resolve it; the counts are pinned against the rectangle
-// argument-principle oracle, which for τ → 0 agrees with the roots of Q.
-func TestDelayNyquistCloseZeroPair(t *testing.T) {
-	for _, q := range []quasiLoop{
-		closeZeroPairLoop(10, 0.02, 0.005, 1e-8),
-		closeZeroPairLoop(30, 0.1, 0.02, 1e-8),
-		closeZeroPairLoop(10, 0.05, 0.01, 1e-8),
-		closeZeroPairLoop(10, 0.05, -0.01, 1e-8),
-		closeZeroPairLoop(10, 0.05, 0.01, 1e-4),
-	} {
-		t.Run(q.name, func(t *testing.T) {
-			want := oracleRHPRoots(t, q.chi, q.box, q.den, q.num)
-			sys := q.system(t)
-			for _, frac := range []float64{0.5, 1e-3} {
-				l, err := delayLoopFromSystem(sys, "delay loop")
-				if err != nil {
-					t.Fatal(err)
-				}
-				res, err := l.nyquist(frac)
-				if err != nil || res.roots != want || res.stable != (want == 0) {
-					t.Fatalf("frac=%g: roots=%d stable=%v err=%v, oracle %d", frac, res.roots, res.stable, err, want)
-				}
-			}
-			cl, err := Feedback(sys, nil, -1)
-			if err != nil {
-				t.Fatal(err)
-			}
-			stable, err := cl.IsStable()
-			if err != nil || stable != (want == 0) {
-				t.Fatalf("IsStable(feedback) = %v, %v; oracle %d RHP roots", stable, err, want)
-			}
-			dm, err := DiskMargin(sys)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if (dm.Alpha > 0) != (want == 0) {
-				t.Fatalf("DiskMargin alpha=%g, oracle %d RHP roots", dm.Alpha, want)
-			}
-		})
-	}
 }

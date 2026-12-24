@@ -2,7 +2,6 @@ package controlsys
 
 import (
 	"errors"
-	"math"
 	"math/cmplx"
 	"testing"
 
@@ -283,6 +282,21 @@ func TestNyquistDiscreteDelayFeedbackGraded(t *testing.T) {
 	}
 }
 
+func TestNyquistLongDiscreteDelayOnContour(t *testing.T) {
+	sys, err := NewGain(mat.NewDense(1, 1, []float64{1}), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sys.SetInputDelay([]float64{398}); err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range nyquistDelayForms(t, sys) {
+		if _, err := s.Nyquist([]float64{.25}, 0); !errors.Is(err, ErrSingularTransform) {
+			t.Fatalf("internal=%v: got %v for z^398+1", s.HasInternalDelay(), err)
+		}
+	}
+}
+
 func TestNyquistDiscreteDelayEnvelopeUnderflow(t *testing.T) {
 	// D22² underflows, but the endpoint gains give L=2z⁻³⁹⁸.
 	sys, err := NewGain(mat.NewDense(1, 1, nil), 1)
@@ -298,29 +312,5 @@ func TestNyquistDiscreteDelayEnvelopeUnderflow(t *testing.T) {
 	r, err := sys.Nyquist([]float64{.25}, 0)
 	if err != nil || r.RHPPoles != 0 || r.Encirclements != 398 || r.RHPZerosCL != 398 {
 		t.Fatalf("2z⁻³⁹⁸: got %+v, %v", r, err)
-	}
-	bound, err := newRationalTailBound(sys)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, w := range []float64{1, math.Inf(1)} {
-		if v := bound.at(w); !(v >= 2 && v <= 2+1e-14) {
-			t.Errorf("tail(%g) = %g, want a bound near 2", w, v)
-		}
-	}
-}
-
-func TestNyquistLongDiscreteDelayOnContour(t *testing.T) {
-	sys, err := NewGain(mat.NewDense(1, 1, []float64{1}), 1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := sys.SetInputDelay([]float64{398}); err != nil {
-		t.Fatal(err)
-	}
-	for _, s := range nyquistDelayForms(t, sys) {
-		if _, err := s.Nyquist([]float64{.25}, 0); !errors.Is(err, ErrSingularTransform) {
-			t.Fatalf("internal=%v: got %v for z^398+1", s.HasInternalDelay(), err)
-		}
 	}
 }

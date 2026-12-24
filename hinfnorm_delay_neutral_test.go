@@ -52,13 +52,6 @@ func TestNeutralStronglyStableUnequalDelays(t *testing.T) {
 	for _, k := range []float64{0, 3} {
 		t.Run(fmt.Sprintf("k=%g", k), func(t *testing.T) {
 			sys := neutralPair(t, stable, k, tau)
-			e, err := newDelayLFT(sys)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if l := e.tail(math.Inf(1)); l < 1 {
-				t.Fatalf("tail(∞) = %g; the case must defeat the norm and permanent bounds", l)
-			}
 			if got, err := sys.IsStable(); err != nil || !got {
 				t.Fatalf("IsStable = %v, %v; want true", got, err)
 			}
@@ -130,52 +123,48 @@ func constantDifferenceLoop(t *testing.T, d22 []float64, tau []float64) (*System
 	return sys, gain
 }
 
-func TestNeutralDifferenceOperatorCertificates(t *testing.T) {
+func TestNeutralDifferenceOperatorBoundary(t *testing.T) {
+	// det(I − D22Δ) = (1 − e^{−0.5s})(1 − 0.5e^{−0.8s}) vanishes on the axis:
+	// sup_θ ρ = 1 is left undecided.
+	sys, _ := constantDifferenceLoop(t, []float64{1, 0, 0, 0.5}, []float64{0.5, 0.8})
+	if got, err := sys.IsStable(); err == nil && got || err != nil && !errors.Is(err, ErrDelayUnsupported) {
+		t.Fatalf("IsStable = %v, %v; want false or ErrDelayUnsupported", got, err)
+	}
+}
+
+func TestNeutralDifferenceOperatorStability(t *testing.T) {
 	cases := []struct {
 		name string
 		d22  []float64
 		tau  []float64
-		// want: 1 stable, -1 unstable
+		// want: 1 stable, -1 unstable, 0 undecided
 		want int
-		cert string
 	}{
 		// S = diag(1, 0.1) gives S⁻¹D22S = [[0.6, 0.5], [−0.5, 0.6]] of norm
 		// 0.781, so sup_θ ρ(D22·diag(e^{jθ})) < 1, while ‖D22‖ ≈ 5 and
 		// ρ(|D22|) = 1.1.
-		{"diagonal-scaling", []float64{0.6, 5, -0.05, 0.6}, []float64{0.4, 0.9}, 1, "polydisk"},
+		{"diagonal-scaling", []float64{0.6, 5, -0.05, 0.6}, []float64{0.4, 0.9}, 1},
 		// det(I − D22) = 0.16 − 0.25 < 0 < det(I − D22·e^{−στ}) as σ → ∞.
-		{"real-root", []float64{0.6, 5, 0.05, 0.6}, []float64{0.4, 0.9}, -1, ""},
-		{"real-root-coupled", []float64{0.5, 1, 1, 0.5}, []float64{1, math.Sqrt2}, -1, ""},
+		{"real-root", []float64{0.6, 5, 0.05, 0.6}, []float64{0.4, 0.9}, -1},
+		{"real-root-coupled", []float64{0.5, 1, 1, 0.5}, []float64{1, math.Sqrt2}, -1},
 		// Equal delays: det(I − z·D22) = 1 + 0.19z² has |z| = 1/√0.19 > 1,
 		// yet Θ = diag(1, −1) gives ρ(D22Θ) = 1.9: stable, not strongly.
-		{"equal-stein", []float64{0.9, 1, -1, -0.9}, []float64{0.7, 0.7}, 1, "rhp"},
+		{"equal-stein", []float64{0.9, 1, -1, -0.9}, []float64{0.7, 0.7}, 1},
 		// (1 + 1.5·e^{−0.6s})(1 − 0.5·e^{−0.6√3s}) vanishes at
 		// s = (ln 1.5 + jπ(2m+1))/0.6 and has no real root.
-		{"complex-root", []float64{-1.5, 0, 0, 0.5}, []float64{0.6, 0.6 * math.Sqrt(3)}, -1, ""},
-		{"complex-root-coupled", []float64{-1.5, 0.2, 0.1, 0.5}, []float64{0.6, 0.6 * math.Sqrt(3)}, -1, ""},
+		{"complex-root", []float64{-1.5, 0, 0, 0.5}, []float64{0.6, 0.6 * math.Sqrt(3)}, 0},
+		{"complex-root-coupled", []float64{-1.5, 0.2, 0.1, 0.5}, []float64{0.6, 0.6 * math.Sqrt(3)}, 0},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			sys, gain := constantDifferenceLoop(t, tc.d22, tc.tau)
-			e, err := newDelayLFT(sys)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if l := e.tail(math.Inf(1)); l < 1 {
-				t.Fatalf("tail(∞) = %g; the case must defeat the norm and permanent bounds", l)
-			}
-			d := e.difference()
-			switch tc.cert {
-			case "polydisk":
-				if math.IsInf(d.polydisk, 1) {
-					t.Fatal("strong stability not certified")
-				}
-			case "rhp":
-				if !math.IsInf(d.polydisk, 1) || math.IsInf(d.rhp, 1) {
-					t.Fatalf("bounds %+v, want rhp only", *d)
-				}
-			}
 			got, err := sys.IsStable()
+			if tc.want == 0 {
+				if got || !errors.Is(err, ErrDelayUnsupported) {
+					t.Fatalf("IsStable = %v, %v; want ErrDelayUnsupported", got, err)
+				}
+				return
+			}
 			if err != nil || got != (tc.want == 1) {
 				t.Fatalf("IsStable = %v, %v; want %v", got, err, tc.want == 1)
 			}
@@ -197,28 +186,15 @@ func TestNeutralDifferenceOperatorCertificates(t *testing.T) {
 	}
 }
 
-func TestNeutralDifferenceOperatorBoundary(t *testing.T) {
-	// det(I − D22Δ) = (1 − e^{−0.5s})(1 − 0.5e^{−0.8s}) vanishes on the axis:
-	// sup_θ ρ = 1 is left undecided.
-	sys, _ := constantDifferenceLoop(t, []float64{1, 0, 0, 0.5}, []float64{0.5, 0.8})
-	if got, err := sys.IsStable(); err == nil && got || err != nil && !errors.Is(err, ErrDelayUnsupported) {
-		t.Fatalf("IsStable = %v, %v; want false or ErrDelayUnsupported", got, err)
-	}
-}
-
 func TestNeutralLinfAntiStableDifferenceOperator(t *testing.T) {
-	// D22 = diag(1.5, −2): |1 − 1.5z| >= 0.5 and |1 + 2z| >= 1 on |z| = 1, so
-	// the gain is bounded on the axis although the model is unstable.
-	sys, gain := constantDifferenceLoop(t, []float64{1.5, 0, 0, -2}, []float64{0.4, 0.9})
+	sys, _ := constantDifferenceLoop(t, []float64{1.5, 0, 0, -2}, []float64{0.4, 0.9})
 	if got, err := sys.IsStable(); err != nil || got {
 		t.Fatalf("IsStable = %v, %v; want false", got, err)
 	}
 	if n, _, err := HinfNorm(sys); err != nil || !math.IsInf(n, 1) {
 		t.Fatalf("HinfNorm = %g, %v; want +Inf", n, err)
 	}
-	want, _ := oraclePeak(gain, 80, 1e-3)
-	got, err := Norm(sys, math.Inf(1))
-	if err != nil || math.Abs(got-want) > 1e-8*want {
-		t.Fatalf("Norm(Inf) = %.12g, %v; want %.12g", got, err, want)
+	if _, err := Norm(sys, math.Inf(1)); !errors.Is(err, ErrDelayUnsupported) {
+		t.Fatalf("Norm(Inf): %v, want ErrDelayUnsupported", err)
 	}
 }

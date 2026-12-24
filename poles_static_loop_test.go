@@ -26,7 +26,7 @@ func TestStaticInternalDelayPoles(t *testing.T) {
 	}
 	mixed.Set(0, 2, 0x1p-60)
 	prime := mat.DenseCopyOf(mixed)
-	prime.Set(0, 2, -modPPrime*0x1p-100)
+	prime.Set(0, 2, -0x1.fffffffffffffp-40)
 	split := mat.DenseCopyOf(mixed)
 	split.Set(0, 1, 0.5)
 	split.Set(0, 2, 0.5)
@@ -44,7 +44,7 @@ func TestStaticInternalDelayPoles(t *testing.T) {
 		{"unit cycle", cycle, true},
 		{"regular cycle", open, false},
 		{"cycle with chord", mixed, false},
-		{"chord divisible by first prime", prime, false},
+		{"negative chord", prime, false},
 		{"two paths", split, true},
 	} {
 		for _, dt := range []float64{0, 0.25} {
