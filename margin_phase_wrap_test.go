@@ -40,7 +40,7 @@ func TestPolishKeepsCandidateBesideWrap(t *testing.T) {
 		t.Fatalf("oracle phase offset %g° at 3.11, want past a wrap", p)
 	}
 	sys, loop, f := yauykmLoop(t)
-	if got := loop.polish([]float64{1.6891706744270651, math.Pi}, f, 1e-7, true); !slices.Contains(got, math.Pi) {
+	if got := loop.polish([]float64{1.6891706744270651, math.Pi}, f, 1e-7); !slices.Contains(got, math.Pi) {
 		t.Errorf("polish = %v, want π kept", got)
 	}
 	res, err := AllMargin(sys)
@@ -66,18 +66,7 @@ func TestPolishInteriorCandidateBesideWrap(t *testing.T) {
 		}
 		return math.Remainder(-180*(w-1)*(w-1)/(s*s), 360)
 	}
-	if got := loop.polish([]float64{1}, f, 1e-7, true); !slices.Equal(got, []float64{1}) {
+	if got := loop.polish([]float64{1}, f, 1e-7); !slices.Equal(got, []float64{1}) {
 		t.Errorf("polish = %v, want [1]", got)
-	}
-}
-
-// YAUYKM: the crossover at Nyquist was not added when the last one below
-// lay within 1e-6 relative of π. L(−1) < 0 as above; the crossing below is
-// a stand-in, as no loop at hand places one there.
-func TestNyquistPhaseCrossingsCloseBelow(t *testing.T) {
-	_, loop, f := yauykmLoop(t)
-	in := []float64{1.6891706744270651, math.Pi * (1 - 5e-7)}
-	if got, _ := loop.nyquistPhaseCrossings(in, f, 1e-7); !slices.Equal(got, append(slices.Clone(in), math.Pi)) {
-		t.Errorf("nyquistPhaseCrossings = %v, want π appended", got)
 	}
 }

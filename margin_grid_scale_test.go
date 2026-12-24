@@ -24,7 +24,6 @@ func TestMarginGridFrequencyRange(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		e.extended = true
 		ws, _, err := marginGrid(sys, e)
 		if err != nil {
 			t.Fatal(err)

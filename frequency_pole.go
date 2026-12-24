@@ -2,7 +2,6 @@ package controlsys
 
 import (
 	"errors"
-	"fmt"
 	"math"
 	"math/big"
 	"math/cmplx"
@@ -67,152 +66,6 @@ func evalWithPoleLimit(eval func(frequencyPoint, []complex128) error, sys *Syste
 	return poleLimit(sample, sys, s, sp.wide, dst, err)
 }
 
-// ddGate restricts the double-double fallback of evalWithPoleLimitGated off
-// a pole. With limit set the pole limit applies there too, for a caller
-// tuned to it: the rational margin search takes near-roots of an
-// asymptotically real L next to an origin cluster for crossings once that
-// region evaluates; off a resonance (poleGeometry.offDC) a delay-free
-// model's pole there stands only where verifyOffDCPole places it at pt,
-// and the point fails otherwise. Otherwise, where allow(w) reports false, eval's error is
-// returned; a nil allow allows the fallback. With allow set, or snap set
-// beside a pole that is not off DC (poleGeometry.offDC), a near computed
-// pole is a pole at pt as at DC, without the double-double check; the
-// margin search keeps the pole limit's +Inf there, beside an integrator or
-// a cluster at z = 1. Beside a resonance snap takes the double-double
-// response as ungated: there the step poleStepFraction·rho is a fraction
-// of the distance to the next pole past the cluster tolerance, and beside
-// a pair 1e-6 ± j of a realization with ‖A‖ ~ 1e7 it spans 1.4e-5, over ten
-// times the pair's distance to the axis (GAHTRN). allow and limit also
-// keep the pole limit's samples in double, so its errors stand for the
-// caller; for an internal-delay model so does snap, and only the zero gate
-// solves failed samples in double-double.
-type ddGate struct {
-	limit bool
-	snap  bool
-	allow func(float64) bool
-	w     float64
-	// atPole, when set, records that the double-double response resolved
-	// pt and ddAtPole put a pole there, for a caller that would repeat
-	// that check.
-	atPole *bool
-	// disk, when set, is the dc rounding disk of sys (dcRoundingDisk):
-	// beside a pole that is not off DC, snap keeps the pole limit only
-	// inside it and takes the double-double response outside (A2OX65).
-	disk *dcDiskCache
-	// limited, when set, records that the response came from the pole
-	// limit (or snap) rather than a solve.
-	limited *bool
-}
-
-// errPoleUnresolved rejects a point the double-double response resolved
-// and ddAtPole placed at a pole whose pole limit is nonetheless finite in
-// every entry (DZSEVY).
-var errPoleUnresolved = fmt.Errorf("pole limit finite at a double-double pole: %w", ErrSingularTransform)
-
-// evalWithPoleLimitGated is evalWithPoleLimit with the fallback off a pole
-// restricted by gate.
-func evalWithPoleLimitGated(eval func(frequencyPoint, []complex128) error, sys *System, pt frequencyPoint, dst []complex128, gate ddGate) error {
-	err := eval(pt, dst)
-	if err == nil || errors.Is(err, errNonFinitePencil) || errors.Is(err, errStateUnderflow) {
-		return err
-	}
-	s := pt.value()
-	sp, perr := poleSpacing(sys, s)
-	if perr != nil {
-		return perr
-	}
-	rho, wide := sp.rho, sp.wide
-	delayFree := sys.internalDelayCount() == 0
-	dc := s == 0 || !sys.IsContinuous() && s == 1
-	ddPole := false
-	outsideDisk := gate.disk != nil && gate.disk.outside(sys, s)
-	if !gate.limit && delayFree && (!sp.near || gate.allow == nil && (!gate.snap || sp.offDC || outsideDisk) && !dc) {
-		if gate.allow != nil && !gate.allow(gate.w) {
-			return err
-		}
-		ddErr := errDDSingular
-		if !errors.Is(err, errStallUnresolved) {
-			ddErr = ddResponseResolved(sys, pt, dst)
-		}
-		if errors.Is(ddErr, errStateUnderflow) {
-			return ddErr
-		}
-		if ddErr == nil {
-			if !sp.near || !ddAtPole(sys, s, sp, dst) {
-				return nil
-			}
-			ddPole = true
-			if gate.atPole != nil {
-				*gate.atPole = true
-			}
-		}
-	}
-	// The double-double response resolved pt and placed a pole there, so a
-	// pole limit finite in every entry contradicts it: neither that
-	// extrapolation from samples ρ away nor the response at pt is verified.
-	setLimited := func(v bool) {
-		if gate.limited != nil {
-			*gate.limited = v
-		}
-	}
-	pl := func(ev func(frequencyPoint, []complex128) error, r float64) error {
-		return poleLimit(ev, sys, s, r, dst, err)
-	}
-	limit := func(lerr error) error {
-		setLimited(true)
-		if lerr == nil && ddPole && finiteResponse(dst) == nil {
-			return errPoleUnresolved
-		}
-		return lerr
-	}
-	if !delayFree || gate.limit || gate.allow != nil {
-		lerr := limit(pl(eval, rho))
-		if lerr == nil && gate.limit && delayFree && sp.offDC && finiteResponse(dst) != nil {
-			return verifyOffDCPole(sys, pt, sp, err)
-		}
-		return lerr
-	}
-	sample := func(pt frequencyPoint, dst []complex128) error {
-		if err := eval(pt, dst); err == nil || errors.Is(err, errStallUnresolved) || !ddResponseInto(sys, pt, dst) {
-			return err
-		}
-		return nil
-	}
-	if lerr := pl(sample, rho); lerr == nil || wide <= rho {
-		return limit(lerr)
-	}
-	return limit(pl(sample, wide))
-}
-
-// errOffDCPoleUnverified rejects a pole limit off DC whose pole the
-// double-double response does not place at pt (UG5V3W).
-var errOffDCPoleUnverified = fmt.Errorf("pole limit off DC: pole not verified at ω: %w", ErrAccuracyUnverified)
-
-// verifyOffDCPole checks the pole the limit gate's double samples put at
-// pt off DC, where they straddle a resonance up to ten times nearer the
-// axis than their step and fit a pole that is not there: it stands where
-// the double-double response is singular at pt or ddAtPole puts the pole
-// within working precision of s, as evalWithPoleLimitGated decides off a
-// resonance ungated. Otherwise it fails with errOffDCPoleUnverified,
-// wrapping singularErr, the double solve's failure there.
-func verifyOffDCPole(sys *System, pt frequencyPoint, sp poleGeometry, singularErr error) error {
-	if errors.Is(singularErr, errStallUnresolved) {
-		return nil
-	}
-	_, m, p := sys.Dims()
-	g := make([]complex128, p*m)
-	ddErr := ddResponse(sys, pt, g)
-	if errors.Is(ddErr, errStateUnderflow) {
-		return ddErr
-	}
-	if ddErr != nil || ddAtPole(sys, pt.value(), sp, g) {
-		return nil
-	}
-	return fmt.Errorf("%w (%w)", errOffDCPoleUnverified, singularErr)
-}
-
-var errPoleLimitDisk = fmt.Errorf("pole limit inside the DC rounding disk: %w", ErrAccuracyUnverified)
-
 // poleLimit sets dst to the limit of the response at s, a pole of the
 // model where eval fails: each entry is the quadratic extrapolation to s of eval
 // at s+kδ, k = 1, 2, 3, δ = poleStepFraction·rho, unless kδ·G(s+kδ)
@@ -276,92 +129,11 @@ func poleLimit(eval func(frequencyPoint, []complex128) error, sys *System, s com
 	return nil
 }
 
-// dcDiskCache memoizes dcRoundingDisk for one system.
-type dcDiskCache struct {
-	done   bool
-	radius float64
-	ok     bool
-}
-
-// outside reports whether s lies outside the dc rounding disk of sys, the
-// disk being defined (explicit delay-free sys, a pole inside its own disk).
-func (c *dcDiskCache) outside(sys *System, s complex128) bool {
-	r, ok := c.get(sys)
-	return ok && cmplx.Abs(s-dcPoint(sys)) > r
-}
-
-// inside reports whether s lies within the dc rounding disk of sys.
-func (c *dcDiskCache) inside(sys *System, s complex128) bool {
-	r, ok := c.get(sys)
-	return ok && cmplx.Abs(s-dcPoint(sys)) <= r
-}
-
-func (c *dcDiskCache) get(sys *System) (float64, bool) {
-	if !c.done {
-		c.radius, c.ok = dcRoundingDisk(sys)
-		c.done = true
-	}
-	return c.radius, c.ok
-}
-
 func dcPoint(sys *System) complex128 {
 	if sys.IsContinuous() {
 		return 0
 	}
 	return 1
-}
-
-// dcRoundingDisk is the dc rounding disk of the explicit delay-free sys:
-// the largest first-order move ε·|y|ᵀ|A||x|/|yᴴx| (eigenvalueRoundingTerms)
-// among the poles within their own move of DC, s = 0 or z = 1. inside is
-// false where no pole is, or sys is a descriptor or internal-delay model or
-// its eigendecomposition fails. A point within it is below the data's
-// resolution of DC: componentwise rounding of A can carry a pole onto it.
-func dcRoundingDisk(sys *System) (radius float64, inside bool) {
-	n, _, _ := sys.Dims()
-	if n == 0 || sys.internalDelayCount() > 0 || newDescriptorPolicy(sys).isDescriptor() {
-		return 0, false
-	}
-	pe, ok := newLegacyPoleEigen(sys.A)
-	if !ok {
-		return 0, false
-	}
-	dc := dcPoint(sys)
-	for k, p := range pe.poles {
-		yax, yx := pe.coupling(sys.A, k, k)
-		move := eps() * yax / cmplx.Abs(yx)
-		if math.IsInf(move, 0) || math.IsNaN(move) {
-			continue
-		}
-		if cmplx.Abs(p-dc) <= move {
-			radius, inside = max(radius, move), true
-		}
-	}
-	return radius, inside
-}
-
-// dcDiskPoleCount is the number of computed poles of the explicit
-// delay-free sys within their own first-order rounding move of DC, as
-// dcRoundingDisk measures it; 0 outside its scope.
-func dcDiskPoleCount(sys *System) int {
-	n, _, _ := sys.Dims()
-	if n == 0 || sys.internalDelayCount() > 0 || newDescriptorPolicy(sys).isDescriptor() {
-		return 0
-	}
-	pe, ok := newLegacyPoleEigen(sys.A)
-	if !ok {
-		return 0
-	}
-	dc := dcPoint(sys)
-	count := 0
-	for k, p := range pe.poles {
-		yax, yx := pe.coupling(sys.A, k, k)
-		move := eps() * yax / cmplx.Abs(yx)
-		if !math.IsInf(move, 0) && !math.IsNaN(move) && cmplx.Abs(p-dc) <= move {
-			count++
-		}
-	}
-	return count
 }
 
 // ddLFTSampler evaluates an internal-delay model where its double solve
@@ -477,35 +249,6 @@ func (d *ddLFTSampler) lftInto(pt frequencyPoint, dst []complex128) bool {
 		}
 	}
 	return true
-}
-
-// ddAtPole reports whether g, the double-double response at s next to a
-// computed pole, is that of a pole within working precision of s, at
-// poleClusterSpread·eps of the spectral scale. A simple pole p with residue
-// r has 1/G(z) ≈ (z−p)/r, so G at s and at s+h, h ≪ the distance to the
-// next pole, give r = h/(1/G(s+h) − 1/G(s)) and s−p = r/G(s), in the
-// largest entry. A multiple pole fits nearer than it is. The response at
-// s+h is ddResponseResolved's, as g's is; its failure counts as a pole,
-// except a lost state (errStateUnderflow), which says nothing of the pencil
-// there.
-func ddAtPole(sys *System, s complex128, sp poleGeometry, g []complex128) bool {
-	tol := poleClusterSpread * eps() * sp.scale
-	h := max(2*sp.gap, tol)
-	gh := make([]complex128, len(g))
-	if err := ddResponseResolved(sys, pointAt(s+complex(h, 0)), gh); err != nil {
-		return !errors.Is(err, errStateUnderflow)
-	}
-	j := 0
-	for i, v := range g {
-		if cmplx.Abs(v) > cmplx.Abs(g[j]) {
-			j = i
-		}
-	}
-	if g[j] == 0 {
-		return false
-	}
-	r := complex(h, 0) / (1/gh[j] - 1/g[j])
-	return cmplx.Abs(r/g[j]) <= tol
 }
 
 // poleGeometry locates s among the poles of the delay-free plant (A, E).
@@ -704,9 +447,8 @@ func newPoleEigen(A *mat.Dense) (*poleEigen, bool) {
 
 // newLegacyPoleEigen is newPoleEigen on mat.Eigen of A as stored. The
 // pole-limit evaluator of the frequency responses and margins
-// (poleSpacing, dcRoundingDisk, growCluster) keeps it: its gates were
-// tuned on those eigenvalues, and the balance-first ones move a graded
-// model's verdicts (IHNWBO ruling 2).
+// (poleSpacing, growCluster) keeps it: its gates were tuned on those
+// eigenvalues, and the balance-first ones move a graded model's verdicts.
 func newLegacyPoleEigen(A *mat.Dense) (*poleEigen, bool) {
 	var eig mat.Eigen
 	if !eig.Factorize(A, mat.EigenBoth) {
@@ -1682,3 +1424,32 @@ func (z *compensatedComplex) addScaled(a complex128, b compensatedComplex) {
 	z.im.addScaled(real(a), b.im)
 	z.im.addScaled(imag(a), b.re)
 }
+
+const (
+	unitRoundoff   = 0x1p-53
+	ddUnitRoundoff = 0x1p-104
+)
+
+// l2 accumulates a Euclidean norm without overflow or underflow, as LAPACK
+// dlassq.
+type l2 struct{ scale, ssq float64 }
+
+func (a *l2) add(v float64) {
+	v = math.Abs(v)
+	if v == 0 {
+		return
+	}
+	if a.scale < v {
+		a.ssq = 1 + a.ssq*(a.scale/v)*(a.scale/v)
+		a.scale = v
+	} else {
+		a.ssq += (v / a.scale) * (v / a.scale)
+	}
+}
+
+func (a *l2) addC(v complex128) {
+	a.add(real(v))
+	a.add(imag(v))
+}
+
+func (a l2) norm() float64 { return a.scale * math.Sqrt(a.ssq) }

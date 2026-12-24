@@ -221,7 +221,7 @@ func pidtuneExplicit(plant *System, pidType PidtuneType, wc, pm float64, explici
 		return nil, fmt.Errorf("Pidtune: %s: a plant zero at the integrator cancels the integral term, leaving a closed-loop pole on the stability boundary: %w", pidType, pidtuneIntegratorZeroError{})
 	}
 	auto := wc == 0
-	wc, src, alt, searched, err := autoCrossoverChoice(plant, wc, pm)
+	wc, src, alt, err := autoCrossoverChoice(plant, wc, pm)
 	if err != nil {
 		return nil, fmt.Errorf("Pidtune: %w", err)
 	}
@@ -230,7 +230,7 @@ func pidtuneExplicit(plant *System, pidType PidtuneType, wc, pm float64, explici
 	if err != nil {
 		return nil, fmt.Errorf("Pidtune: %w", err)
 	}
-	sign, rule := pidtuneGainSign(plant, eval.try, wc, hasI)
+	sign, rule := pidtuneGainSign(plant, eval.resolve, wc, hasI)
 	if eval.err != nil {
 		return nil, fmt.Errorf("Pidtune: %w", eval.err)
 	}
@@ -239,7 +239,6 @@ func pidtuneExplicit(plant *System, pidType PidtuneType, wc, pm float64, explici
 		return nil, fmt.Errorf("Pidtune: %w", err)
 	}
 	screen.verifyIntegral = verifyIntegral
-	screen.uncertified = screen.uncertified || searched
 	run := &pidtuneRun{plant: plant, screen: screen, loop: newPidtuneLoop(screen.model), eval: eval, pidType: pidType, pm: pm, explicit: explicit, auto: auto, wc: wc, src: src, fromPole: src != pidtuneCrossGain, mirror: rule != pidtuneSignFixed, rule: rule, pd: pidtunePDPlaced}
 
 	pid, first := run.pipeline(sign)
@@ -257,9 +256,6 @@ func pidtuneExplicit(plant *System, pidType PidtuneType, wc, pm float64, explici
 	}
 	if errors.Is(first, ErrPIDTuningTargetUnattainable) && screen.uncertified {
 		why := "a rejection rests on poles all within the stability tolerance or a response beyond float64 range"
-		if searched {
-			why = "the crossover rests on the frequency search's gain crossings of the plant, not exact ones"
-		}
 		return nil, fmt.Errorf("Pidtune: %w; %s", first, why)
 	}
 	return nil, fmt.Errorf("Pidtune: %w", first)
@@ -278,7 +274,7 @@ var errPidtuneNonFiniteLoop = fmt.Errorf("closed loop: %w", errPidtuneNonFiniteG
 // pidtuneAt is pidtune's automatic design at the crossover wc from src.
 func pidtuneAt(plant *System, eval *sisoEval, screen *pidStabilityScreen, pidType PidtuneType, pm float64, explicit bool, wc float64, src pidtuneCrossover, hasI bool) (*PID, error) {
 	eval.err = nil
-	sign, rule := pidtuneGainSign(plant, eval.try, wc, hasI)
+	sign, rule := pidtuneGainSign(plant, eval.resolve, wc, hasI)
 	if eval.err != nil {
 		return nil, eval.err
 	}
@@ -1089,9 +1085,7 @@ func newPidtuneGate(plant, model *System, eval *sisoEval, wc, floor float64) *pi
 		if eval.err != nil {
 			g = cmplx.NaN()
 		}
-		// A finite pole limit can still miss a slow mode of a stiff
-		// plant. A spurious crossing there rejects a valid controller.
-		if !pidFiniteComplex(g) || eval.limited && !eval.diskExact && w > 0 && plant.internalDelayCount() == 0 {
+		if !pidFiniteComplex(g) {
 			if h, ok := eval.resolve(w); ok && (pidFiniteComplex(h) || cmplx.IsNaN(g)) {
 				g = h
 			}
@@ -1892,20 +1886,19 @@ const (
 )
 
 func autoCrossoverSource(plant *System, wcTarget, pm float64) (float64, pidtuneCrossover, error) {
-	wc, src, _, _, err := autoCrossoverChoice(plant, wcTarget, pm)
+	wc, src, _, err := autoCrossoverChoice(plant, wcTarget, pm)
 	return wc, src, err
 }
 
 // autoCrossoverChoice is autoCrossoverSource with plantCrossoverChoice's
-// alternate, nil for an explicit wcTarget, both capped by the delay alike,
-// and its searched flag.
-func autoCrossoverChoice(plant *System, wcTarget, pm float64) (float64, pidtuneCrossover, pidtuneAltCrossover, bool, error) {
+// alternate, nil for an explicit wcTarget, both capped by the delay alike.
+func autoCrossoverChoice(plant *System, wcTarget, pm float64) (float64, pidtuneCrossover, pidtuneAltCrossover, error) {
 	if wcTarget > 0 {
-		return wcTarget, pidtuneCrossGain, nil, false, nil
+		return wcTarget, pidtuneCrossGain, nil, nil
 	}
-	wc, src, alt, searched, err := plantCrossoverChoice(plant)
+	wc, src, alt, err := plantCrossoverChoice(plant)
 	if err != nil {
-		return 0, pidtuneCrossGain, nil, false, err
+		return 0, pidtuneCrossGain, nil, err
 	}
 	tau := sisoLoopDelay(plant)
 	if plant.Dt > 0 {
@@ -1927,73 +1920,18 @@ func autoCrossoverChoice(plant *System, wcTarget, pm float64) (float64, pidtuneC
 			return w, s, ok
 		}
 	}
-	return capped(wc), src, capAlt, searched, nil
+	return capped(wc), src, capAlt, nil
 }
 
-// pidtuneMinCrossover is the lowest usable gain crossover of plant: a
-// design crossing at or below it cannot pass pidTuningPolesStable's exact
-// |z| < 1 − poleStabilityTolerance(1) test, and inside the dc rounding disk
-// (dcRoundingDisk) the poles do not resolve. It is the larger of that
-// disk's edge, as a frequency, and poleStabilityTolerance(1)/Dt, or the
-// tolerance itself for a continuous plant (A2OX65 Pidtune ruling, layer 1).
-// plantCrossoverChoice also passes over crossings at or below
-// pidtuneDCLevelCrossover, formed only once a crossing is above this floor.
+// pidtuneMinCrossover is the lowest usable gain crossover of plant: a design
+// crossing at or below it cannot pass pidTuningPolesStable's exact
+// |z| < 1 − poleStabilityTolerance(1) test.
 func pidtuneMinCrossover(plant *System) float64 {
 	tol := poleStabilityTolerance(1)
-	edge := 0.0
-	if r, ok := dcRoundingDisk(plant); ok {
-		edge = r
-		if plant.Dt > 0 {
-			edge = 2 * math.Asin(min(r/2, 1)) / plant.Dt
-		}
-	}
 	if plant.Dt > 0 {
 		tol /= plant.Dt
 	}
-	return max(edge, tol)
-}
-
-// pidtuneDCLevelCrossover is, for a plant whose certified DC gain lies
-// within its own rounding bound β of 0 dB (solveDCRegular's certificate:
-// its τ = ε·(|D| + Σ|C||X|) as formed there, plus ½ulp), the lowest ω where |G| leaves the band
-// |G(0)| ± β: the gain crossings of the levels |G(0)| ± β, from the gain
-// search itself. Below it |G| stays within rounding of the level, so a 0 dB
-// crossing there is one of the stored data's rounding (0.1/(z−0.9): |G(1)| =
-// 1 + 2.8e-16 crosses at 2.5e-8). +Inf where |G| never leaves the band; 0
-// where DC is not at the level within terms, not certified, or the band's
-// crossings are not resolved (CISC3B, LI4CO5).
-func pidtuneDCLevelCrossover(plant *System) float64 {
-	n, m, p := plant.Dims()
-	if n == 0 || m != 1 || p != 1 || plant.internalDelayCount() > 0 || newDescriptorPolicy(plant).isDescriptor() {
-		return 0
-	}
-	r := solveDCRegular(nil, plant.A, plant.B, plant.C, plant.D, real(dcPoint(plant)), true)
-	if !r.certified || r.overflow || r.solveErr != nil || r.g == nil {
-		return 0
-	}
-	if len(r.tau) == 0 {
-		return 0
-	}
-	g0 := math.Abs(r.g.At(0, 0))
-	beta := r.tau[0] + 0.5*(math.Nextafter(g0, math.Inf(1))-g0)
-	if !(math.Abs(g0-1) <= beta) || !(g0 > beta) {
-		return 0
-	}
-	loop, err := newRationalLoop(plant)
-	if err != nil {
-		return 0
-	}
-	wc := math.Inf(1)
-	for _, level := range []float64{math.Nextafter(g0+beta, math.Inf(1)), math.Nextafter(g0-beta, 0)} {
-		ws, err := loop.gainCrossings(level)
-		if err != nil {
-			return 0
-		}
-		if len(ws) > 0 {
-			wc = min(wc, ws[0])
-		}
-	}
-	return wc
+	return tol
 }
 
 // pidtuneAltCrossover is the alternate crossover of plantCrossoverChoice,
@@ -2013,45 +1951,21 @@ type pidtuneAltCrossover func(nonFinite bool) (wc float64, src pidtuneCrossover,
 //
 // A gain crossing whose designs have no finite float64 realisation
 // (pidStabilityScreen.nonFinite), as one at ω ~ 1e290, is no crossover to
-// design at either: its alternate is the fallback (6KWGJ3).
+// design at either: its alternate is the fallback.
 //
-// A gain crossing above math.MaxFloat64 (errGainBeyondFloat) is no
-// crossover to design at; the reported ones below it stand. Nor is,
-// discrete, one AllMargin reports at the Nyquist frequency, the float a
-// crossing just below the exact one rounds to: the design needs wc below
-// it.
-//
-// Outside AllMargin's exact scope (errOutsideExact) the choice is made on
-// the search's crossings, searched set: a design there passes its own
-// exact checks, but a rejection of every design is no evidence that none
-// exists (pidStabilityScreen.uncertified, QUK262). Descriptor plants stay
-// outside that scope here: their exact crossings include the near-infinite
-// modes of a rounding-singular E, which no PI design can use.
-func plantCrossoverChoice(plant *System) (float64, pidtuneCrossover, pidtuneAltCrossover, bool, error) {
-	all, err := allMarginChecked(plant, false)
-	if errors.Is(err, errGainBeyondFloat) {
-		all, err = allMargin(plant, false)
-		if errors.Is(err, errGainBeyondFloat) {
-			err = nil
-		}
-	}
-	searched := errors.Is(err, errOutsideExact)
-	if searched {
-		err = nil
-	}
+// A discrete crossing reported at the Nyquist frequency is not one either:
+// the design needs wc below it.
+func plantCrossoverChoice(plant *System) (float64, pidtuneCrossover, pidtuneAltCrossover, error) {
+	all, err := allMargin(plant)
 	if err != nil {
-		return 0, pidtuneCrossGain, nil, false, err
+		return 0, pidtuneCrossGain, nil, err
 	}
 	if plant.Dt > 0 {
 		all.GainCrossFreqs = slices.DeleteFunc(slices.Clone(all.GainCrossFreqs), func(w float64) bool { return !(w < math.Pi/plant.Dt) })
 	}
 	wcMin := pidtuneMinCrossover(plant)
-	dcLevel, dcDone := 0.0, false
 	for _, w := range all.GainCrossFreqs {
-		if w > wcMin && !dcDone {
-			dcLevel, dcDone = pidtuneDCLevelCrossover(plant), true
-		}
-		if w > wcMin && w > dcLevel {
+		if w > wcMin {
 			alt := func(nonFinite bool) (float64, pidtuneCrossover, bool) {
 				if nonFinite {
 					wc, src, err := pidtuneNoCrossoverSource(plant)
@@ -2068,7 +1982,7 @@ func plantCrossoverChoice(plant *System) (float64, pidtuneCrossover, pidtuneAltC
 				wc, src, err := pidtuneNoCrossoverSource(plant)
 				return wc, src, err == nil && wc != w
 			}
-			return w, pidtuneCrossGain, alt, searched, nil
+			return w, pidtuneCrossGain, alt, nil
 		}
 	}
 	wc, src, err := pidtuneNoCrossoverSource(plant)
@@ -2077,7 +1991,7 @@ func plantCrossoverChoice(plant *System) (float64, pidtuneCrossover, pidtuneAltC
 		w := all.GainCrossFreqs[0]
 		alt = func(bool) (float64, pidtuneCrossover, bool) { return w, pidtuneCrossGain, w > 0 && w != wc }
 	}
-	return wc, src, alt, searched, err
+	return wc, src, alt, err
 }
 
 // pidtuneNoCrossoverSource is plantCrossoverSource's crossover for a plant

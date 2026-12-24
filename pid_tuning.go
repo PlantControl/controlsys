@@ -1553,9 +1553,7 @@ func tunePIDSystem(ctx context.Context, plant *System, family PidtuneType, opts 
 	// resolves the response over decades eval cannot; only a sample neither
 	// resolves fails eval. fellBack records a fallback sample: a search
 	// failing with one tells nothing of its depth, which stays blind. So
-	// does a sample eval takes from the stored model's exact response
-	// inside the dc rounding disk (sisoEval.diskExact), where its plain
-	// double solve fails as before (A2OX65 recorded scope departure).
+	// does a sample where the double solve fails.
 	pp := &pidtunePlantPoint{}
 	fellBack := false
 	resp := func(w float64) complex128 {
@@ -1566,7 +1564,7 @@ func tunePIDSystem(ctx context.Context, plant *System, family PidtuneType, opts 
 			if h, err := pp.at(plant, w); err == nil && pidFiniteComplex(h) {
 				g, eval.err, fellBack = h, nil, true
 			}
-		} else if eval.diskExact {
+		} else if eval.hard {
 			fellBack = true
 		}
 		if saved != nil {
@@ -1574,7 +1572,7 @@ func tunePIDSystem(ctx context.Context, plant *System, family PidtuneType, opts 
 		}
 		return g
 	}
-	tryResp := func(w float64) (complex128, bool) { return tryEval(eval, func() complex128 { return resp(w) }) }
+	tryResp := func(w float64) (complex128, bool) { return eval.quiet(func() complex128 { return resp(w) }) }
 	var dcEdge, nyquistEdge complex128
 	if g, ok := eval.resolve(0); ok {
 		dcEdge = g

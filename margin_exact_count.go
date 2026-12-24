@@ -160,15 +160,6 @@ func ipolyExactQuo(a, b ipoly) ipoly {
 	return ipolyPrimitive(q.trim())
 }
 
-// signAt is the sign of p at num/2^q.
-func (p ipoly) signAt(num *big.Int, q int) int {
-	if len(p) == 0 {
-		return 0
-	}
-	var s signScratch
-	return p.signAtScratch(num, q, &s)
-}
-
 // signScratch holds signAtScratch's accumulators, reused across calls so
 // refinement's many evaluations stop reallocating multi-thousand-bit
 // integers.
@@ -504,19 +495,6 @@ type crossingCounter struct {
 	s  signScratch
 }
 
-func (lp *loopPolys) crossingCounter(gamma float64) (*crossingCounter, bool) {
-	if !(gamma > 0) || math.IsInf(gamma, 0) {
-		return nil, false
-	}
-	kg := floatScale([]float64{gamma})
-	if kg > 4000 {
-		return nil, false
-	}
-	g := scaledInt(gamma, kg)
-	P := ipolyAxpy(new(big.Int).Lsh(big.NewInt(1), uint(2*kg)), lp.num2, new(big.Int).Neg(new(big.Int).Mul(g, g)), lp.den2)
-	return &crossingCounter{p: P, k: lp.k, dt: lp.dt}, true
-}
-
 // loopPolys is the explicit SISO loop (a, b, c, d) as N/D of integer
 // polynomials, exactly: in t = 2^k·s (continuous) or in the bilinear v,
 // z = (1+v)/(1−v) (discrete), with numZ, denZ in z. num2 and den2 are
@@ -526,7 +504,6 @@ type loopPolys struct {
 	num2, den2           ipoly
 	k                    int
 	dt                   float64
-	sc                   signScratch
 }
 
 func newLoopPolys(n int, a, b, c []float64, d, dt float64) (*loopPolys, bool) {
@@ -577,11 +554,6 @@ func newLoopPolys(n int, a, b, c []float64, d, dt float64) (*loopPolys, bool) {
 	}
 	lp.num2, lp.den2 = absSqIm(lp.num), absSqIm(lp.den)
 	return lp, true
-}
-
-// point is X at ω as num/2^q.
-func (cc *crossingCounter) point(w float64) (*big.Int, int) {
-	return cc.pointInto(new(big.Int), w)
 }
 
 func (cc *crossingCounter) pointInto(mi *big.Int, w float64) (*big.Int, int) {
@@ -744,120 +716,6 @@ func (cc *crossingCounter) refine(lo, hi float64) (float64, bool) {
 	return hi, true
 }
 
-// exactCrossings reconciles the gain crossings ws in (0, wTop) with the
-// stored model's exact crossing polynomial: ws where Descartes' bound on
-// its positive roots equals the crossings ws exhibits by exact sign
-// changes, or than a root-free proof on every gap between them, else the
-// exact crossings, keeping each ws value within 1e-9 of one. Crossings
-// beyond those shown come in pairs where the shown ones alternate the sign
-// of P from 0⁺ to ∞, so P of degree below shown+2 has no room for more. ok
-// is false outside the polynomial's scope (explicit delay-free SISO loops
-// whose structural core is of order up to marginCountMaxOrder) or where the
-// exact crossings are not resolved in float64.
-func (r *rationalLoop) exactCrossings(ws []float64, wTop float64) ([]float64, bool) {
-	if r.exactFailed == r.gamma && r.gamma > 0 {
-		return nil, false
-	}
-	out, ok := r.reconcileExact(ws, wTop)
-	if !ok {
-		r.exactFailed = r.gamma
-	} else {
-		r.exactShown = r.gamma
-	}
-	return out, ok
-}
-
-func (r *rationalLoop) reconcileExact(ws []float64, wTop float64) ([]float64, bool) {
-	cc, ok := r.crossingCounter()
-	if !ok {
-		return nil, false
-	}
-	if len(cc.p) == 0 {
-		return ws, true
-	}
-	p := cc.p
-	for len(p) > 0 && p[0].Sign() == 0 {
-		p = p[1:]
-	}
-	shown := 0
-	inside := 0
-	prevHi := 0.0
-	var ends []float64
-	side := p[0].Sign()
-	chained := true
-	for _, w := range ws {
-		if !(w < wTop) {
-			continue
-		}
-		inside++
-		lo, hi := w*(1-1e-9), w*(1+1e-9)
-		if lo <= prevHi {
-			break
-		}
-		prevHi = hi
-		if sl, sh := cc.signAtOmega(lo), cc.signAtOmega(hi); sl != 0 && sh != 0 && sl != sh {
-			shown++
-			ends = append(ends, lo, hi)
-			chained = chained && sl == side
-			side = sh
-		}
-	}
-	chained = chained && side == p[len(p)-1].Sign()
-	if r.firstCrossing && len(ws) > 0 && ws[0] < wTop {
-		if lo, hi := ws[0]*(1-1e-9), ws[0]*(1+1e-9); cc.firstIsolated(p, lo, hi) {
-			return ws, true
-		}
-	}
-	if shown == inside && chained && shown+2 > len(p)-1 {
-		return ws, true
-	}
-	if shown == inside && (signVariations(p) == shown || cc.gapsEmpty(p, ends)) {
-		return ws, true
-	}
-	exact, ok := cc.crossings(wTop, r.firstCrossing)
-	if !ok {
-		return nil, false
-	}
-	out := make([]float64, 0, len(exact)+1)
-	for _, c := range exact {
-		v := c
-		for _, w := range ws {
-			if math.Abs(w-c) <= 1e-9*c {
-				v = w
-				break
-			}
-		}
-		out = append(out, v)
-	}
-	for _, w := range ws {
-		if !(w < wTop) && (len(out) == 0 || out[len(out)-1] != w) {
-			out = append(out, w)
-		}
-	}
-	return out, true
-}
-
-// crossingCounter is the exact crossing polynomial of the stored loop at
-// r.gamma, formed once per level.
-func (r *rationalLoop) crossingCounter() (*crossingCounter, bool) {
-	if !(r.gamma > 0) {
-		return nil, false
-	}
-	if r.counter != nil && r.counterGamma == r.gamma {
-		return r.counter, true
-	}
-	lp := r.corePolys()
-	if lp == nil {
-		return nil, false
-	}
-	cc, ok := lp.crossingCounter(r.gamma)
-	if !ok {
-		return nil, false
-	}
-	r.counter, r.counterGamma = cc, r.gamma
-	return cc, true
-}
-
 // structuralCore is the SISO explicit sys restricted to the states that
 // the input reaches and that reach the output through the exact nonzero
 // pattern of A: the other states enter the transfer function through
@@ -927,32 +785,6 @@ func structuralCore(sys *System) *System {
 	return core
 }
 
-// exactCore is structuralCore of the stored loop for the exact paths
-// (exact responses, the exact DC limit, the exact crossing count), formed
-// once; nil outside their scope (MIMO, descriptor, internal delays) or
-// where no state is kept.
-func (r *rationalLoop) exactCore() *System {
-	if !r.coreDone {
-		r.coreDone = true
-		sys := r.eval.sys
-		if _, m, p := sys.Dims(); m == 1 && p == 1 && sys.internalDelayCount() == 0 && !newDescriptorPolicy(sys).isDescriptor() {
-			r.core = structuralCore(sys)
-		}
-	}
-	return r.core
-}
-
-// staticCore reports whether the stored SISO loop keeps no state
-// (structuralCore), n = 0 included: L is D times its delays, |L| ≡ |D|.
-func (r *rationalLoop) staticCore() bool {
-	sys := r.eval.sys
-	n, m, p := sys.Dims()
-	if m != 1 || p != 1 || sys.internalDelayCount() != 0 {
-		return false
-	}
-	return n == 0 || !newDescriptorPolicy(sys).isDescriptor() && r.exactCore() == nil
-}
-
 func (sys *System) n() int {
 	n, _, _ := sys.Dims()
 	return n
@@ -969,56 +801,6 @@ func taylorShiftBy(p ipoly, a *big.Int) ipoly {
 		}
 	}
 	return q
-}
-
-// descartesIn bounds the roots of p in (a, b) (b nil: (a, ∞)), a and b as
-// num/2^q, by Descartes' rule on the Möbius image.
-func descartesIn(p ipoly, aNum *big.Int, aQ int, bNum *big.Int, bQ int) int {
-	q := aQ
-	if bNum != nil {
-		q = max(q, bQ)
-	}
-	A := new(big.Int).Lsh(aNum, uint(q-aQ))
-	d := len(p) - 1
-	r := newIpoly(d + 1)
-	for i, c := range p {
-		r[i].Lsh(c, uint(q*(d-i)))
-	}
-	sh := taylorShiftBy(r, A)
-	if bNum == nil {
-		return signVariations(sh)
-	}
-	W := new(big.Int).Sub(new(big.Int).Lsh(bNum, uint(q-bQ)), A)
-	pw := big.NewInt(1)
-	for i := range sh {
-		sh[i].Mul(sh[i], pw)
-		pw = new(big.Int).Mul(pw, W)
-	}
-	return signVariations(taylorShift1(ipolyReverse(sh)))
-}
-
-// gapsEmpty reports whether Descartes' rule proves p root-free on each gap
-// between the disjoint brackets ends (lo, hi pairs, ascending ω), from 0 to
-// the first and from the last to ∞ (Nyquist when discrete), with exactly
-// one root in each bracket.
-func (cc *crossingCounter) gapsEmpty(p ipoly, ends []float64) bool {
-	type pt struct {
-		n *big.Int
-		q int
-	}
-	pts := []pt{{new(big.Int), 0}}
-	for _, w := range ends {
-		n, q := cc.point(w)
-		pts = append(pts, pt{n, q})
-	}
-	for i := 0; i+1 < len(pts); i++ {
-		want := i % 2
-		if descartesIn(p, pts[i].n, pts[i].q, pts[i+1].n, pts[i+1].q) != want {
-			return false
-		}
-	}
-	last := pts[len(pts)-1]
-	return descartesIn(p, last.n, last.q, nil, 0) == 0
 }
 
 // squarefreePrime is the Mersenne prime 2^61 − 1.
@@ -1093,11 +875,82 @@ func reduceModPrime(q ipoly) []uint64 {
 	return o
 }
 
-// firstIsolated reports whether Descartes' rule proves p root-free on
-// (0, lo) and with one root in (lo, hi): the first crossing, the one
-// Bandwidth's search (firstCrossing) takes, is then the bracketed one.
-func (cc *crossingCounter) firstIsolated(p ipoly, lo, hi float64) bool {
-	ln, lq := cc.point(lo)
-	hn, hq := cc.point(hi)
-	return descartesIn(p, new(big.Int), 0, ln, lq) == 0 && descartesIn(p, ln, lq, hn, hq) == 1
+// roundRoot is the float ω of the single root of the squarefree S in r:
+// r is bisected until omegaOf rounds both ends to one float.
+func (cc *crossingCounter) roundRoot(S ipoly, r rootInterval) (float64, bool) {
+	if r.exact {
+		return cc.omegaOf(r.lo, r.q), true
+	}
+	lo, hi, q := new(big.Int).Set(r.lo), new(big.Int).Set(r.hi), r.q
+	sl := S.signAtScratch(lo, q, &cc.s)
+	wl, wh := cc.omegaOf(lo, q), cc.omegaOf(hi, q)
+	m := new(big.Int)
+	for range 4096 {
+		if wl == wh {
+			return wl, true
+		}
+		m.Add(lo, hi)
+		lo.Lsh(lo, 1)
+		hi.Lsh(hi, 1)
+		q++
+		switch sm := S.signAtScratch(m, q, &cc.s); {
+		case sm == 0:
+			return cc.omegaOf(m, q), true
+		case sm == sl:
+			lo, m = m, lo
+			wl = cc.omegaOf(lo, q)
+		default:
+			hi, m = m, hi
+			wh = cc.omegaOf(hi, q)
+		}
+	}
+	return 0, false
+}
+
+// exactLoopPolys is the loopPolys of the structural core of the explicit
+// SISO sys, or with descriptor set of the descriptor SISO sys itself; nil
+// outside the exact scope.
+func exactLoopPolys(sys *System, descriptor bool) *loopPolys {
+	if _, m, p := sys.Dims(); m != 1 || p != 1 || sys.internalDelayCount() != 0 {
+		return nil
+	}
+	if newDescriptorPolicy(sys).isDescriptor() {
+		if !descriptor {
+			return nil
+		}
+		return loopPolysOf(sys)
+	}
+	if core := structuralCore(sys); core != nil {
+		return loopPolysOf(core)
+	}
+	return nil
+}
+
+func loopPolysOf(sys *System) *loopPolys {
+	n := sys.n()
+	if n > marginCountMaxOrder {
+		return nil
+	}
+	ar, br, cr := sys.A.RawMatrix(), sys.B.RawMatrix(), sys.C.RawMatrix()
+	a, b, c := make([]float64, n*n), make([]float64, n), make([]float64, n)
+	for i := range n {
+		copy(a[i*n:(i+1)*n], ar.Data[i*ar.Stride:i*ar.Stride+n])
+		b[i], c[i] = br.Data[i*br.Stride], cr.Data[i]
+	}
+	var lp *loopPolys
+	ok := false
+	if newDescriptorPolicy(sys).isDescriptor() {
+		er := sys.E.RawMatrix()
+		e := make([]float64, n*n)
+		for i := range n {
+			copy(e[i*n:(i+1)*n], er.Data[i*er.Stride:i*er.Stride+n])
+		}
+		lp, ok = newDescriptorLoopPolys(n, e, a, b, c, sys.D.At(0, 0), sys.Dt)
+	} else {
+		lp, ok = newLoopPolys(n, a, b, c, sys.D.At(0, 0), sys.Dt)
+	}
+	if !ok {
+		return nil
+	}
+	return lp
 }

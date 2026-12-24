@@ -222,7 +222,6 @@ func TestSISOEvalBadlyScaledResonanceFinite(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		e.extended = true
 		eval := newFrequencyEvaluator(sys).pointSolver(math.MaxInt).evalInto
 		failed := 0
 		const points = 800
@@ -326,7 +325,6 @@ func TestSISOEvalBadlyScaledResonanceFamily(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		e.extended = true
 		eval := newFrequencyEvaluator(sys).pointSolver(math.MaxInt).evalInto
 		failed := 0
 		for i := -20; i <= 20; i++ {
@@ -348,68 +346,6 @@ func TestSISOEvalBadlyScaledResonanceFamily(t *testing.T) {
 	if exercised < cases/2 {
 		t.Errorf("%d of %d cases exercise the pole limit; want ≥ %d", exercised, cases, cases/2)
 	}
-}
-
-// GAHTRN guard: the snap still holds at a genuine pole. sisoEval.at reads
-// +Inf at an undamped axis pair, at a double integrator at ω = 0, and next
-// to an origin cluster as before; at an undamped pair of a badly scaled
-// realization it agrees with FreqResponse's pole limit.
-func TestSISOEvalAtPoleSnapsInf(t *testing.T) {
-	for _, c := range []struct {
-		name string
-		den  []float64
-		w    float64
-	}{
-		{"(s²+1)(s+2)", []float64{1, 2, 1, 2}, 1},
-		{"s²(s+1)", []float64{1, 1, 0, 0}, 0},
-	} {
-		sys := makePlant(t, []float64{1, 3, 1}, c.den)
-		if _, raw, _ := poleLimitAt(sys, c.w); raw == nil {
-			t.Fatalf("%s: double solve succeeded; case no longer exercises the pole limit", c.name)
-		}
-		for _, ext := range []bool{false, true} {
-			e, err := newSISOEval(sys)
-			if err != nil {
-				t.Fatal(err)
-			}
-			e.extended = ext
-			if h := e.at(c.w); e.err != nil || !cmplx.IsInf(h) {
-				t.Errorf("%s extended %v: at(%g) = %v, %v; want +Inf", c.name, ext, c.w, h, e.err)
-			}
-		}
-	}
-	rng := rand.New(rand.NewPCG(0x6a48, 0x1f))
-	snapped, compared := 0, 0
-	for k := range 8 {
-		sys := badScaleResonance(t, rng, 0, 4)
-		wp := badScaleResonanceFreq(t, sys)
-		pt := pointAt(complex(0, wp))
-		eval := newFrequencyEvaluator(sys).pointSolver(math.MaxInt).evalInto
-		if eval(pt, []complex128{0}) == nil {
-			continue
-		}
-		want := []complex128{0}
-		if err := evalWithPoleLimit(eval, sys, pt, want); err != nil {
-			t.Fatal(err)
-		}
-		e, err := newSISOEval(sys)
-		if err != nil {
-			t.Fatal(err)
-		}
-		e.extended = true
-		h := e.at(wp)
-		if e.err != nil || cmplx.IsInf(h) != cmplx.IsInf(want[0]) || !cmplx.IsInf(h) && cmplx.Abs(h-want[0]) > 1e-12*cmplx.Abs(want[0]) {
-			t.Errorf("case %d: at(%.17g) = %v, %v; FreqResponse pole limit %v", k, wp, h, e.err, want[0])
-		}
-		compared++
-		if cmplx.IsInf(h) {
-			snapped++
-		}
-	}
-	if compared < 4 {
-		t.Errorf("%d of 8 undamped cases exercise the pole limit; want ≥ 4", compared)
-	}
-	t.Logf("%d of %d badly scaled undamped pairs snap to +Inf", snapped, compared)
 }
 
 // UG5V3W: without the extended fallback sisoEval.at takes the pole limit

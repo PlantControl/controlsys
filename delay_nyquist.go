@@ -113,73 +113,13 @@ func delayLoopFromSystem(sys *System, context string) (*delayLoop, error) {
 		return nil, err
 	}
 	l := &delayLoop{sys: sys, at: eval.at, eval: eval, cert: cert, tail: bound.at, tailLimit: bound.at(math.Inf(1)), tau: sisoLoopDelay(sys)}
-	eval.extended, eval.ddAllow = true, l.ddAllowed
+	eval.allow = l.trusted
 	if sys.IsContinuous() {
 		l.atS = eval.atComplex
-		l.at = l.axisAt
 	}
 	l.addPoles(poles)
 	return l, nil
 }
-
-// axisAt is eval.at with the double-double fallback also where the double
-// solve fails at a point the pole limit mistakes for a pole: within 1e-6 of
-// a crowd of poles at the origin poleSpacing skips them all, so at a
-// non-pole ω ~ 4e-7 next to a double integrator and a real pole at 1.3e-7
-// it returns +Inf without an error, and refine reported an axis root there.
-// At a true pole the fallback fails and +Inf stands.
-func (l *delayLoop) axisAt(w float64) complex128 {
-	v := l.eval.at(w)
-	if finite(v) || l.failed() || !l.ddAllowed(w) {
-		return v
-	}
-	if h, ok := l.eval.atComplex(complex(0, w), true); ok && finite(h) {
-		return h
-	}
-	return v
-}
-
-// ddAllowed reports whether the double-double fallback may evaluate L(jω):
-// where a boundary pole is nearest, so the walk resolves indentations next
-// to crowded axis poles, and where no other pole q with |Re q| <
-// ddTrustRe·ρ lies within ddDenyReach·|Re q| of jω. There a double failure
-// must stand, so that clusterWinding counts the roots: the fallback would
-// let the uniform walk miss the phase turn of a pole that close to the axis. Farther out, as in
-// the wide band where a companion realization of a near-double lightly
-// damped pair is too ill-conditioned for the double solve, the fallback
-// evaluates L and the failure at the pole frequency still reaches
-// clusterWinding.
-func (l *delayLoop) ddAllowed(w float64) bool {
-	s := complex(0, w)
-	rho := 0.0
-	for _, p := range l.poles {
-		rho = max(rho, cmplx.Abs(p))
-	}
-	best, boundary, inReach := math.Inf(1), false, false
-	for _, p := range l.poles {
-		d := cmplx.Abs(p - s)
-		b := classifyPoleStability(p, true, poleStabilityTolerance(p)) == poleClassBoundary
-		if d < best || (d == best && !b) {
-			best, boundary = d, b
-		}
-		re := math.Abs(real(p))
-		inReach = inReach || !b && re < ddTrustRe*rho && d <= ddDenyReach*re
-	}
-	return boundary || !inReach
-}
-
-// ddDenyReach: 2..10 cleared 2400 probed near-double-pair loops with no
-// wrong verdict; >= 100 left many errors standing.
-const ddDenyReach = 10
-
-// ddTrustRe exempts a pole q with |Re q| >= ddTrustRe·ρ, ρ the largest pole
-// modulus, from the denial: rounding moves a k-fold cluster by about
-// eps^(1/k)·ρ, below 0.1·ρ for k < 16, so the side of the axis q lies on is
-// not in doubt. Such a pole, as a real pole at 0.022 beside a crowded origin
-// cluster, otherwise denies the fallback over [0, 10|q|], where the double
-// solve fails, so the walk from a verified circle around the cluster could
-// not start.
-const ddTrustRe = 0.1
 
 func sisoLoopDelay(sys *System) float64 {
 	tau := 0.0
@@ -198,6 +138,25 @@ func sisoLoopDelay(sys *System) float64 {
 		}
 	}
 	return tau
+}
+
+// trusted reports whether a singular double solve at jω may be recovered in
+// higher precision: where the nearest pole is an axis pole, which the walk
+// indents, or no pole lies that close to the axis beside ω. Elsewhere the
+// failure must stand, so that clusterWinding counts the roots: the walk would
+// step over the phase turn of a pole there.
+func (l *delayLoop) trusted(w float64) bool {
+	best, axis, beside := math.Inf(1), false, false
+	for _, p := range l.poles {
+		d := cmplx.Abs(p - complex(0, w))
+		onAxis := classifyPoleStability(p, true, poleStabilityTolerance(p)) == poleClassBoundary
+		if d < best || d == best && !onAxis {
+			best, axis = d, onAxis
+		}
+		re := math.Abs(real(p))
+		beside = beside || !onAxis && re < 0.1*cmplx.Abs(p) && d <= 10*re
+	}
+	return axis || !beside
 }
 
 func (l *delayLoop) addPoles(poles []complex128) {
@@ -2005,7 +1964,7 @@ func (l *delayLoop) sampleValue(w float64) (complex128, bool) {
 // atComplex evaluates L(s) at a point off the axis without recording a
 // failure. With dd, where the double solve is singular, as within ~1e-3 of
 // an integrator triple with sub-1e-6 real poles, it falls back to
-// ddSISOResponse without at's ddAllow gate: that gate guards the uniform
+// ddSISOResponse without the delayLoop.trusted gate: that guards the uniform
 // axis walk, while verifyCluster bisects the circle to clusterStep and
 // checks the winding and the axis agreement itself.
 func (e *sisoEval) atComplex(s complex128, dd bool) (complex128, bool) {

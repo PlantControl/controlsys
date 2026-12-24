@@ -266,14 +266,6 @@ func markovExact(a, b, c dyadicImage) exactZeroVerdict {
 	return markovExactSteps(a, b, c, a.rows)
 }
 
-func newCrossingCounter(n int, a, b, c []float64, d, dt, gamma float64) (*crossingCounter, bool) {
-	lp, ok := newLoopPolys(n, a, b, c, d, dt)
-	if !ok {
-		return nil, false
-	}
-	return lp.crossingCounter(gamma)
-}
-
 func denseCopyTo(dst, src *mat.Dense) {
 	if src == nil {
 		dRaw := dst.RawMatrix()
@@ -396,7 +388,7 @@ func (st staircase) zeros() ([]complex128, error) {
 }
 
 func plantCrossoverSource(plant *System) (float64, pidtuneCrossover, error) {
-	wc, src, _, _, err := plantCrossoverChoice(plant)
+	wc, src, _, err := plantCrossoverChoice(plant)
 	return wc, src, err
 }
 

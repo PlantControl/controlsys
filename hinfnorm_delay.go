@@ -20,6 +20,7 @@ var errDelayPeakUnsupported = fmt.Errorf("peak gain outside the certified delay 
 // whose characteristic function χ(s) = det(sI−A)·det(I − H22(s)Δ(s)) is
 // entire, so its closed-loop roots are the zeros of χ.
 type delayLFT struct {
+	allow   func(w float64) bool // see sisoEval.allow
 	sys     *System
 	n, m, p int
 	nd      int
@@ -31,11 +32,8 @@ type delayLFT struct {
 	h22sys *System
 	h22    func(frequencyPoint, []complex128) error
 	hbuf   []complex128
-	// ddAllow limits the double-double fallback of h22Det; see
-	// delayLoop.ddAllowed.
-	ddAllow func(w float64) bool
-	lu      []complex128
-	piv     []int
+	lu     []complex128
+	piv    []int
 
 	g       func(frequencyPoint, []complex128) error
 	gbuf    []complex128
@@ -233,16 +231,19 @@ func (e *delayLFT) char(w float64) complex128 {
 func (e *delayLFT) h22Det(w float64) (complex128, bool) {
 	pt := e.td.frequencyPoint(w)
 	if e.h22 != nil {
-		if err := evalWithPoleLimitGated(e.h22, e.h22sys, pt, e.hbuf, ddGate{allow: e.ddAllow, w: w}); err != nil {
-			h, ok := complex(0, 0), false
-			if len(e.hbuf) == 1 && (e.ddAllow == nil || e.ddAllow(w)) {
-				h, ok = ddSISOResponse(e.h22sys, pt)
-			}
-			if !ok {
-				e.fail(w, err)
-				return 0, false
-			}
-			e.hbuf[0] = h
+		hard := false
+		eval := func(pt frequencyPoint, dst []complex128) error {
+			err := e.h22(pt, dst)
+			hard = hard || err != nil
+			return err
+		}
+		err := evalWithPoleLimit(eval, e.h22sys, pt, e.hbuf)
+		if err == nil && hard && e.allow != nil && !e.allow(w) {
+			err = ErrSingularTransform
+		}
+		if err != nil {
+			e.fail(w, err)
+			return 0, false
 		}
 	} else {
 		copy(e.hbuf, e.d22Complex())
@@ -627,7 +628,7 @@ func (e *delayLFT) loop(axisOnly bool) *delayLoop {
 		l.tau += t
 	}
 	l.addPoles(e.poles)
-	e.ddAllow = l.ddAllowed
+	e.allow = l.trusted
 	return l
 }
 
