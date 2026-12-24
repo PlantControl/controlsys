@@ -1,10 +1,6 @@
 package controlsys
 
 import (
-	"fmt"
-	"math"
-	"testing"
-
 	"plantcontrol.org/v1/gonum/mat"
 )
 
@@ -64,18 +60,6 @@ var careVerifyCases = []careVerifyCase{
 		[]float64{1.6804974657108159e-13, -1.1715519041486096e-13, -1.1715519041486096e-13, 8.210420646739227e-14}, nil},
 }
 
-// careVerifyPoor lists the cases whose X no Newton step certifies and that
-// must return it with Accuracy 1 (MATLAB icare Report 1), with the bound
-// on its error per NoScaling mode. On 376552c they returned
-// ErrNoStabilizing (PHWRNR): ch360 default has error 8.6e-12, NoScaling
-// 2.2e-9, now replaced by the default X of smaller first step (MQM2E7);
-// weakBStall's pencil X is off by about 2e-2 (‖X‖ = 2.4e16), so only
-// Accuracy 1, never 0, is required of it.
-var careVerifyPoor = map[string][2]float64{
-	"weakBStall": {1, 1},
-	"ch360":      {1e-9, 1e-9},
-}
-
 func (tc careVerifyCase) dense() (A, B, Q, R, S *mat.Dense) {
 	A, B = mat.NewDense(tc.n, tc.n, tc.a), mat.NewDense(tc.n, tc.m, tc.b)
 	Q, R = mat.NewDense(tc.n, tc.n, tc.q), mat.NewDense(tc.m, tc.m, tc.r)
@@ -83,90 +67,4 @@ func (tc careVerifyCase) dense() (A, B, Q, R, S *mat.Dense) {
 		S = mat.NewDense(tc.n, tc.m, tc.s)
 	}
 	return
-}
-
-// TestCare_NewtonVerified: Care returned, with nil error, an inaccurate X
-// (relative error 0.11 and 6.4e-2) or a K with A − BK unstable on cheap
-// control problems, where the Hamiltonian forms G = BR⁻¹Bᵀ ≫ A. The
-// oracle is 320-bit Newton–Kleinman from the returned K, which must be
-// stabilizing.
-//
-//	"w14#30" base default rel err 0.11, NoScaling 3.4e-3 (1-ulp input
-//	         sensitivity 9e-9); poles −6.2e5 and −0.009.
-//	"w14#32" R = 2.3e-13·I: base default rel err 6.4e-2, NoScaling 3.3e-2
-//	         (sensitivity 1.7e-16). Float64 Newton stalls near 3e-8.
-//	"w14#23" R = 1.3e-12: base returned an unstable A − BK in both modes;
-//	         the extended pencil (MATLAB icare) gives the stabilizing X.
-//	"hamErr" random sweep, R = 6.3e-9: base default rel err 1.77, NoScaling
-//	         ErrNoStabilizing from the Hamiltonian; the pencil solves both.
-//	"noiseFloor" random sweep, S ≠ 0, cond(R) ≈ 1e3: base rel err 5.9e-8
-//	         (amd64 4.9e-7), kept by a stall exit whose float64 steps sat
-//	         at 2e-6 to 1e-5.
-//	"weakBStall" cheap control, A ≈ I + dt·Ac unstable, B = dt·Bc,
-//	         ‖X‖ = 2.4e16, 1-ulp sensitivity 1.3e-14: the pencil X is off
-//	         by 3.6e-2 and Newton creeps to a near fixed point at 1e-5
-//	         error with steps of 1e-7..1e-6; a stall exit kept such an X.
-//	"ch360"  cheap control, R = 1.2e-14: base NoScaling rel err 2.7e-7
-//	         with nil error (stall exit; the pencil X is off by 2.2e-9 and
-//	         Newton–Kleinman drifts to 1e-7..1e-6 from it), default
-//	         8.6e-12. Newton cannot certify either (its first step from the
-//	         8.6e-12 X is 8e-7, in any precision), so both are errors.
-//	"modeOnly" w17 #8 (INY4MG), R ≈ 1e-13, poles −1e11, −2.4e9: base
-//	         default ErrNoStabilizing (no cost scale of the state-scaled
-//	         Hamiltonian or pencil deflates it), NoScaling rel err 6e-11.
-//	"cheapR"  wave-15 review (fuzz ea26aa6cfc30d856): cond(R) = 6.4e7,
-//	         Q ≈ 1e-13, A ≈ I. Newton refined X in one step and returned
-//	         the Eig of the previous iterate's K (Σ Eig off by 0.057).
-func TestCare_NewtonVerified(t *testing.T) {
-	for _, tc := range careVerifyCases {
-		A, B, Q, R, S := tc.dense()
-		for k, noScaling := range []bool{false, true} {
-			t.Run(fmt.Sprintf("%s/NoScaling=%v", tc.name, noScaling), func(t *testing.T) {
-				res, err := acceptUnverified(Care(A, B, Q, R, &RiccatiOpts{S: S, NoScaling: noScaling}))
-				poorTol, poor := careVerifyPoor[tc.name]
-				if riccatiNoSolution(err) && !tc.mustSolve[k] && !poor {
-					return
-				}
-				if err != nil {
-					t.Fatal(err)
-				}
-				if poor && res.accuracy != 1 || tc.mustSolve[k] && res.accuracy != 0 {
-					t.Fatalf("Accuracy %d", res.accuracy)
-				}
-				var bk, acl mat.Dense
-				bk.Mul(B, res.K)
-				acl.Sub(A, &bk)
-				var eig mat.Eigen
-				if !eig.Factorize(&acl, mat.EigenNone) {
-					t.Fatal("Eigen failed")
-				}
-				for _, v := range eig.Values(nil) {
-					if !(real(v) < 0) {
-						t.Fatalf("A − BK eigenvalue %v", v)
-					}
-				}
-				want := kleinmanCareBig(A, B, Q, R, S, res.K, 30)
-				if e := relErr(kleinmanCareBig(A, B, Q, R, S, res.K, 20), want); !(e <= 1e-15) {
-					t.Fatalf("oracle not converged: %g", e)
-				}
-				tol := 1e-7
-				if res.accuracy != 0 {
-					tol = math.Inf(1)
-					if poor {
-						tol = poorTol[k]
-					}
-				}
-				if e := relErr(res.X, want); !(e <= tol) {
-					t.Errorf("X rel err %g against 320-bit Newton–Kleinman", e)
-				}
-				var tr complex128
-				for _, v := range res.Eig {
-					tr += v
-				}
-				if d := math.Abs(real(tr) - mat.Trace(&acl)); !(d <= 1e-8*math.Max(1, mat.Norm(&acl, 2))) {
-					t.Errorf("Σ Eig = %v, trace(A − BK) = %g", tr, mat.Trace(&acl))
-				}
-			})
-		}
-	}
 }

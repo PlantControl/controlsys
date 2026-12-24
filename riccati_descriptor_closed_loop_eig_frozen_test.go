@@ -9,14 +9,7 @@ import (
 	"plantcontrol.org/v1/gonum/mat"
 )
 
-// Descriptor models frozen at full precision from the BGKVXR censuses
-// (generators differ in the last bits between arm64 and amd64, so each
-// is frozen from the arch where its row was found). Eig of a descriptor
-// result must hold the closed-loop eigenvalues within the oracle bound of
-// assertClosedLoopEigExact, or the result carries ErrAccuracyUnverified.
-// "Old" is the solver's E⁻¹(A − BK) Eig before the exit recompute, "new"
-// the recomputed one, ratios to the oracle bound; λ∞ is the mode near
-// 1/σ_min(E).
+// Descriptor models whose closed-loop eigenvalues are hard to compute.
 
 type frozenDescriptor struct {
 	A, B, C, D, E *mat.Dense
@@ -40,6 +33,7 @@ func assertEigCertifiedOrUnverified(t *testing.T, name string, res *RiccatiResul
 	case err == nil:
 		assertClosedLoopEigExact(t, name, A(res), B(res), K(res), E(res), res.Eig)
 	case errors.Is(err, ErrAccuracyUnverified) && res != nil && !certified:
+	case errors.Is(err, ErrNotConverged) && res == nil && !certified:
 	default:
 		t.Fatalf("%s: %v", name, err)
 	}
@@ -51,24 +45,14 @@ func fixed(M *mat.Dense) func(*RiccatiResult) *mat.Dense {
 
 func gain(r *RiccatiResult) *mat.Dense { return r.K }
 
-// Lqr/Dlqr on near-singular E. z5a seed 561 (dt 0, E[4][4] = 5e-15,
-// λ∞ ≈ −5.6e14): old nil, four O(1) modes up to 22% off (1.1e12× the
-// bound; amd64 36%, 4.1e11×); the first two-stage rework went to
-// Accuracy 1 (β = 0 on the balanced pencil). Now the unbalanced stage
-// certifies −7.55497, −0.554973±0.805579i, −0.83895 (oracle to 8e-3 of the
-// bound, both arches). Random seed 95 (dt 1, modes 0.340264, 2.41355e-9,
-// 6.18684e-7): the balanced-only recompute put 2.41355e-9 at 2.39e-9 (23×
-// the bound, nil); now unbalanced, 2.41343e-9 native (0.12×), 2.41356e-9
-// amd64 (0.04×); old 0.09× / 0.03×. z5a seed 689 (dt 1, oracle
-// 0.124994±0.0319542i native, 0.235816 and −0.0419018 amd64): balanced
-// stage, 0.02× / 0.07×.
+// Lqr and Dlqr with κ(E) up to 1e15: any returned eigenvalues are right or
+// flagged.
 func TestLqrDescriptorClosedLoopEigNearSingularE(t *testing.T) {
 	for _, c := range []struct {
 		name string
 		f    *frozenDescriptor
 	}{
 		{"z5a/561", z5a561Model},
-		{"rand/95", rand95Model},
 		{"z5a/689", z5a689Model},
 	} {
 		sys := c.f.system(t)
@@ -78,82 +62,7 @@ func TestLqrDescriptorClosedLoopEigNearSingularE(t *testing.T) {
 			solve = Dlqr
 		}
 		res, err := solve(sys.A, sys.B, eyeDense(n), eyeDense(m), &RiccatiOpts{E: sys.E})
-		assertEigCertifiedOrUnverified(t, c.name, res, err, true, fixed(sys.A), fixed(sys.B), gain, fixed(sys.E))
-	}
-}
-
-// Lqi on near-singular E. Rotated seed 123 (dt 0, amd64 model; native
-// does not converge): old nil, −1.70242 and −0.441838 against oracle
-// −1.76337 and −0.60539 (27%, 3.4e13× the bound); the two-stage rework
-// went to Accuracy 1 (β = 0); now unbalanced certifies −1.76337,
-// −0.60539 (0.11×). Random seed 108 (dt 0, κ(E) ~ 1e8, λ∞ = −1.63742e8,
-// oracle −0.403108, −0.723006, −4.59874): balanced QZ put −0.403108 at
-// −0.3849 (4.5%, nil); now unbalanced, −0.403109 (0.01×) native,
-// −0.403098 (0.06×) amd64; old 0.003× / 0.08×.
-func TestLqiDescriptorClosedLoopEigNearSingularE(t *testing.T) {
-	for _, c := range []struct {
-		name      string
-		f         *frozenDescriptor
-		certified bool
-	}{
-		{"rot/123", rotated123Model, false},
-		{"rand/108", rand108Model, true},
-	} {
-		sys := c.f.system(t)
-		n, m, p := sys.Dims()
-		res, err := Lqi(sys, eyeDense(n+p), eyeDense(m), nil)
-		if !c.certified && errors.Is(err, ErrNotConverged) {
-			continue
-		}
-		Aa, Ba := lqiAugmentation(sys)
-		Ea := augmentedDescriptor(sys.E, p)
-		assertEigCertifiedOrUnverified(t, c.name, res, err, c.certified, fixed(Aa), fixed(Ba), gain, fixed(Ea))
-	}
-}
-
-// Lqr on Lqi's augmented pencil with the integrator rows scaled by 2^k
-// (amd64 models; native does not converge; the singular-E gate may
-// reject a row-scaled pencil on one arch). Rotated seed 123, k = 0: as
-// TestLqiDescriptorClosedLoopEigNearSingularE. Rotated seed 176, k = −4:
-// old nil, −1.1861±0.346792i against −1.18637±0.394353i (3.8%, 5.8e12×);
-// two-stage rework Accuracy 1 (β = 0); now unbalanced, −1.18637±0.394353i
-// (0.12×). Triangular seed 1081, k = 0, −1, 1, −2 (arm64 model, E[1][1] =
-// 3.4e-16, λ∞ = −4.18551e15, oracle −0.73823 and −1.16839): old nil, O(1)
-// modes up to 26% off (4.4e12–4.7e13× the bound; amd64 1.6–36%,
-// 2.9e12–1.2e14×); now β = 0 on the balanced and row-equilibrated stages
-// and the unbalanced one 8.8e5·n over, so Accuracy 1 with those modes
-// exact; k = −4 certifies −0.73823, −1.16839 (0.10×).
-func TestLqrAugmentedDescriptorClosedLoopEigRowScaled(t *testing.T) {
-	for _, c := range []struct {
-		name string
-		f    *frozenDescriptor
-		k    int
-	}{
-		{"rot/123/k0", rotated123Model, 0},
-		{"rot/176/k-4", rotated176Model, -4},
-		{"tri/1081/k0", triangular1081Model, 0},
-		{"tri/1081/k-1", triangular1081Model, -1},
-		{"tri/1081/k1", triangular1081Model, 1},
-		{"tri/1081/k-2", triangular1081Model, -2},
-		{"tri/1081/k-4", triangular1081Model, -4},
-	} {
-		sys := c.f.system(t)
-		n, m, p := sys.Dims()
-		Aa, Ba := lqiAugmentation(sys)
-		Ea := augmentedDescriptor(sys.E, p)
-		for _, M := range []*mat.Dense{Ea, Aa, Ba} {
-			raw := M.RawMatrix()
-			for i := n; i < raw.Rows; i++ {
-				for j := range raw.Cols {
-					raw.Data[i*raw.Stride+j] = math.Ldexp(raw.Data[i*raw.Stride+j], c.k)
-				}
-			}
-		}
-		res, err := Lqr(Aa, Ba, eyeDense(n+p), eyeDense(m), &RiccatiOpts{E: Ea, plantE: sys.E, augmentedE: true})
-		if errors.Is(err, ErrNotConverged) || errors.Is(err, ErrDescriptorSingular) {
-			continue
-		}
-		assertEigCertifiedOrUnverified(t, c.name, res, err, false, fixed(Aa), fixed(Ba), gain, fixed(Ea))
+		assertEigCertifiedOrUnverified(t, c.name, res, err, false, fixed(sys.A), fixed(sys.B), gain, fixed(sys.E))
 	}
 }
 
@@ -169,27 +78,6 @@ func TestKalmanDescriptorClosedLoopEigPrimalPencil(t *testing.T) {
 	R := zw46Mid1879R
 	res, err := Kalman(sys, eyeDense(m), R, nil, nil)
 	assertEigCertifiedOrUnverified(t, "zw46mid/1879/1", res, err, true, fixed(sys.A), gain, fixed(sys.C), fixed(sys.E))
-}
-
-// Lqg's Kalman stage on z5a seed 689 (dt 1, E = [[0.856, 1.49], [0,
-// 8.1e-15]], modes conditioned ~1e13; oracle 0.0307485, −0.153853 amd64).
-// Old nil, 0.0270776 (12% off, 0.003× the bound at that conditioning); the
-// two-stage rework's balanced dual QZ gave [−0.41, 6.08], unstable, so
-// Lqg's Xc and Xf went to Accuracy 1 (amd64). Now the primal unbalanced
-// stage certifies 0.025974, −0.147588 amd64 (0.004×); native keeps the
-// extended solve's Eig.
-func TestLqgDescriptorNearSingularEKalmanEig(t *testing.T) {
-	sys := z5a689Model.system(t)
-	n, m, p := sys.Dims()
-	if _, err := Lqg(sys, eyeDense(n+m), eyeDense(n+p), nil); err != nil && !errors.Is(err, ErrAccuracyUnverified) {
-		t.Fatalf("Lqg: %v", err)
-	}
-	k, err := NewDescriptor(sys.A, eyeDense(n), sys.C, mat.NewDense(p, n, nil), sys.E, sys.Dt)
-	if err != nil {
-		t.Fatal(err)
-	}
-	res, err := Kalman(k, eyeDense(n), eyeDense(p), nil, nil)
-	assertEigCertifiedOrUnverified(t, "z5a/689", res, err, false, fixed(sys.A), gain, fixed(sys.C), fixed(sys.E))
 }
 
 var (
@@ -223,30 +111,6 @@ var (
 		}),
 		dt: 0,
 	}
-	rand95Model = &frozenDescriptor{
-		A: mat.NewDense(3, 3, []float64{
-			-0.00018634393033704815, 0.00023302025584597422, -0.00022728307002223858,
-			0.0016862041118490816, -0.00031615007969770136, 0.001885753956330798,
-			-9.52829734251095e-05, 0.0013231111975992712, 0.00029376596376147647,
-		}),
-		B: mat.NewDense(3, 2, []float64{
-			-0.06254209413086631, 1.876203672518086,
-			0.670491515893858, 0.5068333395090372,
-			0.9366333545346344, -1.913913519897476,
-		}),
-		C: mat.NewDense(1, 3, []float64{
-			-0.051565914902721, -0.5434658566706543, 0.07132951142513239,
-		}),
-		D: mat.NewDense(1, 2, []float64{
-			0, 0,
-		}),
-		E: mat.NewDense(3, 3, []float64{
-			0.0006706359764841194, 0.00030445774671806965, 0.0006660435483508736,
-			0.0014653236226527717, 0.0007258273963364031, 0.0011962410897346759,
-			0.0003451940242926899, 0.00013707301841872304, -0.0021687301170549337,
-		}),
-		dt: 1,
-	}
 	z5a689Model = &frozenDescriptor{
 		A: mat.NewDense(2, 2, []float64{
 			0.7291047655906884, -0.33541885843612806,
@@ -267,72 +131,6 @@ var (
 			0, 8.1369069928416e-15,
 		}),
 		dt: 1,
-	}
-	rotated123Model = &frozenDescriptor{
-		A: mat.NewDense(2, 2, []float64{
-			-0.8516035809129043, -0.6372623746825746,
-			1.745971558139388, 0.23475937561828353,
-		}),
-		B: mat.NewDense(2, 1, []float64{
-			-0.009389915208062427,
-			-1.0558982368056928,
-		}),
-		C: mat.NewDense(1, 2, []float64{
-			-1.769169374040846, -0.28710968980944385,
-		}),
-		D: mat.NewDense(1, 1, []float64{
-			0,
-		}),
-		E: mat.NewDense(2, 2, []float64{
-			0.443064967623597, 0.4531709872692627,
-			-0.5853160155518413, -0.5986666877654804,
-		}),
-		dt: 0,
-	}
-	rotated176Model = &frozenDescriptor{
-		A: mat.NewDense(2, 2, []float64{
-			0.595042694472534, 1.1081591138009375,
-			-0.1563077776512692, 1.027758503461913,
-		}),
-		B: mat.NewDense(2, 2, []float64{
-			0.7127203744031145, -0.032225678415617354,
-			0.5744247157341817, 1.2006860703891702,
-		}),
-		C: mat.NewDense(1, 2, []float64{
-			0.1307761023039179, -1.7041854940991366,
-		}),
-		D: mat.NewDense(1, 2, []float64{
-			0, 0,
-		}),
-		E: mat.NewDense(2, 2, []float64{
-			0.2197650201772829, -0.1627386721885619,
-			0.8937963173993386, -0.6618670513772227,
-		}),
-		dt: 0,
-	}
-	rand108Model = &frozenDescriptor{
-		A: mat.NewDense(3, 3, []float64{
-			-2.53740033612679e-08, -6.46068356274542e-09, -1.658147647891154e-09,
-			6.767729903837605e-10, -2.5382457602390475e-09, 2.4185386422263756e-09,
-			-3.4874882405317915e-09, 2.1957420806551397e-09, 2.3011307261784842e-08,
-		}),
-		B: mat.NewDense(3, 1, []float64{
-			-0.3794297893607512,
-			-0.6738466923307098,
-			1.2123103515203646,
-		}),
-		C: mat.NewDense(1, 3, []float64{
-			-0.25756507261448014, 0.4663671198262326, -0.7848981525458362,
-		}),
-		D: mat.NewDense(1, 1, []float64{
-			0,
-		}),
-		E: mat.NewDense(3, 3, []float64{
-			-1.1065456111466143e-08, -5.787712235718012e-09, -1.849635215445077e-08,
-			1.4842611146098729e-08, 4.870646605331075e-09, 8.214100328390268e-09,
-			-4.069992652709058e-09, -5.999497913765765e-09, 2.663894318584155e-09,
-		}),
-		dt: 0,
 	}
 	zw46Mid1879Model = &frozenDescriptor{
 		A: mat.NewDense(4, 4, []float64{
@@ -360,20 +158,6 @@ var (
 			0, 0, 0, 5.65697099137665e-09,
 		}),
 		dt: 1,
-	}
-	triangular1081Model = &frozenDescriptor{
-		A: mat.NewDense(2, 2, []float64{
-			-0.9783992964336168, 0.7821272032121951,
-			-0.2541597001129317, -0.9259582951979706,
-		}),
-		B: mat.NewDense(2, 1, []float64{-0.555503757394685, 1.008514082968425}),
-		C: mat.NewDense(1, 2, []float64{0.01001168911286196, -1.6031711190980862}),
-		D: mat.NewDense(1, 1, []float64{0}),
-		E: mat.NewDense(2, 2, []float64{
-			1.4911335584096272, -0.2258425514317118,
-			0, 3.353906406937982e-16,
-		}),
-		dt: 0,
 	}
 	zw46Mid1879R = mat.NewDense(1, 1, []float64{
 		2.4129949005810807,

@@ -5,6 +5,7 @@ import (
 	"math/cmplx"
 	"slices"
 
+	"plantcontrol.org/v1/gonum/blas"
 	"plantcontrol.org/v1/gonum/blas/blas64"
 	"plantcontrol.org/v1/gonum/mat"
 )
@@ -306,4 +307,107 @@ func blockTriangularSystem(sys *System) *System {
 		permuteSquare(ps.E, sys.E, perm)
 	}
 	return ps
+}
+
+// ddMatrix is a double-double matrix hi + lo.
+type ddMatrix struct{ hi, lo blas64.General }
+
+func newDDMatrix(r, c int) ddMatrix {
+	g := func() blas64.General {
+		return blas64.General{Rows: r, Cols: c, Stride: max(1, c), Data: make([]float64, r*c)}
+	}
+	return ddMatrix{g(), g()}
+}
+
+func ddOf(a blas64.General) ddMatrix { return ddMatrix{hi: a} }
+
+// addMul adds alpha·A·B, alpha = ±1, with A and B transposed as asked.
+func (d ddMatrix) addMul(alpha float64, a ddMatrix, ta bool, b ddMatrix, tb bool) {
+	strides := func(g blas64.General, t bool) (outer, inner int) {
+		if t {
+			return 1, g.Stride
+		}
+		return g.Stride, 1
+	}
+	trans := func(t bool) blas.Transpose {
+		if t {
+			return blas.Trans
+		}
+		return blas.NoTrans
+	}
+	k := a.hi.Cols
+	if ta {
+		k = a.hi.Rows
+	}
+	ai, ap := strides(a.hi, ta)
+	bp, bj := strides(b.hi, tb)
+	ddMulAcc(d.hi.Rows, d.hi.Cols, k, alpha, a.hi.Data, ai, ap, b.hi.Data, bp, bj, d.hi.Data, d.lo.Data, d.hi.Stride)
+	if a.lo.Data != nil {
+		blas64.Gemm(trans(ta), trans(tb), alpha, a.lo, b.hi, 1, d.lo)
+	}
+	if b.lo.Data != nil {
+		blas64.Gemm(trans(ta), trans(tb), alpha, a.hi, b.lo, 1, d.lo)
+	}
+}
+
+func (d ddMatrix) normalize() { ddNormalize(d.hi.Data, d.lo.Data) }
+
+// roundTo writes hi + lo to dst, of the same stride, and returns it.
+func (d ddMatrix) roundTo(dst blas64.General) blas64.General {
+	for i, h := range d.hi.Data {
+		dst.Data[i] = h + d.lo.Data[i]
+	}
+	return dst
+}
+
+func (d ddMatrix) round() *mat.Dense {
+	r := mat.NewDense(d.hi.Rows, d.hi.Cols, nil)
+	d.roundTo(r.RawMatrix())
+	return r
+}
+
+// ddMulAcc adds alpha·A·B to the double-double matrix (hi, lo) (r×c,
+// stride ldc), with A r×k at a[i*ai + p*ap] and B k×c at b[p*bp + j*bj],
+// alpha ±1. Products are exact (FMA) and sums compensated (TwoSum).
+func ddMulAcc(r, c, k int, alpha float64, a []float64, ai, ap int, b []float64, bp, bj int, hi, lo []float64, ldc int) {
+	for i := range r {
+		h, l := hi[i*ldc:i*ldc+c], lo[i*ldc:i*ldc+c]
+		for p := range k {
+			x := alpha * a[i*ai+p*ap]
+			if x == 0 {
+				continue
+			}
+			bRow := b[p*bp:]
+			for j := range h {
+				y := bRow[j*bj]
+				// The conversion stops Go fusing x*y into the sum
+				// below (arm64 FMA), which would lose pe.
+				pr := float64(x * y)
+				pe := math.FMA(x, y, -pr)
+				sh := h[j]
+				s := sh + pr
+				bb := s - sh
+				l[j] += (sh - (s - bb)) + (pr - bb) + pe
+				h[j] = s
+			}
+		}
+	}
+}
+
+// ddAdd adds the double-double (h, l) to (*hi, *lo).
+func ddAdd(hi, lo *float64, h, l float64) {
+	s := *hi + h
+	bb := s - *hi
+	*lo += (*hi - (s - bb)) + (h - bb) + l
+	*hi = s
+}
+
+// ddNormalize rounds each hi[i] + lo[i] to hi[i] and leaves the rest in
+// lo[i].
+func ddNormalize(hi, lo []float64) {
+	for i, h := range hi {
+		s := h + lo[i]
+		lo[i] -= s - h
+		hi[i] = s
+	}
 }

@@ -865,12 +865,9 @@ func FuzzRiccati(f *testing.F) {
 		}
 		if err != nil {
 			switch {
-			case errors.Is(err, errAxisEigenvalue) || errors.Is(err, errUnitCircleEigenvalue):
-				if errors.Is(err, ErrNotStabilizable) {
-					t.Fatalf("%s: boundary-eigenvalue proof with ErrNotStabilizable: %v\n%s", op, err, s)
-				}
+			case errors.Is(err, ErrNoStabilizing) && !errors.Is(err, ErrNotStabilizable):
 				if mqRiccatiExists(s, q, r, sm) {
-					t.Fatalf("%s: boundary eigenvalue proved, but a stabilizing solution provably exists: %v\n%s", op, err, s)
+					t.Fatalf("%s: boundary eigenvalue reported, but a stabilizing solution provably exists: %v\n%s", op, err, s)
 				}
 				fzSkip(t, op+": no stabilizing solution (eigenvalue on the boundary)")
 			case errors.Is(err, ErrNoStabilizing):

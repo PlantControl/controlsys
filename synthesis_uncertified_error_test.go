@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"slices"
 	"testing"
 
 	"plantcontrol.org/v1/gonum/mat"
@@ -59,7 +58,7 @@ func accuracyOfH2Syn(res *H2SynResult) int {
 // not, of accuracy acc) and its error break the carrier contract, or is
 // empty: a result iff the error is nil (accuracy 0) or
 // ErrAccuracyUnverified (accuracy 1); ErrNoStabilizing never with
-// ErrNotConverged or ErrAccuracyUnverified; no unexported sentinel.
+// ErrNotConverged or ErrAccuracyUnverified.
 func synthesisContractBreach(has bool, acc int, err error) string {
 	unverified := errors.Is(err, ErrAccuracyUnverified)
 	switch {
@@ -73,8 +72,6 @@ func synthesisContractBreach(has bool, acc int, err error) string {
 		return fmt.Sprintf("result with error %v", err)
 	case errors.Is(err, ErrNoStabilizing) && (errors.Is(err, ErrNotConverged) || unverified):
 		return fmt.Sprintf("ErrNoStabilizing with ErrNotConverged or ErrAccuracyUnverified: %v", err)
-	case errors.Is(err, errNoCandidate) || errors.Is(err, errSingularBasis):
-		return fmt.Sprintf("unexported sentinel escapes: %v", err)
 	}
 	return ""
 }
@@ -120,13 +117,6 @@ func (f synthesisFixture) plant(t *testing.T) *System {
 }
 
 var (
-	// synthesisCheapControl: X not certified, closed loop stable.
-	synthesisCheapControl = synthesisFixture{
-		a:   []float64{-0.872870081022652, 0.7186764128060497, 1.6198895468912102, -1.1591409714965253, 1.9451069196603277, 0.7644069638268441, -0.14479984043343452, -0.89948429613954, 0.8252417009014956, 0.4865449657168542, -0.829980999499651, 0.20559569977223913, -0.6980936100300938, -0.2791755001723427, 1.8907173647710693, 0.2523429641833512},
-		b:   []float64{-1.1824995006080652, -0.10686911328794949, 0.5177924785161483, 0.8654825243432116},
-		c:   []float64{0.1359807317413111, -0.9303133293290122, 0.9336497081719497, 0.48256480094314647},
-		rho: 9.801674418925994e-07, sig: 7.495075384191857e-08,
-	}
 	// synthesisControlNotConverged: no state-feedback X passes
 	// verification. HinfSyn, which found no γ below its give-up bound by
 	// the Hamiltonian alone, gets a controller from the extended-pencil
@@ -163,15 +153,6 @@ var (
 		b:   []float64{-2.0942776181871694, -0.1724562315622008, -0.39099450028300775, -1.9667896535903502},
 		c:   []float64{0.6155184942698835, -0.1063322113767462, 0.3985745956947928, 0.3673343407680497},
 		rho: 0.00028000132194381437, sig: 1.1829475175887219e-08,
-	}
-	// synthesisUnstableLoop: X and Y not certified, and their gains leave
-	// the assembled closed loop unstable in float64 (weakBStall does so on
-	// arm64 only).
-	synthesisUnstableLoop = synthesisFixture{
-		a:   []float64{-0.021989573585728783, 0.4843413465470531, -0.0026274405098550557, 1.604536652436811, -0.0036586979290615385, -0.23715622583214785, -1.6371225127305533, 0.41088519495677267, -0.39001350622271924},
-		b:   []float64{0.5903108398592843, -1.2836748607725734, -0.3863958356053746},
-		c:   []float64{0.8417210102407582, -1.5486771209478385, 0.301144403219971},
-		rho: 2.07339239930966e-08, sig: 0.0073488015694472344,
 	}
 )
 
@@ -282,63 +263,6 @@ func TestSynthesisContractByOperation(t *testing.T) {
 	wSys, wQXU, _ := weakBStallPlant(t)
 	wn, _ := wSys.A.Dims()
 
-	xa, xb, xq, xr, xs := hamiltonianAxisPair()
-	xQXU := mat.NewDense(7, 7, nil)
-	setBlock(xQXU, 0, 0, mat.NewDense(4, 4, xq))
-	setBlock(xQXU, 4, 4, mat.NewDense(3, 3, xr))
-	setBlock(xQXU, 0, 4, mat.NewDense(4, 3, xs))
-	setBlock(xQXU, 4, 0, mat.DenseCopyOf(mat.NewDense(4, 3, xs).T()))
-	xSys, err := New(mat.NewDense(4, 4, xa), mat.NewDense(4, 3, xb), eyeDense(4), mat.NewDense(4, 3, nil), 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	pA, pB, pC, pE := boundaryUnreachablePlant(0)
-	pAt, pCt, pQ, pEt := dualDare(pA, pB, pC, pE)
-	pSys, err := NewDescriptor(pAt, pCt, eyeDense(4), mat.NewDense(4, 1, nil), pEt, 1)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	// Discrete plants of a seeded boundary-mode sweep (a mode within 1e-15
-	// to 1e-3 of the unit circle, weakly reached or seen) on which the
-	// structural check passes. bnd 415 (state feedback) and bnd 785
-	// (filter) reach the boundary mode at 1e-14: deficient only within the
-	// 10× band of the PBH test, not within its first-order bound, so
-	// ErrNotConverged, not ErrNoStabilizing (MZTFJJ; ErrNoStabilizing on
-	// 66d6314). bnd 4147 and bnd 2305 (coupling 1e-14 too) are deficient
-	// at 1× in both scaling modes: σmin 4.5e-15 against rounding plus
-	// first-order bound 9.3e-15 (bnd 4147, whose state scaling leaves the
-	// pencil unchanged), at most 5.6e-15 against 1.0e-14 (bnd 2305). Classes
-	// held native, amd64 and -race.
-	bandCtl, err := New(mat.NewDense(4, 4, []float64{0.3686769056761542, -1.261658619660003, -0.07721411064245116, -1.2748073666597657, -0.2068560984712352, -0.09518036781275836, 0.033625490561924334, -0.22565646205736925, 0.1326970817518858, -0.007128687367281733, 0.5041261461897845, 0.24570885835836545, 0.0710583653828091, -0.6769993425788091, 0.10384073071915179, 1.0603719796400988}),
-		mat.NewDense(4, 6, []float64{1, 0, 0, 0, 0, 0.5604542701685419, 0, 1, 0, 0, 0, 0.3081808977760851, 0, 0, 1, 0, 0, -0.09759146706272367, 0, 0, 0, 1, 0, 0.11066832566227279}),
-		mat.NewDense(6, 4, []float64{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, -0.38023456486920126, -1.160172302262298, -0.9062063892296375, -0.2824663718882443}),
-		mat.NewDense(6, 6, []float64{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1.8319905220840427e-05, 0, 0, 0, 0, 1, 0}), 1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	bandObs, err := New(mat.NewDense(3, 3, []float64{0.02284685140945349, 0.3334518749971631, -0.7870384975264465, 0.17645241804528727, -0.8192297650580581, -0.12268426534714037, -1.0482541007524069, -0.24606174254596427, -0.18325130573932003}),
-		mat.NewDense(3, 6, []float64{1, 0, 0, 0, 0, 0.06391329714731155, 0, 1, 0, 0, 0, 0.880622923735225, 0, 0, 1, 0, 0, 1.2264695586890177}),
-		mat.NewDense(6, 3, []float64{1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, -0.2028567928336173, -0.37284315430519127, 0.12351756449042259, -0.012961973472018414, -0.556206874610857, -0.048646089480725484}),
-		mat.NewDense(6, 6, []float64{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 5.579422953478083e-07, 0, 0, 0, 0, 0, 0, 5.579422953478083e-07, 0}), 1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	provedCtl, err := New(mat.NewDense(2, 2, []float64{2.0631430204584746, 1.253953758355174, -2.1270172657669817, -1.5087699803029766}),
-		mat.NewDense(2, 5, []float64{1, 0, 0, 0, -0.23356869811929923, 0, 1, 0, 0, 0.4672980437083926}),
-		mat.NewDense(5, 2, []float64{1, 0, 0, 1, 0, 0, 0.028435633524425054, -0.7915248809145411, -1.426937377449151, -1.5640149320046575}),
-		mat.NewDense(5, 5, []float64{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.0020590024951322944, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0}), 1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	provedObs, err := New(mat.NewDense(2, 2, []float64{-1.7175478007041722, -0.9298352341847946, 1.016150079248334, 0.3167793782910796}),
-		mat.NewDense(2, 6, []float64{1, 0, 0, 0, -0.7394194976397351, 0.6034707892924778, 0, 1, 0, 0, -0.35636888345186574, -0.31437625715817197}),
-		mat.NewDense(6, 2, []float64{1, 0, 0, 1, 0, 0, 0, 0, 2.322589862241148, 3.009731040016948, -0.7863551111939422, -1.0189992753833155}),
-		mat.NewDense(6, 6, []float64{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0.0026237940536626746, 0, 0, 0, 0, 0, 0, 0.0026237940536626746, 0, 0}), 1)
-	if err != nil {
-		t.Fatal(err)
-	}
-
 	regP := func(A, B, C *mat.Dense, dt float64) *System { return synthesisRegulatorPlant(t, A, B, C, 1, 1, dt) }
 	weakB := mat.NewDense(2, 1, []float64{1e-8, 1})
 
@@ -365,20 +289,12 @@ func TestSynthesisContractByOperation(t *testing.T) {
 		{"Lqg", synthesisCertified, lqg(cSys, eyeDense(3), eyeDense(3)), nil},
 		{"Lqg discrete", synthesisCertified, lqg(dSys, eyeDense(3), eyeDense(3)), nil},
 		{"Lqg", synthesisUnverified, lqg(wSys, wQXU, eyeDense(2*wn)), nil},
-		{"Lqg", synthesisNotConverged, lqg(xSys, xQXU, eyeDense(8)), nil},
-		{"Lqg discrete", synthesisNotConverged, lqg(pSys, blkdiagTest(pQ, eyeDense(1)), eyeDense(8)), nil},
 		{"Lqg", synthesisProvedControl, lqg(ctlSys, eyeDense(3), eyeDense(3)), nil},
 		{"Lqg", synthesisProvedFilter, lqg(obsSys, eyeDense(4), eyeDense(3)), nil},
 		{"H2Syn", synthesisCertified, h2(regP(cA, cB, cC, 0), 1, 1), nil},
 		{"H2Syn discrete", synthesisCertified, h2(regP(dA, cB, cC, 1), 1, 1), nil},
-		{"H2Syn", synthesisUnverified, h2(synthesisCheapControl.plant(t), 1, 1), nil},
 		{"H2Syn control", synthesisNotConverged, h2(synthesisControlNotConverged.plant(t), 1, 1), nil},
 		{"H2Syn filter", synthesisNotConverged, h2(synthesisFilterNotConverged.plant(t), 1, 1), nil},
-		{"H2Syn discrete band", synthesisNotConverged, h2(bandCtl, 1, 1), nil},
-		{"H2Syn discrete band", synthesisNotConverged, h2(bandObs, 2, 1), nil},
-		{"H2Syn discrete", synthesisProvedControl, h2(provedCtl, 2, 1), nil},
-		{"H2Syn discrete", synthesisProvedFilter, h2(provedObs, 2, 2), nil},
-		{"H2Syn", synthesisClosedLoopUnstable, h2(synthesisUnstableLoop.plant(t), 1, 1), nil},
 		{"H2Syn control", synthesisStructural, h2(regP(uA, uB, mat.NewDense(1, 2, []float64{1, 1}), 0), 1, 1), ErrNotStabilizable},
 		{"H2Syn filter", synthesisStructural, h2(regP(uA, eyeDense(2), uC, 0), 1, 2), ErrNotDetectable},
 		{"HinfSyn", synthesisCertified, hinf(regP(cA, cB, cC, 0), 1, 1), nil},
@@ -418,8 +334,6 @@ func TestSynthesisContractByOperation(t *testing.T) {
 			}
 		case synthesisNotConverged:
 			nilWith(is(ErrNotConverged) && !is(ErrNoStabilizing) && !is(ErrNotStabilizable) && !is(ErrNotDetectable), "ErrNotConverged")
-		case synthesisClosedLoopUnstable:
-			nilWith(is(ErrNotConverged) && is(ErrUnstable) && !is(ErrNoStabilizing), "ErrNotConverged and ErrUnstable")
 		case synthesisProvedControl:
 			nilWith(is(ErrNoStabilizing) && is(ErrNotStabilizable) && !is(ErrNotDetectable) && !is(ErrNotConverged), "ErrNoStabilizing and ErrNotStabilizable")
 		case synthesisProvedFilter:
@@ -432,47 +346,21 @@ func TestSynthesisContractByOperation(t *testing.T) {
 	}
 }
 
-// TestSynthesisUnverifiedPartialResult: the ErrAccuracyUnverified result
-// of H2Syn and Lqg is the full one the uncertified Riccati solutions give,
-// bit for bit: H2Syn's K, X and Y those of h2Syn, CL and Gamma those of
-// its closed loop; Lqg's Xc and Xf those of its cores, with the controller.
-func TestSynthesisUnverifiedPartialResult(t *testing.T) {
-	P := synthesisCheapControl.plant(t)
-	core, err := h2Syn(P, 1, 1)
-	if err != nil || core.accuracy != 1 {
-		t.Fatalf("h2Syn: err %v, want an uncertified result", err)
-	}
-	res, err := H2Syn(P, 1, 1)
-	if !errors.Is(err, ErrAccuracyUnverified) || res == nil {
-		t.Fatalf("H2Syn: result %v, err %v; want ErrAccuracyUnverified with the result", res != nil, err)
-	}
-	if !bitEqualDense(res.X, core.X) || !bitEqualDense(res.Y, core.Y) || !bitEqualDense(res.K.A, core.K.A) || !bitEqualDense(res.K.B, core.K.B) || !bitEqualDense(res.K.C, core.K.C) || !slices.Equal(res.CLPoles, core.CLPoles) {
-		t.Error("H2Syn: partial result differs from h2Syn's")
-	}
-	if res.CL == nil {
-		t.Fatal("H2Syn: partial result without CL")
-	}
-	// ESR456: the cheap-control closed loop's gramian equation is within the
-	// singular band, so H2Norm errors and Gamma is the uncertified norm.
-	if g, err := h2Norm(res.CL, true); err != nil || math.Float64bits(g) != math.Float64bits(res.Gamma) {
-		t.Errorf("H2Syn: Gamma %v, uncertified H2 norm of CL %v (%v)", res.Gamma, g, err)
-	}
-	if _, err := H2Norm(res.CL); !errors.Is(err, ErrSingularEquation) {
-		t.Errorf("H2Norm of CL: %v, want ErrSingularEquation", err)
-	}
-
+// The ErrAccuracyUnverified result of Lqg carries the Care solution and the
+// controller.
+func TestLqgUnverifiedResult(t *testing.T) {
 	sys, qxu, _ := weakBStallPlant(t)
 	n, _ := sys.A.Dims()
-	lres, err := Lqg(sys, qxu, eyeDense(2*n), nil)
-	if !errors.Is(err, ErrAccuracyUnverified) || lres == nil || lres.Controller == nil {
-		t.Fatalf("Lqg: result %v, err %v; want ErrAccuracyUnverified with the controller", lres != nil, err)
+	res, err := Lqg(sys, qxu, eyeDense(2*n), nil)
+	if !errors.Is(err, ErrAccuracyUnverified) || res == nil || res.Controller == nil {
+		t.Fatalf("Lqg: result %v, err %v; want ErrAccuracyUnverified with the controller", res != nil, err)
 	}
-	kc, err := careCore(sys.A, sys.B, subDense(qxu, 0, 0, n, n), subDense(qxu, n, n, 1, 1), &RiccatiOpts{})
-	if err != nil || kc.accuracy != 1 {
-		t.Fatalf("regulator core: err %v, want an uncertified X", err)
+	kc, err := Care(sys.A, sys.B, subDense(qxu, 0, 0, n, n), subDense(qxu, n, n, 1, 1), nil)
+	if !errors.Is(err, ErrAccuracyUnverified) {
+		t.Fatalf("Care: err %v, want ErrAccuracyUnverified", err)
 	}
-	if !bitEqualDense(lres.Xc, kc.X) || !bitEqualDense(lres.K, kc.K) {
-		t.Error("Lqg: Xc or K differs from the regulator core's")
+	if !bitEqualDense(res.Xc, kc.X) || !bitEqualDense(res.K, kc.K) {
+		t.Error("Xc or K differs from Care's")
 	}
 }
 

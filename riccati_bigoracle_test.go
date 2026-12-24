@@ -246,20 +246,3 @@ func hbDense(x hbMat) *mat.Dense {
 	}
 	return o
 }
-
-// descriptorOracle returns the 320-bit solution X = E⁻ᵀYE⁻¹ of the
-// descriptor Riccati equation, Y the Newton (Kleinman or Hewer) limit of
-// the explicit model (E⁻¹A, E⁻¹B) from the stabilizing gain K0. E⁻¹A and
-// E⁻¹B are formed in 320 bits.
-func descriptorOracle(continuous bool, A, B, Q, R, S, E, K0 *mat.Dense, steps int) *mat.Dense {
-	e := hbFrom(E)
-	a, b := hbSolve(e, hbFrom(A)), hbSolve(e, hbFrom(B))
-	var y hbMat
-	if continuous {
-		y = kleinmanCareHB(a, b, hbFrom(Q), hbFrom(R), hbFrom(S), hbFrom(K0), steps)
-	} else {
-		y = hewerDareHB(a, b, hbFrom(Q), hbFrom(R), hbFrom(S), hbFrom(K0), steps)
-	}
-	z := hbSolve(e.t(), y)
-	return hbDense(hbSolve(e.t(), z.t()).t())
-}

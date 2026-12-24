@@ -2,18 +2,259 @@ package controlsys
 
 import (
 	"errors"
+	"math"
+	"math/cmplx"
+	"math/rand/v2"
 	"testing"
 
 	"plantcontrol.org/v1/gonum/mat"
 )
 
-// weakLargeModeRows are zrw "big" rows: a large unstable mode lam·E (|lam|
-// up to 1e10) whose input coupling is 1e-13 to 2e-7, E well conditioned,
-// m > 1 so Dare reduces or rotates the inputs. The generator data differs
-// by platform (FMA), so both literals are kept. On base 2d35ddd the arm64
-// rows 14385-28254 returned Dare and Dlqr at Accuracy 0 with K 0.0368 to
-// 10.4 off the 320-bit gain (USDHS3); 10446 and 10470 did so on gonum
-// v0.20.10 and error on v0.20.12.
+// riccatiKinds are classes of random problems of up to 6 states.
+var riccatiKinds = []struct {
+	name    string
+	costR   float64
+	states  float64 // spread of the state units, a power of ten
+	e, s    bool
+	rankQ   bool
+	integer bool // two integrators in A
+}{
+	{name: "plain", costR: 1},
+	{name: "cheap control", costR: 1e-6},
+	{name: "expensive control", costR: 1e6},
+	{name: "badly scaled states", costR: 1, states: 5},
+	{name: "descriptor", costR: 1, e: true},
+	{name: "cross term", costR: 1, s: true},
+	{name: "descriptor with cross term", costR: 0.1, e: true, s: true},
+	{name: "low-rank Q", costR: 1, rankQ: true},
+	{name: "integrators", costR: 1, integer: true},
+}
+
+// TestRiccatiRandomMatchesExact compares Care and Dare with 320-bit
+// solutions.
+func TestRiccatiRandomMatchesExact(t *testing.T) {
+	for i := range 2 * 20 * len(riccatiKinds) {
+		kind, continuous := riccatiKinds[i%len(riccatiKinds)], i/len(riccatiKinds)%2 == 0
+		rng := rand.New(rand.NewPCG(uint64(i), 5))
+		n, m := 2+rng.IntN(5), 1+rng.IntN(3)
+		random := func(r, c int) *mat.Dense {
+			d := mat.NewDense(r, c, nil)
+			d.Apply(func(_, _ int, _ float64) float64 { return rng.NormFloat64() }, d)
+			return d
+		}
+		A, B, C, D := random(n, n), random(n, m), random(n, n), random(m, m)
+		if !continuous {
+			A.Scale(1/math.Sqrt(float64(n)), A)
+		}
+		if kind.rankQ {
+			C = mat.DenseCopyOf(C.Slice(0, 1, 0, n))
+		}
+		if kind.integer {
+			for r := range 2 {
+				for j := range n {
+					A.Set(r, j, 0)
+				}
+				if !continuous {
+					A.Set(r, r, 1)
+				}
+			}
+			A.Set(0, 1, 1)
+		}
+		unit := make([]float64, n)
+		for j := range unit {
+			unit[j] = math.Pow(10, kind.states*(2*rng.Float64()-1))
+		}
+		A.Apply(func(i, j int, v float64) float64 { return v * unit[i] / unit[j] }, A)
+		B.Apply(func(i, _ int, v float64) float64 { return v * unit[i] }, B)
+		C.Apply(func(_, j int, v float64) float64 { return v / unit[j] }, C)
+		Q, R := gram(C), gram(D)
+		for j := range m {
+			R.Set(j, j, R.At(j, j)+0.5)
+		}
+		R.Scale(kind.costR, R)
+		opts := &RiccatiOpts{}
+		if kind.s {
+			p, _ := C.Dims()
+			opts.S = mulDims(n, m, C.T(), random(p, m))
+			opts.S.Scale(0.1*math.Sqrt(kind.costR), opts.S)
+		}
+		if kind.e {
+			opts.E = random(n, n)
+			for j := range n {
+				opts.E.Set(j, j, opts.E.At(j, j)+3)
+			}
+		}
+		solve := Dare
+		if continuous {
+			solve = Care
+		}
+		res, err := solve(A, B, Q, R, opts)
+		if err != nil {
+			t.Errorf("%d %s, continuous %t: %v", i, kind.name, continuous, err)
+			continue
+		}
+		ref := riccatiExactReference(continuous, A, B, Q, R, opts.S, opts.E, riccatiExactPrec)
+		if !ref.OK {
+			t.Fatalf("%d %s: no reference", i, kind.name)
+		}
+		if ex, ek := relErr(res.X, ref.X), relErr(res.K, ref.K); !(ex <= 1e-9 && ek <= 1e-9) {
+			t.Errorf("%d %s, continuous %t: X off by %.2g, K by %.2g", i, kind.name, continuous, ex, ek)
+		}
+		for _, l := range res.Eig {
+			if poleStabilityMargin(l, continuous) <= 0 {
+				t.Errorf("%d %s, continuous %t: closed-loop eigenvalue %v", i, kind.name, continuous, l)
+			}
+		}
+	}
+}
+
+// TestRiccatiWithoutStabilizingSolution checks which cause the error names.
+func TestRiccatiWithoutStabilizingSolution(t *testing.T) {
+	d2 := func(v ...float64) *mat.Dense { return mat.NewDense(2, 2, v) }
+	b := func(v ...float64) *mat.Dense { return mat.NewDense(2, 1, v) }
+	for _, c := range []struct {
+		name       string
+		continuous bool
+		A, B, Q, E *mat.Dense
+		unsolvable bool // the pair is not stabilizable
+	}{
+		{"unstable mode without input", true, d2(1, 0, 1, -2), b(0, 1), eyeDense(2), nil, true},
+		{"unstable mode without input", false, d2(1.5, 0, 1, 0.2), b(0, 1), eyeDense(2), nil, true},
+		{"integrator without input", true, d2(0, 0, 1, -2), b(0, 1), eyeDense(2), nil, true},
+		{"integrator without input", false, d2(1, 0, 1, 0.2), b(0, 1), eyeDense(2), nil, true},
+		{"descriptor integrator without input", true, d2(0, 0, 1, -2), b(0, 1), eyeDense(2), d2(2, 0, 0, 3), true},
+		{"integrator not in the cost", true, d2(0, 0, 0, -2), b(1, 1), d2(0, 0, 0, 1), nil, false},
+		{"integrator not in the cost", false, d2(1, 0, 0, 0.2), b(1, 1), d2(0, 0, 0, 1), nil, false},
+		{"oscillator not in the cost", true, d2(0, 1, -1, 0), b(0, 1), d2(0, 0, 0, 0), nil, false},
+		{"oscillator not in the cost", false, d2(0.6, 0.8, -0.8, 0.6), b(0, 1), d2(0, 0, 0, 0), nil, false},
+	} {
+		solve := Dare
+		if c.continuous {
+			solve = Care
+		}
+		res, err := solve(c.A, c.B, c.Q, eyeDense(1), &RiccatiOpts{E: c.E})
+		if res != nil || !errors.Is(err, ErrNoStabilizing) || errors.Is(err, ErrNotStabilizable) != c.unsolvable {
+			t.Errorf("%s, continuous %t: %v", c.name, c.continuous, err)
+		}
+	}
+}
+
+func TestCareStiffFirstStep(t *testing.T) {
+	a := mat.NewDense(3, 3, []float64{-1, 1, 0, 0, -100, 1000, 0, 0, -1e4})
+	b := mat.NewDense(3, 1, []float64{0, 0, 1e4})
+	q := mat.NewDense(3, 3, []float64{1, 0, 0, 0, 2, 0, 0, 0, 3})
+	r := mat.NewDense(1, 1, []float64{0.5})
+	ref := riccatiExactReference(true, a, b, q, r, nil, nil, riccatiExactPrec)
+	if !ref.OK {
+		t.Fatal("missing matrix sign reference")
+	}
+	ws := NewRiccatiWorkspace(4, 2)
+	for _, solve := range []struct {
+		name string
+		fn   func(*mat.Dense, *mat.Dense, *mat.Dense, *mat.Dense, *RiccatiOpts) (*RiccatiResult, error)
+	}{{"Care", Care}, {"Lqr", Lqr}} {
+		for _, opts := range []*RiccatiOpts{nil, {Workspace: ws}} {
+			res, err := solve.fn(a, b, q, r, opts)
+			if err != nil {
+				t.Fatalf("%s: %v", solve.name, err)
+			}
+			if ex, ek := relErr(res.X, ref.X), relErr(res.K, ref.K); !(ex <= 1e-12 && ek <= 1e-12) {
+				t.Errorf("%s workspace=%t: relative errors X=%g K=%g", solve.name, opts != nil, ex, ek)
+			}
+			product := complex(1, 0)
+			for _, v := range res.Eig {
+				if !(real(v) < 0) {
+					t.Errorf("%s: unstable pole %v", solve.name, v)
+				}
+				product *= v
+			}
+			var loop mat.Dense
+			loop.Mul(b, res.K)
+			loop.Sub(a, &loop)
+			if det := complex(mat.Det(&loop), 0); !(cmplx.Abs(product/det-1) <= 1e-10) {
+				t.Errorf("%s: pole product %v, det(A-BK) %v", solve.name, product, det)
+			}
+		}
+	}
+}
+
+func TestCareKleinmanGainSolve(t *testing.T) {
+	a := mat.NewDense(1, 1, []float64{-1})
+	b := mat.NewDense(1, 2, nil)
+	r := mat.NewDense(2, 2, []float64{2, 2, 2, 2 + 0x1p-35})
+	q := mat.NewDense(1, 1, []float64{4})
+	s := mat.NewDense(1, 2, []float64{2, 2})
+	for _, e := range []*mat.Dense{nil, eyeDense(1)} {
+		res, err := Care(a, b, q, r, &RiccatiOpts{E: e, S: s})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !mat.EqualApprox(res.K, mat.NewDense(2, 1, []float64{1, 0}), 1e-13) {
+			t.Errorf("gain %v", mat.Formatted(res.K))
+		}
+	}
+}
+
+func TestCare_NoCertificateIgnored(t *testing.T) {
+	A := mat.NewDense(3, 3, []float64{-1, 0.7, 0.2, -0.4, -0.5, 0.9, 0.3, -0.6, -1.2})
+	B := mat.NewDense(3, 2, []float64{1, 0.2, -0.3, 0.8, 0.5, -0.6})
+	want, err := Care(A, B, eyeDense(3), eyeDense(2), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := Care(A, B, eyeDense(3), eyeDense(2), &RiccatiOpts{NoCertificate: true})
+	if err != nil {
+		t.Fatalf("NoCertificate: %v, want nil", err)
+	}
+	if !mat.Equal(got.X, want.X) || !mat.Equal(got.K, want.K) {
+		t.Error("NoCertificate: X or K differs from nil opts")
+	}
+}
+
+// With Q = 0 and a stable model the solution is exactly 0.
+func TestDareZeroSolutionExact(t *testing.T) {
+	E := mat.NewDense(2, 2, []float64{2, 0.1, 0, 1})
+	for _, c := range []struct {
+		name string
+		A, B *mat.Dense
+		E    *mat.Dense
+	}{
+		{"stable", mat.NewDense(2, 2, []float64{0.5, 2, 0, 0.3}), mat.NewDense(2, 1, []float64{1, 0.3}), nil},
+		{"stable E", mat.NewDense(2, 2, []float64{0.5, 2, 0.1, 0.3}), mat.NewDense(2, 1, []float64{1, 0.3}), E},
+		{"near unit circle, B = I", mat.NewDense(2, 2, []float64{0.5, 0, 0, 1 - 1e-12}), eye(2), nil},
+	} {
+		_, m := c.B.Dims()
+		res, err := Dare(c.A, c.B, mat.NewDense(2, 2, nil), eye(m), &RiccatiOpts{E: c.E})
+		if err != nil {
+			t.Errorf("%s: %v", c.name, err)
+			continue
+		}
+		if !allZeroDense(res.X) {
+			t.Errorf("%s: X = %v, want exactly 0", c.name, res.X.RawMatrix().Data)
+		}
+	}
+}
+
+// Two integrators cannot be driven by one input.
+func TestLqiUnstabilizableIntegrators(t *testing.T) {
+	E := mat.NewDense(2, 2, []float64{3, 1, -0.5, 2})
+	A := mat.NewDense(2, 2, []float64{0.8, -0.7, -1.1, 0.4})
+	B := mat.NewDense(2, 1, []float64{-0.7, -1})
+	C := mat.NewDense(2, 2, []float64{-0.6, 0.4, -0.3, -1.4})
+	for _, dt := range []float64{0, 1} {
+		sys, err := NewDescriptor(A, B, C, mat.NewDense(2, 1, nil), E, dt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Lqi(sys, eyeDense(4), eyeDense(1), nil); !errors.Is(err, ErrNoStabilizing) || !errors.Is(err, ErrNotStabilizable) {
+			t.Errorf("dt=%v: %v, want ErrNoStabilizing and ErrNotStabilizable", dt, err)
+		}
+	}
+}
+
+// weakLargeModeRows have a large unstable mode, |λ| up to 1e10, whose input
+// coupling is 1e-13 to 2e-7. The generator data differs by platform (FMA),
+// so both literals are kept.
 var weakLargeModeRows = []struct {
 	name          string
 	A, B, Q, R, E *mat.Dense
@@ -61,101 +302,6 @@ func TestDareWeakLargeModeHonest(t *testing.T) {
 				if ex, ek, ok := pr.honest(t, res.X, res.K); !ok {
 					t.Errorf("%s %s ns=%v: certified with K %.3g, X %.3g off the 320-bit solution", c.name, api, ns, ek, ex)
 				}
-			}
-		}
-	}
-}
-
-// TestReducedGainNewtonUnproven feeds the reduced-input gate the X and K
-// that Dare certified for arm64 zrw big 10446 on gonum v0.20.10: within
-// 1e-9 of their own Hewer iterate in exact arithmetic, 0.17 and 0.2 off
-// the 320-bit solution, with the Newton–Kantorovich h near 1e20. The gate
-// must not accept them.
-func TestReducedGainNewtonUnproven(t *testing.T) {
-	c := weakLargeModeRows[0]
-	for _, r := range weakLargeModeRows {
-		if r.name == "arm64 10446" {
-			c = r
-		}
-	}
-	opts := &RiccatiOpts{E: c.E}
-	X := mat.NewDense(2, 2, []float64{1.7724375917753828e+25, -1.488162703102e+25, -1.488162703102e+25, 1.2494816410915453e+25})
-	K := mat.NewDense(3, 2, []float64{4.124994857997649e+12, -2.621497149063337e+12, -3.371253942919774e+11, 2.1424833010385208e+11, -2.205907959707569e+10, 1.4018881541143198e+10})
-	const step = 3.5966770340945995e-12
-	red, _ := reduceInputs(c.A, c.B, c.Q, c.R, opts)
-	if red == nil || red.rotated {
-		t.Fatalf("want reduced inputs, got %+v", red)
-	}
-	if h, ok := newtonKantorovich(c.A, c.B, opts, red, X, K, step); !ok || h <= 0.5 {
-		t.Fatalf("h %.3g ok %v, want > 0.5", h, ok)
-	}
-	res := &RiccatiResult{X: X, K: K, Eig: []complex128{0.3065736473417928, -2.32782766293698e-05}, step: step}
-	if r, _, ok := unprovenReduced(c.A, c.B, c.Q, c.R, opts, red, res, gainDist{}); ok {
-		t.Fatalf("gate accepted K %v", mat.Formatted(r.K))
-	}
-}
-
-// TestReducedGainNewtonProven is the gate's control: a well-conditioned
-// Dare with duplicated inputs keeps its certified K.
-func TestReducedGainNewtonProven(t *testing.T) {
-	A := mat.NewDense(3, 3, []float64{0.9, 0.3, -0.2, 0.1, 1.1, 0.4, -0.3, 0.2, 0.7})
-	B := mat.NewDense(3, 2, []float64{1, 1, 0.5, 0.5, -0.2, -0.2})
-	Q, R := eyeDense(3), eyeDense(2)
-	E := mat.NewDense(3, 3, []float64{1.2, 0.3, -0.1, 0, 0.9, 0.2, 0, 0, 1.1})
-	opts := &RiccatiOpts{E: E}
-	res, err := Dare(A, B, Q, R, opts)
-	if err != nil {
-		t.Fatal(err)
-	}
-	red, _ := reduceInputs(A, B, Q, R, opts)
-	if red == nil {
-		t.Fatal("want reduced inputs")
-	}
-	if newtonUnproven(A, B, opts, red, res.X, res.K, res.step) {
-		h, _ := newtonKantorovich(A, B, opts, red, res.X, res.K, res.step)
-		t.Fatalf("h %.3g on a well-conditioned Dare", h)
-	}
-	if _, _, ok := unprovenReduced(A, B, Q, R, opts, red, res, gainDist{}); !ok {
-		t.Fatal("gate rejected a proven K")
-	}
-}
-
-// TestDareUnprovenReducedTakesHewerSolution: zrw "reg" rows with
-// duplicated inputs, n 2, m 3, whose Newton certificate newtonUnproven
-// voids. On base 2d35ddd Dare and Dlqr returned them at Accuracy 0 with X
-// 2.3e-7 and 5.5e-8 off the 320-bit X, within their eps-sensitivity; held
-// to newtonTol of the Hewer X (hewerGainConverged) they lost it. They
-// take the converged Hewer solution (hewerSolution), the 320-bit one
-// rounded.
-func TestDareUnprovenReducedTakesHewerSolution(t *testing.T) {
-	rows := []struct {
-		name          string
-		A, B, Q, R, E *mat.Dense
-	}{
-		{"arm64 10723", mat.NewDense(2, 2, []float64{-1.2197256322088657, 1.4312058528359228, -0.018423537693470795, 0.511295171556246}), mat.NewDense(2, 3, []float64{0.2407315545338694, -2.1065916246064065, -0.27338813251327604, 0.21990214533677035, -1.924317809091415, -0.2497330977891719}), mat.NewDense(2, 2, []float64{1.0000000000000004, 1.734496616373932e-16, 1.734496616373932e-16, 1.0000000000000002}), mat.NewDense(3, 3, []float64{1, 0, 0, 0, 1, 0, 0, 0, 1}), mat.NewDense(2, 2, []float64{0.9796081266568227, 0.20091769008205976, -0.20091769008205973, 0.9796081266568226})},
-		{"arm64 11090", mat.NewDense(2, 2, []float64{-1.8163446828033731, 0.2813312516770279, -0.5880739848334703, 1.302135624434151}), mat.NewDense(2, 3, []float64{0.43222861102209503, 0.2819091481900545, 0.4117885563717604, 0.6064655250411508, 0.39555035216113266, 0.5777858205714079}), mat.NewDense(2, 2, []float64{0.9999999999999998, 1.4977138920573913e-16, 1.4977138920573913e-16, 1}), mat.NewDense(3, 3, []float64{1, 0, 0, 0, 1, 0, 0, 0, 1}), mat.NewDense(2, 2, []float64{-0.5310387325938336, -1.0222298998161288, 1.2153553285919614, -0.5269077967544865})},
-	}
-	for _, c := range rows {
-		for _, api := range []string{"Dare", "Dlqr"} {
-			solve := Dare
-			if api == "Dlqr" {
-				solve = Dlqr
-			}
-			res, err := solve(c.A, c.B, c.Q, c.R, &RiccatiOpts{E: c.E})
-			if err != nil {
-				t.Errorf("%s %s: %v", c.name, api, err)
-				continue
-			}
-			Y, X, K, ok := nearSingularOracle(false, c.A, c.B, c.Q, c.R, nil, c.E, res.K)
-			want := X
-			if api == "Dlqr" {
-				want = Y
-			}
-			if !ok {
-				t.Fatalf("%s %s: oracle failed", c.name, api)
-			}
-			if ek, ex := relErr(res.K, K), relErr(res.X, want); ek > 1e-12 || ex > 1e-12 {
-				t.Errorf("%s %s: K %.3g, X %.3g off the 320-bit solution", c.name, api, ek, ex)
 			}
 		}
 	}

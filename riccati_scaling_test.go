@@ -175,7 +175,7 @@ func eulerStep(A *mat.Dense, h float64) *mat.Dense {
 	return Ad
 }
 
-func TestRiccati_NoScalingReachesWrappers(t *testing.T) {
+func TestRiccati_NoScalingSameGains(t *testing.T) {
 	A, B, C, As, Bs, Cs, _ := riccatiScaledCase()
 	R := mat.NewDense(1, 1, []float64{1})
 	ref, err := Lqr(A, B, gram(C), R, nil)
@@ -190,8 +190,8 @@ func TestRiccati_NoScalingReachesWrappers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if relErr(raw.K, scaled.K) == 0 {
-		t.Error("Lqr ignored NoScaling")
+	if d := relErr(raw.K, scaled.K); !(d <= newtonTol) {
+		t.Errorf("NoScaling moved K by %g", d)
 	}
 	if d := cmplxDist(raw.Eig, ref.Eig); !(d <= 1e-8*cmplxDist(ref.Eig, []complex128{0})) {
 		t.Errorf("NoScaling Lqr poles off by %g after the Newton check", d)
@@ -209,8 +209,8 @@ func TestRiccati_NoScalingReachesWrappers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if relErr(k.K, ks.K) == 0 {
-		t.Error("Kalman ignored NoScaling")
+	if d := relErr(k.K, ks.K); !(d <= newtonTol) {
+		t.Errorf("NoScaling moved the Kalman gain by %g", d)
 	}
 }
 

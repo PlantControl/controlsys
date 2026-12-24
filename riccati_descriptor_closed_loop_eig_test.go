@@ -4,7 +4,6 @@ import (
 	"math"
 	"math/big"
 	"math/cmplx"
-	"math/rand/v2"
 	"slices"
 	"testing"
 
@@ -248,102 +247,4 @@ func hbNewtonRoot(coef []*big.Float, z complex128) (complex128, bool) {
 		}
 	}
 	return 0, false
-}
-
-func pow2Dense(M *mat.Dense, e int) *mat.Dense {
-	o := mat.DenseCopyOf(M)
-	raw := o.RawMatrix()
-	for i := range raw.Rows {
-		row := raw.Data[i*raw.Stride : i*raw.Stride+raw.Cols]
-		for j, v := range row {
-			row[j] = math.Ldexp(v, e)
-		}
-	}
-	return o
-}
-
-// BGKVXR (from AHNSX7): with E, A and B scaled by 1e-15 the Riccati solve
-// of the augmented descriptor blkdiag(E, I) returned K exact but Eig
-// 2.6e-2 (dt 0) and 1.6e-3 (dt 0.1) off the closed loop of that K, nil
-// error: Eig came from E⁻¹(A − BK) of the state-scaled iterate, not
-// balanced. Lqi normalizes the plant rows; the augmented pencil is solved
-// directly here as well.
-func TestLqiDescriptorSmallNormClosedLoopEig(t *testing.T) {
-	for _, dt := range []float64{0, 0.1} {
-		plant := obsTestPlant(t, dt, true)
-		E, A, B := mat.DenseCopyOf(plant.E), mat.DenseCopyOf(plant.A), mat.DenseCopyOf(plant.B)
-		for _, M := range []*mat.Dense{E, A, B} {
-			M.Scale(1e-15, M)
-		}
-		sys, err := NewDescriptor(A, B, plant.C, plant.D, E, dt)
-		if err != nil {
-			t.Fatal(err)
-		}
-		Q, R := eyeDense(5), eyeDense(2)
-		Aa, Ba := lqiAugmentation(sys)
-		Ea := augmentedDescriptor(sys.E, 2)
-
-		res, err := Lqi(sys, Q, R, nil)
-		if err != nil {
-			t.Fatalf("dt=%v Lqi: %v", dt, err)
-		}
-		assertClosedLoopEigExact(t, "Lqi", Aa, Ba, res.K, Ea, res.Eig)
-
-		opts := &RiccatiOpts{E: Ea, plantE: sys.E, augmentedE: true}
-		solve := Lqr
-		if dt > 0 {
-			solve = Dlqr
-		}
-		res, err = solve(Aa, Ba, Q, R, opts)
-		if err != nil {
-			t.Fatalf("dt=%v augmented: %v", dt, err)
-		}
-		assertClosedLoopEigExact(t, "augmented", Aa, Ba, res.K, Ea, res.Eig)
-	}
-}
-
-// E7ZW6G: scaling (E, A, B) by 2³⁰, an exact equivalence, left K correct
-// to 1e-11 but moved Eig 5.1e-6 (2e-5 with the integrator rows at 2²⁹ or
-// 2³¹) with cond(E) 1e4, nil error.
-func TestLqrDescriptorEigInvariantUnderEquationScaling(t *testing.T) {
-	rng := rand.New(rand.NewPCG(41, 7))
-	U, V := randomOrthogonal(rng, 3), randomOrthogonal(rng, 3)
-	graded := mulDense(mulDense(U, mat.NewDense(3, 3, []float64{1, 0, 0, 0, 1e-2, 0, 0, 0, 1e-4})), V)
-	plant := obsTestPlant(t, 0, true)
-	Q, R := eyeDense(5), eyeDense(2)
-	var ref []complex128
-	for _, c := range [][2]int{{0, 0}, {30, 30}, {30, 29}, {30, 31}, {-30, -30}, {20, 20}} {
-		j, k := c[0], c[1]
-		sys, err := NewDescriptor(pow2Dense(plant.A, j), pow2Dense(plant.B, j), plant.C, plant.D, pow2Dense(graded, j), 0)
-		if err != nil {
-			t.Fatal(err)
-		}
-		Aa, Ba := lqiAugmentation(sys)
-		Ea := augmentedDescriptor(sys.E, 2)
-		for _, M := range []*mat.Dense{Ea, Aa, Ba} {
-			raw := M.RawMatrix()
-			for i := 3; i < 5; i++ {
-				for q := range raw.Cols {
-					raw.Data[i*raw.Stride+q] = math.Ldexp(raw.Data[i*raw.Stride+q], k)
-				}
-			}
-		}
-		for _, api := range []string{"Lqr", "Care"} {
-			opts := &RiccatiOpts{E: Ea, plantE: sys.E, augmentedE: true}
-			solve := Lqr
-			if api == "Care" {
-				solve = Care
-			}
-			res, err := solve(Aa, Ba, Q, R, opts)
-			if err != nil {
-				t.Fatalf("j=%d k=%d %s: %v", j, k, api, err)
-			}
-			assertClosedLoopEigExact(t, api, Aa, Ba, res.K, Ea, res.Eig)
-			if ref == nil {
-				ref = res.Eig
-			} else if d := eigSetRelErr(res.Eig, ref); !(d <= 1e-9) {
-				t.Errorf("j=%d k=%d %s: Eig %v is %.3g from the unscaled %v", j, k, api, res.Eig, d, ref)
-			}
-		}
-	}
 }

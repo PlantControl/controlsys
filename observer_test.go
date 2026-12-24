@@ -744,7 +744,7 @@ func TestKalmd_Opts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if &got.X.RawMatrix().Data[0] != &ws.xData[0] {
+	if &got.X.RawMatrix().Data[0] != &ws.x[0] {
 		t.Error("Kalmd ignored opts.Workspace")
 	}
 	if !mat.EqualApprox(got.K, ref.K, 1e-12) || !mat.EqualApprox(got.X, ref.X, 1e-12) {

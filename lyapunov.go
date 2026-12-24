@@ -607,3 +607,33 @@ func kronBalance(size int, blk []float64) [2]float64 {
 	}
 	return s
 }
+
+type lyapunovProblem struct {
+	A  *mat.Dense
+	Q  *mat.Dense
+	ws *LyapunovWorkspace
+	n  int
+}
+
+func newLyapunovProblem(A, Q *mat.Dense, opts *LyapunovOpts) (lyapunovProblem, error) {
+	n, nc := A.Dims()
+	if n != nc {
+		return lyapunovProblem{}, fmt.Errorf("A is %d×%d, want square: %w", n, nc, ErrDimensionMismatch)
+	}
+	qr, qc := Q.Dims()
+	if qr != n || qc != n {
+		return lyapunovProblem{}, fmt.Errorf("Q is %d×%d, want %d×%d: %w", qr, qc, n, n, ErrDimensionMismatch)
+	}
+	if n == 0 {
+		return lyapunovProblem{A: A, Q: Q, n: n}, nil
+	}
+	if !isSymmetric(Q, eps()*denseNorm(Q)) {
+		return lyapunovProblem{}, fmt.Errorf("Q: %w", ErrNotSymmetric)
+	}
+
+	var ws *LyapunovWorkspace
+	if opts != nil {
+		ws = opts.Workspace
+	}
+	return lyapunovProblem{A: A, Q: Q, ws: ws, n: n}, nil
+}

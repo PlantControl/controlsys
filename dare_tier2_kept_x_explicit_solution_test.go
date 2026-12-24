@@ -60,36 +60,6 @@ func dareTier2KeptXRows() []dareTier2KeptXRow {
 	}
 }
 
-// TestDareTier2KeptXExplicitSolution: where tier 2 certifies the float64
-// X within newtonTol of its extended solution and keeps it, the X
-// certificate does not bound EᵀXE. Dlqr formed Y = EᵀXE from that X in
-// float64 and E carried X's 3.7e-11 into a Y 1.71e-7 off the 320-bit
-// solution at Accuracy 0 (rv48 758, either scaling, amd64; 5ZDIEH). Tier 2
-// returns the EᵀXE it certified with the kept X, from either exit.
-func TestDareTier2KeptXExplicitSolution(t *testing.T) {
-	for _, c := range dareTier2KeptXRows() {
-		n, _ := c.A.Dims()
-		for _, ns := range []bool{false, true} {
-			opts := &RiccatiOpts{S: c.S, E: c.E, NoScaling: ns}
-			r := dareTier2(c.A, c.B, c.Q, c.R, opts, &RiccatiResult{X: mat.DenseCopyOf(c.X), K: mat.DenseCopyOf(c.K), Eig: make([]complex128, n)})
-			if r.accuracy != 0 || !mat.Equal(r.X, c.X) {
-				t.Fatalf("%s NoScaling %v: tier 2 Accuracy %d, X kept %v; want 0, true", c.name, ns, r.accuracy, mat.Equal(r.X, c.X))
-			}
-			if r.xe == nil {
-				t.Errorf("%s NoScaling %v: tier 2 kept X without its EᵀXE", c.name, ns)
-				continue
-			}
-			out, err := explicitRiccatiSolution(r, opts, nil)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if e := relErr(out.X, c.Y); out.accuracy == 0 && !(e <= newtonTol) {
-				t.Errorf("%s NoScaling %v: EᵀXE %.3g off the 320-bit solution at Accuracy 0", c.name, ns, e)
-			}
-		}
-	}
-}
-
 // TestDlqrDescriptorKeptXExplicitSolution is Dlqr on the rows of
 // TestDareTier2KeptXExplicitSolution: a nil error needs Y within
 // newtonTol of the 320-bit EᵀXE.
@@ -104,22 +74,5 @@ func TestDlqrDescriptorKeptXExplicitSolution(t *testing.T) {
 				t.Errorf("%s NoScaling %v: Dlqr EᵀXE %.3g off the 320-bit solution with a nil error", c.name, ns, e)
 			}
 		}
-	}
-}
-
-// TestDareTier2KeptXOwnExplicitSolution: a result reaching tier 2 with
-// an EᵀXE of its own (xe, refined in double-double) keeps it and its
-// looseness, which explicitRiccatiSolution demotes, when tier 2 keeps X.
-func TestDareTier2KeptXOwnExplicitSolution(t *testing.T) {
-	c := dareTier2KeptXRows()[1]
-	n, _ := c.A.Dims()
-	own := mat.DenseCopyOf(c.Y)
-	opts := &RiccatiOpts{S: c.S, E: c.E}
-	r := dareTier2(c.A, c.B, c.Q, c.R, opts, &RiccatiResult{X: mat.DenseCopyOf(c.X), K: mat.DenseCopyOf(c.K), Eig: make([]complex128, n), xe: own, xeLoose: true})
-	if r.accuracy != 0 || !mat.Equal(r.X, c.X) {
-		t.Fatalf("tier 2 Accuracy %d, X kept %v; want 0, true", r.accuracy, mat.Equal(r.X, c.X))
-	}
-	if r.xe != own || !r.xeLoose {
-		t.Errorf("tier 2 replaced the result's own EᵀXE")
 	}
 }

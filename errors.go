@@ -7,8 +7,7 @@ import "errors"
 // ErrAccuracyUnverified and ErrNotConverged may additionally wrap the
 // sentinel of the check that failed, and ErrNoStabilizing that of the
 // structural property it found missing (ErrNotStabilizable, ErrNotDetectable),
-// except for the proved boundary eigenvalue of Care, Dare, Lqr, Dlqr, Lqe
-// and Kalman, which wraps none.
+// except for a boundary mode that does not enter the cost, which wraps none.
 // ErrSchurFailed is itself an ErrNotConverged.
 //
 // An operation that returns a result alongside a non-nil error does so only
@@ -124,8 +123,8 @@ var (
 	ErrNotPSD = errors.New("controlsys: Q matrix must be positive semi-definite")
 
 	// ErrAccuracyUnverified reports a result the operation computed but could
-	// not certify to its documented accuracy, such as a Riccati solution no
-	// Newton step certifies (MATLAB icare/idare Report 1). The result is
+	// not certify to its documented accuracy, such as a Riccati solution on
+	// which Newton's method stalled (MATLAB icare/idare Report 1). The result is
 	// returned, non-nil, alongside the error; use it only after checking it
 	// yourself.
 	ErrAccuracyUnverified = errors.New("controlsys: result accuracy not verified")
@@ -152,16 +151,12 @@ var (
 	// Report 2).
 	ErrSingularEquation = errors.New("controlsys: matrix equation is singular or nearly singular")
 
-	// ErrNoStabilizing reports a Riccati equation proved to have no
-	// stabilizing solution (MATLAB icare/idare: no stabilizing solution),
-	// for one of two causes: a mode on or beyond the stability boundary,
-	// within a first-order band of the data, that fails the PBH rank test
-	// (wrapped with ErrNotStabilizable or ErrNotDetectable); or, from Care,
-	// Dare, Lqr, Dlqr (and Lqi, Lqrd, which return them), Lqe and Kalman
-	// (on their dual problem) only, a Hamiltonian (symplectic) pencil
-	// eigenvalue exactly on the imaginary axis (unit circle), proved in
-	// exact arithmetic on the stored data (wrapped with neither). A solve that only fails to
-	// find or verify a solution returns ErrNotConverged instead.
+	// ErrNoStabilizing reports a Riccati equation without a stabilizing
+	// solution (MATLAB icare/idare Report 3), because a mode on or beyond
+	// the stability boundary is uncontrollable (wrapped with
+	// ErrNotStabilizable or ErrNotDetectable) or a mode on the boundary does
+	// not enter the cost (wrapped with neither). A solve that only fails to
+	// find a solution returns ErrNotConverged instead.
 	ErrNoStabilizing = errors.New("controlsys: no stabilizing solution exists")
 
 	// ErrSingularR reports a control or noise weight R that is singular or not
