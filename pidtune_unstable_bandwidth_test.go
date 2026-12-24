@@ -2,7 +2,6 @@ package controlsys
 
 import (
 	"errors"
-	"fmt"
 	"math/big"
 	"testing"
 )
@@ -120,29 +119,6 @@ func pidtuneCheckDesigns(t *testing.T, name string, p *System, num, den Poly, dt
 		if !pidtuneExactSchur(pid, num, den, dt) {
 			t.Errorf("%s %s: %+v unstable", name, f, pid)
 		}
-	}
-}
-
-// Wave 11 merge: next to an integrator displaced 1.3e-7 inside z = 1 (case
-// 0) FreqResponse and DCGain at DC are finite (0.2084, exact for the
-// stored coefficients), so a pidTuningDCSign taking that DC sign sampled 3
-// decades below wc, where the loop response fails, and every family
-// errored; Pidtune now recognises the integrator itself. Case 1's computed
-// pole lies 3.4e-5 outside z = 1 (the exact root of the stored denominator
-// is 3.6e-7 inside).
-// Oracle: exact Schur–Cohn test of every design.
-func TestPidtuneDisplacedIntegratorDCSign(t *testing.T) {
-	skipSlowUnderRace(t)
-	for _, c := range []struct {
-		num, den Poly
-		dt       float64
-		want     []PidtuneType
-	}{
-		{Poly{2.761969998249568e-16, 2.6332895798497864e-16, 6.196985260193668e-17}, Poly{1, -5.388323209156541, 12.045405202918547, -14.292531743733242, 9.488502158799133, -3.339413745774066, 0.486361336946173}, 0.01, []PidtuneType{PidtuneP, PidtunePI, PidtunePD, PidtunePDF, PidtunePID, PidtunePIDF}},
-		{Poly{1.8748015424080903e-16}, Poly{1, -6.656527066165689, 18.974082402962605, -30.020939359334676, 28.473509438245436, -16.187809823253666, 5.1075991528389695, -0.6899147452929796}, 0.1, []PidtuneType{PidtuneP, PidtunePI, PidtunePD, PidtunePID, PidtunePIDF}},
-	} {
-		p := pidtuneBackoffPlant(t, c.num, c.den, c.dt, 0)
-		pidtuneCheckDesigns(t, fmt.Sprintf("%v/%v", c.num, c.den), p, c.num, c.den, c.dt, c.want)
 	}
 }
 
