@@ -362,7 +362,7 @@ func (d *explicitDescriptor) refined(trans blas.Transpose, B *mat.Dense) (x, lo 
 		dx := mat.NewDense(n, m, nil)
 		_ = d.lu.SolveTo(dx, t, res.round())
 		step := denseNorm(dx)
-		if step <= eps()*denseNorm(x) {
+		if xn := denseNorm(x); step <= eps()*xn || step >= prev/2 && step < math.Sqrt(eps())*xn {
 			return x, dx
 		}
 		if !(step < prev/2) {
@@ -522,6 +522,7 @@ func (p *riccatiProblem) solve() (*RiccatiResult, error) {
 		}
 		xnorm = generalNorm(x)
 		step, ok := p.newton(x, k, eig)
+		step = max(step, p.gainRounding(k, eig))
 		switch {
 		case !ok:
 			if firstErr == nil {
@@ -715,6 +716,18 @@ func (p *riccatiProblem) newton(x, k blas64.General, eig []complex128) (last flo
 		last = step
 	}
 	return last, true
+}
+
+// gainRounding bounds the relative error of X from the rounding of k: it
+// moves A − BK by δ = eps·‖B‖‖K‖, and X, which is stationary in K, by the
+// square of δ over the distance of the closed loop to instability.
+func (p *riccatiProblem) gainRounding(k blas64.General, eig []complex128) float64 {
+	margin := math.Inf(1)
+	for _, l := range eig {
+		margin = min(margin, poleStabilityMargin(l, p.continuous))
+	}
+	d := eps() * generalNorm(p.b.hi) * generalNorm(k) / margin
+	return d * d
 }
 
 // correction is the last Newton correction in the caller's states.
