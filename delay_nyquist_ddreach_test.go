@@ -8,11 +8,8 @@ import (
 // TestDelayNyquistDDReachNearDoublePair: den has a near-double lightly
 // damped pair at |p| ~ 1e-4..1e-3 (coefficients down to 1e-15), whose
 // companion realization makes the double solve fail over a band of ±8% to
-// ±40% of the pair frequency, far from the poles. ddAllowed denied the
-// double-double fallback across the whole band (the nearest pole is not a
-// boundary one), so IsStable returned "singular complex matrix". The
-// fallback is now denied only within ddDenyReach·|Re p| of the pair, where
-// the failure still reaches clusterWinding. Oracles: argument principle on χ
+// ±40% of the pair frequency, far from the poles. The double-double fallback
+// must hold there and be denied only close to the pair (delayLoop.trusted). Oracles: argument principle on χ
 // at two box sizes, and the parity of the real RHP roots from the sign of
 // χ(0) (χ(x) > 0 for large real x).
 func TestDelayNyquistDDReachNearDoublePair(t *testing.T) {

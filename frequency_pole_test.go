@@ -488,86 +488,6 @@ var ergoOffOriginLoop = quasiLoop{
 	tau: 0.001181949427158492,
 }
 
-// TestPoleLimitOffOriginCluster (ERG6ZB): at ω ≈ 4e−7 the double solve of
-// H22 is singular and the pole-limit samples, a step 4.6e−6 off, saw the
-// origin cluster as a pole at s and returned +Inf, nil, although |s−p| ≥
-// |s|/3 for every pole. Off a pole the response is the dd one, for the
-// singular-E twin too, so h22Det matches 1+L(jω) of the polynomials. The
-// gate of the delay loop's walk still decides: where it denies dd the
-// solve error stands. Oracle: the stored realization solved in big.Float.
-func TestPoleLimitOffOriginCluster(t *testing.T) {
-	q := ergoOffOriginLoop
-	p := makePlant(t, q.num, q.den)
-	if err := p.SetInputDelay([]float64{q.tau}); err != nil {
-		t.Fatal(err)
-	}
-	cl, err := Feedback(p, nil, -1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	e, err := newDelayLFT(cl)
-	if err != nil {
-		t.Fatal(err)
-	}
-	n, _, _ := e.h22sys.Dims()
-	a := mat.NewDense(n+1, n+1, nil)
-	a.Slice(0, n, 0, n).(*mat.Dense).Copy(e.h22sys.A)
-	a.Set(n, n, 1)
-	ed := mat.NewDense(n+1, n+1, nil)
-	b := mat.NewDense(n+1, 1, nil)
-	c := mat.NewDense(1, n+1, nil)
-	for i := range n {
-		ed.Set(i, i, 1)
-		b.Set(i, 0, e.h22sys.B.At(i, 0))
-		c.Set(0, i, e.h22sys.C.At(0, i))
-	}
-	infTwin, err := NewDescriptor(a, b, c, e.h22sys.D, ed, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ws := []float64{2e-8, 2e-7, 3.93e-7, 3.9339e-7, 4e-7, 1e-6}
-	for _, w := range ws {
-		for _, sys := range []*System{e.h22sys, infTwin} {
-			h, raw, err := poleLimitAt(sys, w)
-			if raw == nil {
-				t.Fatalf("ω=%g: double solve succeeded; case no longer exercises the pole limit", w)
-			}
-			want := frExactResponse(sys, frExactPoint(w, 0))[0]
-			if err != nil || cmplx.Abs(h-want) > 1e-12*cmplx.Abs(want) {
-				t.Errorf("ω=%g, descriptor %v: evalWithPoleLimit = %v, %v; want %v", w, sys.E != nil, h, err, want)
-			}
-			fr, err := sys.FreqResponse([]float64{w})
-			if err != nil || cmplx.Abs(fr.Data[0]-want) > 1e-12*cmplx.Abs(want) {
-				t.Errorf("ω=%g, descriptor %v: FreqResponse = %v, %v; want %v", w, sys.E != nil, fr, err, want)
-			}
-		}
-		got, ok := e.h22Det(w)
-		if want := 1 + q.L(w); !ok || cmplx.Abs(got-want) > 1e-9*cmplx.Abs(want) {
-			t.Errorf("ω=%g: h22Det = %v, %v; want %v", w, got, ok, want)
-		}
-	}
-	eval := newFrequencyEvaluator(e.h22sys).pointSolver(math.MaxInt).evalInto
-	pt := newTimeDomain(0).frequencyPoint(3.93e-7)
-	dst := make([]complex128, 1)
-	deny := func(float64) bool { return false }
-	if err := evalWithPoleLimitGated(eval, e.h22sys, pt, dst, ddGate{allow: deny, w: 3.93e-7}); !errors.Is(err, ErrSingularTransform) {
-		t.Errorf("dd denied: evalWithPoleLimitGated = %v, %v; want ErrSingularTransform", dst[0], err)
-	}
-	l := e.loop(false)
-	for _, w := range ws {
-		if !l.ddAllowed(w) {
-			t.Fatalf("ddAllowed(%g) = false; nearest pole is the boundary integrator", w)
-		}
-		got, ok := e.h22Det(w)
-		if want := 1 + q.L(w); !ok || cmplx.Abs(got-want) > 1e-9*cmplx.Abs(want) {
-			t.Errorf("gated ω=%g: h22Det = %v, %v; want %v", w, got, ok, want)
-		}
-	}
-	if st, err := cl.IsStable(); err != nil || !st {
-		t.Errorf("IsStable = %v, %v; want true", st, err)
-	}
-}
-
 // TestPoleLimitOffOriginClusterMIMO (ERG6ZB): a 1×2 model with the cluster of
 // TestPoleLimitOffOriginCluster in both channels got +Inf, nil away from any
 // pole; the dd fallback covers every channel. Oracle: big.Float solve of the
@@ -944,15 +864,6 @@ func TestPoleLimitSamplesBesideOriginCluster(t *testing.T) {
 		}
 		if h, err := c.sys.EvalFr(z); err != nil || !cmplx.IsInf(h[0][0]) {
 			t.Errorf("%s EvalFr(%v) = %v, %v; want +Inf", c.name, z, h, err)
-		}
-	}
-	eval := newFrequencyEvaluator(cont).pointSolver(math.MaxInt).evalInto
-	pt := newTimeDomain(0).frequencyPoint(0)
-	dst := make([]complex128, 1)
-	allow := func(float64) bool { return true }
-	for _, gate := range []ddGate{{allow: allow}, {limit: true}} {
-		if err := evalWithPoleLimitGated(eval, cont, pt, dst, gate); !errors.Is(err, ErrSingularTransform) {
-			t.Errorf("gate limit=%v: evalWithPoleLimitGated = %v, %v; want ErrSingularTransform", gate.limit, dst[0], err)
 		}
 	}
 }

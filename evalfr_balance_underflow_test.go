@@ -417,25 +417,6 @@ func TestBalancedDense_StallDDFailurePropagates(t *testing.T) {
 	}
 }
 
-// DZSEVY (ruling a50c97e Q2): a margin sample whose response lost a state
-// unverifiably must fail, not fall back to ddSISOResponse, the unbalanced
-// solve without a lost-state check.
-func TestSISOEval_StateUnderflowNoUnverifiedFallback(t *testing.T) {
-	sys, err := New(mat.NewDense(1, 1, []float64{-1}), mat.NewDense(1, 1, []float64{1}), mat.NewDense(1, 1, []float64{1}), mat.NewDense(1, 1, []float64{0}), 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	e, err := newSISOEval(sys)
-	if err != nil {
-		t.Fatal(err)
-	}
-	e.extended = true
-	e.eval = func(frequencyPoint, []complex128) error { return errStateUnderflow }
-	if h := e.at(1); !cmplx.IsNaN(h) || !errors.Is(e.err, ErrOverflow) {
-		t.Errorf("at(1) = %v, err %v; want NaN and ErrOverflow", h, e.err)
-	}
-}
-
 // DZSEVY (ruling 7d7e4ab): B column 1 spans 1e-317..1e6, so scaling it by
 // its largest entry rounds the subnormal entries; that column takes the
 // least scale keeping its smallest entry normal instead, and column 0

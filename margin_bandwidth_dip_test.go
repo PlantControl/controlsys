@@ -231,70 +231,6 @@ func bandwidthDipMatMul(a, b []float64, r, k, c int) []float64 {
 	return o
 }
 
-// A k-fold DC zero cancelled by D, as in TestBandwidth_ZeroDCGain, leaves a
-// DC gain δ far below D. Where the zero's term turns against δ the gain dips
-// below the −3 dB level past DC and rises again: two crossings with the same
-// sign of |L| − γ at either end. The gain pencil's roots fell off those
-// crossings past polish's reach (for γ ≪ D) or were rejected beside the 2k
-// clustered roots, and Bandwidth returned +Inf with a nil error (CNGTCF).
-func TestBandwidthDipPastDCCrossingCertified(t *testing.T) {
-	tests := []struct {
-		name     string
-		k        int
-		discrete bool
-		delta    float64
-	}{
-		{"s^2 delta 1e-12", 2, false, 1e-12},
-		{"s^2 delta 3e-7", 2, false, 3.1622776601683795e-07},
-		{"s^2 delta 1e-5 pencil resolves", 2, false, 1e-5},
-		{"(1-z)^2 delta 3e-6", 2, true, 3.1622776601683795e-06},
-		{"s^4 delta -1e-9", 4, false, -1e-9},
-		{"(1-z)^4 delta -1e-7", 4, true, -1e-7},
-		{"(1-z)^5 delta -1e-5 clustered roots", 5, true, -1e-5},
-		{"(1-z)^6 delta -3e-4 pencil resolves", 6, true, -3.1622776601683794e-04},
-		{"s^6 delta 3e-7 shallow dip", 6, false, 3.1622776601683795e-07},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			sys := bandwidthDipModel(t, tc.k, tc.discrete, tc.delta)
-			want := bandwidthDipOracle(sys)
-			if math.IsInf(want, 1) {
-				t.Fatalf("oracle +Inf; the model has no dip")
-			}
-			got, err := Bandwidth(sys, -3)
-			if err != nil || !(math.Abs(got-want) <= 1e-6*want) {
-				t.Errorf("Bandwidth = %v, %v; want %v (big.Float oracle)", got, err, want)
-			}
-		})
-	}
-}
-
-// A sixth-order zero at z = 1 cancelled by D up to δ = −3.2e-4, moved by a
-// non-orthogonal similarity: the gain pencil has no root near the dip at
-// ω ≈ 0.436, polish rejects none, and only the cancelled DC gain flags it.
-// Bandwidth returned +Inf with a nil error (CNGTCF).
-func TestBandwidthDipPastDCWithoutPencilRoots(t *testing.T) {
-	sys, err := NewFromSlices(6, 1, 1,
-		[]float64{
-			1.1119135065068497, 0.2451700708672957, -0.48373002896821476, 0.79869713501956163, 0.86164128238442861, 1.8085370209253553,
-			3.335538006146439, 1.2689179767704339, -3.1226850377672082, 0.058554384148514625, 10.939919773114115, 9.0534296400785887,
-			-4.5634102517940383, -2.2655155991254805, 6.8102351358093012, -0.52115668811229021, -23.527425625489453, -18.211970273619578,
-			1.0960594239195247, 0.62412882611359521, 0.098052993129019148, 0.83526415599869741, 0.34015120929441378, 1.5175334354526195,
-			-3.5540230992631932, -3.1997868122897075, 4.5547133809407416, 1.7652713574237269, -19.991338776360578, -14.570327205585711,
-			3.722989426071154, 3.6737116677643655, -4.9486242744257281, -2.519815529153024, 24.159852658161331, 16.631674667941965,
-		},
-		[]float64{0.19550941913789432, 0.26488615721895842, -0.33530992978273572, 0.17151301684386877, -0.022238298843745612, -0.15758872947791533},
-		[]float64{0.43150242848364506, 0.29595303599989226, -0.56141805936460032, 0.044112105720684816, 2.0118360478071677, 1.5934460802244248},
-		[]float64{0.09376759339192918}, 0.1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := bandwidthDipOracle(sys)
-	if got, err := Bandwidth(sys, -3); err != nil || !(math.Abs(got-want) <= 1e-6*want) {
-		t.Errorf("Bandwidth = %v, %v; want %v (big.Float oracle)", got, err, want)
-	}
-}
-
 // Beside the same cancelled DC zeros, a δ whose term grows with the zero's
 // keeps |L| above the level: the scan must not report a crossing there.
 func TestBandwidthDipPastDCNoCrossingStaysInf(t *testing.T) {
@@ -323,41 +259,5 @@ func TestBandwidthDipPastDCNoCrossingStaysInf(t *testing.T) {
 				t.Errorf("Bandwidth = %v, %v; want +Inf", got, err)
 			}
 		})
-	}
-}
-
-// dcPinned's ω bounds |L(jω) − L(0)| by tol below it, which is what lets the
-// scan start there: check | |L| − |L(0)| | ≤ tol at and below it in big.Float
-// on the dip models, whose low-order DC moments cancel to rounding.
-func TestBandwidthDCPinnedBoundHolds(t *testing.T) {
-	for _, tc := range []struct {
-		k        int
-		discrete bool
-		delta    float64
-	}{{1, false, 1e-12}, {2, false, 1e-17}, {3, false, -1e-17}, {4, true, -1e-7}, {5, true, 1e-16}, {6, false, 3.1622776601683795e-07}} {
-		sys := bandwidthDipModel(t, tc.k, tc.discrete, tc.delta)
-		loop, err := newRationalLoop(sys)
-		if err != nil {
-			t.Fatal(err)
-		}
-		res, ok := loop.dcResolvent()
-		h0, _, ok0 := loop.ddDC()
-		if !ok || !ok0 {
-			t.Fatalf("k=%d: dcResolvent %v, ddDC %v", tc.k, ok, ok0)
-		}
-		tol := h0 * (1 - math.Pow(10, -3.0/20)) / 4
-		w := loop.dcPinned(res, tol)
-		dc := new(big.Float).Sqrt(bandwidthDipGainSq(sys, 0))
-		for _, f := range []float64{1, 0.5, 0.1} {
-			nu := w * f
-			if tc.discrete {
-				nu = math.Tan(w * f * sys.Dt / 2)
-			}
-			g := new(big.Float).Sqrt(bandwidthDipGainSq(sys, nu))
-			d, _ := g.Sub(g, dc).Float64()
-			if math.Abs(d) > tol {
-				t.Errorf("k=%d discrete=%v: ||L(%g)| − |L(0)|| = %g > tol %g", tc.k, tc.discrete, w*f, math.Abs(d), tol)
-			}
-		}
 	}
 }

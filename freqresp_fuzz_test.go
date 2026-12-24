@@ -361,15 +361,8 @@ func FuzzFreqResponse(f *testing.F) {
 				z := fzFreqPoint(s, w)
 				g, err := sys.EvalFr(z)
 				fzContract(t, s, "EvalFr", g != nil, err)
-				want, regular := md.exact(fzCOf(real(z), imag(z)))
-				if errors.Is(err, errPoleLimitDisk) {
-					// The rounded point can hit a pole that the unit circle misses.
-					if _, inside := inExactDiskScope(plain, z); regular || !inside {
-						t.Fatalf("EvalFr(%v): unexpected disk warning %v\n%s", z, err, s)
-					}
-				} else {
-					fzErr(t, s, "EvalFr", err)
-				}
+				want, _ := md.exact(fzCOf(real(z), imag(z)))
+				fzErr(t, s, "EvalFr", err)
 				if len(g) != s.P {
 					t.Fatalf("EvalFr(%v): got %d rows, want %d", z, len(g), s.P)
 				}

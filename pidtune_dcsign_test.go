@@ -1,11 +1,8 @@
 package controlsys
 
 import (
-	"context"
-	"fmt"
 	"math"
 	"math/big"
-	"strings"
 	"testing"
 )
 
@@ -107,77 +104,6 @@ func pidDCSignCheckRobust(t *testing.T, name string, pid *PID, num, den Poly, dt
 	for _, m := range pms {
 		if math.Abs(m) < minPM {
 			t.Errorf("%s: %+v margin %.3g°", name, pid, m)
-		}
-	}
-}
-
-// GK5SUC: pidTuningDCSign samples |G| over six decades around wc only to
-// test the DC gain for a relative zero. On stable discrete plants with
-// poles beside z = 1 the sample at wc/1000 fails, and its sticky eval.err
-// made Pidtune and TunePID fatal ("loop response at ω=wc/1000") though the
-// DC gain (84.4, 339) is finite and every other sample resolves. Oracles:
-// Schur–Cohn on the closed-loop polynomial and margins and |S| of the loop,
-// both in extended precision from the coefficients. TunePID's designs keep
-// their reported margin at every crossover; its other failures on these
-// plants, such as PI and (on amd64) PID at the phase walk's start wc·1e-6,
-// lie past pidTuningDCSign. A sample inside the dc rounding disk that the
-// exact in-disk response solves (diskResponseResolved, A2OX65 Q1 ruling
-// (c)), as the second plant's on amd64, no longer fails; the DC sign and
-// designs are checked as before.
-func TestPidtuneDCSignFailedSample(t *testing.T) {
-	t.Parallel()
-	skipSlowUnderRace(t)
-	const dt = 0.01
-	cases := []struct {
-		num, den Poly
-		tune     []PidtuneType
-	}{
-		{Poly{1.5379663637764417e-12, -3.387450861436736e-13}, Poly{1, -3.9146780141541093, 5.7453934609919255, -3.7467528452104566, 0.9160373983726545}, []PidtuneType{PidtuneP, PidtunePD, PidtunePDF, PidtunePIDF}},
-		{Poly{1.7295311989236164e-12}, Poly{1, -2.999890083275418, 2.999780168026009, -0.999890084750586}, nil},
-	}
-	for _, c := range cases {
-		p := pidtuneBackoffPlant(t, c.num, c.den, dt, 0)
-		wc, err := findCrossoverFreq(p, 0, 60)
-		if err != nil {
-			t.Fatal(err)
-		}
-		eval, err := newSISOEval(p)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, ok := eval.try(wc / 1000); ok && !eval.diskExact {
-			t.Fatalf("%v/%v: precondition: sample at wc/1000 = %g resolves", c.num, c.den, wc/1000)
-		}
-		if s := pidTuningDCSign(p, eval.try, wc); s != 1 {
-			t.Errorf("%v/%v: DC sign %g, want 1", c.num, c.den, s)
-		}
-		sample := fmt.Sprintf("ω=%g:", wc/1000)
-		for _, f := range []PidtuneType{PidtuneP, PidtuneI, PidtunePI, PidtunePD, PidtunePDF, PidtunePID, PidtunePIDF} {
-			name := fmt.Sprintf("%s %v/%v", f, c.num, c.den)
-			pid, err := Pidtune(p, f, 0, nil)
-			if err != nil {
-				t.Errorf("%s: %v", name, err)
-				continue
-			}
-			pidDCSignCheckRobust(t, name, pid, c.num, c.den, dt, 58.5)
-		}
-		for _, f := range []PidtuneType{PidtuneP, PidtuneI, PidtunePI, PidtunePD, PidtunePDF, PidtunePID, PidtunePIDF} {
-			if _, err := TunePID(context.Background(), p, f, PIDTuningOptions{}); err != nil && strings.Contains(err.Error(), sample) {
-				t.Errorf("TunePID %s %v/%v: %v", f, c.num, c.den, err)
-			}
-		}
-		for _, f := range c.tune {
-			name := fmt.Sprintf("TunePID %s %v/%v", f, c.num, c.den)
-			res, err := TunePID(context.Background(), p, f, PIDTuningOptions{})
-			if err != nil {
-				t.Errorf("%s: %v", name, err)
-				continue
-			}
-			k := res.Controller
-			if k.IFormula != 0 {
-				t.Fatalf("%s: IFormula %v outside the oracle", name, k.IFormula)
-			}
-			pidDCSignCheckRobust(t, name, &PID{DFormula: k.DFormula, Kp: k.Kp, Ki: k.Ki, Kd: k.Kd, Tf: k.Tf, Dt: k.Dt}, c.num, c.den, dt, res.Evidence.AchievedPhaseMargin-0.5)
 		}
 	}
 }

@@ -109,28 +109,6 @@ func ddSISOResponse(sys *System, pt frequencyPoint) (h complex128, ok bool) {
 	return h, ok
 }
 
-// ddSISOResponseNoise is ddSISOResponse that also returns the |L| below
-// which L is indistinguishable from zero: solve, for this solve's error,
-// 2⁻⁹⁰ of |D| + |q|·‖C‖‖x‖ with x = (pE+qA)⁻¹B, which a cancellation of C·x
-// beyond double-double leaves, as beside a zero cluster k·(z+1)⁴; and
-// coeffs, for an ulp of each entry of the realization, the first-order bound
-// eps·(|D| + |q|·(|C||x| + |y|ᵀ|B| + |y|ᵀ(|p||E| + |q||A|)|x|)), yᵀ = C(pE+qA)⁻¹,
-// as of C = num − D·den rounded when D ≠ 0. coeffs is NaN when the double
-// transposed solve for y fails.
-func ddSISOResponseNoise(sys *System, pt frequencyPoint) (h complex128, solve, coeffs float64, ok bool) {
-	return ddSISOSolveNoise(sys, pt, true, false)
-}
-
-// ddSISOPhaseNoise is ddSISOResponseNoise with ‖C‖‖x‖ formed from scaled
-// norms, finite wherever it is in range: under an exact I/O scaling of
-// 2^1011, ‖C‖²‖x‖² overflowed and the phase search read every crossing
-// beside Nyquist as noise (AERIZF). Only the phase search takes it:
-// Bandwidth's DC end keeps the overflowing bound, unverified, as Pidtune
-// past it designs unstable loops at such scales.
-func ddSISOPhaseNoise(sys *System, pt frequencyPoint) (h complex128, solve, coeffs float64, ok bool) {
-	return ddSISOSolveNoise(sys, pt, true, true)
-}
-
 func ddSISOSolve(sys *System, pt frequencyPoint, withNoise bool) (h complex128, solve, coeffs float64, ok bool) {
 	return ddSISOSolveNoise(sys, pt, withNoise, false)
 }
@@ -299,36 +277,6 @@ func ddSISOStateLost(sys *System, pt frequencyPoint, x []ddComplex) bool {
 		}
 	}
 	return false
-}
-
-// ddFallbackSystem is sys with its states permuted so that the pattern of A
-// and E is block upper triangular, then balanced by powers of two, for
-// ddSISOSolve where it fails on sys; nil with internal delays, or where
-// balancing rounds an entry. GEPP then pivots within the diagonal blocks:
-// on the original order a large entry below a pivot within rounding of DC
-// becomes the pivot, and its fill swamps the double-double pivots that
-// follow. Balancing keeps the products of entries 1e184 and states 1e156
-// from overflowing double-double. Both are exact, so the response is that
-// of sys.
-func ddFallbackSystem(sys *System) *System {
-	n, m, p := sys.Dims()
-	if n == 0 || m != 1 || p != 1 || sys.internalDelayCount() > 0 {
-		return nil
-	}
-	ps := blockTriangularSystem(sys)
-	br := newBalancedRealization(ps, n, m, p)
-	for _, v := range [][]float64{br.a, br.b, br.c, br.e} {
-		for _, x := range v {
-			if x != 0 && !(math.Abs(x) >= 0x1p-1022 && math.Abs(x) <= math.MaxFloat64) {
-				return nil
-			}
-		}
-	}
-	ps.A, ps.B, ps.C = mat.NewDense(n, n, br.a), mat.NewDense(n, m, br.b), mat.NewDense(p, n, br.c)
-	if br.e != nil {
-		ps.E = mat.NewDense(n, n, br.e)
-	}
-	return ps
 }
 
 // blockTriangularSystem is sys with its states permuted, exactly, so that

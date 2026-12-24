@@ -489,3 +489,7 @@ func (d dyadicImage) ints() []*big.Rat {
 	}
 	return out
 }
+
+// modPPrime is the largest prime below 2³², so a product of two residues
+// fits in a uint64.
+const modPPrime = 4294967291

@@ -46,14 +46,10 @@ func TestTunePIDBackOffScansPastBlindGates(t *testing.T) {
 	}
 }
 
-// A2OX65: (z−0.99)/((z−1)³(z−0.72)) as stored, the canonical realization
-// makeDiscretePlant gives. Samples beside the rounded triple pole that the
-// plain double solve cannot resolve now come from the stored model's
-// exact response inside the dc rounding disk; they still mark the search
-// blind (sisoEval.diskExact), so the back-off scans the depths between its
-// probes and keeps the design at crossover 16.58·2^(-2) = 4.146 rad/s.
-// Without that the back-off stopped at its probes and TunePID returned
-// ErrPIDTuningTargetUnattainable on amd64. Oracle: exact Schur–Cohn of the
+// TestTunePIDBackOffExactInDiskSampleBlind: (z−0.99)/((z−1)³(z−0.72)) as stored, the canonical realization
+// makeDiscretePlant gives. Samples the double solve cannot resolve mark the
+// search blind (sisoEval.hard), so the back-off scans the depths between its
+// probes and keeps the design at crossover 16.58·2^(-2) = 4.146 rad/s. Oracle: exact Schur–Cohn of the
 // closed loop, margin and |S| of the loop from the coefficients.
 func TestTunePIDBackOffExactInDiskSampleBlind(t *testing.T) {
 	t.Parallel()

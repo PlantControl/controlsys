@@ -2206,7 +2206,7 @@ func TestAllMargin_HighOrderMatchesDenseGrid(t *testing.T) {
 							}
 						}
 						all, err := AllMargin(sys)
-						if outside := n > marginCountMaxOrder && errors.Is(err, errOutsideExact); err != nil && !outside {
+						if err != nil {
 							t.Fatal(err)
 						}
 						bw, err := Bandwidth(sys, 0)
@@ -2298,14 +2298,14 @@ func BenchmarkMarginOrder(b *testing.B) {
 		sys := marginRandomLoop(b, n, sweepDense, 0, false, false)
 		b.Run(fmt.Sprintf("Margin/n=%d", n), func(b *testing.B) {
 			for b.Loop() {
-				if _, err := Margin(sys); err != nil && !errors.Is(err, errOutsideExact) {
+				if _, err := Margin(sys); err != nil {
 					b.Fatal(err)
 				}
 			}
 		})
 		b.Run(fmt.Sprintf("AllMargin/n=%d", n), func(b *testing.B) {
 			for b.Loop() {
-				if _, err := AllMargin(sys); err != nil && !errors.Is(err, errOutsideExact) {
+				if _, err := AllMargin(sys); err != nil {
 					b.Fatal(err)
 				}
 			}
@@ -2334,7 +2334,7 @@ func BenchmarkAllMarginDiscrete(b *testing.B) {
 		sys := marginRandomLoop(b, n, sweepDense, 0.05, false, false)
 		b.Run(fmt.Sprintf("n=%d", n), func(b *testing.B) {
 			for b.Loop() {
-				if _, err := AllMargin(sys); err != nil && !errors.Is(err, errOutsideExact) {
+				if _, err := AllMargin(sys); err != nil {
 					b.Fatal(err)
 				}
 			}
@@ -2754,5 +2754,19 @@ func TestAllMargin_DelayedOriginClusterNoSpuriousPhaseCross(t *testing.T) {
 			t.Fatal(err)
 		}
 		check("pole-limit grid", phase)
+	}
+}
+
+// The phase of a double integrator with lead tends to −180° as ω → 0, which
+// is no phase crossover.
+func TestAllMarginDoubleIntegratorAsymptote(t *testing.T) {
+	for _, k := range []float64{1e-3, 1, 1e3} {
+		res, err := AllMargin(makePlant(t, []float64{k, k}, []float64{0.01, 1, 0, 0}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(res.PhaseCrossFreqs) != 0 || len(res.GainCrossFreqs) != 1 {
+			t.Errorf("k=%g: phase crossings %v, gain crossings %v; want none and one", k, res.PhaseCrossFreqs, res.GainCrossFreqs)
+		}
 	}
 }
