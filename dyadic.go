@@ -34,9 +34,6 @@ func newDyadic(x float64) dyadic {
 
 func (d dyadic) mul(o dyadic) dyadic { return dyadic{new(big.Int).Mul(d.m, o.m), d.e + o.e} }
 
-// sub returns d − o.
-func (d dyadic) add(o dyadic) dyadic { return d.sub(dyadic{new(big.Int).Neg(o.m), o.e}) }
-
 func (d dyadic) sub(o dyadic) dyadic {
 	if d.e <= o.e {
 		t := new(big.Int).Lsh(o.m, uint(o.e-d.e))

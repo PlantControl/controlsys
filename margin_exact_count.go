@@ -71,17 +71,6 @@ func ipolyAxpy(a *big.Int, x ipoly, b *big.Int, y ipoly) ipoly {
 	return o.trim()
 }
 
-func ipolyDeriv(p ipoly) ipoly {
-	if len(p) <= 1 {
-		return nil
-	}
-	o := newIpoly(len(p) - 1)
-	for i := 1; i < len(p); i++ {
-		o[i-1].Mul(p[i], big.NewInt(int64(i)))
-	}
-	return o.trim()
-}
-
 func ipolyContent(p ipoly) *big.Int {
 	g := new(big.Int)
 	for _, v := range p {
@@ -157,21 +146,6 @@ func ipolyExactQuo(a, b ipoly) ipoly {
 		}
 	}
 	return ipolyPrimitive(q.trim())
-}
-
-func signVariations(p ipoly) int {
-	v, prev := 0, 0
-	for _, c := range p {
-		s := c.Sign()
-		if s == 0 {
-			continue
-		}
-		if prev != 0 && s != prev {
-			v++
-		}
-		prev = s
-	}
-	return v
 }
 
 func ipolyReverse(p ipoly) ipoly {

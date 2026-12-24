@@ -311,18 +311,14 @@ func (r *pidtuneRun) backedOff(sign float64) (*PID, error) {
 	if first == nil || !r.auto || !errors.Is(first, ErrPIDTuningTargetUnattainable) {
 		return pid, first
 	}
-	// An unstable plant needs bandwidth that a continuous delay already
-	// caps, and each back-off step would run a Nyquist test.
-	if !((r.rule == pidtuneSignForced || r.rule == pidtuneSignGuessed) && r.plant.Dt == 0 && r.plant.HasDelay()) {
-		steps := int(math.Ceil(pidtuneBackoffPerDecade*math.Log10(r.wc/r.backoffFloor()) - 1e-9))
-		for k := 1; k <= steps; k++ {
-			pid, err := r.design(r.wc*math.Pow(10, -float64(k)/pidtuneBackoffPerDecade), sign, true)
-			if err == nil {
-				return pid, nil
-			}
-			if !errors.Is(err, ErrPIDTuningTargetUnattainable) {
-				break
-			}
+	steps := int(math.Ceil(pidtuneBackoffPerDecade*math.Log10(r.wc/r.backoffFloor()) - 1e-9))
+	for k := 1; k <= steps; k++ {
+		pid, err := r.design(r.wc*math.Pow(10, -float64(k)/pidtuneBackoffPerDecade), sign, true)
+		if err == nil {
+			return pid, nil
+		}
+		if !errors.Is(err, ErrPIDTuningTargetUnattainable) {
+			break
 		}
 	}
 	return nil, first
@@ -632,9 +628,6 @@ func (r *pidtuneRun) checked(wc, sign float64, gated, stableFilter, lagFloor boo
 // when it fails only on reflected crossings, whose classical margin
 // 180° − |∠L| holds, and |S| passes, the design passes if the Nyquist test
 // certifies it stable, and keeps the signed failure when no test applies.
-// On a stable plant, a design failing only at reflected crossings, or a
-// back-off design the gate passes, is rejected, sparing the test, when the
-// gate's samples show 1+L winding about 0 (pidtuneGate.winds).
 func (r *pidtuneRun) check(pid *PID, wc float64, gated bool) error {
 	if r.explicit {
 		if err := checkPidtuneMargin(r.plant, pid, wc, r.pm); err != nil {
@@ -646,14 +639,6 @@ func (r *pidtuneRun) check(pid *PID, wc float64, gated bool) error {
 		err := r.gated(pid, wc, false)
 		if err != nil && !errors.Is(err, errPidtuneReflected) {
 			return err
-		}
-		if (err != nil || wc != r.wc) && r.openStable() && r.gateOf().winds(pidtuneGateController(pid)) {
-			if err != nil {
-				return err
-			}
-			if r.screened(wc) {
-				return &pidtuneUnstableError{pidType: r.pidType, wc: wc}
-			}
 		}
 		if err != nil && !r.screened(wc) {
 			return err
@@ -924,7 +909,6 @@ func pidtuneZeroDC(plant *System) bool {
 // 0 dB included. The plant response and the discrete controller terms on
 // both grids are computed once.
 type pidtuneGate struct {
-	polys *loopPolys
 	p     pidTuningPlant
 	sens  pidtuneGrid
 	cross pidtuneGrid
@@ -941,10 +925,6 @@ type pidtuneGate struct {
 	tail     func(*PID2, float64) float64
 	markov   *pidMarkovTail
 	tailDone bool
-	// rootSum and rootMax are the sum and largest of the plant's pole and
-	// zero magnitudes, built by rotates on first use (NaN when unknown).
-	rootSum, rootMax float64
-	rootsDone        bool
 	// tailW, tailG and tailTop are tailPeak's grid, plant samples and
 	// whether the scan's band ends at each; tailHigh is the band's end.
 	tailW    []float64
@@ -1099,9 +1079,6 @@ func (g *pidtuneGate) check(pid *PID, pidType PidtuneType, wc, pm float64, certi
 	if !math.IsNaN(short) {
 		return fmt.Errorf("%s design at wc=%g has phase margin %.3g° at a gain crossover: %w", pidType, wc, short, errPidtuneReflected)
 	}
-	if pidType == PidtunePI {
-		return g.checkResonantPI(pid, floor)
-	}
 	return nil
 }
 
@@ -1131,103 +1108,6 @@ func (g *pidtuneGate) crossing(pid *PID, pidType PidtuneType, wc float64) ([]flo
 		}
 	}
 	return margins, nil
-}
-
-// winds reports whether the sampled Nyquist curve of a continuous loop
-// with c on a stable plant shows its closed loop unstable, sparing the
-// Nyquist test. Over [0⁺, ∞) a stable loop turns 1+L by 0, or by π/2 from
-// −π/2 under integral action with Ki·G(0) > 0. The turn is unwrapped on the
-// |S| grid, where |1+L| ≥ 1/maxSensitivity, taking 1+L not to wind below the
-// band, and above it up to where the tail bound keeps |L| ≤
-// 1 − 1/maxSensitivity, so 1+L returns to 1 inside Re > 0; a turn over π/2
-// off the stable one is then unstable. Without that bound, a loop whose ∠L
-// falls throughout [top, ∞), the delay outrunning every pole and zero (see
-// rotates), crosses (−∞, −1) only clockwise there, so 1+L turns back by less
-// than 2π; a turn short of the stable one by over 2.5π is then unstable.
-func (g *pidtuneGate) winds(c PID2) bool {
-	if len(g.sens.w) == 0 || g.plant.Dt != 0 || c.Tf < 0 || c.Kd != 0 && c.Tf == 0 {
-		return false
-	}
-	g0 := g.at(0)
-	if !pidFiniteComplex(g0) {
-		return false
-	}
-	start, target := cmplx.Phase(1+g0*complex(c.Kp, 0)), 0.0
-	if c.Ki != 0 {
-		if !(c.Ki*real(g0) > 0) || math.Abs(imag(g0)) > 1e-9*math.Abs(real(g0)) {
-			return false
-		}
-		start, target = -math.Pi/2, math.Pi/2
-	}
-	prev, total := cmplx.Rect(1, start), 0.0
-	step := func(v complex128) bool {
-		if !pidFiniteComplex(v) || v == 0 {
-			return false
-		}
-		total += cmplx.Phase(v / prev)
-		prev = v
-		return true
-	}
-	g.setLoop(c)
-	for i := range g.sens.w {
-		if !step(1 + g.loopAt(i)) {
-			return false
-		}
-	}
-	above, level := g.beyond(&c)
-	if g.tail != nil && level == 0 && (above != nil || g.tail(&c, g.p.high) <= 1-1/g.p.maxSensitivity) {
-		for _, w := range above {
-			if !step(1 + g.p.at(w)*pidTuningFeedback(c, w)) {
-				return false
-			}
-		}
-		return math.Abs(total-cmplx.Phase(prev)-target) > math.Pi/2
-	}
-	return total < target-2.5*math.Pi && g.rotates(c)
-}
-
-// rotates returns whether ∠L falls throughout [top, ∞) for the band's top:
-// a root r of the plant or c with |r| ≤ top/2 turns ∠L there at a rate
-// below 4|r|/top², and the delay at τ.
-func (g *pidtuneGate) rotates(c PID2) bool {
-	if !g.rootsDone {
-		g.rootsDone = true
-		g.rootSum, g.rootMax = math.NaN(), math.NaN()
-		model, err := finiteDimensionalModel(g.plant, "Pidtune")
-		if err != nil {
-			return false
-		}
-		poles, err := model.timeResponsePoles()
-		if err != nil {
-			return false
-		}
-		zeros, err := model.zerosValueOpt(true)
-		if err != nil {
-			return false
-		}
-		g.rootSum, g.rootMax = 0, 0
-		for _, r := range slices.Concat(poles, zeros) {
-			g.rootSum += cmplx.Abs(r)
-			g.rootMax = max(g.rootMax, cmplx.Abs(r))
-		}
-	}
-	sum, big := g.rootSum, g.rootMax
-	ctrl := []float64{c.Kd + c.Kp*c.Tf, c.Kp + c.Ki*c.Tf, c.Ki}
-	if c.Tf > 0 {
-		sum, big = sum+1/c.Tf, max(big, 1/c.Tf)
-	}
-	for len(ctrl) > 1 && ctrl[0] == 0 {
-		ctrl = ctrl[1:]
-	}
-	zeros, err := Poly(ctrl).Roots()
-	if err != nil {
-		return false
-	}
-	for _, z := range zeros {
-		sum, big = sum+cmplx.Abs(z), max(big, cmplx.Abs(z))
-	}
-	top := g.p.high
-	return big <= top/2 && 4*sum < g.p.tau*top*top
 }
 
 // errPidtuneReflected marks a gate failure at reflected crossings only,
