@@ -278,14 +278,14 @@ func fzRlocCheckBreakaway(t *testing.T, s *fzSpec, sys *System, bp []complex128,
 			continue
 		}
 		if qt := fzTrimRat(q); len(qt) > 1 && math.Abs(x) > 1e8*math.Max(1, fzPidFujiwara(fzPidRatFloats(qt))) {
-			fzSkip(t, "rlocus: far breakaway from ss→tf rounding noise (followup O5FYRC-4)")
+			fzSkip(t, "rlocus: far breakaway from ss→tf rounding noise")
 		}
 		if !fzRlocNearRoot(q, x, evalAbs) {
 			if !wellScaled {
 				fzSkip(t, "rlocus: breakaway root inaccurate on ill-scaled loop")
 			}
 			if L > 0 {
-				fzSkip(t, "rlocus: delay-absorbed breakaway inaccurate (followup O5FYRC-4)")
+				fzSkip(t, "rlocus: delay-absorbed breakaway inaccurate")
 			}
 			t.Fatalf("Breakaway %v is not a stationary point of G\nq=%v\n%s", z, q, s)
 		}

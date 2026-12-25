@@ -313,7 +313,7 @@ func TestReducePZero(t *testing.T) {
 // system to order 0. The pole-zero cancellation of the PI integrator against the
 // plant's unity DC gain leaves a 2-state minimal realization (the closed-loop
 // complex-conjugate pole pair).
-func TestReduceIssue26PIPlantLoop(t *testing.T) {
+func TestReduceKeepsPIPlantLoopPair(t *testing.T) {
 	K, tau1, beta := 3.333, 11998.8, 11998.8
 	ctrl, err := New(
 		mat.NewDense(1, 1, []float64{0}),
@@ -509,7 +509,7 @@ func TestReduceEqualizeExactScalingMatchedClustered(t *testing.T) {
 
 // Issue #27: equalize with the issue #26 closed-loop should not diverge.
 // Before the fix, one pass made A[0,1]=-Inf and B blew up to 1e+186.
-func TestEqualizeIssue26SystemFinite(t *testing.T) {
+func TestEqualizePIPlantLoopFinite(t *testing.T) {
 	K, tau1, beta := 3.333, 11998.8, 11998.8
 	ctrl, _ := New(
 		mat.NewDense(1, 1, []float64{0}),

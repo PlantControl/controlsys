@@ -28,9 +28,9 @@ var delayPinQuasiLoops = []struct {
 	name string
 	q    quasiLoop
 }{
-	{"cluster/YJINK6-A", quasiLoop{num: []float64{4, 8, 8, 4, 0}, den: []float64{1, 1, 2, 2, 1, 1}, tau: 0.01}},
-	{"cluster/5IT7DX-A", quasiLoop{num: []float64{2.068398001856945, 0.8594606031323779, 0.06137818585641332}, den: []float64{1, -0.0002458302753966347, -9.793006777603344e-11, 0}, tau: 0.030620080660797796}},
-	{"cluster/RMVV47", quasiLoop{num: []float64{1.0220019540306915, 2.4805485191105365, 1.1305200275357294, 0.01821221818505486}, den: []float64{1, -0.017718929845052005, -1.4494897693008775e-10, 0, 0}, tau: 0.0044056653976761095}},
+	{"cluster/quartic", quasiLoop{num: []float64{4, 8, 8, 4, 0}, den: []float64{1, 1, 2, 2, 1, 1}, tau: 0.01}},
+	{"cluster/near-double-pole", quasiLoop{num: []float64{2.068398001856945, 0.8594606031323779, 0.06137818585641332}, den: []float64{1, -0.0002458302753966347, -9.793006777603344e-11, 0}, tau: 0.030620080660797796}},
+	{"cluster/cubic", quasiLoop{num: []float64{1.0220019540306915, 2.4805485191105365, 1.1305200275357294, 0.01821221818505486}, den: []float64{1, -0.017718929845052005, -1.4494897693008775e-10, 0, 0}, tau: 0.0044056653976761095}},
 	{"ddreach/0", quasiLoop{num: []float64{0.11076720035335656, -6.130423072572409, -1.025734097506373, 2.740715007718803}, den: []float64{1, 2.511832216255788e-06, 6.992159985979351e-07, 8.781546547116625e-13, 1.2222520172891677e-13}, tau: 0.26598736421075958}},
 	{"ddreach/2", quasiLoop{num: []float64{1.7881654623960874, 7.365322715526643, 0.7011603266679345, 1.4299568358509152}, den: []float64{1, 5.993352121789086e-07, 4.527910987579485e-07, 1.3568679771305505e-13, 5.1254924448136614e-14}, tau: 0.018411330449251636}},
 	{"ddorigin/stable", quasiLoop{num: []float64{3.2352121915287078, 2.9318462185373737, 0.9209310942430203, 0.09073512716732975}, den: []float64{1, 7.916822512875715e-07, 2.23193650784524e-09, 8.409041323629466e-16, 1.2424568960202456e-18}, tau: 0.001993944126195067}},
@@ -239,9 +239,9 @@ func delayPinMismatch(got, want string) string {
 
 // delayPinGolden holds results on arm64.
 var delayPinGolden = map[string]string{
-	"cluster/YJINK6-A":                     "c:true,<nil>;d:0x1.632d1ed477ec9p+00,[0x1.725e6a58512ep-03 0x1.61e5591911302p+02],0x1.15fe54bf65fecp+06,0x1.09e8c0ae9bf65p+00,0x1.4418b6836c407p+01,0x1.8dfd866af7693p+05,true;",
-	"cluster/5IT7DX-A":                     "c:true,<nil>;d:0x1.6f972e1969a2fp+00,[0x1.503c93a332848p-03 0x1.85d219dcca706p+02],0x1.1d6967d311947p+06,0x1.0fa0d90bbc4d3p+00,0x1.e636a52b70c3cp-01,0x1.3271a0093b6f9p+04,true;",
-	"cluster/RMVV47":                       "c:true,<nil>;d:0x1.4950477b9f2b9p-02,[0x1.7226eb296f529p-01 0x1.621a6856750d1p+00],0x1.24508c9d7a4fp+04,0x1.7a232d9dd5986p+01,0x1.7f606a81df9ccp+00,0x1.8a138018d3981p+00,true;",
+	"cluster/quartic":                      "c:true,<nil>;d:0x1.632d1ed477ec9p+00,[0x1.725e6a58512ep-03 0x1.61e5591911302p+02],0x1.15fe54bf65fecp+06,0x1.09e8c0ae9bf65p+00,0x1.4418b6836c407p+01,0x1.8dfd866af7693p+05,true;",
+	"cluster/near-double-pole":             "c:true,<nil>;d:0x1.6f972e1969a2fp+00,[0x1.503c93a332848p-03 0x1.85d219dcca706p+02],0x1.1d6967d311947p+06,0x1.0fa0d90bbc4d3p+00,0x1.e636a52b70c3cp-01,0x1.3271a0093b6f9p+04,true;",
+	"cluster/cubic":                        "c:true,<nil>;d:0x1.4950477b9f2b9p-02,[0x1.7226eb296f529p-01 0x1.621a6856750d1p+00],0x1.24508c9d7a4fp+04,0x1.7a232d9dd5986p+01,0x1.7f606a81df9ccp+00,0x1.8a138018d3981p+00,true;",
 	"ddreach/0":                            "c:false,<nil>;d:0x0p+00,[0x1p+00 0x1p+00],0x0p+00,+Inf,0x0p+00,0x0p+00,false;",
 	"ddreach/2":                            "c:true,<nil>;d:0x1.1a3087c36ae09p-01,[0x1.22c655acfedaep-01 0x1.c2c4a6e11f6cp+00],0x1.ed0573f385ce7p+04,0x1.d034decadf877p+00,0x1.5a2ea96a1193p+01,0x1.7dc18cfef4935p+01,true;",
 	"ddorigin/stable":                      "c:true,<nil>;d:0x1.47f03c7870cdap+00,[0x1.c0cae4d903da3p-03 0x1.240e047df0332p+02],0x1.051e3768c9abp+06,0x1.019d48aeaf6a3p+00,0x1.5ebb5ac86c85bp+00,0x1.3176694e43972p+07,true;",

@@ -1084,7 +1084,7 @@ func TestFRDMargin(t *testing.T) {
 	}
 }
 
-func TestFRD_Sigma_MIMO_Regression(t *testing.T) {
+func TestFRD_Sigma_MIMOListsEachValueOnce(t *testing.T) {
 	// Bug: real block form doubles SVs; diag(2,1) was returning [2,2] not [2,1]
 	resp := [][][]complex128{
 		{{2, 0}, {0, 1}},

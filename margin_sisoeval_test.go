@@ -14,7 +14,7 @@ import (
 // and the margins must still match the loop. Oracle: the float64
 // coefficients evaluated exactly in big.Float, phase offset bisected on a
 // log grid.
-func TestAllMarginBesideNearIntegratorIP3XIC(t *testing.T) {
+func TestAllMarginBesideNearIntegrator(t *testing.T) {
 	num := []float64{2.761969998249568e-16, 2.6332895798497864e-16, 6.196985260193668e-17}
 	den := []float64{1, -5.388323209156541, 12.045405202918547, -14.292531743733242, 9.488502158799133, -3.339413745774066, 0.486361336946173}
 	const dt = 0.01

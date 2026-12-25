@@ -875,7 +875,7 @@ var hamiltonianEvals atomic.Int64
 // discrete models) within which a pencil eigenvalue is taken as a crossing
 // candidate. A near-optimal H∞ closed loop has σ_max flat to 1e-8 over
 // decades, and unstructured QZ moves its crossings off the axis: by 1e-4
-// relative on the TI6YYN loop and by 1e-3 to 1e-2 on a 50th-order
+// relative on a non-minimal near-optimal loop and by 1e-3 to 1e-2 on a 50th-order
 // mixed-sensitivity loop. The band is wide because it costs only σ_max
 // evaluations: candidates steer the sampling, and every decision rests on an
 // evaluated σ_max.
@@ -898,7 +898,7 @@ func (ws *hamiltonianWS) hasImagEigs(gamma float64) bool {
 		ws.bot[(nn+j)*k+p+j] = -gamma
 	}
 	// Minimal workspaces: gonum's noasm GemvT clears all of y, so Dlarf
-	// clears the whole work slice on every reflector (gonum ergo 2S5Y7S).
+	// clears the whole work slice on every reflector.
 	impl.Dgeqrf(nc, k, ws.bot, k, ws.tau, ws.work[:k], k)
 	copy(ws.pae, ws.top)
 	copy(ws.pae[nn*nc:], ws.topE)

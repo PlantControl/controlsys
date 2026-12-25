@@ -249,8 +249,8 @@ func reduceEqualizedCut(sys *System, policy realizationTransformPolicy, opts *Re
 
 // equalizedCutSpread is the least ratio of the largest to the smallest
 // equalizing scale for which reduceEqualizedCut tries the equalized cut.
-// On the AYT3ND census every rejected continuous cut that the equalized cut
-// fixed had scales spanning 2^16 or more, while the rejected cuts of less
+// Over generated models, every rejected continuous cut that the equalized
+// cut fixed had scales spanning 2^16 or more, while the rejected cuts of less
 // graded models (planted stiff, near-singular explicit) were never fixed:
 // below it the retry only doubles their cost.
 const equalizedCutSpread = 1 << 16

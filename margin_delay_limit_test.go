@@ -99,7 +99,7 @@ func TestDiskMarginDelayedFeedthroughLimitSet(t *testing.T) {
 		{"static k=3", delayLimitLoop{d: 0.3, tau1: 0.5, d2: -0.25, tau2: 1.5}, false},
 		{"static k=5", delayLimitLoop{d: 0.3, tau1: 0.5, d2: -0.25, tau2: 2.5}, false},
 		{"static k=2", delayLimitLoop{d: 0.3, tau1: 0.5, d2: -0.25, tau2: 1}, false},
-		{"fuzz PN4IYP", delayLimitLoop{d: 0.29732546154427597, tau1: h, d2: -0.25, tau2: 3 * h}, false},
+		{"static k=3 inexact", delayLimitLoop{d: 0.29732546154427597, tau1: h, d2: -0.25, tau2: 3 * h}, false},
 		{"static -0.3 k=3", delayLimitLoop{d: -0.3, tau1: 1, d2: 0.33, tau2: 3}, false},
 		{"static -0.5 k=3", delayLimitLoop{d: -0.5, tau1: 1, d2: 0.1, tau2: 3}, false},
 		{"constant plus delay", delayLimitLoop{d: 0.3, tau1: 0, d2: 0.2, tau2: 1}, false},

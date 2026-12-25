@@ -1460,13 +1460,13 @@ func TestPeakGain_CertifiedMatchesBisection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	assertPeakMatchesBisection(t, "near-singular-edge loop (GH3MO7)", closedLoop(t, nearSingular, res.K, 1, 1))
+	assertPeakMatchesBisection(t, "near-singular-edge loop", closedLoop(t, nearSingular, res.K, 1, 1))
 
 	nonMinimal := strictMixedSensitivityPlant(t)
 	if res, err = HinfSyn(nonMinimal, 2, 2); err != nil {
 		t.Fatal(err)
 	}
-	assertPeakMatchesBisection(t, "non-minimal near-optimal loop (TI6YYN)", closedLoop(t, nonMinimal, res.K, 2, 2))
+	assertPeakMatchesBisection(t, "non-minimal near-optimal loop", closedLoop(t, nonMinimal, res.K, 2, 2))
 }
 
 // strictMixedSensitivityPlant is the TI6YYN problem: a 3-state 2×2 plant
@@ -1935,7 +1935,7 @@ func TestHinfNorm_NearOptimalLoopsMatchOracle(t *testing.T) {
 		t.Fatal(err)
 	}
 	ti := closedLoop(t, strict, res.K, 2, 2)
-	assertHinfNormMatchesOracle(t, "non-minimal near-optimal loop (TI6YYN)", ti, exact(ti))
+	assertHinfNormMatchesOracle(t, "non-minimal near-optimal loop", ti, exact(ti))
 
 	nearSingular, err := New(
 		mat.NewDense(2, 2, []float64{-0.01, 0, -0.01, -0.00004320073460981398}),
@@ -1949,7 +1949,7 @@ func TestHinfNorm_NearOptimalLoopsMatchOracle(t *testing.T) {
 		t.Fatal(err)
 	}
 	backoff := closedLoop(t, nearSingular, res.K, 1, 1)
-	assertHinfNormMatchesOracle(t, "near-singular-edge loop (GH3MO7)", backoff, exact(backoff))
+	assertHinfNormMatchesOracle(t, "near-singular-edge loop", backoff, exact(backoff))
 	gp, err := partitionGeneralizedPlant("HinfSyn", nearSingular, 1, 1)
 	if err != nil {
 		t.Fatal(err)
@@ -1959,7 +1959,7 @@ func TestHinfNorm_NearOptimalLoopsMatchOracle(t *testing.T) {
 		t.Fatal(err)
 	}
 	edge := closedLoop(t, nearSingular, atEdge.K, 1, 1)
-	assertHinfNormMatchesOracle(t, "controller at the bisection edge (GH3MO7)", edge, exact(edge))
+	assertHinfNormMatchesOracle(t, "controller at the bisection edge", edge, exact(edge))
 
 	order50 := mixedSensitivityPlant(t, randomHinfTestPlant(t, 50, 2, 7), 1, 0.01, 0, 0.1)
 	if res, err = HinfSyn(order50, 2, 2); err != nil {

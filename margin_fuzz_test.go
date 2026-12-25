@@ -668,19 +668,19 @@ func TestMargin_FuzzRegressionCases(t *testing.T) {
 		bandwidth  float64
 		checkBandW bool
 	}{
-		{name: "ZQL2JH -2z^-5", num: []float64{-2}, den: []float64{1, 0, 0, 0, 0, 0}, dt: 1, wantP: []float64{1.2566370614359172, 2.5132741228718345}},
-		{name: "ZQL2JH -2z^-4 delay", num: []float64{-2}, den: []float64{1}, dt: 1, delay: 4, wantP: []float64{math.Pi / 2, math.Pi}},
-		{name: "ZQL2JH -2z^-8", num: []float64{-2}, den: []float64{1, 0, 0, 0, 0, 0, 0, 0, 0}, dt: 1, wantP: []float64{math.Pi / 4, math.Pi / 2, 3 * math.Pi / 4, math.Pi}},
-		{name: "JPZZRT k/(z-1)^2", num: []float64{3.1623e-8}, den: []float64{1, -2, 1}, dt: 1, wantG: []float64{1.7783e-4}},
-		{name: "JPZZRT k/(z-1)^3", num: []float64{3.1623e-8}, den: []float64{1, -3, 3, -1}, dt: 0.1, wantG: []float64{3.1623e-2}},
-		{name: "5RWUVZ", num: []float64{-1e-6}, den: []float64{1, 4, 6, 4, 1}, dt: 1, wantG: []float64{3.10997}},
-		{name: "5RWUVZ k>0", num: []float64{1e-6}, den: []float64{1, 4, 6, 4, 1}, dt: 1, wantG: []float64{3.10997}, wantP: []float64{math.Pi / 2}},
-		{name: "6WSXWR", num: []float64{0.5296264797589852, -0.49398687205654906}, den: []float64{1, -3.927287723431127, 5.782240810121571, -3.7826184499497617, 0.9276653632593171}, dt: 0.0422252269048428},
-		{name: "42ZG7L", num: []float64{-4.998581848916508, 0.7194337044136604}, den: []float64{1, 3.4849223836704207e-07, 209.69770538172128}, wantG: []float64{12.1956, 17.1944}, wantP: []float64{14.480942836427431}},
-		{name: "DSRJ7M", num: []float64{-0.032012382534863985, -0.052223340965159556}, den: []float64{1, 0, 0}},
-		{name: "42XIJD 1e-4", num: []float64{1e-4}, den: []float64{1, 3, 2}, bandwidth: 0.8358236303817804, checkBandW: true},
-		{name: "42XIJD 1e-12", num: []float64{1e-12}, den: []float64{1, 3, 2}, bandwidth: 0.8358236303817804, checkBandW: true},
-		{name: "42XIJD cubic 1e-8", num: []float64{1e-8}, den: []float64{1, 6, 11, 6}, bandwidth: 0.78579, checkBandW: true},
+		{name: "-2z^-5", num: []float64{-2}, den: []float64{1, 0, 0, 0, 0, 0}, dt: 1, wantP: []float64{1.2566370614359172, 2.5132741228718345}},
+		{name: "-2z^-4 delay", num: []float64{-2}, den: []float64{1}, dt: 1, delay: 4, wantP: []float64{math.Pi / 2, math.Pi}},
+		{name: "-2z^-8", num: []float64{-2}, den: []float64{1, 0, 0, 0, 0, 0, 0, 0, 0}, dt: 1, wantP: []float64{math.Pi / 4, math.Pi / 2, 3 * math.Pi / 4, math.Pi}},
+		{name: "k/(z-1)^2", num: []float64{3.1623e-8}, den: []float64{1, -2, 1}, dt: 1, wantG: []float64{1.7783e-4}},
+		{name: "k/(z-1)^3", num: []float64{3.1623e-8}, den: []float64{1, -3, 3, -1}, dt: 0.1, wantG: []float64{3.1623e-2}},
+		{name: "k/(z+1)^4 k<0", num: []float64{-1e-6}, den: []float64{1, 4, 6, 4, 1}, dt: 1, wantG: []float64{3.10997}},
+		{name: "k/(z+1)^4 k>0", num: []float64{1e-6}, den: []float64{1, 4, 6, 4, 1}, dt: 1, wantG: []float64{3.10997}, wantP: []float64{math.Pi / 2}},
+		{name: "slow discrete quartic", num: []float64{0.5296264797589852, -0.49398687205654906}, den: []float64{1, -3.927287723431127, 5.782240810121571, -3.7826184499497617, 0.9276653632593171}, dt: 0.0422252269048428},
+		{name: "lightly damped pair", num: []float64{-4.998581848916508, 0.7194337044136604}, den: []float64{1, 3.4849223836704207e-07, 209.69770538172128}, wantG: []float64{12.1956, 17.1944}, wantP: []float64{14.480942836427431}},
+		{name: "double integrator", num: []float64{-0.032012382534863985, -0.052223340965159556}, den: []float64{1, 0, 0}},
+		{name: "bandwidth gain 1e-4", num: []float64{1e-4}, den: []float64{1, 3, 2}, bandwidth: 0.8358236303817804, checkBandW: true},
+		{name: "bandwidth gain 1e-12", num: []float64{1e-12}, den: []float64{1, 3, 2}, bandwidth: 0.8358236303817804, checkBandW: true},
+		{name: "bandwidth cubic gain 1e-8", num: []float64{1e-8}, den: []float64{1, 6, 11, 6}, bandwidth: 0.78579, checkBandW: true},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
