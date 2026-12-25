@@ -387,3 +387,5 @@
 {"version":1,"task_id":"PK2Z2U","kind":"done","at":"2026-12-24T23:39:06.697385Z","agent":"coordinator@simplify","text":"Job removed in #671; CI 40 min -\u003e 10 min, one run per PR"}
 {"version":1,"task_id":"SNT2LH","kind":"done","at":"2026-12-24T23:39:06.719489Z","agent":"coordinator@simplify","text":"Done: #650-#670; library 139,227 -\u003e ~57,500 lines"}
 {"version":1,"task_id":"MR4JP2","kind":"done","at":"2026-12-24T23:46:49.212193Z","agent":"coordinator@simplify","text":"Done in #672: integrating plants default to half their slowest pole"}
+{"version":1,"task_id":"CKAI65","kind":"claim","at":"2026-12-25T02:16:36.788426Z","agent":"coordinator@rename"}
+{"version":1,"task_id":"CKAI65","kind":"done","at":"2026-12-25T02:16:36.818543Z","agent":"coordinator@rename","text":"test names/files renamed in #673; IDs left in test comments as case sources; no release"}
