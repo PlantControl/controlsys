@@ -81,8 +81,9 @@ func approximateDelayHold(sys *System) error {
 // delayChainMaxWork, checked in float64 before sizing so a delay far below dt
 // cannot overflow the block count, or when the rounding of the block chain
 // would grow by more than e^delayChainGrowth; callers then fall back to the
-// approximate ZOH discretization. single reports sources of one jump each.
-func newDelayChain(sys *System, tau float64, inputs []int, dt float64, steps int, shifts []float64, single bool) (*delayChain, bool) {
+// approximate ZOH discretization. single is the number of sources when each
+// has one jump, else 0.
+func newDelayChain(sys *System, tau float64, inputs []int, dt float64, steps int, shifts []float64, single int) (*delayChain, bool) {
 	n, _, p := sys.Dims()
 	q := len(sys.LFT.Tau)
 	k := len(inputs)
@@ -161,18 +162,10 @@ func newDelayChain(sys *System, tau float64, inputs []int, dt float64, steps int
 		loop.Mul(absOf(sys.LFT.C2), absOf(sys.LFT.B2))
 		coupling = mat.Norm(&loop, 1)
 	}
-	if c.refine == 0 && single && c.alignHistory() {
+	if c.refine == 0 && single > 0 && c.alignHistory(max(len(shifts), single)) {
 		step = c.span
-	} else if c.refine == 0 && coupling > 0 {
-		var eig mat.Eigen
-		if !eig.Factorize(sys.A, mat.EigenNone) {
-			return nil, false
-		}
-		rate := math.Inf(-1)
-		for _, l := range eig.Values(nil) {
-			rate = math.Max(rate, real(l))
-		}
-		if (rate+coupling)*float64(steps-1)*dt > delayChainGrowth {
+	} else if c.refine == 0 && K > 0 && n > 0 {
+		if rate, ok := delayChainRate(sys); !ok || rate*float64(steps-1)*dt > delayChainGrowth {
 			return nil, false
 		}
 	}
@@ -189,6 +182,63 @@ func newDelayChain(sys *System, tau float64, inputs []int, dt float64, steps int
 		}
 		order = min(2*order, K)
 	}
+}
+
+// delayChainRate returns the rate at which rounding grows along the blocks of
+// the chain. Σ_i ξ_i·z^i obeys x' = (A + z·B2·(I − z·D22)⁻¹·C2)·x for every
+// |z| <= 1, so it is the largest real part of an eigenvalue over the unit
+// circle: that of the loop with the worst phase in place of its delay, which
+// may grow where the loop itself is stable.
+func delayChainRate(sys *System) (float64, bool) {
+	n, _, _ := sys.Dims()
+	q := len(sys.LFT.Tau)
+	const points = 16
+	rate := math.Inf(-1)
+	m := mat.NewDense(2*n, 2*n, nil)
+	for i := range points + 1 {
+		im, re := math.Sincos(math.Pi * float64(i) / points)
+		// Complex matrices as [Re −Im; Im Re].
+		lhs, rhs := mat.NewDense(2*q, 2*q, nil), mat.NewDense(2*q, 2*n, nil)
+		for r := range q {
+			lhs.Set(r, r, 1)
+			lhs.Set(q+r, q+r, 1)
+			for c := range q {
+				d := sys.LFT.D22.At(r, c)
+				lhs.Set(r, c, lhs.At(r, c)-re*d)
+				lhs.Set(q+r, q+c, lhs.At(q+r, q+c)-re*d)
+				lhs.Set(r, q+c, im*d)
+				lhs.Set(q+r, c, -im*d)
+			}
+			for c := range n {
+				v := sys.LFT.C2.At(r, c)
+				rhs.Set(r, c, re*v)
+				rhs.Set(q+r, n+c, re*v)
+				rhs.Set(r, n+c, -im*v)
+				rhs.Set(q+r, c, im*v)
+			}
+		}
+		var w mat.Dense
+		if err := w.Solve(lhs, rhs); err != nil {
+			return 0, false
+		}
+		for h := range 2 {
+			block := m.Slice(h*n, (h+1)*n, 0, 2*n).(*mat.Dense)
+			block.Mul(sys.LFT.B2, w.Slice(h*q, (h+1)*q, 0, 2*n))
+			for r := range n {
+				for c := range n {
+					block.Set(r, h*n+c, block.At(r, h*n+c)+sys.A.At(r, c))
+				}
+			}
+		}
+		var eig mat.Eigen
+		if !eig.Factorize(m, mat.EigenNone) {
+			return 0, false
+		}
+		for _, l := range eig.Values(nil) {
+			rate = math.Max(rate, real(l))
+		}
+	}
+	return rate, true
 }
 
 // work estimates the operations of a run that keeps order blocks of the
@@ -355,7 +405,7 @@ func (c *delayChain) expansionWork() float64 {
 
 // alignHistory sets span so that the generator over it is of norm one at
 // most and the expansion between the history samples converges at once.
-func (c *delayChain) alignHistory() bool {
+func (c *delayChain) alignHistory(runs int) bool {
 	norm := 0.0
 	for _, g := range c.gen {
 		if g != nil {
@@ -365,7 +415,7 @@ func (c *delayChain) alignHistory() bool {
 	lag := math.Ceil(c.tau * math.Max(1/c.dt, norm))
 	span := c.tau / lag
 	c.span = span
-	if c.work(min(c.blocks-1, 4), 1) > delayChainMaxWork {
+	if c.work(min(c.blocks-1, 4), runs) > delayChainMaxWork {
 		c.span = 0
 		return false
 	}
@@ -378,8 +428,13 @@ func (c *delayChain) alignHistory() bool {
 func (c *delayChain) simulateAligned(ctx context.Context, src chainSource) (*mat.Dense, error) {
 	na := c.na
 	Y := mat.NewDense(c.p, c.steps, nil)
+	jump := slices.IndexFunc(src.amp, func(a float64) bool { return a != 0 })
+	if jump < 0 {
+		return Y, nil
+	}
+	src.shift += float64(jump) * c.dt
 	end := float64(c.steps-1)*c.dt - src.shift
-	if src.amp[0] == 0 || end < -gridTol*c.dt {
+	if end < -gridTol*c.dt {
 		return Y, nil
 	}
 	count := int(math.Floor(math.Max(end, 0)/c.span+gridTol)) + 1
@@ -387,7 +442,7 @@ func (c *delayChain) simulateAligned(ctx context.Context, src chainSource) (*mat
 	state := func(m int) blas64.Vector {
 		return blas64.Vector{N: na, Inc: 1, Data: z[m*na : (m+1)*na]}
 	}
-	blas64.Axpy(src.amp[0], blas64.Vector{N: na, Inc: 1, Data: src.dir}, state(0))
+	blas64.Axpy(src.amp[jump], blas64.Vector{N: na, Inc: 1, Data: src.dir}, state(0))
 	for m := 1; m < count; m++ {
 		if err := sampleContextErr(ctx, m); err != nil {
 			return nil, err
@@ -495,7 +550,15 @@ func (c *delayChain) simulateHistory(ctx context.Context, sources []chainSource)
 // simulate returns the p×steps output sampled at k·dt.
 func (c *delayChain) simulate(ctx context.Context, sources []chainSource) (*mat.Dense, error) {
 	if c.span > 0 {
-		return c.simulateAligned(ctx, sources[0])
+		Y := mat.NewDense(c.p, c.steps, nil)
+		for _, src := range sources {
+			part, err := c.simulateAligned(ctx, src)
+			if err != nil {
+				return nil, err
+			}
+			Y.Add(Y, part)
+		}
+		return Y, nil
 	}
 	if c.refine > 0 {
 		return c.simulateHistory(ctx, sources)
@@ -628,7 +691,7 @@ func delayChainStandardResponse(ctx context.Context, sys *System, steps int, dt 
 			mat.Col(dir, in, sys.B)
 		}
 		if c == nil || kind == stepResponse {
-			if c, ok = newDelayChain(sys, tau, inputs, dt, steps, delayShifts(sys), true); !ok {
+			if c, ok = newDelayChain(sys, tau, inputs, dt, steps, delayShifts(sys), 1); !ok {
 				return nil, false, nil
 			}
 		}
@@ -653,20 +716,28 @@ func delayChainForcedResponse(ctx context.Context, sys *System, x0 *mat.VecDense
 	if u != nil {
 		inputs = rangeInts(m)
 	}
-	c, ok := newDelayChain(sys, tau, inputs, dt, steps, delayShifts(sys), len(inputs) == 0)
-	if !ok {
-		return nil, false, nil
-	}
 	na := n + len(inputs)
 	drive := make([]chainSource, len(inputs))
+	single := len(inputs) + 1
 	for in := range inputs {
+		jumps := 0
 		drive[in] = chainSource{dir: make([]float64, na), amp: make([]float64, steps)}
 		drive[in].dir[n+in] = 1
 		prev := 0.0
 		for k := range steps {
 			drive[in].amp[k] = u.At(in, k) - prev
 			prev = u.At(in, k)
+			if drive[in].amp[k] != 0 {
+				jumps++
+			}
 		}
+		if jumps > 1 {
+			single = 0
+		}
+	}
+	c, ok := newDelayChain(sys, tau, inputs, dt, steps, delayShifts(sys), single)
+	if !ok {
+		return nil, false, nil
 	}
 	var free []float64
 	if x0 != nil {
