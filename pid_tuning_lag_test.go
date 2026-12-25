@@ -11,7 +11,7 @@ import (
 // closed-loop poles; a negative Ki on a plant of DC gain +0.208 puts a real
 // root above z = 1. Fixed by the exact retest of 632b44a; pinned here.
 // Oracle: exact Schur–Cohn.
-func TestPIDStabilityScreenIdealIP3XICUnit(t *testing.T) {
+func TestPIDStabilityScreenIdealUnit(t *testing.T) {
 	const dt = 0.01
 	num := Poly{2.761969998249568e-16, 2.6332895798497864e-16, 6.196985260193668e-17}
 	den := Poly{1, -5.388323209156541, 12.045405202918547, -14.292531743733242, 9.488502158799133, -3.339413745774066, 0.486361336946173}

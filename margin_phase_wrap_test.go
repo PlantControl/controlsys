@@ -7,12 +7,12 @@ import (
 	"testing"
 )
 
-var yauykmNum, yauykmDen = []float64{-0.06393833756692992, -0.25774269274426936, -0.3895910244582764, -0.26170732884042885, -0.06592065955657661},
+var phaseWrapNum, phaseWrapDen = []float64{-0.06393833756692992, -0.25774269274426936, -0.3895910244582764, -0.26170732884042885, -0.06592065955657661},
 	[]float64{1, -1.5650719454733542, 0.46383714179126334, 0.157021399010823, -0.06822678671037938, 0.037484569160006115}
 
-func yauykmLoop(t *testing.T) (*System, *rationalLoop, func(float64) float64) {
+func phaseWrapLoop(t *testing.T) (*System, *rationalLoop, func(float64) float64) {
 	t.Helper()
-	r, err := (&TransferFunc{Num: [][][]float64{{yauykmNum}}, Den: [][]float64{yauykmDen}, Dt: 1}).StateSpace()
+	r, err := (&TransferFunc{Num: [][][]float64{{phaseWrapNum}}, Den: [][]float64{phaseWrapDen}, Dt: 1}).StateSpace()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -28,18 +28,18 @@ func yauykmLoop(t *testing.T) (*System, *rationalLoop, func(float64) float64) {
 // whose phase was within tol. Oracle: the coefficients in big floats, L(−1)
 // real negative with |num(−1)| far above coefficient noise.
 func TestPolishKeepsCandidateBesideWrap(t *testing.T) {
-	nyq := bigHorner(yauykmNum, math.Pi) / bigHorner(yauykmDen, math.Pi)
+	nyq := bigHorner(phaseWrapNum, math.Pi) / bigHorner(phaseWrapDen, math.Pi)
 	var scale float64
-	for _, v := range yauykmNum {
+	for _, v := range phaseWrapNum {
 		scale += math.Abs(v)
 	}
-	if !(real(nyq) < 0) || math.Abs(imag(nyq)) > 1e-9*math.Abs(real(nyq)) || cmplx.Abs(bigHorner(yauykmNum, math.Pi)) <= 1e-13*scale {
+	if !(real(nyq) < 0) || math.Abs(imag(nyq)) > 1e-9*math.Abs(real(nyq)) || cmplx.Abs(bigHorner(phaseWrapNum, math.Pi)) <= 1e-13*scale {
 		t.Fatalf("oracle L(−1) = %v", nyq)
 	}
-	if p := phaseOffsetDeg(bigHorner(yauykmNum, 3.11) / bigHorner(yauykmDen, 3.11)); p < 90 {
+	if p := phaseOffsetDeg(bigHorner(phaseWrapNum, 3.11) / bigHorner(phaseWrapDen, 3.11)); p < 90 {
 		t.Fatalf("oracle phase offset %g° at 3.11, want past a wrap", p)
 	}
-	sys, loop, f := yauykmLoop(t)
+	sys, loop, f := phaseWrapLoop(t)
 	if got := loop.polish([]float64{1.6891706744270651, math.Pi}, f, 1e-7); !slices.Contains(got, math.Pi) {
 		t.Errorf("polish = %v, want π kept", got)
 	}
@@ -58,7 +58,7 @@ func TestPolishKeepsCandidateBesideWrap(t *testing.T) {
 // ±180° wrap. Synthetic f: a phase offset touching 0 at w = 1 that wraps
 // at 0.992.
 func TestPolishInteriorCandidateBesideWrap(t *testing.T) {
-	_, loop, _ := yauykmLoop(t)
+	_, loop, _ := phaseWrapLoop(t)
 	f := func(w float64) float64 {
 		s := 0.02
 		if w < 1 {

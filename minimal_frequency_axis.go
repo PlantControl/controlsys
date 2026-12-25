@@ -63,7 +63,7 @@ func cutMatchesResponse(sys, red *System, removed []*mat.Dense, tol float64) boo
 // with an I/O or time scaling. The weights are Reduce's only, not
 // newBalancedRealization's:
 // its other consumers assume B̂ and Ĉ balanced jointly with Â at their
-// stored scale, and weighting them broke three (DP5QM3): the explicit
+// stored scale, and weighting them broke three: the explicit
 // transfer function's fast-tier inverse, whose residual reads the sweep's
 // plainly balanced Â; the margin loop's QZ crossing pencils, which contain
 // B and C and failed to converge; and margin's SISO evaluator, which
