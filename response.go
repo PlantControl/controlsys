@@ -8,6 +8,7 @@ import (
 	"math"
 	"math/cmplx"
 	"runtime"
+	"slices"
 
 	"plantcontrol.org/v1/gonum/mat"
 )
@@ -44,10 +45,13 @@ type DampInfo struct {
 
 const (
 	autoHorizonTimeConstants = 7.0
-	autoMaxHorizon           = 1e4
-	autoMaxSamples           = 100001
-	autoMinDiscreteSamples   = 10
-	gridTol                  = 1e-9
+	// autoSimilarPoles is how far apart, relative to their size, poles s
+	// still delay each other. Rounding alone parts eight equal ones by 2%.
+	autoSimilarPoles       = 0.5
+	autoMaxHorizon         = 1e4
+	autoMaxSamples         = 100001
+	autoMinDiscreteSamples = 10
+	gridTol                = 1e-9
 )
 
 // timeForm is the explicit model a time response simulates.
@@ -157,12 +161,14 @@ func autoTimeScales(sys *System) (tFinal, maxWn, unstableTf float64, err error) 
 			return 0, 0, 0, err
 		}
 	}
-	fastest := math.Inf(1)
-	for _, p := range poles {
-		s := p
-		if sys.IsDiscrete() {
-			s = discretePoleLog(p) / complex(sys.Dt, 0)
+	rates := slices.Clone(poles)
+	if sys.IsDiscrete() {
+		for i, p := range poles {
+			rates[i] = discretePoleLog(p) / complex(sys.Dt, 0)
 		}
+	}
+	fastest := math.Inf(1)
+	for _, s := range rates {
 		wn := cmplx.Abs(s)
 		if !isFinite(wn) || wn <= 1e-10 {
 			continue
@@ -170,7 +176,13 @@ func autoTimeScales(sys *System) (tFinal, maxWn, unstableTf float64, err error) 
 		maxWn = math.Max(maxWn, wn)
 		horizon := autoHorizonTimeConstants / wn
 		if sigma := -real(s); sigma > 1e-10*wn {
-			horizon = autoHorizonTimeConstants / sigma
+			similar := 0
+			for _, q := range rates {
+				if cmplx.Abs(q-s) <= autoSimilarPoles*wn {
+					similar++
+				}
+			}
+			horizon = float64(similar) * autoHorizonTimeConstants / sigma
 		} else if -sigma > 1e-10*wn {
 			fastest = math.Min(fastest, autoHorizonTimeConstants/-sigma)
 		}
@@ -552,12 +564,12 @@ func Damp(sys *System) ([]DampInfo, error) {
 // amplify.
 //
 // tFinal = 0 selects the horizon automatically from the poles and delays, as
-// MATLAB step(sys): seven time constants of the slowest pole plus the
-// delays, at most 1e4. An unstable model takes seven time constants of its
-// fastest-growing pole instead, which shows the divergence. A negative or
-// non-finite tFinal returns ErrInvalidArgument, a model without inputs or
-// outputs ErrDimensionMismatch, and a response beyond float64 range
-// ErrOverflow.
+// MATLAB step(sys): seven time constants of the slowest pole, as many again
+// for each pole near it, plus the delays, at most 1e4. An unstable model
+// takes seven time constants of its fastest-growing pole instead, which shows
+// the divergence. A negative or non-finite tFinal returns ErrInvalidArgument,
+// a model without inputs or outputs ErrDimensionMismatch, and a response
+// beyond float64 range ErrOverflow.
 func Step(sys *System, tFinal float64) (*TimeResponse, error) {
 	return StepContext(context.Background(), sys, tFinal)
 }
