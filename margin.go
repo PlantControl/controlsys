@@ -441,7 +441,8 @@ func phaseMarginDeg(h complex128) float64 {
 // or at the Nyquist frequency, where the stored coefficients barely determine
 // the response, may be missed. A loop
 // whose gain stays at 1 or whose phase stays at −180° has no isolated
-// crossings and reports none; ω = 0 is never reported.
+// crossings and reports none; ω = 0 is never reported, nor is a phase
+// crossover of a discrete loop where the response is 0 but for rounding.
 func AllMargin(sys *System) (*AllMarginResult, error) {
 	if _, err := newSISOLoopModel(sys, "AllMargin"); err != nil {
 		return nil, err
@@ -1082,8 +1083,14 @@ func (r *rationalLoop) gainCrossings(gamma float64) ([]float64, error) {
 	return r.fillCrossings(r.polish(cands, f, 1e-9), f, 1e-9), nil
 }
 
+// marginZeroResponse is the gain, relative to that at midFrequency, below which
+// a discrete loop's response is rounding of 0, as at the zero z = −1 that Tustin
+// gives a strictly proper plant.
+const marginZeroResponse = 1e-13
+
 // phaseCrossings returns the verified ω > 0 where L(jω) is real and negative,
-// ascending.
+// ascending. Those of a discrete loop where only rounding keeps the response
+// from 0 are left out.
 func (r *rationalLoop) phaseCrossings() ([]float64, error) {
 	reals, err := r.realCandidates()
 	if err != nil {
@@ -1098,7 +1105,15 @@ func (r *rationalLoop) phaseCrossings() ([]float64, error) {
 			cands = append(cands, w)
 		}
 	}
-	return r.polish(cands, func(w float64) float64 { return phaseOffsetDeg(r.eval.at(w)) }, 1e-7), nil
+	ws := r.polish(cands, func(w float64) float64 { return phaseOffsetDeg(r.eval.at(w)) }, 1e-7)
+	if !r.discrete() || len(ws) == 0 {
+		return ws, nil
+	}
+	floor := marginZeroResponse * cmplx.Abs(r.eval.at(r.midFrequency()))
+	if !isFinite(floor) {
+		return ws, nil
+	}
+	return slices.DeleteFunc(ws, func(w float64) bool { return cmplx.Abs(r.eval.at(w)) <= floor }), nil
 }
 
 // polish refines each candidate to a sign change of f within half the gap to
