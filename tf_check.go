@@ -141,7 +141,7 @@ func compareForm(sys *System, form func(complex128) [][]complex128, roots, poles
 			for j := range m {
 				e, g := k*pm+i*m+j, resp(k, i, j)
 				bar := math.Sqrt(eps())*math.Max(slack*r.terms[e], cmplx.Abs(g)) + slack*(r.data[e]+4096*eps()*peak[i*m+j]) + rel*cmplx.Abs(g)
-				if !(cmplx.Abs(g-f[i][j]) <= bar) {
+				if !(cmplx.Abs(g-f[i][j]) <= bar) && !(explicit && f[i][j] == complex(sys.D.At(i, j), 0) && staticChannel(sys, i, j)) {
 					return false, true
 				}
 			}
@@ -154,6 +154,15 @@ func compareForm(sys *System, form func(complex128) [][]complex128, roots, poles
 		return false, true
 	}
 	return count > 0 && (slack > 0 || 2*count >= len(pts)), count > 0
+}
+
+// staticChannel reports whether no state links input j to output i of the
+// explicit sys in the sparsity pattern of A, B and C. The response is then
+// exactly D_ij, where a sampled one can carry rounding from the other states.
+func staticChannel(sys *System, i, j int) bool {
+	row := outputRow(sys, i)
+	row.B = mat.DenseCopyOf(sys.B.ColView(j))
+	return len(structuralStates(row, true, true)) == 0
 }
 
 // tfMatchesResponse is formMatchesResponse of tf.
