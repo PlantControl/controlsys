@@ -345,7 +345,7 @@ func closedPoles(sys *System) ([]complex128, error) {
 func (r *rationalRow) fill(row *System, poles []complex128, work *zerosWork) error {
 	_, m, _ := row.Dims()
 	r.poles = poles
-	s0 := gainProbe(row.Dt, poles)
+	s0 := gainProbe(row, poles)
 	g := make([]complex128, m)
 	if err := evalWithPoleLimit(newFrequencyEvaluator(row).pointSolver(1).evalInto, row, pointAt(s0), g); err != nil {
 		return err
@@ -429,10 +429,12 @@ func leadingMarkov(sys *System, r int) (float64, bool) {
 // gainProbe is the point farthest from the poles among five at the angles
 // 45° to 135° and the modulus of the smallest pole (about z = 1 for a discrete
 // model), where the response is not yet lost to roll-off. A pole or pair that
-// rounding may have moved from the origin is passed over.
-func gainProbe(dt float64, poles []complex128) complex128 {
+// rounding may have moved from the origin is passed over. When every pole is
+// within √ε of the origin relative to A, as rounding splits a double one, the
+// modulus is the size of A: sI − A is singular to rounding nearer in.
+func gainProbe(sys *System, poles []complex128) complex128 {
 	origin := complex(0, 0)
-	if dt > 0 {
+	if sys.Dt > 0 {
 		origin = 1
 	}
 	dist := make([]float64, len(poles))
@@ -440,8 +442,16 @@ func gainProbe(dt float64, poles []complex128) complex128 {
 		dist[i] = cmplx.Abs(p - origin)
 	}
 	slices.Sort(dist)
+	a, _ := balancedStates(sys.A)
+	a = mat.DenseCopyOf(a)
+	for i := range dist {
+		a.Set(i, i, a.At(i, i)-real(origin))
+	}
+	size := mat.Norm(a, 1)
 	r, noise := 1.0, 1e6*eps()*dist[len(dist)-1]
 	switch far := dist[len(dist)-1]; {
+	case size > 0 && far <= math.Sqrt(100*eps())*size:
+		r = size
 	case len(dist) > 2 && dist[1] <= math.Sqrt(noise*far):
 		r = dist[2]
 	case len(dist) > 1 && dist[0] <= noise:
