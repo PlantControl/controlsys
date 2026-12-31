@@ -691,15 +691,7 @@ func (hs *hessenbergSweep) solve(b []complex128) {
 // u whose reciprocal diagonal is inv.
 func backSubstitute(x, u, inv []complex128, n int) {
 	for i := n - 1; i >= 0; i-- {
-		ut := u[i*n+i+1 : (i+1)*n]
-		xt := x[i+1 : i+1+len(ut)]
-		var re, im float64
-		for k, v := range ut {
-			w := xt[k]
-			re += real(v)*real(w) - imag(v)*imag(w)
-			im += real(v)*imag(w) + imag(v)*real(w)
-		}
-		x[i] = (x[i] - complex(re, im)) * inv[i]
+		x[i] = (x[i] - cdotu(u[i*n+i+1:(i+1)*n], x[i+1:n])) * inv[i]
 	}
 }
 
@@ -853,6 +845,40 @@ func (hs *hessenbergSweep) evalInto(pt frequencyPoint, dst []complex128) error {
 				re += hs.d[row*hs.dStride+j]
 			}
 			out[j] = complex(re+dre, im+dim)
+		}
+	}
+	return finiteResponse(dst)
+}
+
+// evalUnrefined is evalInto without the refinement: normwise backward stable,
+// for samples that only locate a peak.
+func (hs *hessenbergSweep) evalUnrefined(pt frequencyPoint, dst []complex128) error {
+	n, m, p := hs.n, hs.m, hs.p
+	if hs.nonFinite || cmplx.IsNaN(pt.value()) {
+		return errNonFinitePencil
+	}
+	if err := hs.factor(pt); err != nil {
+		return err
+	}
+	y := hs.y
+	for i := range n {
+		for j := range m {
+			y[j*n+i] = complex(hs.bt[i*m+j], 0)
+		}
+	}
+	hs.solve(y)
+	for row := range p {
+		ct := hs.ct[row*n : (row+1)*n]
+		for j := range m {
+			var re, im float64
+			for k, v := range y[j*n : (j+1)*n] {
+				re += ct[k] * real(v)
+				im += ct[k] * imag(v)
+			}
+			if hs.d != nil {
+				re += hs.d[row*hs.dStride+j]
+			}
+			dst[row*m+j] = complex(re, im)
 		}
 	}
 	return finiteResponse(dst)

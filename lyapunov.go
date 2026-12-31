@@ -73,7 +73,7 @@ func NewLyapunovWorkspace(n int) *LyapunovWorkspace {
 		w:          make([]float64, n*n),
 		blocks:     make([]int, 0, n),
 		blockStart: make([]int, 0, n),
-		buf:        make([]float64, n*2),
+		buf:        make([]float64, n*3),
 	}
 }
 
@@ -412,7 +412,7 @@ func dlyap(A, Q *mat.Dense, opts *LyapunovOpts) (*mat.Dense, error) {
 
 // solveDiscreteSchurLyap solves T*Y*T' - Y = C in-place (C overwritten with Y).
 // T is n×n upper quasi-triangular (real Schur form). Returns scale factor.
-// Only the upper triangle of C is used/written; the lower triangle is ignored.
+// Only the upper triangle of C is read; Y is written in full.
 func solveDiscreteSchurLyap(n int, t []float64, ldt int, c []float64, ldc int, ws *LyapunovWorkspace) (float64, error) {
 	if n == 0 {
 		return 1, nil
@@ -443,71 +443,40 @@ func solveDiscreteSchurLyap(n int, t []float64, ldt int, c []float64, ldc int, w
 	}
 	smin = math.Max(smin*eps(), math.SmallestNonzeroFloat64)
 
-	// yRead reads Y[i,k] from the upper triangle of c (Y is symmetric).
-	yRead := func(i, k int) float64 {
-		if i <= k {
-			return c[i*ldc+k]
-		}
-		return c[k*ldc+i]
-	}
-
-	var buf []float64
-	if ws != nil {
-		if len(ws.buf) < n*2 {
-			ws.buf = make([]float64, n*2)
-		}
-		buf = ws.buf[:n*2]
-	} else {
-		buf = make([]float64, n*2)
-	}
+	// buf holds a product column and, as rows, the block column of Y being
+	// solved.
+	buf := reuseSlice(&ws, 3*n, func(w *LyapunovWorkspace) *[]float64 { return &w.buf })
+	prod := buf[:n]
+	ycol := [2][]float64{buf[n : 2*n], buf[2*n : 3*n]}
+	tg := blas64.General{Rows: n, Cols: n, Stride: ldt, Data: t}
 
 	for lb := nblk - 1; lb >= 0; lb-- {
 		j1 := blockStart[lb]
 		dl := blocks[lb]
 		j2 := j1 + dl
 
-		// Step 1: Subtract contribution from solved columns (q >= j2).
-		// C[:j2, j1:j2] -= (T[:j2,:] * Y[:, j2:n] * T[j1:j2, j2:n]')[:j2, :]
-		// Compute v[i,jj] = sum_{k>=j2} Y[i,k]*T[j1+jj,k], then C[:j2, j1:j2] -= T[:j2,:]*v
+		// Steps 1 and 2 subtract from C[:j2, j1:j2] what the solved columns
+		// q >= j2 contribute. Those are mirrored into the lower triangle, so
+		// Y[:, j2:] is stored in full.
 		if j2 < n {
-			for i := range n {
-				for jj := range dl {
-					sum := 0.0
-					for k := j2; k < n; k++ {
-						sum += yRead(i, k) * t[(j1+jj)*ldt+k]
-					}
-					buf[i*dl+jj] = sum
-				}
+			// Step 1: T[:j2, :] * Y[:, j2:] * T[j1:j2, j2:]'.
+			solved := blas64.General{Rows: n, Cols: n - j2, Stride: ldc, Data: c[j2:]}
+			top := tg
+			top.Rows = j2
+			for jj := range dl {
+				addMulVec(1, solved, t[(j1+jj)*ldt+j2:], 0, rvec(prod))
+				addMulVec(-1, top, prod, 1, blas64.Vector{N: j2, Inc: ldc, Data: c[j1+jj:]})
 			}
-			for i := range j2 {
-				for jj := range dl {
-					sum := 0.0
-					for p := range n {
-						sum += t[i*ldt+p] * buf[p*dl+jj]
-					}
-					c[i*ldc+j1+jj] -= sum
-				}
-			}
-		}
-
-		// Step 2: Subtract contribution from lower-triangle rows (p >= j2) within current column.
-		// These are Y[p, j1:j2] = Y[j1:j2, p]' for p >= j2, known from symmetry.
-		// C[:j2, j1:j2] -= T[:j2, j2:n] * Y[j2:n, j1:j2] * T_ll'
-		if j2 < n {
-			for i := range j2 {
-				for jj := range dl {
-					sum := 0.0
-					for p := j2; p < n; p++ {
-						sum += t[i*ldt+p] * yRead(p, j1+jj)
-					}
-					buf[i*dl+jj] = sum
-				}
+			// Step 2: T[:j2, j2:] * Y[j2:, j1:j2] * T_ll'.
+			right := blas64.General{Rows: j2, Cols: n - j2, Stride: ldt, Data: t[j2:]}
+			for jj := range dl {
+				addMulVec(1, right, c[(j1+jj)*ldc+j2:], 0, rvec(ycol[jj][:j2]))
 			}
 			for i := range j2 {
 				for jj := range dl {
 					val := 0.0
 					for pp := range dl {
-						val += buf[i*dl+pp] * t[(j1+jj)*ldt+j1+pp]
+						val += ycol[pp][i] * t[(j1+jj)*ldt+j1+pp]
 					}
 					c[i*ldc+j1+jj] -= val
 				}
@@ -532,6 +501,15 @@ func solveDiscreteSchurLyap(n int, t []float64, ldt int, c []float64, ldc int, w
 			scale *= s
 		}
 
+		keep := func(i1, i2 int) {
+			for i := i1; i < i2; i++ {
+				for jj := range dl {
+					ycol[jj][i] = c[i*ldc+j1+jj]
+				}
+			}
+		}
+		keep(j1, j2)
+
 		// Step 4: Back-substitute off-diagonal rows (k < l) within column block.
 		for kb := lb - 1; kb >= 0; kb-- {
 			i1 := blockStart[kb]
@@ -539,15 +517,10 @@ func solveDiscreteSchurLyap(n int, t []float64, ldt int, c []float64, ldc int, w
 
 			// Update: C[i1:i2, j1:j2] -= (sum_{p=kb+1..lb} T[i1:i2, p_rows] * Y[p_rows, j1:j2]) * T_ll'
 			var s [4]float64
-			for mb := kb + 1; mb <= lb; mb++ {
-				m1 := blockStart[mb]
-				dm := blocks[mb]
-				for ii := range dk {
-					for jj := range dl {
-						for mm := range dm {
-							s[ii*dl+jj] += t[(i1+ii)*ldt+m1+mm] * c[(m1+mm)*ldc+j1+jj]
-						}
-					}
+			i2 := i1 + dk
+			for ii := range dk {
+				for jj := range dl {
+					s[ii*dl+jj] = rdot(t[(i1+ii)*ldt+i2:(i1+ii)*ldt+j2], ycol[jj][i2:])
 				}
 			}
 			for ii := range dk {
@@ -568,13 +541,10 @@ func solveDiscreteSchurLyap(n int, t []float64, ldt int, c []float64, ldc int, w
 				return scale, err
 			}
 			scale *= sc
+			keep(i1, i2)
 		}
-	}
-
-	// Copy upper triangle to lower for symmetry
-	for i := range n {
-		for j := i + 1; j < n; j++ {
-			c[j*ldc+i] = c[i*ldc+j]
+		for jj := range dl {
+			copy(c[(j1+jj)*ldc:(j1+jj)*ldc+j1+jj], ycol[jj])
 		}
 	}
 

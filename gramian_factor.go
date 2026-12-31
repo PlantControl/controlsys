@@ -154,8 +154,9 @@ func (g *gramian) hammarling(schur *schurLyapunov, f blas64.General, k int) bool
 		}
 	}
 	// X = U·Uᴴ with U upper triangular, one column at a time from the last;
-	// each column leaves the same equation for the leading block.
-	u := make([]complex128, n*n)
+	// each column leaves the same equation for the leading block. Row j of
+	// ut holds the real part of column j of U, row n+j the imaginary part.
+	ut := make([]float64, 2*n*n)
 	y, col, v := make([]complex128, k), make([]complex128, n), make([]complex128, n)
 	for j := n - 1; j >= 0; j-- {
 		tau := t[j*n+j]
@@ -177,7 +178,7 @@ func (g *gramian) hammarling(schur *schurLyapunov, f blas64.General, k int) bool
 		}
 		alpha := math.Sqrt(margin)
 		ujj := norm / alpha
-		u[j*n+j] = complex(ujj, 0)
+		ut[j*n+j] = ujj
 		for l, w := range fj {
 			y[l] = w * complex(alpha/norm, 0)
 		}
@@ -195,18 +196,15 @@ func (g *gramian) hammarling(schur *schurLyapunov, f blas64.General, k int) bool
 		}
 		for i := j - 1; i >= 0; i-- {
 			row := t[i*n : i*n+j]
-			s := complex128(0)
-			for l := i + 1; l < j; l++ {
-				s += row[l] * col[l]
-			}
+			s := cdotu(row[i+1:], col[i+1:j])
 			if schur.discrete {
 				col[i] = (col[i] - ct*s) / (ct*row[i] - 1)
 			} else {
 				col[i] = (col[i] - s) / (row[i] + ct)
 			}
 		}
-		for i := range j {
-			u[i*n+j] = col[i]
+		for i, w := range col[:j] {
+			ut[j*n+i], ut[(n+j)*n+i] = real(w), imag(w)
 		}
 		if !schur.discrete {
 			for i := range j {
@@ -221,11 +219,7 @@ func (g *gramian) hammarling(schur *schurLyapunov, f blas64.General, k int) bool
 		// orthonormal basis of the complement of the unit vector [τ̄; yᴴ],
 		// the last k columns of a Householder reflection.
 		for i := range j {
-			s := t[i*n+j] * complex(ujj, 0)
-			for l := i; l < j; l++ {
-				s += t[i*n+l] * col[l]
-			}
-			v[i] = s
+			v[i] = t[i*n+j]*complex(ujj, 0) + cdotu(t[i*n+i:i*n+j], col[i:j])
 		}
 		phase := complex(1, 0)
 		if a := cmplx.Abs(ct); a > 0 {
@@ -247,19 +241,22 @@ func (g *gramian) hammarling(schur *schurLyapunov, f blas64.General, k int) bool
 	}
 
 	// X = Re(Z·U·Uᴴ·Zᴴ) = [Re L Im L]·[Re L Im L]ᵀ, L = Z·U.
-	m := make([]float64, 2*n*n)
-	for i := range n {
-		for l := range n {
-			zv := z[i*n+l]
-			if zv == 0 {
-				continue
-			}
-			for j := l; j < n; j++ {
-				w := zv * u[l*n+j]
-				m[j*n+i] += real(w)
-				m[(n+j)*n+i] += imag(w)
-			}
+	parts := make([]float64, 4*n*n)
+	zr, zi, m := parts[:n*n], parts[n*n:2*n*n], parts[2*n*n:]
+	complexZ := false
+	for i, zv := range z {
+		zr[i], zi[i] = real(zv), imag(zv)
+		complexZ = complexZ || zi[i] != 0
+	}
+	stacked := func(d []float64) blas64.General { return blas64.General{Rows: 2 * n, Cols: n, Stride: n, Data: d} }
+	square := func(d []float64) blas64.General { return blas64.General{Rows: n, Cols: n, Stride: n, Data: d} }
+	blas64.Gemm(blas.NoTrans, blas.Trans, 1, stacked(ut), square(zr), 0, stacked(m))
+	if complexZ {
+		// i·U has the parts −Im U and Re U.
+		for i, re := range ut[:n*n] {
+			ut[i], ut[n*n+i] = -ut[n*n+i], re
 		}
+		blas64.Gemm(blas.NoTrans, blas.Trans, 1, stacked(ut), square(zi), 1, stacked(m))
 	}
 	tauQR := make([]float64, n)
 	var wq [1]float64
