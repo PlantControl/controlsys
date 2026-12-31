@@ -6,6 +6,8 @@ import (
 	"math"
 	"math/big"
 	"math/cmplx"
+	"math/rand/v2"
+	"slices"
 	"testing"
 )
 
@@ -97,6 +99,7 @@ func TestPidtuneZeroDCUnstablePUnattainable(t *testing.T) {
 // margins and |S| of the loop with the plant evaluated in 256-bit arithmetic:
 // float64 Horner on den loses |G| below ω ≈ 1e-4 (I: 307 spurious crossovers,
 // |S| 232; true PM 58.7°, |S| 1.36).
+// A family whose closed loop rounding could make unstable is refused.
 func TestPidtuneDisplacedIntegratorMeetsBar(t *testing.T) {
 	skipSlowUnderRace(t)
 	num := Poly{1.8748015424080903e-16}
@@ -106,10 +109,9 @@ func TestPidtuneDisplacedIntegratorMeetsBar(t *testing.T) {
 	for _, f := range pidtuneAllTypes {
 		pid, err := Pidtune(p, f, 0, nil)
 		if err != nil {
-			if f == PidtuneI && errors.Is(err, ErrPIDTuningTargetUnattainable) {
-				continue
+			if !errors.Is(err, ErrPIDTuningTargetUnattainable) {
+				t.Errorf("%s: %v", f, err)
 			}
-			t.Errorf("%s: %v", f, err)
 			continue
 		}
 		if !pidtuneExactSchur(pid, num, den, dt) {
@@ -129,6 +131,44 @@ func TestPidtuneDisplacedIntegratorMeetsBar(t *testing.T) {
 				t.Errorf("%s: %+v margin %.3g°", f, pid, m)
 			}
 		}
+	}
+}
+
+// TestPidtuneClusteredPolesNeverUnstable: with seven poles near z = 1 the last
+// digit of a coefficient decides whether the plant itself is stable, and one
+// design in six was unstable. Pidtune must refuse what rounding decides.
+func TestPidtuneClusteredPolesNeverUnstable(t *testing.T) {
+	skipSlowUnderRace(t)
+	const dt = 0.1
+	designs := 0
+	for seed := range uint64(12) {
+		rng := rand.New(rand.NewPCG(seed, 1))
+		rounded := func(p Poly) Poly {
+			q := slices.Clone(p)
+			for i := range q {
+				q[i] *= 1 + float64(rng.IntN(3)-1)*0x1p-52
+			}
+			return q
+		}
+		num := rounded(Poly{1.8748015424080903e-16})
+		den := rounded(Poly{1, -6.656527066165689, 18.974082402962605, -30.020939359334676, 28.473509438245436, -16.187809823253666, 5.1075991528389695, -0.6899147452929796})
+		p := pidtuneBackoffPlant(t, num, den, dt, 0)
+		for _, f := range pidtuneAllTypes {
+			pid, err := Pidtune(p, f, 0, nil)
+			if err != nil {
+				if !errors.Is(err, ErrPIDTuningTargetUnattainable) {
+					t.Errorf("seed %d %s: %v", seed, f, err)
+				}
+				continue
+			}
+			designs++
+			if !pidtuneExactSchur(pid, num, den, dt) {
+				t.Errorf("seed %d %s: %+v unstable", seed, f, pid)
+			}
+		}
+	}
+	if designs == 0 {
+		t.Error("no designs")
 	}
 }
 

@@ -51,7 +51,8 @@ const (
 //
 // Without a requested margin a family that cannot reach 60° takes the nearest
 // phase it can. The gains share one sign, that of a stable plant's DC gain.
-// The result is ErrPIDTuningTargetUnattainable when no design is stable or a
+// The result is ErrPIDTuningTargetUnattainable when no design is stable, when
+// rounding of the closed loop could make each one unstable, or when a
 // requested margin cannot be reached, and ErrInvalidArgument for a negative or
 // non-finite wc or a phase margin outside (0, 180).
 func Pidtune(plant *System, pidType PidtuneType, wc float64, opts *PidtuneOptions) (*PID, error) {
@@ -240,6 +241,9 @@ func (r *pidtuneRun) check(pid *PID, wc float64, g complex128, auto bool) error 
 	}
 	if !ok {
 		return fmt.Errorf("%s design at wc=%g gives an unstable closed loop: %w", r.family, wc, ErrPIDTuningTargetUnattainable)
+	}
+	if !r.screen.resolved(&c) {
+		return fmt.Errorf("%s design at wc=%g gives a closed loop whose stability depends on rounding: %w", r.family, wc, ErrPIDTuningTargetUnattainable)
 	}
 	return nil
 }
