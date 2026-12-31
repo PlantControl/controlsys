@@ -1250,7 +1250,12 @@ type sigmaEvaluator struct {
 	g       []complex128 // p×m
 	vals    []float64
 	svd     *complexSVDWorkspace
+	sweep   *hessenbergSweep // unrefined gains, built on first use
 }
+
+// sigmaSweepMin is the order from which one Hessenberg reduction costs less
+// than the GEPP factorizations it saves the unrefined samples.
+const sigmaSweepMin = 32
 
 func newSigmaEvaluator(sys *System, n, m, p int) *sigmaEvaluator {
 	e := &sigmaEvaluator{
@@ -1266,7 +1271,7 @@ func newSigmaEvaluator(sys *System, n, m, p int) *sigmaEvaluator {
 }
 
 // peak returns the largest σ_max over freqs and where it occurs. Every
-// frequency is solved by GEPP alone; those within the relative band of the
+// frequency is solved once; those within the relative band of the
 // largest are refined, so the result is an accurately evaluated gain.
 func (e *sigmaEvaluator) peak(freqs []float64, band float64) (peak, omega float64, err error) {
 	vals := e.vals[:0]
@@ -1305,11 +1310,22 @@ func (e *sigmaEvaluator) peak(freqs []float64, band float64) (peak, omega float6
 }
 
 // sigma evaluates σ_max(G) at w, refined as the type comment describes or by
-// GEPP alone.
+// a single solve, on the Hessenberg form for larger models.
 func (e *sigmaEvaluator) sigma(w float64, refine bool) (float64, error) {
 	n, m, p := e.n, e.m, e.p
 	pt := newTimeDomain(e.sys.Dt).frequencyPoint(w)
 	sp, sq, sc := pt.p, pt.q, pt.scale()
+	if !refine && n >= sigmaSweepMin && m > 0 && p > 0 {
+		if e.sweep == nil {
+			e.sweep = newHessenbergSweep(e.sys, n, m, p)
+		}
+		if e.sweep.evalUnrefined(pt, e.g) == nil {
+			if err := applyIODelayAtS(e.sys, pt, e.g, p, m, true); err != nil {
+				return 0, err
+			}
+			return e.svd.maximumFromFlat(e.g, 0, p, m)
+		}
+	}
 	if err := e.factor(sp, sq); err != nil {
 		return 0, err
 	}

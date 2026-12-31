@@ -650,13 +650,25 @@ func zeroBackwardOK(sys *System, z complex128, rank int) bool {
 }
 
 // zerosBackwardOK reports whether every zero passes zeroBackwardOK on the
-// scaled model.
+// scaled model. A pencilProbe settles nearly every zero of a square pencil in
+// O(n²) operations; the O(n³) SVD judges the others.
 func zerosBackwardOK(sys *System, zeros []complex128, rank int) bool {
 	if len(zeros) == 0 {
 		return true
 	}
 	zs := zerosPrescale(sys)
-	return !slices.ContainsFunc(zeros, func(z complex128) bool { return !zeroBackwardOK(zs, z, rank) })
+	n, m, p := zs.Dims()
+	var probe *pencilProbe
+	if rank == m && m == p {
+		probe = newPencilProbe(zs)
+	}
+	tol := zeroBackwardTol * math.Sqrt(float64((n+p)*(n+m))) * eps()
+	return !slices.ContainsFunc(zeros, func(z complex128) bool {
+		if probe != nil && probe.ratioBound(z) <= tol {
+			return false
+		}
+		return !zeroBackwardOK(zs, z, rank)
+	})
 }
 
 // zeroBackwardRatio returns σ_{n+rank}(P(z))/σ₁(P(z)), +Inf when the rank
