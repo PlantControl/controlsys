@@ -1,7 +1,7 @@
 name: CI
 on:
   push:
-    branches: [main]
+    branches: [main, simd]
   pull_request:
 permissions:
   contents: read
@@ -23,7 +23,7 @@ jobs:
           - os: macos-latest
             goarch: arm64
             machine: arm64
-            backend: gonum.Implementation/pure-go
+            backend: gonum.Implementation/arm64-asm
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:

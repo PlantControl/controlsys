@@ -2,8 +2,6 @@
 
 package controlsys
 
-const gonumKernels = "pure-go"
-
 // Hessenberg sweep cost in twentieths of a dense point, fitted on Apple M1 Pro
 // and the macos-latest runner: setup 6 points, then 0.9·c/n per point.
 const (
