@@ -18,14 +18,15 @@ import (
 // the bar also has what rounding of their coefficients moves, a pole within
 // rounding of the origin counting as one there, beside a cancelled pair too.
 func formMatchesResponse(sys *System, form func(complex128) [][]complex128, roots, poles []complex128) bool {
-	match, _ := compareForm(sys, form, roots, poles, 1)
+	match, _ := compareForm(sys, form, roots, poles, 1, math.Inf(1))
 	return match
 }
 
 // compareForm is formMatchesResponse also reporting whether any entry was
 // compared. With slack 0 only √ε of the entry itself and its roots' rounding
-// are allowed, and half of the points must be comparable.
-func compareForm(sys *System, form func(complex128) [][]complex128, roots, poles []complex128, slack float64) (match, compared bool) {
+// are allowed, and half of the points must be comparable. The allowance for
+// the peak is at most peakShare of the largest entry at the point.
+func compareForm(sys *System, form func(complex128) [][]complex128, roots, poles []complex128, slack, peakShare float64) (match, compared bool) {
 	n, m, p := sys.Dims()
 	if n == 0 || m == 0 || p == 0 {
 		return true, true
@@ -137,10 +138,18 @@ func compareForm(sys *System, form func(complex128) [][]complex128, roots, poles
 		if f == nil {
 			continue
 		}
+		here := 0.0
+		for e := range pm {
+			here = math.Max(here, cmplx.Abs(resp(k, e/m, e%m)))
+		}
+		capped := math.Inf(1)
+		if !math.IsInf(peakShare, 1) {
+			capped = peakShare * here
+		}
 		for i := range p {
 			for j := range m {
 				e, g := k*pm+i*m+j, resp(k, i, j)
-				bar := math.Sqrt(eps())*math.Max(slack*r.terms[e], cmplx.Abs(g)) + slack*(r.data[e]+4096*eps()*peak[i*m+j]) + rel*cmplx.Abs(g)
+				bar := math.Sqrt(eps())*math.Max(slack*r.terms[e], cmplx.Abs(g)) + slack*(r.data[e]+math.Min(4096*eps()*peak[i*m+j], capped)) + rel*cmplx.Abs(g)
 				if !(cmplx.Abs(g-f[i][j]) <= bar) && !(explicit && f[i][j] == complex(sys.D.At(i, j), 0) && staticChannel(sys, i, j)) {
 					return false, true
 				}
@@ -171,7 +180,7 @@ func tfMatchesResponse(sys *System, tf *TransferFunc) bool {
 	if !ok {
 		return false
 	}
-	match, compared := compareForm(sys, tf.eval, poles, poles, 1)
+	match, compared := compareForm(sys, tf.eval, poles, poles, 1, math.Inf(1))
 	if match || compared {
 		return match
 	}
@@ -215,7 +224,7 @@ func compareZPK(sys *System, z *ZPK, slack float64, hidden ...complex128) (match
 			}
 		}
 		return out
-	}, slices.Concat(poles, zeros), poles, slack)
+	}, slices.Concat(poles, zeros), poles, slack, math.Inf(1))
 }
 
 // identityPencil is the explicit sys as the descriptor (A, B, C, D, I),
