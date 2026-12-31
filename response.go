@@ -10,6 +10,8 @@ import (
 	"runtime"
 	"slices"
 
+	"plantcontrol.org/v1/gonum/blas"
+	"plantcontrol.org/v1/gonum/blas/blas64"
 	"plantcontrol.org/v1/gonum/mat"
 )
 
@@ -402,44 +404,32 @@ func batchedInputResponse(ctx context.Context, sim *System, steps int, kind stan
 		return Y, nil
 	}
 
-	x := make([]float64, states*inputs)
-	nextX := make([]float64, states*inputs)
-	aRaw := sim.A.RawMatrix()
-	bRaw := sim.B.RawMatrix()
-	cRaw := sim.C.RawMatrix()
+	// Row j of x is the state driven by input j.
+	x := blas64.General{Rows: inputs, Cols: states, Stride: states, Data: make([]float64, inputs*states)}
+	next := x
+	next.Data = make([]float64, inputs*states)
+	y := blas64.General{Rows: inputs, Cols: outputs, Stride: outputs, Data: make([]float64, inputs*outputs)}
+	aRaw, cRaw := sim.A.RawMatrix(), sim.C.RawMatrix()
+	bT := transposeDenseInto(make([]float64, inputs*states), sim.B).RawMatrix()
+	dT := transposeDenseInto(make([]float64, inputs*outputs), sim.D).RawMatrix()
 
 	for sample := range steps {
 		if err := sampleContextErr(ctx, sample); err != nil {
 			return nil, err
 		}
-		inputActive := kind == stepResponse || sample == 0
-		for input := range inputs {
-			xInput := x[input*states : (input+1)*states]
-			nextInput := nextX[input*states : (input+1)*states]
-			for output := range outputs {
-				value := 0.0
-				if inputActive {
-					value = dRaw.Data[output*dRaw.Stride+input]
-				}
-				cRow := cRaw.Data[output*cRaw.Stride : output*cRaw.Stride+states]
-				for state, coefficient := range cRow {
-					value += coefficient * xInput[state]
-				}
-				yRaw.Data[(input*outputs+output)*yRaw.Stride+sample] = value
-			}
-			for state := range states {
-				value := 0.0
-				if inputActive {
-					value = bRaw.Data[state*bRaw.Stride+input]
-				}
-				aRow := aRaw.Data[state*aRaw.Stride : state*aRaw.Stride+states]
-				for column, coefficient := range aRow {
-					value += coefficient * xInput[column]
-				}
-				nextInput[state] = value
-			}
+		if kind == stepResponse || sample == 0 {
+			copy(y.Data, dT.Data)
+			copy(next.Data, bT.Data)
+		} else {
+			clear(y.Data)
+			clear(next.Data)
 		}
-		x, nextX = nextX, x
+		blas64.Gemm(blas.NoTrans, blas.Trans, 1, x, cRaw, 1, y)
+		for channel, value := range y.Data {
+			yRaw.Data[channel*yRaw.Stride+sample] = value
+		}
+		blas64.Gemm(blas.NoTrans, blas.Trans, 1, x, aRaw, 1, next)
+		x, next = next, x
 	}
 
 	return Y, nil
