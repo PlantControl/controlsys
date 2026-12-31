@@ -71,7 +71,12 @@ func TestTransferFunctionGradedIntegrator(t *testing.T) {
 						if err != nil {
 							t.Fatal(err)
 						}
-						if gap := cmplx.Abs(got[0][0]-want) / cmplx.Abs(want); !(gap < 1e-6) {
+						limit := 1e-6
+						if w == 1e-9 {
+							// Rounding of A moves the pole at the origin by about 1e-15.
+							limit = 1e-5
+						}
+						if gap := cmplx.Abs(got[0][0]-want) / cmplx.Abs(want); !(gap < limit) {
 							t.Fatalf("w %g got %v want %v relative error %g", w, got[0][0], want, gap)
 						}
 					}
