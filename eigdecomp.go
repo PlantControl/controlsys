@@ -48,6 +48,14 @@ func (sys *System) leaksPolynomial(part *System) bool {
 	return err == nil && proper
 }
 
+// splitPeakShare is the largest error, relative to the response at a point,
+// that the rounding of a peak elsewhere excuses in the sum of the parts. A
+// cluster on the stability boundary has a peak of 1/d^k at distance d, whose
+// rounding hid errors of whole percents away from it.
+const splitPeakShare = 1e-6
+
+// splitMatchesResponse reports whether the responses of parts add up to that
+// of sys at the points of formMatchesResponse.
 func (sys *System) splitMatchesResponse(parts ...*System) bool {
 	var poles []complex128
 	evals := make([]frequencyEvaluator, len(parts))
@@ -58,7 +66,7 @@ func (sys *System) splitMatchesResponse(parts ...*System) bool {
 		}
 		poles, evals[k] = append(poles, p...), newFrequencyEvaluator(part)
 	}
-	return formMatchesResponse(sys, func(s complex128) [][]complex128 {
+	match, _ := compareForm(sys, func(s complex128) [][]complex128 {
 		var sum [][]complex128
 		for _, e := range evals {
 			g, err := e.eval(s)
@@ -76,7 +84,8 @@ func (sys *System) splitMatchesResponse(parts ...*System) bool {
 			}
 		}
 		return sum
-	}, poles, poles)
+	}, poles, poles, 1, splitPeakShare)
+	return match
 }
 
 func modesAllInGroup2(policy realizationTransformPolicy, sys *System) (group1, group2 *System, err error) {
