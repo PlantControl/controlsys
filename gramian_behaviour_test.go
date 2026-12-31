@@ -545,8 +545,9 @@ func TestBalancingNonMinimal(t *testing.T) {
 	}
 }
 
-// TestBalredEqualPairMatchDC: between equal Hankel singular values the state
-// MatchDC residualizes is rounding.
+// TestBalredEqualPairMatchDC: the pole pair −1 ± 2i has two equal Hankel
+// singular values, so any rotation of its states is balanced and rounding
+// decides which of the two diagonal entries of A, −2 and 0, comes first.
 func TestBalredEqualPairMatchDC(t *testing.T) {
 	sys, err := New(
 		mat.NewDense(2, 2, []float64{-1, -2, 2, -1}),
@@ -555,15 +556,28 @@ func TestBalredEqualPairMatchDC(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := Balred(sys, 1, BalredOptions{}); !errors.Is(err, ErrSingularA22) {
-		t.Errorf("MatchDC: %v, want ErrSingularA22", err)
+	pole := func(s *System, want float64) {
+		t.Helper()
+		if a := s.A.At(0, 0); math.Abs(a-want) > 1e-12 {
+			t.Errorf("pole %v, want %v", a, want)
+		}
 	}
-	red, _, err := Balred(sys, 1, BalredOptions{StateProjection: Truncate})
-	if err != nil {
-		t.Fatal(err)
+	match, _, merr := Balred(sys, 1, BalredOptions{})
+	cut, _, terr := Balred(sys, 1, BalredOptions{StateProjection: Truncate})
+	if errors.Is(terr, ErrAccuracyUnverified) {
+		pole(cut, 0)
+		if merr != nil {
+			t.Fatalf("MatchDC: %v", merr)
+		}
+		pole(match, -2.5)
+		return
 	}
-	if a := red.A.At(0, 0); math.Abs(a+2) > 1e-12 {
-		t.Errorf("Truncate pole %v, want −2", a)
+	if terr != nil {
+		t.Fatal(terr)
+	}
+	pole(cut, -2)
+	if !errors.Is(merr, ErrSingularA22) {
+		t.Errorf("MatchDC: %v, want ErrSingularA22", merr)
 	}
 }
 
