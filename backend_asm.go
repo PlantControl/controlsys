@@ -2,7 +2,7 @@
 
 package controlsys
 
-// gonumKernels mirrors the build constraint of Gonum's internal/asm/f64
+// gonumKernels mirrors the build constraint of Gonum's internal/asm/gemm
 // assembly kernels.
 const gonumKernels = "amd64-asm"
 
