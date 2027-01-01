@@ -203,14 +203,26 @@ func eigenvalueRoundingTerms(A *mat.Dense, n int) (poles []complex128, yax, yx [
 	if !ok {
 		return nil, nil, nil, false
 	}
-	yax = make([]float64, len(pe.poles))
-	yx = make([]float64, len(pe.poles))
-	for k, p := range pe.poles {
-		if p == 0 {
-			continue
+	yax, yx = make([]float64, n), make([]float64, n)
+	x, y := pe.x.RawCMatrix(), pe.y.RawCMatrix()
+	absA, absX := mat.NewDense(n, n, nil), mat.NewDense(n, n, nil)
+	absA.Apply(func(_, _ int, v float64) float64 { return math.Abs(v) }, A)
+	absX.Apply(func(i, k int, _ float64) float64 { return cabs(x.Data[i*x.Stride+k]) }, absX)
+	var ax mat.Dense
+	ax.Mul(absA, absX)
+	dot := make([]complex128, n)
+	for i := range n {
+		xi, yi, axi := x.Data[i*x.Stride:][:n], y.Data[i*y.Stride:][:n], ax.RawRowView(i)
+		for k, v := range yi {
+			yax[k] += cabs(v) * axi[k]
+			dot[k] += cmplx.Conj(v) * xi[k]
 		}
-		s, d := pe.coupling(A, k, k)
-		yax[k], yx[k] = s, cmplx.Abs(d)
+	}
+	for k, p := range pe.poles {
+		yx[k] = cabs(dot[k])
+		if p == 0 {
+			yax[k], yx[k] = 0, 0
+		}
 	}
 	return pe.poles, yax, yx, true
 }

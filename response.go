@@ -10,7 +10,6 @@ import (
 	"runtime"
 	"slices"
 
-	"plantcontrol.org/v1/gonum/blas"
 	"plantcontrol.org/v1/gonum/blas/blas64"
 	"plantcontrol.org/v1/gonum/mat"
 )
@@ -424,11 +423,11 @@ func batchedInputResponse(ctx context.Context, sim *System, steps int, kind stan
 			clear(y.Data)
 			clear(next.Data)
 		}
-		blas64.Gemm(blas.NoTrans, blas.Trans, 1, x, cRaw, 1, y)
+		addRowsMulTrans(x, cRaw, y)
 		for channel, value := range y.Data {
 			yRaw.Data[channel*yRaw.Stride+sample] = value
 		}
-		blas64.Gemm(blas.NoTrans, blas.Trans, 1, x, aRaw, 1, next)
+		addRowsMulTrans(x, aRaw, next)
 		x, next = next, x
 	}
 

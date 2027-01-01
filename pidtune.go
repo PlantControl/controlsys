@@ -210,7 +210,7 @@ func (r *pidtuneRun) at(wc float64, auto bool, variants ...int) (*PID, error) {
 // loop is unstable or, at a default crossover, that is not robust there.
 func (r *pidtuneRun) check(pid *PID, wc float64, g complex128, auto bool) error {
 	c := *pidFeedback2(pid)
-	stable, _, err := r.screen.at(wc, r.family)
+	stable, kind, err := r.screen.at(wc, r.family)
 	if err != nil && !errors.Is(err, ErrContinuousInternalDelay) {
 		return err
 	}
@@ -235,15 +235,15 @@ func (r *pidtuneRun) check(pid *PID, wc float64, g complex128, auto bool) error 
 	if stable == nil {
 		return nil
 	}
+	if kind == PIDStabilityClosedLoopPoles {
+		stable = r.screen.resolvedPoles
+	}
 	ok, err := stable(&c)
 	if err := cmp.Or(err, r.eval.err); err != nil {
 		return err
 	}
 	if !ok {
-		return fmt.Errorf("%s design at wc=%g gives an unstable closed loop: %w", r.family, wc, ErrPIDTuningTargetUnattainable)
-	}
-	if !r.screen.resolved(&c) {
-		return fmt.Errorf("%s design at wc=%g gives a closed loop whose stability depends on rounding: %w", r.family, wc, ErrPIDTuningTargetUnattainable)
+		return fmt.Errorf("%s design at wc=%g gives an unstable closed loop, or one that rounding could make unstable: %w", r.family, wc, ErrPIDTuningTargetUnattainable)
 	}
 	return nil
 }
