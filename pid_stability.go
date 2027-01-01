@@ -125,32 +125,36 @@ func (s *pidStabilityScreen) closedLoopPoles(c *PID2) (bool, error) {
 	return pidPolesStable(s.poles, s.model.IsContinuous()), nil
 }
 
-// resolved reports whether every pole of the loop of c stays stable, to first
-// order, when the loop matrix is rounded. Rounding moves clustered poles far:
-// with seven plant poles near z = 1, loops with a pole at |z| = 1.0003 read
-// as stable. Loops that closedLoopPoles does not decide from one matrix pass.
-func (s *pidStabilityScreen) resolved(c *PID2) bool {
-	if s.model.HasDelay() || s.model.IsDescriptor() {
-		return true
+// resolvedPoles is closedLoopPoles that also needs every pole of the loop to
+// stay stable, to first order, when the loop matrix is rounded. Rounding moves
+// clustered poles far: with seven plant poles near z = 1, loops with a pole at
+// |z| = 1.0003 read as stable. A descriptor loop has no such test.
+func (s *pidStabilityScreen) resolvedPoles(c *PID2) (bool, error) {
+	if s.model.IsDescriptor() {
+		return s.closedLoopPoles(c)
+	}
+	if !allFinite([]float64{c.Kp, c.Ki, c.Kd, c.Tf}) || math.IsInf(s.returnSensitivity(c), 1) {
+		return false, nil
 	}
 	a, ok := pidLoopMatrix(s.model, c)
-	if !ok {
-		return false
+	if !ok || !allFiniteDense(a) {
+		return false, nil
 	}
 	n, _ := a.Dims()
 	if n == 0 {
-		return true
+		return true, nil
 	}
 	poles, yax, yx, ok := eigenvalueRoundingTerms(a, n)
 	if !ok {
-		return false
+		return false, fmt.Errorf("closed-loop poles: %w", ErrSchurFailed)
 	}
+	continuous := s.model.IsContinuous()
 	for k, p := range poles {
-		if yax[k] > 0 && !poleInsideStabilityBoundary(p, s.model.IsContinuous(), 4*float64(n)*eps()*yax[k]/yx[k]) {
-			return false
+		if yax[k] > 0 && !poleInsideStabilityBoundary(p, continuous, 4*float64(n)*eps()*yax[k]/yx[k]) {
+			return false, nil
 		}
 	}
-	return true
+	return pidPolesStable(poles, continuous), nil
 }
 
 func pidPolesStable(poles []complex128, continuous bool) bool {
