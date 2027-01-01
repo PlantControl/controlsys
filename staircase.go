@@ -3,6 +3,7 @@ package controlsys
 import (
 	"fmt"
 	"math"
+	"slices"
 
 	"plantcontrol.org/v1/gonum/blas"
 	"plantcontrol.org/v1/gonum/blas/blas64"
@@ -172,15 +173,13 @@ func controllabilityStaircaseFloor(A, B, C *mat.Dense, tol, floor float64, wantT
 	if pn := p * n; pn > bufSize {
 		bufSize = pn
 	}
-	tempBuf := make([]float64, bufSize)
 	blockBuf := make([]float64, bufSize)
 
 	bRawInit := bWork.RawMatrix()
 	copyBlock(blockBuf, m, 0, 0, bRawInit.Data, bRawInit.Stride, 0, 0, n, m)
 	block := mat.NewDense(n, m, blockBuf[:n*m])
 
-	var svd mat.SVD
-	var uFull mat.Dense
+	var rot blockRotation
 
 	for {
 		bRows, bCols := block.Dims()
@@ -191,10 +190,10 @@ func controllabilityStaircaseFloor(A, B, C *mat.Dense, tol, floor float64, wantT
 		if frobNorm(block) <= absFloor {
 			break
 		}
-		if !svd.Factorize(block, mat.SVDFull) {
+		if !rot.factorize(block) {
 			return nil, fmt.Errorf("SVD of staircase block %d did not converge: %w", len(blockSizes)+1, ErrSchurFailed)
 		}
-		vals := svd.Values(nil)
+		vals := rot.svd.Values(nil)
 		threshold := math.Max(tol*vals[0], absFloor)
 
 		rank := 0
@@ -215,48 +214,19 @@ func controllabilityStaircaseFloor(A, B, C *mat.Dense, tol, floor float64, wantT
 		}
 		blockSizes = append(blockSizes, rank)
 
-		uFull.Reset()
-		svd.UTo(&uFull)
-		uRaw := uFull.RawMatrix()
-		aRaw := aWork.RawMatrix()
-
-		uGen := blas64.General{Rows: bRows, Cols: bRows, Stride: uRaw.Stride, Data: uRaw.Data}
-
-		// A = Q^T * A * Q in-place (Q = I with U at [ncont:ncont+bRows])
-		// Step 1: A[:, ncont:ncont+bRows] = A[:, ncont:ncont+bRows] * U
-		aSub := blas64.General{Rows: n, Cols: bRows, Stride: aRaw.Stride, Data: aRaw.Data[ncont:]}
-		tGen := blas64.General{Rows: n, Cols: bRows, Stride: bRows, Data: tempBuf[:n*bRows]}
-		blas64.Gemm(blas.NoTrans, blas.NoTrans, 1, aSub, uGen, 0, tGen)
-		copyStrided(aRaw.Data[ncont:], aRaw.Stride, tempBuf, bRows, n, bRows)
-
-		// Step 2: A[ncont:ncont+bRows, :] = U^T * A[ncont:ncont+bRows, :]
-		aSubRows := blas64.General{Rows: bRows, Cols: n, Stride: aRaw.Stride, Data: aRaw.Data[ncont*aRaw.Stride:]}
-		tGenRows := blas64.General{Rows: bRows, Cols: n, Stride: n, Data: tempBuf[:bRows*n]}
-		blas64.Gemm(blas.Trans, blas.NoTrans, 1, uGen, aSubRows, 0, tGenRows)
-		copyStrided(aRaw.Data[ncont*aRaw.Stride:], aRaw.Stride, tempBuf, n, bRows, n)
-
-		// B = Q^T * B; only rows [ncont:ncont+bRows] change
-		bRaw := bWork.RawMatrix()
-		bSubRows := blas64.General{Rows: bRows, Cols: m, Stride: bRaw.Stride, Data: bRaw.Data[ncont*bRaw.Stride:]}
-		tGenB := blas64.General{Rows: bRows, Cols: m, Stride: m, Data: tempBuf[:bRows*m]}
-		blas64.Gemm(blas.Trans, blas.NoTrans, 1, uGen, bSubRows, 0, tGenB)
-		copyStrided(bRaw.Data[ncont*bRaw.Stride:], bRaw.Stride, tempBuf, m, bRows, m)
-
-		// C = C * Q; only cols [ncont:ncont+bRows] change
+		// Q is the identity with the block's rotation U at ncont. A becomes
+		// QᵀAQ, B becomes QᵀB, C becomes CQ and T becomes QᵀT.
+		aRaw, bRaw := aWork.RawMatrix(), bWork.RawMatrix()
+		rot.right(n, aRaw.Data[ncont:], aRaw.Stride)
+		rot.leftTrans(n, aRaw.Data[ncont*aRaw.Stride:], aRaw.Stride)
+		rot.leftTrans(m, bRaw.Data[ncont*bRaw.Stride:], bRaw.Stride)
 		if cWork != nil {
 			cRaw := cWork.RawMatrix()
-			cSub := blas64.General{Rows: p, Cols: bRows, Stride: cRaw.Stride, Data: cRaw.Data[ncont:]}
-			tGenC := blas64.General{Rows: p, Cols: bRows, Stride: bRows, Data: tempBuf[:p*bRows]}
-			blas64.Gemm(blas.NoTrans, blas.NoTrans, 1, cSub, uGen, 0, tGenC)
-			copyStrided(cRaw.Data[ncont:], cRaw.Stride, tempBuf, bRows, p, bRows)
+			rot.right(p, cRaw.Data[ncont:], cRaw.Stride)
 		}
-
 		if tWork != nil {
 			tRaw := tWork.RawMatrix()
-			tSubRows := blas64.General{Rows: bRows, Cols: n, Stride: tRaw.Stride, Data: tRaw.Data[ncont*tRaw.Stride:]}
-			tGenT := blas64.General{Rows: bRows, Cols: n, Stride: n, Data: tempBuf[:bRows*n]}
-			blas64.Gemm(blas.Trans, blas.NoTrans, 1, uGen, tSubRows, 0, tGenT)
-			copyStrided(tRaw.Data[ncont*tRaw.Stride:], tRaw.Stride, tempBuf, n, bRows, n)
+			rot.leftTrans(n, tRaw.Data[ncont*tRaw.Stride:], tRaw.Stride)
 		}
 
 		ncont += rank
@@ -281,4 +251,79 @@ func controllabilityStaircaseFloor(A, B, C *mat.Dense, tol, floor float64, wantT
 		MinCoupling:   minCoupling,
 		Amplification: amp,
 	}, nil
+}
+
+// blockRotation is the full left singular basis U of a staircase block. A
+// block with more rows than columns is first reduced by QR, U = H·diag(W, I)
+// with H its reflectors and W the left singular vectors of R, so that applying
+// U costs O(rows·cols) per vector instead of O(rows²).
+type blockRotation struct {
+	svd        mat.SVD
+	w          mat.Dense
+	rows, cols int       // cols reflectors of length rows; 0 when U = W
+	h          []float64 // rows×cols reflectors
+	tau        []float64
+	work, tmp  []float64
+}
+
+// factorize destroys block, whose stride must be its column count.
+func (q *blockRotation) factorize(block *mat.Dense) bool {
+	raw := block.RawMatrix()
+	q.rows, q.cols = raw.Rows, 0
+	small := block
+	if raw.Rows > raw.Cols {
+		q.cols, q.h = raw.Cols, raw.Data
+		q.tau = slices.Grow(q.tau[:0], q.cols)[:q.cols]
+		q.reserve(q.cols)
+		impl.Dgeqrf(q.rows, q.cols, q.h, q.cols, q.tau, q.work, len(q.work))
+		small = mat.NewDense(q.cols, q.cols, nil)
+		for i := range q.cols {
+			copy(small.RawRowView(i)[i:], q.h[i*q.cols+i:(i+1)*q.cols])
+		}
+	}
+	if !q.svd.Factorize(small, mat.SVDFull) {
+		return false
+	}
+	q.w.Reset()
+	q.svd.UTo(&q.w)
+	return true
+}
+
+func (q *blockRotation) reserve(k int) {
+	if len(q.work) < k {
+		q.work = make([]float64, k)
+	}
+}
+
+// right overwrites the k×rows matrix a with a·U.
+func (q *blockRotation) right(k int, a []float64, lda int) {
+	if k == 0 {
+		return
+	}
+	if q.cols > 0 {
+		q.reserve(k)
+		impl.Dormqr(blas.Right, blas.NoTrans, k, q.rows, q.cols, q.h, q.cols, q.tau, a, lda, q.work, len(q.work))
+	}
+	w := q.w.RawMatrix()
+	q.multiply(blas.NoTrans, blas.NoTrans, blas64.General{Rows: k, Cols: w.Rows, Stride: lda, Data: a}, w, k, w.Cols, a, lda)
+}
+
+// leftTrans overwrites the rows×k matrix a with Uᵀ·a.
+func (q *blockRotation) leftTrans(k int, a []float64, lda int) {
+	if k == 0 {
+		return
+	}
+	if q.cols > 0 {
+		q.reserve(k)
+		impl.Dormqr(blas.Left, blas.Trans, q.rows, k, q.cols, q.h, q.cols, q.tau, a, lda, q.work, len(q.work))
+	}
+	w := q.w.RawMatrix()
+	q.multiply(blas.Trans, blas.NoTrans, w, blas64.General{Rows: w.Rows, Cols: k, Stride: lda, Data: a}, w.Cols, k, a, lda)
+}
+
+// multiply sets the r×c matrix dst to op(x)·op(y), which may overlap it.
+func (q *blockRotation) multiply(tx, ty blas.Transpose, x, y blas64.General, r, c int, dst []float64, ld int) {
+	q.tmp = slices.Grow(q.tmp[:0], r*c)[:r*c]
+	blas64.Gemm(tx, ty, 1, x, y, 0, blas64.General{Rows: r, Cols: c, Stride: c, Data: q.tmp})
+	copyStrided(dst, ld, q.tmp, c, r, c)
 }
