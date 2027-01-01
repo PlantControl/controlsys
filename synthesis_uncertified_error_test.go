@@ -204,10 +204,13 @@ const (
 	synthesisProvedFilter
 	synthesisStructural
 	synthesisInfeasible
+	// synthesisMarginal: rounding decides between certified, unverified and
+	// not converged.
+	synthesisMarginal
 )
 
 func (c synthesisClass) String() string {
-	return [...]string{"certified", "unverified", "not converged", "closed loop unstable", "proved (control)", "proved (filter)", "structural", "infeasible"}[c]
+	return [...]string{"certified", "unverified", "not converged", "closed loop unstable", "proved (control)", "proved (filter)", "structural", "infeasible", "marginal"}[c]
 }
 
 // TestSynthesisContractByOperation checks Lqg, H2Syn and HinfSyn in each
@@ -302,7 +305,7 @@ func TestSynthesisContractByOperation(t *testing.T) {
 		{"HinfSyn unstable loop", synthesisNotConverged, hinf(regP(uA, weakB, mat.NewDense(1, 2, []float64{1, 1}), 0), 1, 1), ErrGammaNotAchievable},
 		{"HinfSyn control", synthesisStructural, hinf(regP(uA, uB, mat.NewDense(1, 2, []float64{1, 1}), 0), 1, 1), ErrNotStabilizable},
 		{"HinfSyn filter", synthesisStructural, hinf(regP(uA, eyeDense(2), uC, 0), 1, 2), ErrNotDetectable},
-		{"HinfSyn cheap control", synthesisUnverified, hinf(synthesisControlNotConverged.plant(t), 1, 1), nil},
+		{"HinfSyn cheap control", synthesisMarginal, hinf(synthesisControlNotConverged.plant(t), 1, 1), nil},
 		{"HinfSyn boundary", synthesisNotConverged, hinf(synthesisBoundaryNotConverged.plant(t), 1, 1), ErrGammaNotAchievable},
 		{"HinfSyn", synthesisInfeasible, hinf(synthesisBoundaryInfeasible.plant(t), 1, 1), nil},
 	}
@@ -331,6 +334,10 @@ func TestSynthesisContractByOperation(t *testing.T) {
 		case synthesisUnverified:
 			if !is(ErrAccuracyUnverified) || !o.has || o.acc != 1 {
 				t.Errorf("%s: result %v, err %v; want the uncertified result with ErrAccuracyUnverified", what, o.has, err)
+			}
+		case synthesisMarginal:
+			if !o.has {
+				nilWith(is(ErrNotConverged) && !is(ErrNoStabilizing), "ErrNotConverged")
 			}
 		case synthesisNotConverged:
 			nilWith(is(ErrNotConverged) && !is(ErrNoStabilizing) && !is(ErrNotStabilizable) && !is(ErrNotDetectable), "ErrNotConverged")

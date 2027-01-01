@@ -125,6 +125,34 @@ func (s *pidStabilityScreen) closedLoopPoles(c *PID2) (bool, error) {
 	return pidPolesStable(s.poles, s.model.IsContinuous()), nil
 }
 
+// resolved reports whether every pole of the loop of c stays stable, to first
+// order, when the loop matrix is rounded. Rounding moves clustered poles far:
+// with seven plant poles near z = 1, loops with a pole at |z| = 1.0003 read
+// as stable. Loops that closedLoopPoles does not decide from one matrix pass.
+func (s *pidStabilityScreen) resolved(c *PID2) bool {
+	if s.model.HasDelay() || s.model.IsDescriptor() {
+		return true
+	}
+	a, ok := pidLoopMatrix(s.model, c)
+	if !ok {
+		return false
+	}
+	n, _ := a.Dims()
+	if n == 0 {
+		return true
+	}
+	poles, yax, yx, ok := eigenvalueRoundingTerms(a, n)
+	if !ok {
+		return false
+	}
+	for k, p := range poles {
+		if yax[k] > 0 && !poleInsideStabilityBoundary(p, s.model.IsContinuous(), 4*float64(n)*eps()*yax[k]/yx[k]) {
+			return false
+		}
+	}
+	return true
+}
+
 func pidPolesStable(poles []complex128, continuous bool) bool {
 	return !slices.ContainsFunc(poles, func(p complex128) bool {
 		return cmplx.IsNaN(p) || !poleInsideStabilityBoundary(p, continuous, poleStabilityTolerance(p))

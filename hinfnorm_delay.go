@@ -455,7 +455,15 @@ func (e *delayLFT) scan(grid []float64) (best, wBest float64, err error) {
 	slices.SortFunc(peaks, func(i, j int) int { return cmp.Compare(vals[j], vals[i]) })
 	best = -1
 	for _, k := range peaks {
+		// Poles equal to rounding give samples equal to rounding, where v can
+		// fall on the side of the true maximum.
 		lo, hi := max(k-1, 0), min(k+1, len(ws)-1)
+		for lo > 0 && ws[k]-ws[lo] < 1e-9*ws[k] {
+			lo--
+		}
+		for hi < len(ws)-1 && ws[hi]-ws[k] < 1e-9*ws[k] {
+			hi++
+		}
 		// A resonance seen as v between samples of at least 0.4·v stays below
 		// v²/min(vals[lo], vals[hi]).
 		if v, side := vals[k], min(vals[lo], vals[hi]); side > 0.4*v && v*v < best*side {
