@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 
 	"plantcontrol.org/v1/gonum/mat"
 )
@@ -260,31 +261,40 @@ func (sys *System) bilinear(beta float64, inverse bool) (a, b, c, d *mat.Dense, 
 	if n == 0 {
 		return newDense(0, 0), b, c, d, nil
 	}
-	pencil, shift := mat.NewDense(n, n, nil), mat.DenseCopyOf(sys.A)
+	pencil, x := mat.NewDense(n, n, nil), mat.NewDense(n, n, nil)
 	pole := 0.0
 	if inverse {
-		pencil.Add(sys.A, eyeDense(n))
-		shift.Sub(shift, eyeDense(n))
 		pole = 1
-	} else {
-		pencil.Scale(beta, eyeDense(n))
-		pencil.Sub(pencil, sys.A)
 	}
 	// Rows scaled to unit size keep the slow states of a stiff model accurate.
 	scale := make([]float64, n)
+	ar := sys.A.RawMatrix()
 	for i := range n {
+		src, pr, xr := ar.Data[i*ar.Stride:][:n], pencil.RawRowView(i), x.RawRowView(i)
+		copy(xr, src)
+		if inverse {
+			copy(pr, src)
+			pr[i]++
+			xr[i]--
+		} else {
+			for j, v := range src {
+				pr[j] = -v
+			}
+			pr[i] = beta - src[i]
+		}
 		peak := 0.0
-		for j := range n {
-			peak = math.Max(peak, math.Abs(pencil.At(i, j)))
+		for _, v := range pr {
+			peak = max(peak, math.Abs(v))
 		}
 		_, e := math.Frexp(peak)
-		scale[i] = math.Ldexp(1, min(-e, 1000))
-		for j := range n {
-			pencil.Set(i, j, pencil.At(i, j)*scale[i])
-			shift.Set(i, j, shift.At(i, j)*scale[i])
+		f := math.Ldexp(1, min(-e, 1000))
+		scale[i] = f
+		for j := range pr {
+			pr[j] *= f
+			xr[j] *= f
 		}
 		for j := range m {
-			b.Set(i, j, b.At(i, j)*scale[i])
+			b.Set(i, j, b.At(i, j)*f)
 		}
 	}
 	var lu mat.LU
@@ -292,8 +302,7 @@ func (sys *System) bilinear(beta float64, inverse bool) (a, b, c, d *mat.Dense, 
 	if luNearSingular(&lu) {
 		return nil, nil, nil, nil, fmt.Errorf("tustin: a pole at the singular point of the transform: %w", ErrSingularTransform)
 	}
-	x := mat.NewDense(n, n, nil)
-	if err := lu.SolveTo(x, false, shift); err != nil {
+	if err := lu.SolveTo(x, false, x); err != nil {
 		return nil, nil, nil, nil, fmt.Errorf("tustin: %w", ErrSingularTransform)
 	}
 	rows, cols := integratorStates(sys.A, pole)
@@ -341,8 +350,13 @@ func (sys *System) bilinear(beta float64, inverse bool) (a, b, c, d *mat.Dense, 
 		}
 		return x, b, c, d, nil
 	}
-	x.Scale(2, x)
-	x.Add(x, eyeDense(n))
+	for i := range n {
+		row := x.RawRowView(i)
+		for j := range row {
+			row[j] *= 2
+		}
+		row[i]++
+	}
 	if m > 0 {
 		b.Scale(2, b)
 	}
@@ -357,24 +371,26 @@ func (sys *System) bilinear(beta float64, inverse bool) (a, b, c, d *mat.Dense, 
 // other state. rows is nil when there is none.
 func integratorStates(a *mat.Dense, pole float64) (rows, cols []bool) {
 	n, _ := a.Dims()
-	unit := func(i, j int) bool {
-		if i == j {
-			return a.At(i, j) == pole
-		}
-		return a.At(i, j) == 0
+	rows, cols = make([]bool, n), make([]bool, n)
+	for j := range cols {
+		cols[j] = true
 	}
+	found := false
 	for i := range n {
-		row, col := true, true
-		for j := 0; j < n && (row || col); j++ {
-			row = row && unit(i, j)
-			col = col && unit(j, i)
-		}
-		if row || col {
-			if rows == nil {
-				rows, cols = make([]bool, n), make([]bool, n)
+		rows[i] = true
+		for j, v := range a.RawRowView(i) {
+			want := 0.0
+			if i == j {
+				want = pole
 			}
-			rows[i], cols[i] = row, col
+			if v != want {
+				rows[i], cols[j] = false, false
+			}
 		}
+		found = found || rows[i]
+	}
+	if !found && !slices.Contains(cols, true) {
+		return nil, nil
 	}
 	return rows, cols
 }

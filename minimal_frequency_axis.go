@@ -8,6 +8,10 @@ import (
 	"plantcontrol.org/v1/gonum/mat"
 )
 
+// samplerHessenbergMin is the order from which Hessenberg solves at about one
+// point per state cost less than GEPP.
+const samplerHessenbergMin = 24
+
 // cutMatchesResponse reports whether the response of red matches that of sys
 // to tol at sampled points of the frequency axis: beside the poles of sys and
 // the removed modes, and on a decade grid. Each entry is compared relative to
@@ -33,24 +37,38 @@ func cutMatchesResponse(sys, red *System, removed []*mat.Dense, tol float64) boo
 			}
 		}
 	}
-	full, cut := boundedResponseOf(rf, pts), boundedResponseOf(rc, pts)
-	defer full.release()
-	defer cut.release()
-	compared := false
+	// From samplerHessenbergMin states the O(n²) Hessenberg solves come first;
+	// GEPP judges every point they do not show to match.
+	var fastF, fastC *hessenbergSweep
+	if n >= samplerHessenbergMin {
+		hf, hc := rf, rc
+		hf.d, hc.d = nil, nil
+		fastF, fastC = newHessenbergSweepOf(hf), newHessenbergSweepOf(hc)
+	}
+	full, cut := newDenseSampler(rf), newDenseSampler(rc)
 	pm := p * m
-	for k := range pts {
-		if !full.ok[k] {
-			continue
-		}
-		if !cut.ok[k] {
-			return false
-		}
-		g, r := full.g[k*pm:(k+1)*pm], cut.g[k*pm:(k+1)*pm]
+	g, work := make([]complex128, 2*pm), make([]float64, 2*pm)
+	g, r, terms, termsR := g[:pm], g[pm:], work[:pm], work[pm:]
+	matches := func() bool {
 		scale := probeScale(g, r)
 		for e := range g {
-			if !(cmplx.Abs(g[e]-r[e]) <= tol*math.Max(scale, full.terms[k*pm+e])) {
+			if !(cmplx.Abs(g[e]-r[e]) <= tol*math.Max(scale, terms[e])) {
 				return false
 			}
+		}
+		return true
+	}
+	compared := false
+	for _, s := range pts {
+		if fastF != nil && fastF.sampleInto(s, g, terms) && fastC.sampleInto(s, r, termsR) && matches() {
+			compared = true
+			continue
+		}
+		if !full.sampleInto(s, g, terms) {
+			continue
+		}
+		if !cut.sampleInto(s, r, termsR) || !matches() {
+			return false
 		}
 		compared = true
 	}
@@ -171,10 +189,10 @@ func eigenRoundingBounds(A *mat.Dense) ([]complex128, []float64, bool) {
 		return nil, nil, false
 	}
 	beta := make([]float64, len(pe.poles))
-	for k := range pe.poles {
-		yax, yx := pe.coupling(A, k, k)
-		if yax != 0 {
-			beta[k] = eps() * yax / cmplx.Abs(yx)
+	yax, yx := pe.roundingTerms(A)
+	for k, v := range yax {
+		if v != 0 {
+			beta[k] = eps() * v / yx[k]
 		}
 	}
 	return pe.poles, beta, true

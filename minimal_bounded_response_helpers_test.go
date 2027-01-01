@@ -107,11 +107,6 @@ func (b *boundedResponse) release() {
 	responseBufferPool.Put(buf)
 }
 
-func gammaN(k int) float64 {
-	ku := float64(k) * eps()
-	return ku / (1 - ku)
-}
-
 // boundedResponseOf is newBoundedResponse for the explicit realization br,
 // taken as is.
 func boundedResponseOf(rz balancedRealization, pts []complex128) boundedResponse {
@@ -267,13 +262,4 @@ func (ev *responseEvaluator) absProducts(u []complex128, absU, au []float64, m i
 			}
 		}
 	}
-}
-
-// cabs is |z|, by math.Hypot only where the squares leave the normal range.
-func cabs(z complex128) float64 {
-	re, im := real(z), imag(z)
-	if s := re*re + im*im; s > 0x1p-1000 && s < 0x1p1000 {
-		return math.Sqrt(s)
-	}
-	return math.Hypot(re, im)
 }
