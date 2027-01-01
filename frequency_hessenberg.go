@@ -336,7 +336,7 @@ func (bd *balancedDense) evalInto(pt frequencyPoint, dst []complex128) error {
 	refine = refine || bd.stateSpread() > 1e5
 	// A correction carries the same normwise error as the solve, so states too
 	// far below the largest do not converge by refinement.
-	if refine && (!bd.refine() || bd.stateSpread()*refineCondition*eps() > 1) {
+	if refine && (!bd.refine() || bd.stateSpread()*refineCondition*eps() > 1 && !bd.outputsVerified()) {
 		if bd.ddLoopResponseInto(pt, nil, dst) {
 			return nil
 		}
@@ -427,6 +427,54 @@ func (bd *balancedDense) refine() bool {
 		}
 	}
 	return false
+}
+
+// outputsVerified reports whether the exact residual r of bd.x leaves every
+// response entry within refineCondition·ε: the error of entry (i, j) is zᵢᵀrⱼ
+// with Mᵀzᵢ = cᵢ, so its bound Σₖ|zₖᵢ||rₖⱼ| sees only the states that reach
+// output i, unlike a correction M⁻¹r swamped by the largest state.
+func (bd *balancedDense) outputsVerified() bool {
+	pt, n, m, p, x, r := bd.pt, bd.n, bd.m, bd.p, bd.x, bd.r
+	kappa := complex(1, 0)
+	if !pt.isPlain() && bd.e == nil {
+		kappa = pt.scale()
+	}
+	for j := range m {
+		pencilResidual(r[j:], x[j:], m, bd.a, bd.e, n, bd.b[j:], m, n, pt.p, pt.q, kappa)
+	}
+	ik := crecip(kappa)
+	z := make([]complex128, n)
+	for i := range p {
+		c := bd.c[i*n : (i+1)*n]
+		for k, v := range c {
+			z[k] = complex(v, 0)
+		}
+		for k := range n {
+			z[k] *= bd.inv[k]
+			caxpy(-z[k], bd.pencil[k*n+k+1:(k+1)*n], z[k+1:])
+		}
+		for k := n - 1; k > 0; k-- {
+			caxpy(-z[k], bd.pencil[k*n:k*n+k], z[:k])
+		}
+		for k := n - 1; k >= 0; k-- {
+			z[k], z[bd.piv[k]] = z[bd.piv[k]], z[k]
+		}
+		for j := range m {
+			var e, w float64
+			for k := range n {
+				e += cabs1(z[k]) * cabs1(r[k*m+j]*ik)
+				w += math.Abs(c[k]) * cabs1(x[k*m+j])
+			}
+			if w == 0 && bd.decoupled != nil && bd.decoupled[i*m+j] {
+				continue
+			}
+			// Below 2^-900 a term of r may have underflowed.
+			if w < 0x1p-900 || !(e <= refineCondition*eps()*w) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // outputConverged reports whether the correction d is within tol of x in
