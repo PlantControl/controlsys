@@ -539,7 +539,12 @@ type hessenbergSweep struct {
 }
 
 func newHessenbergSweep(sys *System, n, m, p int) *hessenbergSweep {
-	br := newBalancedRealization(sys, n, m, p)
+	return newHessenbergSweepOf(newBalancedRealization(sys, n, m, p))
+}
+
+// newHessenbergSweepOf takes ownership of the explicit balanced realization br.
+func newHessenbergSweepOf(br balancedRealization) *hessenbergSweep {
+	n, m, p := br.n, br.m, br.p
 	nn := n * n
 	f := make([]float64, 3*nn+4*n+n*m+2*p*n)
 	c := make([]complex128, nn+3*n+3*n*m)
@@ -837,17 +842,13 @@ func (hs *hessenbergSweep) exactResidual(pt frequencyPoint) {
 	}
 }
 
-func (hs *hessenbergSweep) evalInto(pt frequencyPoint, dst []complex128) error {
+// solveRefined leaves (sI-Â)⁻¹B̂ in hs.x with its last correction, in
+// Hessenberg coordinates, in hs.y. converged is false where refinement does not
+// settle the outputs.
+func (hs *hessenbergSweep) solveRefined(pt frequencyPoint) (converged bool, err error) {
 	n, m, p := hs.n, hs.m, hs.p
-	if hs.nonFinite || cmplx.IsNaN(pt.value()) {
-		return errNonFinitePencil
-	}
-	if n == 0 {
-		copyRealMatrixToComplex(dst, hs.d, hs.dStride, p, m)
-		return nil
-	}
 	if err := hs.factor(pt); err != nil {
-		return err
+		return false, err
 	}
 	for i := range n {
 		hs.shift[i] = pt.shift(hs.a[i*n+i])
@@ -863,7 +864,6 @@ func (hs *hessenbergSweep) evalInto(pt frequencyPoint, dst []complex128) error {
 
 	// y ends as the last correction in Hessenberg coordinates, applied
 	// through ĈQ.
-	converged := false
 	for step := range maxRefineSteps {
 		if step == 0 {
 			hs.residual()
@@ -880,13 +880,12 @@ func (hs *hessenbergSweep) evalInto(pt frequencyPoint, dst []complex128) error {
 			break
 		}
 	}
-	if !converged {
-		if hs.dense == nil {
-			hs.dense = newBalancedDenseOf(hs.balancedRealization)
-		}
-		return hs.dense.evalInto(pt, dst)
-	}
+	return converged, nil
+}
 
+// outputInto sets dst to the response for solveRefined's solution.
+func (hs *hessenbergSweep) outputInto(dst []complex128) error {
+	n, m, p, x, y := hs.n, hs.m, hs.p, hs.x, hs.y
 	for row := range p {
 		cr := hs.c[row*n : (row+1)*n]
 		ct := hs.ct[row*n : (row+1)*n]
@@ -909,6 +908,59 @@ func (hs *hessenbergSweep) evalInto(pt frequencyPoint, dst []complex128) error {
 		}
 	}
 	return finiteResponse(dst)
+}
+
+// sampleInto sets g to the response at s and terms to each entry's own terms
+// Σ_l |C_il||X_lj|. It reports false where the point is singular or refinement
+// does not settle it.
+func (hs *hessenbergSweep) sampleInto(s complex128, g []complex128, terms []float64) bool {
+	if hs.nonFinite || cmplx.IsNaN(s) {
+		return false
+	}
+	if hs.n == 0 {
+		clear(g)
+		clear(terms)
+		return true
+	}
+	if converged, err := hs.solveRefined(pointAt(s)); err != nil || !converged {
+		return false
+	}
+	if hs.outputInto(g) != nil {
+		return false
+	}
+	n, m := hs.n, hs.m
+	for i := range hs.p {
+		for j := range m {
+			t := 0.0
+			for l, c := range hs.c[i*n : (i+1)*n] {
+				t += math.Abs(c) * cabs(hs.x[j*n+l])
+			}
+			terms[i*m+j] = t
+		}
+	}
+	return true
+}
+
+func (hs *hessenbergSweep) evalInto(pt frequencyPoint, dst []complex128) error {
+	n, m, p := hs.n, hs.m, hs.p
+	if hs.nonFinite || cmplx.IsNaN(pt.value()) {
+		return errNonFinitePencil
+	}
+	if n == 0 {
+		copyRealMatrixToComplex(dst, hs.d, hs.dStride, p, m)
+		return nil
+	}
+	converged, err := hs.solveRefined(pt)
+	if err != nil {
+		return err
+	}
+	if !converged {
+		if hs.dense == nil {
+			hs.dense = newBalancedDenseOf(hs.balancedRealization)
+		}
+		return hs.dense.evalInto(pt, dst)
+	}
+	return hs.outputInto(dst)
 }
 
 // evalUnrefined is evalInto without the refinement: normwise backward stable,

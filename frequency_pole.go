@@ -203,23 +203,8 @@ func eigenvalueRoundingTerms(A *mat.Dense, n int) (poles []complex128, yax, yx [
 	if !ok {
 		return nil, nil, nil, false
 	}
-	yax, yx = make([]float64, n), make([]float64, n)
-	x, y := pe.x.RawCMatrix(), pe.y.RawCMatrix()
-	absA, absX := mat.NewDense(n, n, nil), mat.NewDense(n, n, nil)
-	absA.Apply(func(_, _ int, v float64) float64 { return math.Abs(v) }, A)
-	absX.Apply(func(i, k int, _ float64) float64 { return cabs(x.Data[i*x.Stride+k]) }, absX)
-	var ax mat.Dense
-	ax.Mul(absA, absX)
-	dot := make([]complex128, n)
-	for i := range n {
-		xi, yi, axi := x.Data[i*x.Stride:][:n], y.Data[i*y.Stride:][:n], ax.RawRowView(i)
-		for k, v := range yi {
-			yax[k] += cabs(v) * axi[k]
-			dot[k] += cmplx.Conj(v) * xi[k]
-		}
-	}
+	yax, yx = pe.roundingTerms(A)
 	for k, p := range pe.poles {
-		yx[k] = cabs(dot[k])
 		if p == 0 {
 			yax[k], yx[k] = 0, 0
 		}
@@ -242,6 +227,30 @@ func newPoleEigen(A *mat.Dense) (*poleEigen, bool) {
 	eig.VectorsTo(&pe.x)
 	eig.LeftVectorsTo(&pe.y)
 	return pe, true
+}
+
+// roundingTerms returns |y_k|ᵀ|A||x_k| and |y_kᴴx_k| for every eigenvalue.
+func (pe *poleEigen) roundingTerms(A *mat.Dense) (yax, yx []float64) {
+	n := len(pe.poles)
+	yax, yx = make([]float64, n), make([]float64, n)
+	x, y := pe.x.RawCMatrix(), pe.y.RawCMatrix()
+	absA, absX := mat.NewDense(n, n, nil), mat.NewDense(n, n, nil)
+	absA.Apply(func(_, _ int, v float64) float64 { return math.Abs(v) }, A)
+	absX.Apply(func(i, k int, _ float64) float64 { return cabs(x.Data[i*x.Stride+k]) }, absX)
+	var ax mat.Dense
+	ax.Mul(absA, absX)
+	dot := make([]complex128, n)
+	for i := range n {
+		xi, yi, axi := x.Data[i*x.Stride:][:n], y.Data[i*y.Stride:][:n], ax.RawRowView(i)
+		for k, v := range yi {
+			yax[k] += cabs(v) * axi[k]
+			dot[k] += cmplx.Conj(v) * xi[k]
+		}
+	}
+	for k, v := range dot {
+		yx[k] = cabs(v)
+	}
+	return yax, yx
 }
 
 // coupling returns |y_j|ᵀ|A||x_k| and y_jᴴx_k.
