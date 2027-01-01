@@ -68,3 +68,16 @@ func addMulVec(alpha float64, a blas64.General, x []float64, beta float64, y bla
 		y.Data[i*y.Inc] = v
 	}
 }
+
+// addRowsMulTrans adds x·aᵀ to y. With few rows in x it takes one Dgemv per
+// row, because Dgemm would repack all of a for them on every call. The limits
+// are measured: once a leaves the cache, Dgemm wins from fewer rows.
+func addRowsMulTrans(x, a, y blas64.General) {
+	if x.Rows > 12 || x.Rows > 4 && a.Rows*a.Cols > 512*512 {
+		blas64.Gemm(blas.NoTrans, blas.Trans, 1, x, a, 1, y)
+		return
+	}
+	for i := range x.Rows {
+		blas64.Gemv(blas.NoTrans, 1, a, rvec(x.Data[i*x.Stride:i*x.Stride+x.Cols]), 1, rvec(y.Data[i*y.Stride:i*y.Stride+y.Cols]))
+	}
+}

@@ -6,6 +6,7 @@ import (
 	"math/cmplx"
 
 	"plantcontrol.org/v1/gonum/blas"
+	"plantcontrol.org/v1/gonum/blas/blas64"
 )
 
 // balancedRealization is (E, A, B, C, D) after an exact power-of-two state
@@ -463,10 +464,12 @@ func outputConverged(cd, cx []float64, d, x []complex128, skip []bool, n, m, p, 
 // stability; one step normally suffices.
 type hessenbergSweep struct {
 	balancedRealization
-	q  []float64
-	h  []float64
-	bt []float64 // QᵀB̂
-	ct []float64 // ĈQ
+	q    []float64
+	h    []float64
+	off  []float64 // Â with a zero diagonal
+	work []float64 // 4n, for realMulCols
+	bt   []float64 // QᵀB̂
+	ct   []float64 // ĈQ
 	// ctw bounds |ĈQ| with its reduction error, nε‖ĉᵢ‖₁ per row: a
 	// normwise backward error that swamps the entries a graded Ĉ cancels in.
 	ctw     []float64
@@ -490,7 +493,7 @@ type hessenbergSweep struct {
 func newHessenbergSweep(sys *System, n, m, p int) *hessenbergSweep {
 	br := newBalancedRealization(sys, n, m, p)
 	nn := n * n
-	f := make([]float64, 2*nn+n*m+2*p*n)
+	f := make([]float64, 3*nn+4*n+n*m+2*p*n)
 	c := make([]complex128, nn+3*n+3*n*m)
 	take := func(k int) []float64 {
 		out := f[:k:k]
@@ -503,6 +506,7 @@ func newHessenbergSweep(sys *System, n, m, p int) *hessenbergSweep {
 		return out
 	}
 	hs := &hessenbergSweep{balancedRealization: br}
+	hs.off, hs.work = take(nn), take(4*n)
 	hs.q, hs.h, hs.bt, hs.ct, hs.ctw = take(nn), take(nn), take(n*m), take(p*n), take(p*n)
 	hs.u, hs.inv, hs.mult, hs.shift = ctake(nn), ctake(n), ctake(n), ctake(n)
 	hs.y, hs.x, hs.r = ctake(n*m), ctake(n*m), ctake(n*m)
@@ -512,6 +516,10 @@ func newHessenbergSweep(sys *System, n, m, p int) *hessenbergSweep {
 		return hs
 	}
 	copy(hs.h, hs.a)
+	copy(hs.off, hs.a)
+	for i := range n {
+		hs.off[i*n+i] = 0
+	}
 	copy(hs.bt, hs.b)
 	copy(hs.ct, hs.c)
 	if n >= 3 {
@@ -695,33 +703,47 @@ func backSubstitute(x, u, inv []complex128, n int) {
 	}
 }
 
-// qMulCols sets dst[:,j] = Q·src[:,j] for the real n×n row-major Q and
-// column-major n×m complex dst, src.
-func qMulCols(dst, src []complex128, q []float64, n, m int) {
+// realMulCols sets dst[:,j] = A·src[:,j], or Aᵀ·src[:,j], for the real n×n
+// row-major a and column-major n×m complex dst, src. The real and imaginary
+// parts go through Dgemv separately; work holds at least 4n.
+func realMulCols(dst, src []complex128, trans blas.Transpose, a []float64, n, m int, work []float64) {
+	if n < kernelMin {
+		realMulColsSmall(dst, src, trans, a, n, m)
+		return
+	}
+	re, im, ore, oim := work[:n], work[n:2*n], work[2*n:3*n], work[3*n:4*n]
 	for j := range m {
-		in, out := src[j*n:(j+1)*n], dst[j*n:(j+1)*n]
+		for i, v := range src[j*n : (j+1)*n] {
+			re[i], im[i] = real(v), imag(v)
+		}
+		blas64.Implementation().Dgemv(trans, n, n, 1, a, n, re, 1, 0, ore, 1)
+		blas64.Implementation().Dgemv(trans, n, n, 1, a, n, im, 1, 0, oim, 1)
+		out := dst[j*n : (j+1)*n]
 		for i := range out {
-			row := q[i*n : (i+1)*n]
-			var re, im float64
-			for k, a := range row {
-				re += a * real(in[k])
-				im += a * imag(in[k])
-			}
-			out[i] = complex(re, im)
+			out[i] = complex(ore[i], oim[i])
 		}
 	}
 }
 
-// qTMulCols sets dst[:,j] = Qᵀ·src[:,j].
-func qTMulCols(dst, src []complex128, q []float64, n, m int) {
+func realMulColsSmall(dst, src []complex128, trans blas.Transpose, a []float64, n, m int) {
 	for j := range m {
 		in, out := src[j*n:(j+1)*n], dst[j*n:(j+1)*n]
+		if trans == blas.NoTrans {
+			for i := range out {
+				var re, im float64
+				for k, v := range a[i*n : (i+1)*n] {
+					re += v * real(in[k])
+					im += v * imag(in[k])
+				}
+				out[i] = complex(re, im)
+			}
+			continue
+		}
 		clear(out)
 		for k, v := range in {
 			re, im := real(v), imag(v)
-			row := q[k*n : (k+1)*n]
-			for i, a := range row {
-				out[i] += complex(a*re, a*im)
+			for i, w := range a[k*n : (k+1)*n] {
+				out[i] += complex(w*re, w*im)
 			}
 		}
 	}
@@ -739,20 +761,11 @@ const maxRefineSteps = 3
 // a compensated residual would go further at ~2.5x the per-point cost.
 func (hs *hessenbergSweep) residual() {
 	n, m, x, r := hs.n, hs.m, hs.x, hs.r
+	realMulCols(r, x, blas.NoTrans, hs.off, n, m, hs.work)
 	for j := range m {
 		xj, rj := x[j*n:(j+1)*n], r[j*n:(j+1)*n]
-		for i := range n {
-			row := hs.a[i*n : (i+1)*n]
-			var re, im float64
-			for k, a := range row[:i] {
-				re += a * real(xj[k])
-				im += a * imag(xj[k])
-			}
-			for k, a := range row[i+1:] {
-				re += a * real(xj[i+1+k])
-				im += a * imag(xj[i+1+k])
-			}
-			rj[i] = complex(hs.b[i*m+j]+re, im) - hs.shift[i]*xj[i]
+		for i, v := range rj {
+			rj[i] = complex(hs.b[i*m+j]+real(v), imag(v)) - hs.shift[i]*xj[i]
 		}
 	}
 }
@@ -798,7 +811,7 @@ func (hs *hessenbergSweep) evalInto(pt frequencyPoint, dst []complex128) error {
 		}
 	}
 	hs.solve(y)
-	qMulCols(x, y, hs.q, n, m)
+	realMulCols(x, y, blas.NoTrans, hs.q, n, m, hs.work)
 
 	// y ends as the last correction in Hessenberg coordinates, applied
 	// through ĈQ.
@@ -807,13 +820,13 @@ func (hs *hessenbergSweep) evalInto(pt frequencyPoint, dst []complex128) error {
 		if step == 0 {
 			hs.residual()
 		} else {
-			qMulCols(r, y, hs.q, n, m)
+			realMulCols(r, y, blas.NoTrans, hs.q, n, m, hs.work)
 			for i, v := range r {
 				x[i] += v
 			}
 			hs.exactResidual(pt)
 		}
-		qTMulCols(y, r, hs.q, n, m)
+		realMulCols(y, r, blas.Trans, hs.q, n, m, hs.work)
 		hs.solve(y)
 		if converged = outputConverged(hs.ctw, hs.c, y, x, hs.decoupled, n, m, p, 1, n, refineCondition*eps()); converged {
 			break

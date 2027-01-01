@@ -169,23 +169,19 @@ func pencilDeterminacy(x []complex128, piv []int, absR []float64, n int, perm []
 	for k := range n {
 		perm[k], perm[piv[k]] = perm[piv[k]], perm[k]
 	}
+	uRow := make([]float64, n)
 	for r := range n {
 		w := 0.0
-		for q := 0; q <= r; q++ {
-			lq := 1.0
-			if q < r {
-				lq = cabs(x[r*n+q])
+		for q, l := range x[r*n : r*n+r] {
+			if l != 0 {
+				w += cabs(l) * uRow[q]
 			}
-			if lq == 0 {
-				continue
-			}
-			uq := 0.0
-			for j := q; j < n; j++ {
-				uq += cabs(x[q*n+j])
-			}
-			w += lq * uq
 		}
-		luRow[perm[r]] = w
+		uRow[r] = 0
+		for _, u := range x[r*n+r : (r+1)*n] {
+			uRow[r] += cabs(u)
+		}
+		luRow[perm[r]] = w + uRow[r]
 	}
 	worst := 0.0
 	for i := range n {
