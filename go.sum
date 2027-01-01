@@ -1,4 +1,4 @@
 golang.org/x/tools v0.30.0 h1:BgcpHewrV5AUp2G9MebG4XPFI1E2W41zU1SaqVA9vJY=
 golang.org/x/tools v0.30.0/go.mod h1:c347cR/OJfw5TI+GfX7RUPNMdDRRbjvYTS0jPyvsVtY=
-plantcontrol.org/v1/gonum v0.20.32-0.20270101141201-a5de7b1eee9a h1:qy8x73zdBgK3i+jRAbFVv1Y9ZcW3ExUqMGejD/8DYIc=
-plantcontrol.org/v1/gonum v0.20.32-0.20270101141201-a5de7b1eee9a/go.mod h1:o0pkKLcGQJB+qOCNpnz91g1WmRN0rbJfpuewX5BpJmE=
+plantcontrol.org/v1/gonum v0.20.32-0.20270101153009-c8ecf7045395 h1:xRrlsISwKU7u58pv1Hbs+tqrXdozYGOTc1K5ZhvydAk=
+plantcontrol.org/v1/gonum v0.20.32-0.20270101153009-c8ecf7045395/go.mod h1:o0pkKLcGQJB+qOCNpnz91g1WmRN0rbJfpuewX5BpJmE=
