@@ -1,0 +1,156 @@
+package controlsys
+
+import (
+	"math"
+	"os"
+	"strconv"
+	"strings"
+	"testing"
+
+	"plantcontrol.org/v1/gonum/mat"
+)
+
+func rm(m *mat.Dense) []float64 {
+	r, c := m.Dims()
+	o := make([]float64, 0, r*c)
+	for i := range r {
+		o = append(o, m.RawRowView(i)...)
+	}
+	return o
+}
+
+func sysVec(pre []float64, s *System) []float64 {
+	return append(append(append(append(pre, rm(s.A)...), rm(s.B)...), rm(s.C)...), rm(s.D)...)
+}
+
+func TestCmpWork(t *testing.T) {
+	u, _ := cmpLoad("u")
+	om := make([]float64, 200)
+	for i := range om {
+		om[i] = math.Pow(10, -2+3*float64(i)/199)
+	}
+	budget, _ := strconv.ParseFloat(os.Getenv("BUD"), 64)
+	type tc struct {
+		pre string
+		f   func(s *System, n int) ([]float64, error)
+	}
+	all := map[string]tc{
+		"poles": {"chain", func(s *System, n int) ([]float64, error) { p, err := s.Poles(); return cmpC(p), err }},
+		"care": {"chain", func(s *System, n int) ([]float64, error) {
+			r, err := Care(s.A, s.B, identity(n), identity(2), nil)
+			if r == nil {
+				return nil, err
+			}
+			return rm(r.X), err
+		}},
+		"dare": {"dchain", func(s *System, n int) ([]float64, error) {
+			r, err := Dare(s.A, s.B, identity(n), identity(2), nil)
+			if r == nil {
+				return nil, err
+			}
+			return rm(r.X), err
+		}},
+		"lyap":  {"chain", func(s *System, n int) ([]float64, error) { x, err := Lyap(s.A, identity(n), nil); return rm(x), err }},
+		"dlyap": {"dchain", func(s *System, n int) ([]float64, error) { x, err := DLyap(s.A, identity(n), nil); return rm(x), err }},
+		"gramf": {"dchain", func(s *System, n int) ([]float64, error) {
+			x, err := Gram(s, GramControllabilityFactor)
+			if err != nil {
+				return nil, err
+			}
+			return rm(x), err
+		}},
+		"h2":   {"chain0_", func(s *System, n int) ([]float64, error) { x, err := H2Norm(s); return []float64{x}, err }},
+		"hinf": {"chain", func(s *System, n int) ([]float64, error) { x, w, err := HinfNorm(s); return []float64{x, w}, err }},
+		"hsv":  {"dchain", func(s *System, n int) ([]float64, error) { return HSV(s) }},
+		"balred": {"dchain", func(s *System, n int) ([]float64, error) {
+			r, _, err := Balred(s, n/5, BalredOptions{})
+			if err != nil {
+				return nil, err
+			}
+			return sysVec(nil, r), err
+		}},
+		"minreal": {"minr", func(s *System, n int) ([]float64, error) {
+			r, err := s.MinimalRealization()
+			if err != nil {
+				return nil, err
+			}
+			k, _, _ := r.Sys.Dims()
+			return []float64{float64(k)}, err
+		}},
+		"staircase": {"minr", func(s *System, n int) ([]float64, error) {
+			_, err := controllabilityStaircase(s.A, s.B, s.C, 0, true)
+			return nil, err
+		}},
+		"freq": {"chain", func(s *System, n int) ([]float64, error) {
+			r, err := s.FreqResponse(om)
+			if err != nil {
+				return nil, err
+			}
+			return cmpC(r.Data), err
+		}},
+		"c2d": {"chain", func(s *System, n int) ([]float64, error) {
+			d, err := s.C2D(0.2, C2DOptions{})
+			if err != nil {
+				return nil, err
+			}
+			var x mat.Dense
+			x.Augment(d.A, d.B)
+			return rm(&x), err
+		}},
+		"tustin": {"chain", func(s *System, n int) ([]float64, error) {
+			d, err := s.C2D(0.2, C2DOptions{Method: C2DMethodTustin})
+			if err != nil {
+				return nil, err
+			}
+			return rm(d.A), err
+		}},
+		"sim": {"dchain", func(s *System, n int) ([]float64, error) {
+			r, err := s.Simulate(u["U"], nil, nil)
+			if err != nil {
+				return nil, err
+			}
+			return rm(r.Y), err
+		}},
+		"place": {"chain", func(s *System, n int) ([]float64, error) {
+			p, err := s.Poles()
+			if err != nil {
+				return nil, err
+			}
+			for i := range p {
+				p[i] -= 0.2
+			}
+			k, err := Place(s.A, s.B, p)
+			if err != nil {
+				return nil, err
+			}
+			return rm(k), err
+		}},
+		"h2syn": {"gp", func(s *System, n int) ([]float64, error) {
+			r, err := H2Syn(s, 2, 2)
+			if r == nil {
+				return nil, err
+			}
+			return sysVec([]float64{r.Gamma}, r.K), err
+		}},
+		"hinfsyn": {"gp", func(s *System, n int) ([]float64, error) {
+			r, err := HinfSyn(s, 2, 2)
+			if r == nil {
+				return nil, err
+			}
+			return sysVec([]float64{r.GammaOpt}, r.K), err
+		}},
+	}
+	for _, name := range strings.Split(os.Getenv("WORK"), ",") {
+		c := all[name]
+		for _, ns := range strings.Split(os.Getenv("NS"), ",") {
+			n, _ := strconv.Atoi(ns)
+			if _, err := os.Stat(cmpS + "prob/" + c.pre + ns + ".json"); err != nil {
+				continue
+			}
+			s := cmpSys(c.pre + ns)
+			var out []float64
+			cmpTime(name+"/"+ns+"/go", budget, 3, func() (err error) { out, err = c.f(s, n); return })
+			cmpSave(name+"."+ns+".go", out)
+		}
+	}
+}
